@@ -1,6 +1,6 @@
 # Speed: a faster input path
 
-Build spec, 2026-11-28, revised after three reviews the same day and two more on 2026-11-29 (see "Answered review" at the end). Group
+Build spec, 2026-11-28, revised after three reviews the same day and three more on 2026-11-29 (see "Answered review" at the end). Group
 id **speed**. Source: bench/compare.md (GUICy 0.104 ms per move against Win32 controls 0.052),
 PLAN-v2.md section 1 ("Win32 controls tie GUICy on CPU per move"), research/gpu.md 3.1 ("skip
 identical frames"), research/cpu.md 3.1 (the two-pass rule). The freeze is lifted and there is no
@@ -206,7 +206,7 @@ None is `GY__SMALL`; they are on the move path. None runs per pixel.
 
 | Function | Where | What |
 |---|---|---|
-| `static int gy__at(gy__ir r)` | after `gy__inside` | `gy__inside(r, mx, my)`, and appends `{r, answer}` to `hits[hcur]` (not when it equals the last entry; when the list is full it sets `hit_raw[hcur] = 1`). The **only** place the mouse is compared with a rect. |
+| `static int gy__at(gy__ir r)` | after `gy__inside` | `gy__inside(r, mx, my)`, and appends `{r, answer}` to `hits[hcur]` (not when it equals the last entry; when the list is full it sets `hit_raw[hcur] = 1`). The **only** place a widget or tile rect is tested against the mouse. (`gy__cursor_back`'s client-rect check is not one: it runs after the frame's output; see 4.1 `speed_raw_reads` (a).) |
 | `static int gy__mxr(void)`, `static int gy__myr(void)` | same place | return `mx` / `my` and set `hit_raw[hcur] = 1`: the frame used the position as a number (a drag, a slider, a tip placed by the mouse). |
 | `static int gy__move_matters(int x, int y)` | before `gy__handle` | 1 if a move to (x, y) needs a frame. 1 when: `GY_SPEED_MOVES` is off; no frame has finished yet (`frames == 0`); `in_frame` (an attached app pumps messages inside a frame, whose answers would then come from two mouse places); `hit_raw[!hcur]`; any of `down[0..2]`; `active`; `tdrag >= 0`; `leave_pending`. Else 1 if any entry of `hits[!hcur]` answers differently at (x, y). Else 0. |
 | `static void gy__input_move(int x, int y)` | before `gy__handle` | the one move entry: `gy_input_mouse(x, y); moves++;` then if `gy__move_matters(x, y)` (tested against the last finished frame's list): `only_moves = passes == 0 \|\| only_moves; passes = 2; moves_pending++;`. Else, **the cancel**: if `only_moves` is set (every pending pass came from moves alone, and no frame of them has begun: a frame that has begun is either still running, so `in_frame` made `gy__move_matters` return 1 above, or has ended, and `gy__settle` cleared `only_moves` at its end), the newest position answers every recorded test as the last frame did, so the pending frame would equal the last one: `passes = 0; only_moves = 0; moves_skipped += 1 + moves_pending; moves_pending = 0;`. Otherwise (nothing pending, or passes asked for by something else) just `moves_skipped++`. `moves_skipped` therefore counts exactly the moves after which no frame ran for them. `gy_begin` sets `moves_pending = 0`. |
@@ -262,6 +262,10 @@ The two decrements stay as they are: `gy_begin`'s attached-loop `passes--` (3462
   - Number reads become `gy__mxr()` / `gy__myr()`: `gy__slider_core` (2001), `gy__number_core`
     (2085, 2086), `gy__edit_core` (2191), `gy__tip_draw` (2310, 2311), `gy_context_begin` (2390),
     `gy_scroll_end` (2542), `gy__split_px` (2623), the tile divider drag in `gy__tile_chrome` (3105).
+  - New: `gy__cursor_back` (2.3) reads `gy__c.mx` / `gy__c.my` raw for its client check. Not
+    through `gy__mxr` / `gy__myr`: those set `hit_raw[hcur]`, and it runs after `gy__render`,
+    near the `hcur ^= 1`, so it would mark a list for no reason and stop every next move from
+    being skipped. It draws nothing, so the raw read is safe.
   - Test `speed_raw_reads` (4.1) keeps it that way for every later group.
 - **`gy__state`** (1084): the snapshot is taken in one place, before the slot is written, on all
   three paths (found, new, evicted). On a slot's first use in this frame, and only when
@@ -542,7 +546,7 @@ real frame would pack another glyph over it. Also `gy_end` renders into `px`. So
 | `speed_hover_app` | apps that read hover still settle | A scene like bbb_kit's: a hint line at the top, set from `gy_hovered()` by widgets drawn below it. Walk across 6 areas: each step's final pixels equal the `gy_speed(0)` run of the same walk (hash per step), and `settles_skipped` is 0 on area changes. A second scene sets its text from a counter that changes during the frame and calls `gy_again()`: equal to `gy_speed(0)` per step. |
 | `speed_carry_fields` | the carry compare sees the fields review found | Unit checks on `gy__carry_same` with a hand-built state: changing only `troot`, only `ntl` (a tile added past the old count), only `tloaded`, only a tile's `seen` from -1 to a frame, only `last_id` / `last`, or evicting a state slot, each gives "changed". Changing only a tile's `seen` from frame n to n+1 gives "same". A carry whose padding bytes are filled with 0xAA before `gy__carry_take` compares equal to a clean one. `sizeof(gy__carry)` equals the written-out sum of the `sizeof` of every member (no hole inside; a new field must be added to the sum). 300 new state slots in one move frame: `nst_before == GY__ST_SNAP + 1`, `st_before[]` untouched past its end (a guard canary after the array, test build only), result "changed". |
 | `speed_off_equal` | the shortcuts change no pixel | The `tiles` path, `click_check`, `v1_popup_trap`, `tile_keys` and `l1_fuzz` (its 10,000 events) run through the driver with `GY_SPEED_ALL` and with 0: the frame hash after every input is equal. |
-| `speed_raw_reads` | no later code reads the mouse or asks for frames behind the filter's back | Reads `guicy.h` from the repo folder. (a) Every `gy__c.mx` / `gy__c.my` is allowed only in `gy_input_mouse`, `gy_input_button`, `gy__at`, `gy__mxr`, `gy__myr`, `gy__move_matters`; any other is a FAIL naming the line. (b) Lines that call `gy__inside` with the mouse, outside `gy__at`'s own body (found by name, as in (a)): must be 0. (c) Every write `gy__c.passes =` (and `gy__c.passes +=`) is allowed only inside `gy__ask`, `gy__input_move` and `gy__settle`; the two `gy__c.passes--` decrements (in `gy_begin` and `gy_frame`) are allowed by name; any other write is a FAIL naming the line. |
+| `speed_raw_reads` | no later code reads the mouse or asks for frames behind the filter's back | Reads `guicy.h` from the repo folder. (a) Every `gy__c.mx` / `gy__c.my` is allowed only in `gy_input_mouse`, `gy_input_button`, `gy__at`, `gy__mxr`, `gy__myr`, `gy__move_matters`, `gy__cursor_back`; any other is a FAIL naming the line. `gy__cursor_back` is safe to allow: it runs in `gy_end` after the frame's output, sets only the OS cursor and draws nothing, so S2 does not need to see its read. (b) Lines that call `gy__inside` with the mouse, outside `gy__at`'s own body (found by name, as in (a)): must be 0. (c) Every write `gy__c.passes =` (and `gy__c.passes +=`) is allowed only inside `gy__ask`, `gy__input_move` and `gy__settle`; the two `gy__c.passes--` decrements (in `gy_begin` and `gy_frame`) are allowed by name; any other write is a FAIL naming the line. |
 | `speed_cursor` | a skipped move keeps the resize arrows | Split scene: hover the divider, `cur_shape == IDC_SIZEWE`; 10 moves along the divider are skipped and `cur_shape` stays; The `hw == wp` rule with real values: a fake non-NULL `hw = (HWND)(uintptr_t)0x1230` (the `WM_SETCURSOR` path calls only `SetCursor` / `LoadCursorW`, never anything on `hw`): `gy__handle(hw, WM_SETCURSOR, (WPARAM)hw, HTCLIENT)` returns 1 with `res == TRUE`; `wp = 0x1240` (a child's) returns 0; `wp = 0` returns 0; `HTCAPTION` returns 0; over empty space after a frame it returns 0. The NULL == NULL case is run once too, only to show it is no special path. The real window handle is covered by `w_speed_cursor` and `w_speed_attach` (4.3). **The arrow comes back:** a frame with the mouse on the divider (`cur_shape == IDC_SIZEWE`, `cur_backs` read), then a move off it into empty space and one frame, with no `WM_SETCURSOR` sent: `cur_shape == NULL` and `cur_backs` up by exactly 1. One more frame there: `cur_backs` does not move (`cur_prev` is NULL now). A frame after a leave (`mx == -32768`) right after a divider frame: `cur_backs` does not move. Both cases also with the tile divider of the `tile_layout` scene. |
 | `speed_demo_path` | the saving, in counts | The demo scene at 1540x950, the 600 moves of baseline.py's formula (`x = w*(0.1+0.8*((i*37)%100)/100)`, same for y with 53). Logged: frames, UI passes, moves skipped, settles skipped, same lists, instances hashed, dirty tiles, hits per frame (median and `hits_max`), against the `gy_speed(0)` run. Pass: UI passes at most half of the old run's, and the final pixel hash equal. Run a second time with `SP_LEAVES` (a leave after each move, if S0 found that the hidden desktop does that): logged the same way, with leaves; pass there is no more UI passes than the `gy_speed(0)` run with the same leaves, and the final pixel hash equal. The leaves run is the one that predicts the measured path; the plain run is what a real mouse on a real desktop gets. Both sets of numbers go into BENCH.md beside the timing (4.5). |
 | `speed_rehash_equal` (only with S4) | S4 gives the same tile hashes | The `speed_move_audit` walk with S4 on and off: `tile_cur[]` and `dirty_tiles` byte-equal after every frame. |
@@ -845,6 +849,17 @@ Group-specific:
 ---
 
 ## Answered review
+
+### Sixth review (2026-11-29)
+
+The P1 is fixed:
+- **P1, `speed_raw_reads` (a) fails on `gy__cursor_back`.** Checked against `guicy.h`: today 21
+  lines read `gy__c.mx` / `gy__c.my` (1041 to 3918), none a cursor read, so the new
+  `gy__cursor_back` client check (2.3) would be the 22nd and outside the allowed list. New:
+  `gy__cursor_back` is on the allowed list in 4.1 (a), with why it is safe (after the frame's
+  output, sets only the OS cursor, draws nothing); 2.4 names it as a new raw read and says why it
+  does not use `gy__mxr` / `gy__myr`; 2.3 now says `gy__at` is the only place a widget or tile rect
+  is tested against the mouse. Spec and test text only: size unchanged, about 2.7 kB (5).
 
 ### Fifth review (2026-11-29)
 
