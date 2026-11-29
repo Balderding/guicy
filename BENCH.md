@@ -632,3 +632,17 @@ The first idle run's check reported the exit line (written after the close, in t
 `idle_to`) as a frame; speed_rounds.py now leaves the exit line out of the window check, and the two
 GUICy exes were checked again with `--idle-only`. `w_speed_idle` in gytest counts the same thing in
 one `gy_frame` call: 0 frames, 0 presents over 60 s.
+
+### Open follow-ups (merged as is, Master Control's call, 2026-11-29)
+
+- **The S3 gate missed its 3 % bar:** the worst scene is +7.5 % per frame (1,000 stateful widgets +
+  `gy_hovered`); tiles' move frames +4.9 %. An out-of-line snapshot, a cheaper hover signature, rect
+  dedup and code alignment were tried. Part of the miss is code layout, not work: the same source
+  swings several percent with layout alone. The cost lands only on frames that still run; most moves
+  now run none.
+- **Win32 is still faster per mouse move:** 0.065 ms (GUICy head) against 0.039 ms (Win32 controls),
+  medians of 9 rounds. GUICy runs 0 frames on these moves; what is left is the `WM_MOUSELEAVE` that
+  every posted move brings back on the hidden desktop and the `TrackMouseEvent` that re-arms it. The
+  "beat Win32 controls" goal is not met, and the README makes no speed claim (Q1).
+- **Size:** +15.9 kB (124.4 to 140.3) against the spec's estimate of about 2.7. About 11.5 kB of it is
+  S3 always-inlining `gy__mouse_in` and `gy__button_logic`, which the button scene's gate needed.
