@@ -3372,6 +3372,11 @@ static int gy__may_stack(int n, int t, int cap) {
     return gy__c.tn[n].ntabs < cap && !(gy__sub_lock(n) & (GY_LOCK_TABS | GY_LOCK_SPLIT)) && !(gy__c.tl[t].lock & GY_LOCK_TABS)
         && !((gy__c.tl[t].lock & GY__NO_HIDER) && gy__tn_under_hider(n));
 }
+static const char *gy__tshown(int t) {          /* tile t's shown name (up to "##"), for messages */
+    static char b[GY__NAME_MAX + 1];
+    gy__memcpy(b, gy__c.tl[t].name, gy__c.tl[t].nshow); b[gy__c.tl[t].nshow] = 0;
+    return b;
+}
 static void gy__tab_add(int n, int t) { gy__tnode *L = &gy__c.tn[n]; L->tabs[L->ntabs++] = t; gy__c.tleaf_stale = 1; }
 
 /* the share of the window a side tile's rule asks for, on axis dir (a quarter without a size) */
@@ -3432,12 +3437,12 @@ GY__SMALL static void gy__tile_insert(int t) {
                 float r = sl ? gy__rule_share(gy__c.tn[gy__c.troot].tabs[0], dir) : 0.5f;
                 if (gy__wrap_root(t, first, dir, first ? 1 - r : r)) return;
             }
-            gy__set_error("GUICy: no room for another tile", gy__c.tl[t].name);
+            gy__set_error("GUICy: no room for another tile", gy__tshown(t));
             return;
         }
         target = gy__split_target(best, t);
     }
-    if (gy__tn_free_count() < 2) { gy__set_error("GUICy: too many tiles", gy__c.tl[t].name); return; }
+    if (gy__tn_free_count() < 2) { gy__set_error("GUICy: too many tiles", gy__tshown(t)); return; }
     {
         int horiz = gy__c.tn[target].r.w >= gy__c.tn[target].r.h;
         nl = gy__tn_new(1);                    /* the new leaf first, then its container: the old index order */

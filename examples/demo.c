@@ -221,7 +221,7 @@ static void page_set(int p) {
         static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
             "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
             "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
-            "Words for the guide##n10|Ideas##n11|Done##n12]),S0.333,0.333*1([Containers],[Canvas],[Pictures])))";
+            "Words for the guide##n10|Ideas##n11|Done##n12]),S0.333,0.333([Containers],[Canvas],[Pictures])))";
         gy_tile_open("Containers");
         for (i = 0; i < 12; i++) gy_tile_open(notes[i]);
         gy_tiles_load(line);
@@ -242,12 +242,12 @@ static void containers_tile(void) {
     gy_text_wrap("A container holds any number of tiles and lays them out one way: side by side, top to bottom, "
                  "tabbed (one shown, a tab strip on top) or stacked (one title row per child, one shown under them).");
     gy_section("Widgets and Text");
-    gy_row(4, (const float[4]){ -1, -1, -1, -1 });
+    gy_row(2, (const float[2]){ -1, -1 });   /* two chips a row: the names stay whole in a narrow tile */
     a = group_arr;
     if (gy_chips(arr_names, 4, &a) && gy_tile_arrange("Widgets", a)) group_arr = a;
     gy_row(0, NULL);
     gy_section("This container");
-    gy_row(4, (const float[4]){ -1, -1, -1, -1 });
+    gy_row(2, (const float[2]){ -1, -1 });   /* two chips a row: the names stay whole in a narrow tile */
     a = side_arr;
     if (gy_chips(arr_names, 4, &a) && gy_tile_arrange("Containers", a)) side_arr = a;
     gy_row(0, NULL);
@@ -256,7 +256,7 @@ static void containers_tile(void) {
     gy_pop_col();
     gy_section("A stack of twelve");
     gy_text_wrap("The notes stack holds twelve tabs. The tabs that fit are shown around the one you picked; "
-                 "the Â» button at the right end lists them all. Alt+Shift+T opens the same list from the keys, "
+                 "the » button at the right end lists them all. Alt+Shift+T opens the same list from the keys, "
                  "with every tabbed or stacked container around the stack.");
     gy_text_col(t->text_dim, "Alt+T steps the tabs, then the containers' branches.");
     gy_section("Names");
