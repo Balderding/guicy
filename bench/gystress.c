@@ -709,8 +709,9 @@ static void gate_rows(void) {
             for (i = 0; i < 220; i++) {
                 if (kind == 4) gy_input_mouse((i & 1) ? (int)(g_dbtn.x + g_dbtn.w / 2) : 1400, (i & 1) ? (int)(g_dbtn.y + g_dbtn.h / 2) : 900);
                 else gy_input_mouse((i & 1) ? 1910 : 1911, 1075);   /* the same answers to every hit test */
-                if (mode == 1) { /* S0: no move-frame path yet */ }
+                if (mode == 1) { gy__c.only_moves = 1; gy__c.passes = 1; }   /* a move frame: snapshots, the carry, the settle compare */
                 frame(gate_body);
+                gy__c.passes = 0;
                 if (i >= 20 && s_n < MAXS) { s_ui[s_n] = f_ui; s_end[s_n] = f_end; s_tot[s_n] = f_ui + f_end; s_n++; }
             }
             printf("| %s | %s | %d | %.4f | %.4f |\n", names[kind], mode ? "move frames" : "plain frames", s_n, pct(s_ui, s_n, 0.5), pct(s_end, s_n, 0.5));
@@ -730,6 +731,8 @@ static void scene_input(void) {
     speed_mode(0); path_row("gy_speed(0): the 0.5.0 path", 0); path_row("gy_speed(0), with leaves", 1);
     speed_mode(GY_SPEED_SAME); path_row("S1 (SAME)", 0); path_row("S1 (SAME), with leaves", 1);
     speed_mode(GY_SPEED_SAME | GY_SPEED_MOVES); path_row("S1+S2 (SAME, MOVES)", 0); path_row("S1+S2, with leaves", 1);
+    speed_mode(GY_SPEED_ALL); path_row("S1+S2+S3 (ALL)", 0); path_row("S1+S2+S3, with leaves", 1);
+    speed_mode(GY_SPEED_SAME | GY_SPEED_SETTLE); path_row("S1+S3 (moves not filtered)", 0);
     s4_gate();
     printf("\n| scene | frames | n | UI pass ms (median) | gy_end ms (median) |\n|---|---|---|---|---|\n");
     gate_rows();

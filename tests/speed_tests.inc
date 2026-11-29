@@ -96,41 +96,16 @@ static void (*sd_ui)(void);
 static int sd_leaves;                          /* SP_LEAVES: a free leave after every move, in the same step */
 static int sd_audit;                           /* check every skip against a forced frame */
 static int sd_mismatch, sd_checks, sd_cancels, sd_anim_cap, sd_glyph_new, sd_selfcheck_bad;
+static char sd_mlog[2048];                     /* the first mismatches of a walk, kept out of g_log (a walk trims g_log back) */
 static void *sd_app;                           /* the scene's own state, kept across a forced frame */
 static size_t sd_app_n;
-
-typedef struct sd_carry {                      /* the carried state as the forced-frame record sees it */
-    uint64_t keys, images, banner;
-    uint32_t active, focus, kfocus, popup_id, popup_owner, tip_id, last_id;
-    int kvis, popup_x, popup_y, popup_kind, nblock, drag_x, drag_y;
-    int tfocus, tzoom, tdrag, troot, ntl, tloaded, layout_lock, nowned, high_contrast, want_full;
-    unsigned tip_since, lock_t;
-    float drag_v, fitz, fit_want, giveway;
-    gy__ir last, block[4];
-    char lock_msg[48];
-} sd_carry;
-static uint64_t sd_hbytes(uint64_t h, const void *p, size_t n) { const unsigned char *b = (const unsigned char *)p; while (n--) h = (h ^ *b++) * 1099511628211ull; return h; }
-static void sd_carry_take(sd_carry *c) {
-    int i;
-    memset(c, 0, sizeof *c);
-    c->keys = sd_hbytes(sd_hbytes(sd_hbytes(1469598103934665603ull, gy__c.tkeys, sizeof gy__c.tkeys), gy__c.zkeys, sizeof gy__c.zkeys), gy__c.owned, sizeof(int) * (size_t)gy__c.nowned);
-    for (i = 0; i < GY__IMAGES; i++) c->images = sd_hbytes(c->images, &gy__c.img[i].gen, 4);
-    c->banner = sd_hbytes(sd_hbytes(0, gy__c.banner, sizeof gy__c.banner), gy__c.error, sizeof gy__c.error);
-    c->active = gy__c.active; c->focus = gy__c.focus; c->kfocus = gy__c.kfocus; c->popup_id = gy__c.popup_id; c->popup_owner = gy__c.popup_owner;
-    c->tip_id = gy__c.tip_id; c->last_id = gy__c.last_id; c->kvis = gy__c.kvis; c->popup_x = gy__c.popup_x; c->popup_y = gy__c.popup_y;
-    c->popup_kind = gy__c.popup_kind; c->nblock = gy__c.nblock_cur; c->drag_x = gy__c.drag_x; c->drag_y = gy__c.drag_y;
-    c->tfocus = gy__c.tfocus; c->tzoom = gy__c.tzoom; c->tdrag = gy__c.tdrag; c->troot = gy__c.troot; c->ntl = gy__c.ntl; c->tloaded = gy__c.tloaded;
-    c->layout_lock = gy__c.layout_lock; c->nowned = gy__c.nowned; c->high_contrast = gy__c.high_contrast; c->want_full = gy__c.want_full;
-    c->tip_since = gy__c.tip_since; c->lock_t = gy__c.lock_t; c->drag_v = gy__c.drag_v; c->fitz = gy__c.fitz; c->fit_want = gy__c.fit_want;
-    c->giveway = gy__c.giveway; c->last = gy__c.last; memcpy(c->block, gy__c.block_cur, sizeof c->block); memcpy(c->lock_msg, gy__c.lock_msg, sizeof c->lock_msg);
-}
 
 typedef struct sd_rec {
     int ninst, nclips, ntexts, ntl, over;
     gy__inst inst[SD_MAXI];
     gy__ir clips[256];
     gy_test_text texts[1024];
-    sd_carry carry;
+    gy__carry carry;                           /* gy__carry_take(at_end 1): what S3 trusts */
     gy__st states[GY__STATES];                 /* seen masked */
     gy__tnode tn[GY__TNODES];
     gy__tile tl[GY__TILEMAX];                  /* seen as (seen >= 0) */
@@ -150,7 +125,7 @@ static void sd_record(sd_rec *r) {
         r->texts[i].r = tx[i].r; r->texts[i].fg = tx[i].fg; r->texts[i].inst = tx[i].inst;
         strncpy(r->texts[i].s, tx[i].s, sizeof r->texts[i].s - 1);
     }
-    sd_carry_take(&r->carry);
+    gy__carry_take(&r->carry, 1);
     memcpy(r->states, gy__c.states, sizeof r->states);
     for (i = 0; i < GY__STATES; i++) r->states[i].seen = 0;
     memcpy(r->tn, gy__c.tn, sizeof r->tn);
@@ -222,7 +197,7 @@ static void sd_force(const char *why) {
     d = sd_rec_diff(&sd_forced, &sd_last, &at);
     if (!d && gy__c.glyph_misses != miss0) d = "a glyph the last real frame did not draw";
     if (d) {
-        if (sd_mismatch < 3) LOG("MISMATCH (%s skip, step %d, now %u): %s at %d; ", why, sd_nhash, gy__c.now, d, at);
+        if (sd_mismatch < 2) { size_t k = strlen(sd_mlog); snprintf(sd_mlog + k, sizeof sd_mlog - k, "MISMATCH (%s skip, step %d, now %u, mouse %d,%d): %s at %d [forced k%d %d,%d-%d,%d c%08x, real k%d %d,%d-%d,%d c%08x]; ", why, sd_nhash, gy__c.now, gy__c.mx, gy__c.my, d, at, at >= 0 ? sd_forced.inst[at].kind : 0, at >= 0 ? sd_forced.inst[at].x0 : 0, at >= 0 ? sd_forced.inst[at].y0 : 0, at >= 0 ? sd_forced.inst[at].x1 : 0, at >= 0 ? sd_forced.inst[at].y1 : 0, at >= 0 ? sd_forced.inst[at].col0 : 0u, at >= 0 ? sd_last.inst[at].kind : 0, at >= 0 ? sd_last.inst[at].x0 : 0, at >= 0 ? sd_last.inst[at].y0 : 0, at >= 0 ? sd_last.inst[at].x1 : 0, at >= 0 ? sd_last.inst[at].y1 : 0, at >= 0 ? sd_last.inst[at].col0 : 0u); }
         sd_mismatch++;
     }
     sd_t_force += sd_qpc() - tf0;
@@ -397,7 +372,7 @@ static int sd_walk_run(const sd_scene *sc, float factor, int leaves, int flags, 
     gy_scale_set(factor); gy_speed(flags);
     sd_ui = sc->ui; sd_app = sc->app; sd_app_n = sc->app_n; sd_leaves = leaves; sd_audit = 1;
     sd_prewarm();
-    sd_mismatch = sd_checks = sd_cancels = sd_anim_cap = sd_glyph_new = sd_selfcheck_bad = sd_spin = 0; sd_nhash = 0;
+    sd_mismatch = sd_checks = sd_cancels = sd_anim_cap = sd_glyph_new = sd_selfcheck_bad = sd_spin = 0; sd_nhash = 0; sd_mlog[0] = 0;
     sd_record(&sd_last);
     a = gy_get_stats();
     for (i = 0; i < sd_nev; i++) sd_step(&sd_evs[i]);
@@ -426,6 +401,8 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
     int s, f, l, ok = 1;
     for (s = 0; s < SD_NSCENES; s++) {
         int sk = 0, mv = 0, st = 0, ca = 0, ck = 0, bad = 0, hm = 0;
+        {   char only[32];                     /* GYTEST_SD_SCENE=name: one scene only (a debugging aid) */
+            if (GetEnvironmentVariableA("GYTEST_SD_SCENE", only, sizeof only) && strcmp(only, SD_SCENES[s].name)) continue; }
         for (f = 0; f < 3; f++)
             for (l = 0; l < 2; l++) {
                 sd_res r;
@@ -440,6 +417,7 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
                         SD_SCENES[s].name, (double)factors[f], l ? " with leaves" : "", r.mismatch, r.hash_bad, r.anim_cap, r.selfbad, r.spin);
                     bad = 1;
                 }
+                if (sd_mlog[0]) { LOG("%s at %.2f%s: %s", SD_SCENES[s].name, (double)factors[f], l ? " with leaves" : "", sd_mlog); sd_mlog[0] = 0; }
                 if (r.glyph_new) LOG("%s at %.2f%s: %d forced frames drew a new glyph; ", SD_SCENES[s].name, (double)factors[f], l ? " with leaves" : "", r.glyph_new);
             }
         LOG("%s: %d moves, %d skipped (%.0f %%, %d cancels), %d settles skipped, %d checks, hits_max %d%s; ", SD_SCENES[s].name, mv, sk,
@@ -819,6 +797,147 @@ static int t_speed_off_equal(void) {
         if (bad >= 0 || oe_n != n0) { LOG("%s: the frame after input %d differs between GY_SPEED_ALL and 0 (%d / %d inputs); ", P[k].name, bad, n0, oe_n); ok = 0; }
     }
     return ok;
+}
+
+/* --- S3: the settle skip never skips a pass that would have changed ------------------------------- */
+static int t_speed_settle_audit(void) {
+    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, 2000);   /* moves not filtered: every move frame settles */
+    if (!sd_set_widgets()) return 0;
+    return ok;
+}
+
+/* apps that read hover still settle right: a hint at the top set from gy_hovered() by widgets below */
+static const char *ha_hint = "";
+static int ha_cnt, ha_pending;
+static gy_rect ha_r[6];
+static void ha_scene(void) {
+    static const char *const names[6] = { "One", "Two", "Three", "Four", "Five", "Six" };
+    static const float three[3] = { 110, 110, -1 };
+    const char *h = "";
+    int i;
+    gy_begin();
+    gy_text("Hint: %s", ha_hint);
+    gy_text("Count: %d", ha_cnt);
+    for (i = 0; i < 6; i++) {
+        if (i % 3 == 0) gy_row(3, three);
+        gy_button(names[i]);
+        ha_r[i] = gy_last_rect();
+        if (gy_hovered()) h = names[i];
+    }
+    ha_hint = h;                               /* drawn above, so it shows on the second pass */
+    if (ha_pending) { ha_cnt++; ha_pending = 0; gy_again(); }   /* the app's own change, mid-frame */
+    gy_end();
+}
+static int ha_run(int flags, int with_again, uint64_t *hs, int *n, int *skipped_on_change) {
+    int i, k;
+    gy_shutdown();
+    ha_hint = ""; ha_cnt = 0; ha_pending = 0;
+    if (!open_at(420, 250)) return 0;
+    gy_speed(flags);
+    sd_ui = ha_scene; sd_app = NULL; sd_app_n = 0; sd_leaves = 0; sd_audit = 0;
+    gy_input_mouse(-100, -100); ha_scene(); ha_scene();
+    *n = 0; *skipped_on_change = 0;
+    for (k = 0; k < 4; k++)
+        for (i = 0; i < 6; i++) {
+            sd_ev e;
+            int s0 = gy__c.settles_skipped;
+            e.now = 20000 + (unsigned)(*n) * 30; e.kind = SD_MOVE; e.x = (int)(ha_r[i].x + ha_r[i].w / 2) + k; e.y = (int)(ha_r[i].y + ha_r[i].h / 2); e.a = 0;   /* into each button in turn */
+            if (with_again && (i & 1)) ha_pending = 1;
+            sd_step(&e);
+            if (gy__c.settles_skipped != s0) (*skipped_on_change)++;
+            hs[(*n)++] = frame_hash();
+        }
+    return 1;
+}
+static int t_speed_hover_app(void) {
+    uint64_t on[64], off[64];
+    int n_on, n_off, sk, sk_off, i, a, ok = 1;
+    for (a = 0; a < 2; a++) {
+        if (!ha_run(0, a, off, &n_off, &sk_off)) return 0;
+        if (!ha_run(GY_SPEED_ALL, a, on, &n_on, &sk)) return 0;
+        for (i = 0; i < n_on; i++) if (on[i] != off[i]) { LOG("%s: step %d differs from gy_speed(0); ", a ? "gy_again" : "hint", i); ok = 0; break; }
+        LOG("%s: %d area changes, %d settles skipped on them; ", a ? "counter + gy_again" : "hint from gy_hovered", n_on, sk);
+        if (sk) { LOG("a settle was skipped on an area change; "); ok = 0; }
+    }
+    return ok;
+}
+
+/* the carry compare sees the fields the reviews found */
+static int cf_same(void) { return gy__carry_same(); }
+static void cf_start(void) {                   /* a frame's start, by hand: carry0, the tile copy, no snapshots */
+    gy__carry_take(&gy__c.carry0, 0);
+    gy__c.carry_ntl = gy__c.ntl;
+    memcpy(gy__c.carry_tn, gy__c.tn, sizeof gy__c.tn);
+    memcpy(gy__c.carry_tl, gy__c.tl, sizeof gy__c.tl);
+    gy__c.nst_before = 0;
+}
+static int t_speed_carry_fields(void) {
+    size_t sum;
+    int bad = 0, v;
+    gy__ir r0;
+    gy__tile t0;
+    /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
+    sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
+        + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48;
+    CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
+    sum = 6 * sizeof(int) + sizeof(float) + 2 * sizeof(int) + GY__TABS * sizeof(int) + sizeof(gy__ir);
+    CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
+    sum = sizeof(uint32_t) + 40 + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40;
+    CHECK(sizeof(gy__tile) == sum, "gy__tile is %d bytes, its members %d", (int)sizeof(gy__tile), (int)sum);
+    {   gy__carry a, b;                        /* padding bytes never count */
+        if (!tiles_open(720, 460)) return 0;
+        memset(&a, 0xAA, sizeof a);
+        gy__carry_take(&a, 1); gy__carry_take(&b, 1);
+        CHECK(!memcmp(&a, &b, sizeof a), "a carry taken over 0xAA bytes differs from a clean one");
+    }
+    cf_start();
+    CHECK(cf_same(), "an unchanged state compares as changed");
+#define CF(what, change, undo) do { change; if (cf_same()) { LOG("changing only %s gave \"same\"; ", what); bad++; } undo; if (!cf_same()) { LOG("undoing %s did not give \"same\"; ", what); bad++; } } while (0)
+    v = gy__c.troot; CF("troot", gy__c.troot = v + 1, gy__c.troot = v);
+    v = gy__c.tloaded; CF("tloaded", gy__c.tloaded = !v, gy__c.tloaded = v);
+    v = (int)gy__c.last_id; CF("last_id", gy__c.last_id = (uint32_t)v + 1, gy__c.last_id = (uint32_t)v);
+    r0 = gy__c.last; CF("last", gy__c.last.w++, gy__c.last = r0);
+    t0 = gy__c.tl[0];
+    CF("a tile's name", gy__c.tl[0].name[3] ^= 1, gy__c.tl[0] = t0);
+    CF("a tile's tab_of", gy__c.tl[0].tab_of[0] = 'x', gy__c.tl[0] = t0);
+    CF("a tile's lock", gy__c.tl[0].lock ^= GY_LOCK_MOVE, gy__c.tl[0] = t0);
+    CF("a tile's rw", gy__c.tl[0].rw += 1, gy__c.tl[0] = t0);
+    CF("a tile's seen from -1 to a frame", (gy__c.carry_tl[0].seen = -1, gy__c.tl[0].seen = 7), (gy__c.carry_tl[0].seen = t0.seen, gy__c.tl[0] = t0));
+    gy__c.carry_tl[0].seen = 5; gy__c.tl[0].seen = 6;
+    if (!cf_same()) { LOG("a tile's seen from frame 5 to 6 gave \"changed\"; "); bad++; }
+    gy__c.carry_tl[0] = t0; gy__c.tl[0] = t0;
+    {   int n = gy__c.ntl;                     /* a tile added past the old count */
+        gy__tile keep = gy__c.tl[n];
+        gy__c.carry_tl[n] = gy__c.tl[n];
+        gy__c.tl[n].id = 0x1234; gy__c.tl[n].seen = 3; gy__c.ntl = n + 1;
+        if (cf_same()) { LOG("a tile added past the old count gave \"same\"; "); bad++; }
+        gy__c.ntl = n; gy__c.tl[n] = keep;
+        if (!cf_same()) { LOG("undoing the added tile did not give \"same\"; "); bad++; }
+    }
+    {   int slot = 5;                          /* an evicted state slot: its snapshot holds the old id */
+        gy__st keep = gy__c.states[slot];
+        gy__c.st_before[0] = keep; gy__c.st_slot[0] = slot; gy__c.nst_before = 1;
+        gy__c.states[slot].id = keep.id + 77; gy__c.states[slot].f0 = 0;
+        if (cf_same()) { LOG("an evicted state slot gave \"same\"; "); bad++; }
+        gy__c.states[slot] = keep; gy__c.nst_before = 0;
+    }
+#undef CF
+    {   /* 300 new state slots in one move frame: the count stops one past the end, nothing written past it */
+        int i;
+        gy__c.st_canary = 0x5AFE5AFEu;
+        gy__c.only_moves = 1;
+        gy_begin();
+        for (i = 0; i < 300; i++) gy__state(0xC0DE0000u + (uint32_t)i);
+        CHECK(gy__c.nst_before == GY__ST_SNAP + 1, "nst_before is %d after 300 slots, want %d", gy__c.nst_before, GY__ST_SNAP + 1);
+        CHECK(gy__c.st_canary == 0x5AFE5AFEu, "something was written past st_before[]");
+        CHECK(!gy__carry_same(), "an overflowed snapshot list gave \"same\"");
+        gy__c.passes = 0;
+        gy_end();
+    }
+    LOG("sizes: carry %d, tnode %d, tile %d bytes, no holes; troot, tloaded, last_id, last, tile name/tab_of/lock/rw, seen -1 -> n, an added tile, an evicted slot: changed; seen n -> n+1: same; 300 slots: overflow; ",
+        (int)sizeof(gy__carry), (int)sizeof(gy__tnode), (int)sizeof(gy__tile));
+    CHECK(!bad, "%d carry checks failed", bad);
+    return tiles_open(720, 460);
 }
 
 /* --- windowed ------------------------------------------------------------------------------------ */
