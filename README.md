@@ -77,6 +77,24 @@ GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
 The library alone is about 124 kB of code and data (`guicy.o`, clang -O2).
 
+### Fewer frames since 0.6
+
+A mouse move that changes the answer of no hit test the last frame made now runs no frame at all,
+the second pass after a move runs only when the first changed something, and a frame whose draw list
+equals the last one hashes no tiles. Every picture is the same as before (`gy_speed(0)` turns all of it
+off). Two things do change for apps:
+- **A loop that assumes "one move = two frames" is wrong now.** Run frames while `gy_wants_frame()`
+  says so instead.
+- **App state changed outside a frame without `gy_wake` now shows later.** If your own timer, worker
+  thread or file watcher changes what you draw, call `gy_wake()` (or `gy_animate`) there. It used to
+  show on the next mouse move, because every move ran a frame; now it shows on the next click, key,
+  animation or wake. (A still mouse never showed it either: it was always a bug, 0.5.0 hid it.)
+  If an app changes, during a frame, something a widget drawn earlier in that frame shows, call
+  `gy_again()`.
+
+An app that feeds its own input through `gy_input_mouse` (not through `gy_event` or `gy_open`'s
+window) bypasses the move filter, as before: it decides itself when to run frames.
+
 ## Building and testing
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is

@@ -462,3 +462,187 @@ Found on the way:
   only tile, the next one goes beside the whole layout, opposite it.
 - Not built (as planned): the `GUICY_TILING_FULL` user locks and layout undo, and the plan's "one log
   line" after a load re-applies the locks (GUICy has no log yet; the result is in the tests).
+
+## speed: a faster input path (plans/speed.md, wave A, 2026-11-29)
+
+### bbb_kit walk
+
+Read only, as the first step of S2 and before any S2 code was committed: X:\bases, branch
+`guicy-port` at af67817 (that day's head). `redraw()` is `gy_wake()` (gui/bbb_kit.c:195). A site that
+changes drawn state without `redraw()` used to show on the next mouse move; with S2 a move that
+crosses no hit rect runs no frame, so it shows only on the next edge input, animation or wake.
+
+| site (gui/bbb_kit.c at af67817) | what it changes | drawn | reaches `redraw()` | verdict |
+|---|---|---|---|---|
+| 1894, timer 7 (tooltip's 500 ms) | `tipShown` | yes | yes | fine |
+| 1927-1935, timer 3 (meters) | the meters | yes | yes, falls through when `meters_shown()` changed | fine |
+| 1936-1947, timer 1 (`anim++`), timers 2 and 5 | the picked-card outline; digit entry; the Big view shrink | yes | yes (fall through to 1948) | fine |
+| 1895, timer 8, `th_poll` (gui/theme_sample.c:38) | the theme picture | yes, while `thShow` | yes | fine |
+| 1892, `WM_ENDED`, `on_ended` | the job's end state | yes | yes (ends in `redraw()`) | fine |
+| 425-448 and 449, `WM_LINE` records `log` (only while Details shows), `error`, `fetch`, `fetched`, `choice`, `skip`, `retry`, `built` | head, sub, cells, the log | yes | yes | fine |
+| gui/gy_face.c:456, 471 | the footer height, the hint | yes | yes (`gy_wake`) | fine |
+| **1937-1945, timer 4, `live_poll()` then `return 0`** | each building card's live note (`L->nt`, stage segments, plan picture, `shownLeft`) | yes | **no** | **needs a fix**: `redraw()` when `live_poll` changed a note. Hidden today by timer 1's 60 ms redraw while `busy`; late when `throttle_ok(1)` holds a tick back |
+| **424, `on_line`, a line that is not a JSON record** | `logw(t)`: the Details log | yes, while Details shows | **no** | **needs a fix**: `if (showDetails) redraw();` as the `log` record does |
+| 427, the `folder` record | `outFolder` | no (used by Open folder only) | no | fine, not drawn |
+
+The two fixes are for the bbb session on guicy-port (through the Master Control session), not made by
+this group. S2 lands before them: each stale picture is the app's bug, and both are named in
+plans/speed.md risk 3.
+
+### What was built (branch wave-a/speed)
+
+| Part | Commit | What |
+|---|---|---|
+| S0 | a9fe2c3 | counters (`presents`, `leaves`, the seven `gy_stats` fields), demo.c's `GY_STATS_FILE` line after every `gy_end`, baseline.py (measured spans, cycles, `GY_MOVES`, idle-only mode), speed_rounds.py, speed_gate.py, gystress section 9 and its `GY__SPEED_OUT` twin |
+| S1 | a99df74 | the same list: an equal draw list hashes no tiles |
+| S2 | 2b3f267 | the move filter, the cancel, `WM_SETCURSOR` and the arrow back |
+| S3 | 08888bd | the settle skip, `gy_again` |
+| S4 | not built | its gate read 22.6 % at S0 and 18.2 % after S3, under the 25 % bar |
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| main 0a114b3 (before) | 113,209 | 11,218 | **124.4** | 84,200 |
+| S1 | 113,993 | 11,258 | 125.3 | 88,392 |
+| S2 | 117,415 | 11,294 | 128.7 | 252,280 |
+| S3 (the branch head) | 128,997 | 11,346 | **140.3** | 238,152 |
+
++15.9 kB against the spec's estimate of about 2.7. Most of it (about 11.5 kB) is S3's `GY__HOT`:
+`gy__mouse_in` and `gy__button_logic` always inlined, which the per-frame gate needed (the 1,000-button
+scene was +12 % without it). bss +154 kB (the two hit lists, the snapshots, the tile copy).
+
+### The leave question (S0)
+
+| desktop | posted moves | `WM_MOUSELEAVE` | per move |
+|---|---|---|---|
+| baseline.py's hidden desktop (`build\demo.exe`, 600 moves) | 600 | 600 | **1.00** |
+| gytest's windowed desktop (`w_speed_leaves`, 100 moves) | 100 | 100 | **1.00** |
+
+A leave follows every posted move on both hidden desktops (the real cursor is never over the window),
+so the "with leaves" rows are the measured path. With the cancel, a posted move and its leave cost no
+frame at all on the demo scene.
+
+### The input path in counts (`speed_demo_path`, the demo scene, baseline.py's 600 moves)
+
+| run | UI passes | gy_speed(0) | moves skipped | settles skipped | frames drawn | hits per frame (median / max) |
+|---|---|---|---|---|---|---|
+| plain (a real mouse on a real desktop) | **72** | 1,200 | 528 of 600 | 72 | 72 | 9 / 9 |
+| a leave after each move (the hidden desktop) | **0** | 1,200 | 1,200 of 1,200 (moves and leaves) | 0 | 0 | - |
+
+The last picture equals `gy_speed(0)`'s in both runs.
+
+### gystress section 9 (offscreen, AVX2, 1540x950, the demo scene, 600 moves)
+
+Medians are per move over all passes; most moves run no pass at all once S2 is on, so the medians
+there are 0 and the p95 shows the moves that cross a widget's edge.
+
+| case | total ms per move (median) | p95 | UI ms | gy_end ms | UI passes per move | moves skipped | settles skipped | same lists | leaves |
+|---|---|---|---|---|---|---|---|---|---|
+| gy_speed(0): the 0.5.0 path | 0.0946 | 0.1731 | 0.0535 | 0.0411 | 2.00 | 0 | 0 | 0 | 0 |
+| gy_speed(0), with leaves | 0.0948 | 0.1734 | 0.0537 | 0.0410 | 2.00 | 0 | 0 | 0 | 600 |
+| S1 | 0.0596 | 0.1502 | 0.0535 | 0.0061 | 2.00 | 0 | 0 | 1,128 | 0 |
+| S1, with leaves | 0.0594 | 0.0671 | 0.0534 | 0.0060 | 2.00 | 0 | 0 | 1,200 | 600 |
+| S1+S2 | 0 | 0.1450 | 0 | 0 | 0.24 | 528 | 0 | 72 | 0 |
+| S1+S2, with leaves | 0 | 0 | 0 | 0 | 0.00 | 1,200 | 0 | 0 | 600 |
+| S1+S2+S3 (all on) | 0 | 0.1154 | 0 | 0 | 0.12 | 528 | 72 | 0 | 0 |
+| S1+S2+S3, with leaves | 0 | 0 | 0 | 0 | 0.00 | 1,200 | 0 | 0 | 600 |
+| S1+S3 (moves not filtered) | 0.0304 | 0.1156 | 0.0269 | 0.0034 | 1.00 | 0 | 600 | 528 | 0 |
+
+No scene ran into `GY__HITS` (hits_max 9 here; 38 at most in the audit scenes).
+
+**S4 gate** (hash loop as a share of a hover-change move): 22.6 % at S0, 13.3 % after S1, **18.2 %**
+after S3. Under 25 % each time, so S4 and `speed_rehash_equal` were not built.
+
+### The per-frame gate (gystress against its `GY__SPEED_OUT` twin, tools/speed_gate.py)
+
+Median UI pass + gy_end per frame, 200 frames, the two exes run alternately (7 or 9 rounds). Scenes 1-3
+run with S1 off in both builds, so the rows show the cost of the rest, not S1's saving; scene 4 is never
+a same list, so it shows the S1 compare's cost.
+
+| gate | scene | full | compiled out | more |
+|---|---|---|---|---|
+| S1 compare (before S1 landed) | demo, hover on/off | 0.0252 / 0.0519 | 0.0252 / 0.0515 | +0.5 % **pass** |
+| S2 recording, first version (`{rect, answer}` entries, dedup) | 1,000 buttons | 0.1283 / 0.0303 | 0.1092 / 0.0301 | +13.9 % MISS |
+| S2 recording as landed (rect-only entries, the answer recomputed from the frame's mouse place) | worst scene (stateful widgets) | | | +2.4 % **pass** |
+| S3 settle half, as landed | 1,000 buttons, move frames | 0.1014 / 0.0292 | 0.1026 / 0.0290 | -0.8 % pass |
+| | 1,000 stateful widgets + `gy_hovered`, plain | 0.1137 / 0.0328 | 0.1049 / 0.0330 | +6.2 % MISS |
+| | 1,000 stateful widgets + `gy_hovered`, move frames | 0.1153 / 0.0332 | 0.1051 / 0.0330 | **+7.5 % MISS** |
+| | tiles, plain / move frames | 0.0200 / 0.0154, 0.0205 / 0.0162 | 0.0194 / 0.0155, 0.0195 / 0.0155 | +1.4 %, +4.9 % MISS |
+| | demo, hover on/off | 0.0249 / 0.0517 | 0.0244 / 0.0519 | +0.4 % pass |
+
+**The S3 gate is missed** (stateful widgets +6-7.5 %, tiles' move frames +4.9 %). What was tried: the
+snapshot out of line, a cheaper hover signature, consecutive-rect dedup, function and loop alignment.
+The numbers move by several percent with code layout alone (the tile scene went from +1.4 % to +7 %
+for a compare added to a function it hardly calls), so part of the miss is layout, not work; it was
+not reworked further in this step and is left for a review.
+
+### The audits (gytest, every scene at factors 1, 1.25 and 2, with and without leaves)
+
+| test | what | result |
+|---|---|---|
+| speed_move_audit | 2,000-move walks with drags and the clock moved 0-3 s; every skip and cancel checked by a forced frame at the same clock; per-step pixels against the `gy_speed(0)` replay | 0 mismatches in about 92,000 checks; moves skipped 88-96 % per scene; tip walk clean; `sp_fault` seen (147 mismatches) |
+| speed_settle_audit | the same walks with moves not filtered, checking settle skips | 0 mismatches; about 11,600 settle skips per scene |
+| speed_off_equal | tiles, click_check, v1_popup_trap, tile_keys, l1_fuzz (49,005 inputs) | every frame hash equal between `GY_SPEED_ALL` and 0 |
+| w_speed_idle | 60 s in one `gy_frame`, with a `WM_SETCURSOR` and two moves sent in the middle | 0 frames, 0 presents; moves +3, skipped +3 (2 moves and 1 leave) |
+
+The audits found three exactness bugs the spec had not named, all fixed on this branch: a tile
+inserted or dropped after the tile chrome was drawn now asks for one more pass; the "Locked" note asks
+`gy_animate` for its end every frame (an earlier animation could take the one the refusal asked for);
+and S3 does not skip the settle pass after a frame that read the mouse as numbers (a slider or number
+drag writes the app's value through its pointer).
+
+### Timing against the Win32 controls app (tools/speed_rounds.py, 2026-11-29 04:29-06:41)
+
+9 rounds, the exes in an order rotated each round, each through baseline.py on its own hidden desktop
+with `GY_IDLE_S=10` and `GY_MOVES=6000` (measured spans, idle subtracted). `demo-0.5.0` is built from
+the 0.5.0 release commit 5cfd825 in a worktree; `demo-S0` is this branch at S0; `demo` is the branch
+head. 131.8 minutes. Raw lines: bench/speed/results.jsonl.
+
+| exe | CPU ms per move, median [min-max] | cycles per move, median [min-max] | frames for the 6,000 moves (count run) |
+|---|---|---|---|
+| Win32 controls (`X:\gui-compare\build\win32_native.exe`) | **0.0391** [-0.0615-0.0703] | **132,411** [96,515-147,897] | - |
+| GUICy 0.5.0 | 0.2396 [0.1484-0.3125] | 901,497 [592,982-953,214] | (no counters) |
+| GUICy S0 | 0.2500 [0.1361-0.2865] | 895,324 [586,783-964,445] | 11,998 (and 5,999 leaves) |
+| **GUICy, the branch head** | **0.0651** [0.0188-0.1484] | **245,610** [165,183-274,009] | **0** |
+
+- **The bar is not met.** GUICy's median is under 0.5.0's by 3.7 times on both figures, but above
+  Win32's: 0.0651 against 0.0391 ms, 245,610 against 132,411 cycles.
+- **GUICy runs no frame on these moves at all** (0 frames, 0 presents in the count run; every posted
+  move and its leave are skipped or cancelled, `speed_demo_path` with leaves: 0 UI passes against
+  1,200). What is left is the message path: on this desktop each posted move brings a
+  `WM_MOUSELEAVE` back (1,000 leaves per 1,000 posted moves, S0), so GUICy handles two messages and
+  calls `TrackMouseEvent` once per move, where the Win32 app's own code handles one and asks for no
+  tracking (its themed controls may track inside comctl32; that app was not changed to count it). On
+  a real desktop a mouse inside the window brings no leave, and `speed_demo_path` plain (72 UI
+  passes for 600 moves, against 1,200) is the path a user gets.
+- **S0 against 0.5.0:** 0.2500 against 0.2396 ms and 895,324 against 901,497 cycles: inside the noise
+  between rounds (the ranges overlap widely), as the bar for S0 asked.
+- Per spec the README makes no claim (user decision 1).
+
+### Idle, counted (60 s, idle-only mode, `GY_STATS_FILE`)
+
+| exe | stats lines in [idle_from, idle_to] | exit line - pre-idle line (frames, drawn, presents) | closed clean | idle CPU ms / 60 s |
+|---|---|---|---|---|
+| GUICy, the branch head | 0 | 0, 0, 0 | yes | 31.2 (two 15.6 ms ticks) |
+| GUICy S0 | 0 | 0, 0, 0 | yes | 46.9 |
+| GUICy 0.5.0 (no stats hook: CPU only) | - | - | yes | 15.6 |
+
+The first idle run's check reported the exit line (written after the close, in the same 15.6 ms tick as
+`idle_to`) as a frame; speed_rounds.py now leaves the exit line out of the window check, and the two
+GUICy exes were checked again with `--idle-only`. `w_speed_idle` in gytest counts the same thing in
+one `gy_frame` call: 0 frames, 0 presents over 60 s.
+
+### Open follow-ups (merged as is, Master Control's call, 2026-11-29)
+
+- **The S3 gate missed its 3 % bar:** the worst scene is +7.5 % per frame (1,000 stateful widgets +
+  `gy_hovered`); tiles' move frames +4.9 %. An out-of-line snapshot, a cheaper hover signature, rect
+  dedup and code alignment were tried. Part of the miss is code layout, not work: the same source
+  swings several percent with layout alone. The cost lands only on frames that still run; most moves
+  now run none.
+- **Win32 is still faster per mouse move:** 0.065 ms (GUICy head) against 0.039 ms (Win32 controls),
+  medians of 9 rounds. GUICy runs 0 frames on these moves; what is left is the `WM_MOUSELEAVE` that
+  every posted move brings back on the hidden desktop and the `TrackMouseEvent` that re-arms it. The
+  "beat Win32 controls" goal is not met, and the README makes no speed claim (Q1).
+- **Size:** +15.9 kB (124.4 to 140.3) against the spec's estimate of about 2.7. About 11.5 kB of it is
+  S3 always-inlining `gy__mouse_in` and `gy__button_logic`, which the button scene's gate needed.

@@ -211,6 +211,7 @@ static int t_w_open(void) {
     gy_scale_set(1);                           /* compared with off screen at 100 % */
     if (!gy_open(&(gy_desc){ .title = "gytest w_open", .w = 420, .h = 200 })) { LOG("gy_open: %s; ", gy_last_error()); return 0; }
     gy_isa_set(g_isa);
+    gy_speed(0);                               /* two gy_frame calls per posted move: the 0.5.0 path (plans/speed.md 4.3) */
     w_chk = 0;
     for (i = 0; i < W_STEPS; i++) {
         PostMessageW(gy__c.hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(w_path[i][0], w_path[i][1]));

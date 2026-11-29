@@ -51,11 +51,10 @@ static void make_images(void) {
     V.img_b = V.img_a;
 }
 
-static void v_scene(void) {
+static void v_body(void) {                     /* the scene inside a frame (a window's gy_frame loop calls it as is) */
     static const float half[2] = { 0.5f, -1 }, three[3] = { -1, -1, -1 };
     static const char *const chips[] = { "Small", "Medium", "Large" };
     int i;
-    gy_begin();
     gy_split("main", GY_H, &V.split, 300);
         gy_section("Numbers");
         gy_slider("Size", &V.sl, 8, 512);
@@ -94,8 +93,8 @@ static void v_scene(void) {
         if (gy_popup_begin("mine", (gy_rect){ 420, 300, 160, 60 })) { gy_text("my popup"); V.popup_seen++; gy_popup_end(); }
     gy_split_end();
     if (gy_key_pressed('D')) V.key_d++;
-    gy_end();
 }
+static void v_scene(void) { gy_begin(); v_body(); gy_end(); }
 
 /* where things are in v_scene (420x... at 640x520): found from the pictures */
 #define AT_SLIDER 150, 66

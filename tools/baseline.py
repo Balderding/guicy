@@ -7,7 +7,19 @@ Measures:
   start_ms   launch -> the process owns a top-level window
   idle_cpu   process CPU time over IDLE_S seconds with no input, as % of one core and ms
   move_ms    CPU ms per WM_MOUSEMOVE, from N moves posted to the hidden window
+  move_cycles_each  process cycles (QueryProcessCycleTime) per move, the same way
   ws_mb      peak working set
+
+Both per-move figures use measured spans (perf_counter at both ends of the idle window and of the
+move window), not nominal ones: idle rate = idle cost / idle_span, busy = move cost - idle rate x
+move_span. The JSON line carries idle_span_s and move_span_s.
+
+Environment:
+  GY_IDLE_S      seconds of idle (default 60)
+  GY_MOVES       moves to post (default 600). 0 = the idle-only mode: no move window; after the idle
+                 window WM_CLOSE is posted and the app gets 10 s to exit (closed_clean, exit)
+  GY_STATS_FILE  passed through to the app (examples/demo.c writes its counters there)
+idle_from / idle_to (GetTickCount64) are written around the idle window.
 
 usage: python -I baseline.py NAME EXE [EXTRA_FILE ...]
 prints one JSON line.
@@ -15,7 +27,7 @@ prints one JSON line.
 import ctypes, ctypes.wintypes as W, json, os, shutil, subprocess, sys, time
 
 IDLE_S = int(os.environ.get("GY_IDLE_S", "60"))
-MOVES = 600
+MOVES = int(os.environ.get("GY_MOVES", "600"))
 MOVE_GAP = 1 / 60
 
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -29,6 +41,17 @@ class PMC(ctypes.Structure):
                 ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
                 ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
                 ("PeakPagefileUsage", ctypes.c_size_t)]
+
+
+k32.QueryProcessCycleTime.argtypes = [W.HANDLE, ctypes.POINTER(ctypes.c_ulonglong)]
+k32.GetTickCount64.restype = ctypes.c_ulonglong
+
+
+def cycles(h):
+    c = ctypes.c_ulonglong()
+    if not k32.QueryProcessCycleTime(h, ctypes.byref(c)):
+        raise OSError(ctypes.get_last_error(), "QueryProcessCycleTime")
+    return c.value
 
 
 def cpu_ms(h):
@@ -149,25 +172,44 @@ def main():
         out["visible"] = bool(u32.IsWindowVisible(hw[0]))
         time.sleep(5)  # let it settle
 
-        c0 = cpu_ms(h)
+        out["idle_from"] = k32.GetTickCount64()
+        t_a, c0, y0 = time.perf_counter(), cpu_ms(h), cycles(h)
         time.sleep(IDLE_S)
-        idle = cpu_ms(h) - c0
-        out["idle_cpu_ms_per_60s"] = round(idle * 60 / IDLE_S, 1)
-        out["idle_cpu_pct_core"] = round(idle / (IDLE_S * 1000) * 100, 3)
+        t_b, c1, y1 = time.perf_counter(), cpu_ms(h), cycles(h)
+        out["idle_to"] = k32.GetTickCount64()
+        idle, idle_cyc, idle_span = c1 - c0, y1 - y0, t_b - t_a
+        out["idle_span_s"] = round(idle_span, 3)
+        out["idle_cpu_ms_per_60s"] = round(idle * 60 / idle_span, 1)
+        out["idle_cpu_pct_core"] = round(idle / (idle_span * 1000) * 100, 3)
+        out["idle_cycles_per_s"] = round(idle_cyc / idle_span)
 
         r = W.RECT()
         u32.GetClientRect(hw[0], ctypes.byref(r))
+        out["client"] = [r.right, r.bottom]
+        if MOVES <= 0:  # the idle-only mode: close the app and let it write its exit line
+            u32.PostMessageW(hw[0], 0x0010, 0, 0)  # WM_CLOSE
+            done = k32.WaitForSingleObject(h, 10000) == 0
+            out["closed_clean"] = done
+            if done:
+                code = W.DWORD(); k32.GetExitCodeProcess(h, ctypes.byref(code))
+                out["exit"] = code.value
+            return out
         cw, ch = max(r.right, 200), max(r.bottom, 200)
-        c0 = cpu_ms(h)
+        t_a, c0, y0 = time.perf_counter(), cpu_ms(h), cycles(h)
         for i in range(MOVES):
             x = int(cw * (0.1 + 0.8 * ((i * 37) % 100) / 100))
             y = int(ch * (0.1 + 0.8 * ((i * 53) % 100) / 100))
             u32.PostMessageW(hw[0], 0x0200, 0, (y << 16) | (x & 0xFFFF))  # WM_MOUSEMOVE
             time.sleep(MOVE_GAP)
         time.sleep(1)
-        busy = cpu_ms(h) - c0 - idle / IDLE_S * (MOVES * MOVE_GAP + 1)
-        out["move_cpu_ms_each"] = round(busy / MOVES, 3)
-        out["client"] = [r.right, r.bottom]
+        t_b, c1, y1 = time.perf_counter(), cpu_ms(h), cycles(h)
+        move_span = t_b - t_a
+        out["move_span_s"] = round(move_span, 3)
+        busy = (c1 - c0) - idle / idle_span * move_span
+        busy_cyc = (y1 - y0) - idle_cyc / idle_span * move_span
+        out["moves"] = MOVES
+        out["move_cpu_ms_each"] = round(busy / MOVES, 4)
+        out["move_cycles_each"] = round(busy_cyc / MOVES)
 
         pmc = PMC(); pmc.cb = ctypes.sizeof(PMC)
         psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb)

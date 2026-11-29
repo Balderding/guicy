@@ -3,6 +3,9 @@
      gytest              run every test; print PASS/FAIL per test; exit code = number of failures
      gytest --update     take the current pictures as the new goldens (only after looking at them)
      gytest --shots      also write every picture to work\out (they are written anyway when a test fails)
+     gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
+     gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
+     gytest --windowed   the w_* tests, on a desktop of their own
      gytest NAME...      run only the named tests
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
@@ -135,6 +138,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "x1_tests.inc"
 #include "a1_tests.inc"
 #include "l1_tests.inc"
+#include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -149,81 +153,96 @@ static const gy_theme g_old_theme = {
 };
 
 typedef int (*test_fn)(void);
-static const struct { const char *name; test_fn fn; } TESTS[] = {
-    { "blank", t_blank },
-    { "widgets", t_widgets },
-    { "button_hot", t_button_hot },
-    { "button_down", t_button_down },
-    { "check_hot", t_check_hot },
-    { "select_hot", t_select_hot },
-    { "disabled_hot", t_disabled_hot },
-    { "click_check", t_click_check },
-    { "tiles", t_tiles },
-    { "v1_widgets", t_v1_widgets },
-    { "v1_combo_open", t_v1_combo_open },
-    { "v1_combo_pick", t_v1_combo_pick },
-    { "v1_slider", t_v1_slider },
-    { "v1_edit", t_v1_edit },
-    { "v1_caret", t_v1_caret },
-    { "v1_tip", t_v1_tip },
-    { "v1_scroll", t_v1_scroll },
-    { "v1_split", t_v1_split },
-    { "v1_keys", t_v1_keys },
-    { "v1_popup_trap", t_v1_popup_trap },
-    { "tile_layout", t_tile_layout },
-    { "tile_keys", t_tile_keys },
-    { "tile_zoom", t_tile_zoom },
-    { "tile_stack", t_tile_stack },
-    { "tile_restore", t_tile_restore },
-    { "tile_online", t_tile_online },
-    { "tile_clash", t_tile_clash },
-    { "tile_small", t_tile_small },
-    { "fix_offscreen_leak", t_fix_offscreen_leak },
-    { "fix_tile_many", t_fix_tile_many },
-    { "f1_cull", t_f1_cull },
-    { "f1_corner_cache", t_f1_corner_cache },
-    { "old_layouts", t_old_layouts },
-    { "fix_tile_min", t_fix_tile_min },
-    { "h1_guard", t_h1_guard },
-    { "h1_texts", t_h1_texts },
-    { "h1_test_font", t_h1_test_font },
-    { "d1_resolved", t_d1_resolved },
-    { "d1_exact", t_d1_exact },
-    { "d1_look_125", t_d1_look_125 },
-    { "d1_look_150", t_d1_look_150 },
-    { "d1_look_200", t_d1_look_200 },
-    { "d1_seams", t_d1_seams },
-    { "d1_zoom", t_d1_zoom },
-    { "d1_monitors", t_d1_monitors },
-    { "d1_contrast", t_d1_contrast },
-    { "d1_sheet_100", t_d1_sheet_100 },
-    { "d1_sheet_125", t_d1_sheet_125 },
-    { "d1_sheet_125_portrait", t_d1_sheet_125_portrait },
-    { "x1_fallback_100", t_x1_fallback_100 },
-    { "x1_fallback_125", t_x1_fallback_125 },
-    { "x1_focus_walk", t_x1_focus_walk },
-    { "x1_focus_keys", t_x1_focus_keys },
-    { "x1_focus_ring", t_x1_focus_ring },
-    { "a1_shapes_exact", t_a1_shapes_exact },
-    { "a1_shapes", t_a1_shapes },
-    { "a1_shapes_dirty", t_a1_shapes_dirty },
-    { "a1_cut", t_a1_cut },
-    { "a1_scroll_canvas", t_a1_scroll_canvas },
-    { "a1_wheel", t_a1_wheel },
-    { "l1_flags", t_l1_flags },
-    { "l1_size_resize", t_l1_size_resize },
-    { "l1_layout_lock", t_l1_layout_lock },
-    { "l1_hostile_load", t_l1_hostile_load },
-    { "l1_reset", t_l1_reset },
-    { "l1_too_small", t_l1_too_small },
-    { "l1_split_lock", t_l1_split_lock },
-    { "l1_fuzz", t_l1_fuzz },
-    { "w_ime", t_w_ime },
-    { "w_app_msgs", t_w_app_msgs },
-    { "x1_no_font", t_x1_no_font },
-    { "w_attach", t_w_attach },
-    { "w_open", t_w_open },
-    { "w_dpi", t_w_dpi },
+static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] = {   /* counts_only: no picture golden */
+    { "blank", t_blank, 0 },
+    { "widgets", t_widgets, 0 },
+    { "button_hot", t_button_hot, 0 },
+    { "button_down", t_button_down, 0 },
+    { "check_hot", t_check_hot, 0 },
+    { "select_hot", t_select_hot, 0 },
+    { "disabled_hot", t_disabled_hot, 0 },
+    { "click_check", t_click_check, 0 },
+    { "tiles", t_tiles, 0 },
+    { "v1_widgets", t_v1_widgets, 0 },
+    { "v1_combo_open", t_v1_combo_open, 0 },
+    { "v1_combo_pick", t_v1_combo_pick, 0 },
+    { "v1_slider", t_v1_slider, 0 },
+    { "v1_edit", t_v1_edit, 0 },
+    { "v1_caret", t_v1_caret, 0 },
+    { "v1_tip", t_v1_tip, 0 },
+    { "v1_scroll", t_v1_scroll, 0 },
+    { "v1_split", t_v1_split, 0 },
+    { "v1_keys", t_v1_keys, 0 },
+    { "v1_popup_trap", t_v1_popup_trap, 0 },
+    { "tile_layout", t_tile_layout, 0 },
+    { "tile_keys", t_tile_keys, 0 },
+    { "tile_zoom", t_tile_zoom, 0 },
+    { "tile_stack", t_tile_stack, 0 },
+    { "tile_restore", t_tile_restore, 0 },
+    { "tile_online", t_tile_online, 0 },
+    { "tile_clash", t_tile_clash, 0 },
+    { "tile_small", t_tile_small, 0 },
+    { "fix_offscreen_leak", t_fix_offscreen_leak, 0 },
+    { "fix_tile_many", t_fix_tile_many, 0 },
+    { "f1_cull", t_f1_cull, 0 },
+    { "f1_corner_cache", t_f1_corner_cache, 0 },
+    { "old_layouts", t_old_layouts, 0 },
+    { "fix_tile_min", t_fix_tile_min, 0 },
+    { "h1_guard", t_h1_guard, 0 },
+    { "h1_texts", t_h1_texts, 0 },
+    { "h1_test_font", t_h1_test_font, 0 },
+    { "d1_resolved", t_d1_resolved, 0 },
+    { "d1_exact", t_d1_exact, 0 },
+    { "d1_look_125", t_d1_look_125, 0 },
+    { "d1_look_150", t_d1_look_150, 0 },
+    { "d1_look_200", t_d1_look_200, 0 },
+    { "d1_seams", t_d1_seams, 0 },
+    { "d1_zoom", t_d1_zoom, 0 },
+    { "d1_monitors", t_d1_monitors, 0 },
+    { "d1_contrast", t_d1_contrast, 0 },
+    { "d1_sheet_100", t_d1_sheet_100, 0 },
+    { "d1_sheet_125", t_d1_sheet_125, 0 },
+    { "d1_sheet_125_portrait", t_d1_sheet_125_portrait, 0 },
+    { "x1_fallback_100", t_x1_fallback_100, 0 },
+    { "x1_fallback_125", t_x1_fallback_125, 0 },
+    { "x1_focus_walk", t_x1_focus_walk, 0 },
+    { "x1_focus_keys", t_x1_focus_keys, 0 },
+    { "x1_focus_ring", t_x1_focus_ring, 0 },
+    { "a1_shapes_exact", t_a1_shapes_exact, 0 },
+    { "a1_shapes", t_a1_shapes, 0 },
+    { "a1_shapes_dirty", t_a1_shapes_dirty, 0 },
+    { "a1_cut", t_a1_cut, 0 },
+    { "a1_scroll_canvas", t_a1_scroll_canvas, 0 },
+    { "a1_wheel", t_a1_wheel, 0 },
+    { "l1_flags", t_l1_flags, 0 },
+    { "l1_size_resize", t_l1_size_resize, 0 },
+    { "l1_layout_lock", t_l1_layout_lock, 0 },
+    { "l1_hostile_load", t_l1_hostile_load, 0 },
+    { "l1_reset", t_l1_reset, 0 },
+    { "l1_too_small", t_l1_too_small, 0 },
+    { "l1_split_lock", t_l1_split_lock, 0 },
+    { "l1_fuzz", t_l1_fuzz, 0 },
+    { "speed_same_list", t_speed_same_list, 0 },
+    { "speed_move_filter", t_speed_move_filter, 1 },
+    { "speed_move_audit", t_speed_move_audit, 1 },
+    { "speed_off_equal", t_speed_off_equal, 1 },
+    { "speed_raw_reads", t_speed_raw_reads, 1 },
+    { "speed_cursor", t_speed_cursor, 1 },
+    { "speed_demo_path", t_speed_demo_path, 1 },
+    { "speed_settle_audit", t_speed_settle_audit, 1 },
+    { "speed_hover_app", t_speed_hover_app, 1 },
+    { "speed_carry_fields", t_speed_carry_fields, 1 },
+    { "w_ime", t_w_ime, 0 },
+    { "w_app_msgs", t_w_app_msgs, 0 },
+    { "x1_no_font", t_x1_no_font, 0 },
+    { "w_attach", t_w_attach, 0 },
+    { "w_open", t_w_open, 0 },
+    { "w_dpi", t_w_dpi, 0 },
+    { "w_speed_leaves", t_w_speed_leaves, 1 },
+    { "w_speed_open", t_w_speed_open, 1 },
+    { "w_speed_attach", t_w_speed_attach, 1 },
+    { "w_speed_cursor", t_w_speed_cursor, 1 },
+    { "w_speed_idle", t_w_speed_idle, 1 },
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 
@@ -293,7 +312,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0;
+    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\guicy */
@@ -302,6 +321,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--shots")) shots = 1;
         else if (!strcmp(argv[a], "--windowed")) windowed = 1;
         else if (!strcmp(argv[a], "--old-theme")) old_theme = 1;
+        else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
         else named = 1;
     }
     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
@@ -320,11 +340,12 @@ int main(int argc, char **argv) {
     }
     if (old_theme) {                           /* the proof that the 11-23 theme moved only colours and the choices' look:
                                                   the old theme and flat choices against the old goldens, byte for byte */
-        gy__test_theme = &g_old_theme; gy__test_flat_select = 1; update = 0;
+        gy__test_theme = &g_old_theme; gy__test_flat_select = 1; update = update && named;   /* only a named new test gets a line */
         snprintf(hashes, sizeof hashes, "%s\\tests\\golden\\hashes-old-theme.txt", g_root);
     } else
     snprintf(hashes, sizeof hashes, "%s\\tests\\golden\\hashes.txt", g_root);
     load_hashes(hashes);
+    if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
@@ -337,8 +358,8 @@ int main(int argc, char **argv) {
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
             g_isa = isa;
             if (!TESTS[i].fn()) { ok = 0; break; }
-            h[isa] = fnv64(gy_pixels(), gy_width() * gy_height(), gy_width(), gy_height());
-            if (isa == GY_ISA_AVX2) {          /* the picture: kept when asked, or when something is wrong */
+            h[isa] = gy_pixels() ? fnv64(gy_pixels(), gy_width() * gy_height(), gy_width(), gy_height()) : 0;
+            if (isa == GY_ISA_AVX2 && !TESTS[i].counts_only) {   /* the picture: kept when asked, or when something is wrong */
                 int k2 = find_hash(TESTS[i].name);
                 snprintf(out, sizeof out, "%s\\work\\out\\%s.bmp", g_root, TESTS[i].name);
                 if ((update || shots || k2 < 0 || g_hash[k2] != fnv64(gy_pixels(), gy_width() * gy_height(), gy_width(), gy_height()))
@@ -354,7 +375,9 @@ int main(int argc, char **argv) {
             fails++; continue;
         }
         k = find_hash(TESTS[i].name);
-        if (update) {
+        if (TESTS[i].counts_only) {
+            printf("PASS %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, g_log);
+        } else if (update) {
             if (k < 0) { k = g_nh++; strncpy(g_names[k], TESTS[i].name, 31); }
             g_hash[k] = h[2];
             printf("UPDATED %s %016llx %s\n", TESTS[i].name, (unsigned long long)h[2], g_log);

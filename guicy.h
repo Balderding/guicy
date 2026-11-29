@@ -106,11 +106,24 @@ void gy_wake(void);                           /* from any thread: run a frame so
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
 void gy_tiles(int on);                        /* 0: redraw every pixel every frame (to test the tiles) */
+/* --- speed: shortcuts on the input path (all on by default; each one gives the same pixels) ---- */
+enum {
+    GY_SPEED_SAME   = 1,   /* a frame whose draw list equals the last one hashes no tiles */
+    GY_SPEED_MOVES  = 2,   /* a mouse move that changes no hit test of the last frame runs no frame */
+    GY_SPEED_SETTLE = 4,   /* after a move, the second pass runs only if the first changed something */
+    GY_SPEED_ALL    = 7
+};
+void gy_speed(int flags);   /* which shortcuts are on; 0 gives two full passes per input, as in 0.5.0 */
+int  gy_speed_get(void);
+void gy_again(void);        /* call during a frame: run this frame's UI once more before sleeping.
+                               For an app that changes its own state during a frame in a way that a
+                               widget drawn earlier in the same frame shows (GUICy can't see that) */
 
 /* --- an app's own window and loop -------------------------------------------------------------- */
 int  gy_attach(void *hwnd);                   /* draw into the app's window (an HWND); 1 on success */
 int  gy_event(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp);   /* from the window procedure:
-                                                 1 = GUICy took it (return 0 from the procedure) */
+                                                 1 = GUICy took it (return 0 from the procedure). For
+                                                 WM_SETCURSOR that skips DefWindowProc, so the cursor GUICy set stays */
 int  gy_wants_frame(void);                    /* 1: run gy_begin ... gy_end now (input, a timer, gy_wake) */
 
 /* --- the frame without a window (tests, pictures) ---------------------------------------------- */
@@ -302,6 +315,13 @@ typedef struct gy_stats {
     unsigned next_wake_ms;                    /* when gy_animate wants the next frame (0: never) */
     int no_font;                               /* characters no installed font has (drawn as the font's
                                                   missing-glyph mark; the last one named in gy_last_error) */
+    int moves, moves_skipped;                 /* since start: mouse moves given to GUICy (a mouse-leave with nothing
+                                                 held counts as a move to the outside); moves that ran no frame */
+    int settles_skipped;                      /* since start: second passes not run */
+    int same_lists;                           /* since start: frames whose draw list equalled the last one */
+    int hashed;                               /* this frame: instances hashed into tiles (0 on a same-list frame) */
+    int presents;                             /* since start: pictures handed to the window (gy__present calls) */
+    int leaves;                               /* since start: WM_MOUSELEAVE messages GUICy handled */
 } gy_stats;
 gy_stats gy_get_stats(void);
 const char *gy_last_error(void);              /* "" when there is none */
@@ -350,6 +370,7 @@ typedef struct gy__ir { int x, y, w, h; } gy__ir;
 #define gy__memset memset
 #define gy__memcpy memcpy
 #define gy__memmove memmove
+#define gy__memcmp memcmp
 #else
 GY__NO_BUILTIN("memset") GY__FN void *gy__memset(void *d, int c, size_t n) {
     unsigned char *p = (unsigned char *)d;
@@ -361,6 +382,17 @@ GY__NO_BUILTIN("memcpy") GY__FN void *gy__memcpy(void *d, const void *s, size_t 
     const unsigned char *q = (const unsigned char *)s;
     while (n--) *p++ = *q++;
     return d;
+}
+/* 0 when equal (the settle compare reads only equal or not): 8 bytes at a time, then the rest */
+GY__NO_BUILTIN("memcmp") GY__FN int gy__memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *p = (const unsigned char *)a, *q = (const unsigned char *)b;
+    for (; n >= 8; n -= 8, p += 8, q += 8) {
+        uint64_t x, y;
+        __builtin_memcpy(&x, p, 8); __builtin_memcpy(&y, q, 8);
+        if (x != y) return 1;
+    }
+    while (n--) if (*p++ != *q++) return 1;
+    return 0;
 }
 GY__NO_BUILTIN("memmove") GY__FN void *gy__memmove(void *d, const void *s, size_t n) {
     unsigned char *p = (unsigned char *)d;
@@ -470,6 +502,30 @@ typedef struct gy__st {
     float f0, f1, f2;
     int i0, i1, i2;
 } gy__st;
+
+/* --- the input path (speed): what a frame asked of the mouse ------------------------------------- */
+#define GY__HITS 4096                          /* hit tests remembered per frame; more: no move skip */
+#define GY__ST_SNAP 256                        /* widget states snapshotted per frame; more: no settle skip */
+
+/* S3: what a frame writes that a later frame's widgets read. Every new field goes in its size group:
+   8-byte fields with the hashes, 4-byte ones in the middle, char arrays last (gy__carry_take's memset
+   is the real guard against padding; speed_carry_fields checks there is no hole and no field missed) */
+typedef struct gy__carry {
+    uint64_t keys;                             /* a hash of tkeys[], zkeys[], owned[0..nowned) */
+    uint64_t images;                           /* a hash of every img[].gen */
+    uint64_t banner;                           /* a hash of banner[] and error[] */
+    uint32_t active, focus, kfocus, popup_id, popup_owner, tip_id, last_id;
+    int kvis, popup_x, popup_y, popup_kind, nblock, drag_x, drag_y;
+    int tfocus, tzoom, tdrag, troot, ntl, tloaded, layout_lock, nowned, high_contrast, want_full;
+    unsigned tip_since, lock_t;
+    float drag_v, fitz, fit_want, giveway;
+    gy__ir last;                               /* the last widget's rect: gy_hovered, gy_tip, gy_context_begin
+                                                  read it before a widget of this frame sets it */
+    gy__ir block[4];
+    char lock_msg[48];
+} gy__carry;
+typedef struct gy__hit { gy__ir r; } gy__hit;   /* a rect the mouse was tested against; the answer is gy__inside at
+                                                  the frame's mouse place (hit_mx, hit_my), so it is not stored */
 
 /* --- layout: a stack of areas (scroll regions, panes, tiles, trees) ----------------------------- */
 typedef struct gy__lay {
@@ -672,6 +728,40 @@ typedef struct gy__ctx {
     unsigned char *tile_dirty;
     int dirty_tiles, frames, frames_drawn;
 
+    /* the input path (speed) */
+    int speed;                                 /* GY_SPEED_* on (gy__init sets GY_SPEED_ALL) */
+    gy__arena frame_prev;                      /* last frame's arena: its list stays readable (S1) */
+    gy__inst *inst_prev;                       /* NULL: no list to compare with (before the first frame, after a
+                                                  render that failed or had no tile tables); a successful full
+                                                  redraw keeps its list here like any other frame */
+    int ninst_prev, nclips_prev, w_prev, h_prev;
+    gy__ir clips_prev[256];
+    gy_color bg_prev;
+    gy__hit hits[2][GY__HITS];                 /* the hit tests of this frame [hcur] and the last one (S2) */
+    int nhits[2], hcur, hit_raw[2];            /* hit_raw: the frame read the mouse as numbers, or the list was full */
+    int hit_mx[2], hit_my[2];                  /* where the mouse was for each list's frame */
+    int hits_max;                              /* the most hit tests one frame made (gystress logs it) */
+    gy__hit *hit_w, *hit_end;                  /* where this frame's next hit test goes; the end of its list */
+    int only_moves, edge, again;               /* the pending passes come from moves alone; an edge input
+                                                  came this frame; gy_again was called */
+    uint64_t hover_sig, hover_sig_prev;        /* gy_hovered's answers, in call order (S3) */
+    gy__carry carry0;                          /* the carried state as the frame began (S3) */
+    gy__st st_before[GY__ST_SNAP];             /* widget states as they were before this frame touched them */
+#ifdef GUICY_TESTS
+    uint32_t st_canary;                        /* test only: right after st_before[] (speed_carry_fields) */
+#endif
+    int st_slot[GY__ST_SNAP], nst_before;      /* nst_before > GY__ST_SNAP: overflow, read as "changed" */
+    gy__tnode carry_tn[GY__TNODES];            /* the tile tree as the frame began (only when tiles are used) */
+    gy__tile carry_tl[GY__TILEMAX];
+    int carry_ntl;                             /* ntl as the frame began: how much of carry_tl is valid */
+    LPCWSTR cur_shape;                         /* the cursor this frame chose (NULL: the class arrow) */
+    LPCWSTR cur_prev;                          /* cur_shape of the frame before (gy__cursor_back) */
+    int cur_backs;                             /* test only: times gy__cursor_back chose the arrow */
+    int moves, moves_skipped, settles_skipped, same_lists, hashed, presents, leaves;
+    int moves_pending;                         /* moves since the last gy_begin that asked for a frame (S2 cancel) */
+    int test_norender;                         /* test only (like test_clock): gy_end skips gy__render and
+                                                  the present; the audit driver's forced frames set it */
+
     /* the window */
     HWND hwnd;
     HBITMAP dib;
@@ -689,6 +779,8 @@ typedef struct gy__ctx {
 } gy__ctx;
 
 static gy__ctx gy__c;
+static void gy__ask(int n);                    /* ask for n frames (the input path, below gy__handle) */
+static uint64_t gy__mix(uint64_t h, uint64_t v);
 #define GY__T (gy__c.theme)
 #define GY__S (gy__c.rs)
 #define GY__L (gy__c.lay[gy__c.nlay - 1])
@@ -720,6 +812,7 @@ static const gy_theme gy__theme_dark = {
 #ifdef GUICY_TESTS
 static const gy_theme *gy__test_theme;          /* gytest --old-theme: each context starts with this theme */
 static int gy__test_flat_select;                /* and with choices drawn flat, as before 2026-11-23 */
+static int gy__test_speed_off;                  /* gytest --speed-off: each context starts with gy_speed(0) */
 #endif
 
 static int gy__px(float em) {                  /* an em size to whole device pixels at the current scale */
@@ -965,7 +1058,8 @@ GY__SMALL static int gy__init(void) {
     if (gy__c.ready) return 1;
     gy__memset(&gy__c, 0, sizeof gy__c);
     gy__ncorners = 0;                          /* its pages went with the last context's arena */
-    if (!gy__arena_init(&gy__c.perm, (size_t)1 << 30) || !gy__arena_init(&gy__c.frame, (size_t)1 << 30)) {
+    if (!gy__arena_init(&gy__c.perm, (size_t)1 << 30) || !gy__arena_init(&gy__c.frame, (size_t)1 << 30)
+        || !gy__arena_init(&gy__c.frame_prev, (size_t)1 << 30)) {
         gy__set_error("GUICy could not reserve its memory", NULL); return 0;
     }
     gy__c.theme = gy__theme_dark;
@@ -982,6 +1076,11 @@ GY__SMALL static int gy__init(void) {
     if (n && n < sizeof isa) gy_isa_set(isa[0] == 's' && isa[1] == 'c' ? GY_ISA_SCALAR : isa[0] == 's' ? GY_ISA_SSE2 : GY_ISA_AVX2);
     else gy_isa_set(GY_ISA_AVX2);
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = gy__c.tdrag = -1;
+    gy__c.speed = GY_SPEED_ALL;
+    gy__c.inst_prev = NULL;
+#ifdef GUICY_TESTS
+    if (gy__test_speed_off) gy__c.speed = 0;
+#endif
     gy__tile_keys_default();
     gy__zoom_keys_default();
     gy__c.ready = 1;
@@ -1033,15 +1132,18 @@ gy_stats gy_get_stats(void) {
     s.instances = gy__c.ninst; s.glyph_misses = gy__c.glyph_misses; s.no_font = gy__c.no_font; s.fonts = gy__c.nfonts; s.atlas_pages = gy__c.npages;
     s.tiles = gy__c.tiles_x * gy__c.tiles_y; s.dirty_tiles = gy__c.dirty_tiles; s.frames = gy__c.frames; s.frames_drawn = gy__c.frames_drawn;
     s.next_wake_ms = gy__c.anim_on ? gy__c.anim_at : 0;
+    s.moves = gy__c.moves; s.moves_skipped = gy__c.moves_skipped; s.settles_skipped = gy__c.settles_skipped;
+    s.same_lists = gy__c.same_lists; s.hashed = gy__c.hashed; s.presents = gy__c.presents; s.leaves = gy__c.leaves;
     return s;
 }
 
 /* --- input ---------------------------------------------------------------------------------------- */
 void gy_input_time(unsigned ms) { gy__c.now = ms; gy__c.test_clock = 1; }
 void gy_input_mouse(int x, int y) { gy__c.mx = x; gy__c.my = y; }
-void gy_input_wheel(float notches) { gy__c.wheel += notches; }
+void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; }
 void gy_input_button(int b, int down) {
     if (b < 0 || b > 2) return;
+    gy__c.edge = 1;
     if (down && !gy__c.down[b]) {
         int dx = gy__c.mx - gy__c.last_press_x[b], dy = gy__c.my - gy__c.last_press_y[b];
         gy__c.pressed[b] = 1;
@@ -1057,13 +1159,14 @@ static void gy__mods_update(void) {
 }
 void gy_input_key(int key, int down) {
     if (key < 0 || key > 255) return;
+    gy__c.edge = 1;
     gy__c.keys_down[key] = down;
     gy__mods_update();
     if (down && key != GY_KEY_SHIFT && key != GY_KEY_CTRL && key != GY_KEY_ALT && gy__c.nkev < 64) {
         gy__c.kev[gy__c.nkev].key = key; gy__c.kev[gy__c.nkev].mods = gy__c.mods; gy__c.kev[gy__c.nkev].used = 0; gy__c.nkev++;
     }
 }
-void gy_input_char(uint32_t cp) { if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
+void gy_input_char(uint32_t cp) { gy__c.edge = 1; if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
 int gy_mods(void) { return gy__c.mods; }
 
 /* take a key event (key with exactly these modifiers) if nobody used it yet */
@@ -1081,15 +1184,28 @@ int gy_key_pressed(int key) {
 }
 
 /* --- per-widget state ----------------------------------------------------------------------------- */
+/* S3: a slot as it was before this frame first touched it (move frames only) */
+__attribute__((noinline)) static void gy__st_snap(gy__st *s) {   /* out of line: gy__state stays small for the callers it inlines into */
+#ifndef GY__SPEED_OUT
+    if (gy__c.nst_before < GY__ST_SNAP) {
+        gy__c.st_before[gy__c.nst_before] = *s;
+        gy__c.st_slot[gy__c.nst_before] = (int)(s - gy__c.states);
+    }
+    if (gy__c.nst_before <= GY__ST_SNAP) gy__c.nst_before++;   /* stops at GY__ST_SNAP + 1: overflow */
+#else
+    (void)s;
+#endif
+}
 static gy__st *gy__state(uint32_t id) {
     uint32_t i = (id * 2654435761u) & (GY__STATES - 1), n;
     gy__st *oldest = NULL;
     for (n = 0; n < GY__STATES; n++, i = (i + 1) & (GY__STATES - 1)) {
         gy__st *s = &gy__c.states[i];
-        if (s->id == id) { s->seen = gy__c.frames; return s; }
-        if (!s->id) { gy__memset(s, 0, sizeof *s); s->id = id; s->seen = gy__c.frames; return s; }
+        if (s->id == id) { if (gy__c.only_moves && s->seen != gy__c.frames) gy__st_snap(s); s->seen = gy__c.frames; return s; }
+        if (!s->id) { if (gy__c.only_moves) gy__st_snap(s); gy__memset(s, 0, sizeof *s); s->id = id; s->seen = gy__c.frames; return s; }
         if (!oldest || s->seen < oldest->seen) oldest = s;
     }
+    if (gy__c.only_moves) gy__st_snap(oldest);
     gy__memset(oldest, 0, sizeof *oldest);     /* full: reuse the one unused the longest */
     oldest->id = id; oldest->seen = gy__c.frames;
     return oldest;
@@ -1242,7 +1358,7 @@ GY__SMALL static void gy__monitor_update(void) {
     float f;
     if (!gy__c.hwnd || gy__c.scale_mode == GY_SCALE_FIXED) return;
     f = gy__monitor_factor(MonitorFromWindow(gy__c.hwnd, MONITOR_DEFAULTTONEAREST), NULL);
-    if (f != gy__c.mon_factor) { gy__c.mon_factor = f; gy__scale_apply(); gy__c.passes = gy__maxi(gy__c.passes, 2); }
+    if (f != gy__c.mon_factor) { gy__c.mon_factor = f; gy__scale_apply(); gy__ask(2); }
 }
 
 /* high contrast: with Windows' high contrast on, the colours come from the system's, and they switch
@@ -1813,17 +1929,39 @@ static int gy__lay_bottom(const gy__lay *l) { return l->col ? l->cur_y + gy__row
 
 static int gy__inside(gy__ir r, int x, int y) { return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h; }
 
+/* S2: the only place a widget or tile rect is tested against the mouse. Each test and its answer is
+   kept, so a later move can be checked against the whole frame: a move that answers every test the
+   same way gives the same frame. */
+#define GY__HOT static inline __attribute__((always_inline))   /* the hit test runs for every widget */
+GY__HOT int gy__at(gy__ir r) {
+    int in = gy__inside(r, gy__c.mx, gy__c.my);
+#ifndef GY__SPEED_OUT
+    gy__hit *e = gy__c.hit_w;                  /* one 16-byte store and a pointer bump: it runs for every widget */
+    if (e < gy__c.hit_end) { e->r = r; gy__c.hit_w = e + 1; }
+    else gy__c.hit_raw[gy__c.hcur] = 1;        /* full: no move after this frame is skipped */
+#endif
+    return in;
+}
+/* a frame's hit list starts empty, with the mouse place its tests will answer for */
+static void gy__hits_begin(void) {
+    gy__c.hit_w = gy__c.hits[gy__c.hcur]; gy__c.hit_end = gy__c.hit_w + GY__HITS;
+    gy__c.hit_mx[gy__c.hcur] = gy__c.mx; gy__c.hit_my[gy__c.hcur] = gy__c.my;
+}
+/* the mouse as numbers (a drag, a slider, a tip placed by the mouse): no move after this frame is skipped */
+static int gy__mxr(void) { gy__c.hit_raw[gy__c.hcur] = 1; return gy__c.mx; }
+static int gy__myr(void) { gy__c.hit_raw[gy__c.hcur] = 1; return gy__c.my; }
+
 /* the mouse is over r, inside the current clip, and no popup from a higher layer covers it */
-static int gy__mouse_in(gy__ir r) {
+GY__HOT int gy__mouse_in(gy__ir r) {
     int i;
-    if (!gy__inside(r, gy__c.mx, gy__c.my) || !gy__inside(gy__c.clips[GY__L.clip], gy__c.mx, gy__c.my)) return 0;
+    if (!gy__at(r) || !gy__at(gy__c.clips[GY__L.clip])) return 0;
     if (gy__c.layer == 0)
-        for (i = 0; i < gy__c.nblock_prev; i++) if (gy__inside(gy__c.block_prev[i], gy__c.mx, gy__c.my)) return 0;
+        for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 0;
     return 1;
 }
 
 /* the press-and-release behaviour every clickable widget shares */
-static int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
+GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
     int over = !gy__c.disabled && gy__mouse_in(r) && (!gy__c.active || gy__c.active == id);
     if (over && gy__c.pressed[0]) gy__c.active = id;
     *hot = over;
@@ -1862,7 +2000,14 @@ static int gy__kfocus_step(uint32_t id) {
     return gy__take_key(GY_KEY_RIGHT, 0) - gy__take_key(GY_KEY_LEFT, 0);
 }
 
-int gy_hovered(void) { return gy__mouse_in(gy__c.last); }
+int gy_hovered(void) {
+    int a = gy__mouse_in(gy__c.last);
+#ifndef GY__SPEED_OUT
+    gy__c.hover_sig = gy__c.hover_sig * 3 + (uint64_t)(a + 1);   /* S3: an app that reads hover keeps its second pass (a cheap
+                                                  polynomial of the answers in call order: this runs per widget) */
+#endif
+    return a;
+}
 int gy_clicked(int b) { return b >= 0 && b < 3 && gy__c.released[b] && gy__mouse_in(gy__c.last) && !gy__c.disabled; }
 
 /* ================================================================================================
@@ -1998,7 +2143,7 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
     (void)gy__kfocus(id, r);
     { int k = gy__kfocus_step(id); if (k) *v += (float)k * (step > 0 ? step : (hi - lo) / 20); }
     if (held && hi > lo) {
-        t = gy__clampf((float)(gy__c.mx - r.x - GY__S.knob / 2) / (float)gy__maxi(1, r.w - GY__S.knob), 0, 1);
+        t = gy__clampf((float)(gy__mxr() - r.x - GY__S.knob / 2) / (float)gy__maxi(1, r.w - GY__S.knob), 0, 1);
         *v = lo + (hi - lo) * t;
     }
     if (hot && gy__c.wheel != 0 && !gy__c.disabled && gy__wheel_ok(id)) { *v += (step > 0 ? step : (hi - lo) / 20) * gy__c.wheel; gy__c.wheel = 0; }
@@ -2082,8 +2227,8 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
         if (gy__button_logic(id ^ 1, bl, &hl, &dl)) *v -= step;
         if (gy__button_logic(id ^ 2, br, &hr2, &dr)) *v += step;
         (void)gy__button_logic(id, mid, &hot, &held);
-        if (gy__c.pressed[0] && hot) { gy__c.drag_x = gy__c.mx; gy__c.drag_v = *v; }
-        if (held && gy__c.mx != gy__c.drag_x) *v = gy__c.drag_v + (float)(gy__c.mx - gy__c.drag_x) / (4.0f * gy__c.scale) * step;
+        if (gy__c.pressed[0] && hot) { gy__c.drag_x = gy__mxr(); gy__c.drag_v = *v; }
+        if (held && gy__mxr() != gy__c.drag_x) *v = gy__c.drag_v + (float)(gy__mxr() - gy__c.drag_x) / (4.0f * gy__c.scale) * step;
         if (hot && gy__c.dbl[0]) {             /* double-click: type the value */
             st->i0 = 1; gy__c.focus = tid; gy__c.focus_claimed = tid; gy__c.active = 0;
             if (is_int) gy__fmt(gy__c.undo[15], 64, "%d", (int)*v); else gy__fmt(gy__c.undo[15], 64, "%.3f", (double)*v);
@@ -2188,7 +2333,7 @@ static int gy__edit_core(uint32_t id, gy__ir r, char *buf, int cap, int numeric)
     if (focused && held) {                     /* click and drag place the caret */
         int best = 0, bx = 1 << 30, p = 0;
         for (;;) {
-            int px = x0 + gy__text_w(buf, buf + p), d = px > gy__c.mx ? px - gy__c.mx : gy__c.mx - px;
+            int px = x0 + gy__text_w(buf, buf + p), d = px > gy__mxr() ? px - gy__mxr() : gy__mxr() - px;
             if (d < bx) { bx = d; best = p; }
             if (!buf[p]) break;
             p = gy__next_cp(buf, p);
@@ -2307,8 +2452,8 @@ GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
     gy__c.tip_shown = 1;
     if (gy__c.now - gy__c.tip_since < 500) { gy_animate((int)(500 - (gy__c.now - gy__c.tip_since))); return; }
     w = gy__text_w(text, NULL) + 2 * pad; h = gy__lineh() + 2 * pad;
-    x = gy__clampi(gy__c.mx + 2 * GY__S.inset, 0, gy__maxi(0, gy__c.w - w)); y = gy__c.my + GY__S.check + GY__S.radius;
-    if (y + h > gy__c.h) y = gy__c.my - h - GY__S.radius;
+    x = gy__clampi(gy__mxr() + 2 * GY__S.inset, 0, gy__maxi(0, gy__c.w - w)); y = gy__myr() + GY__S.check + GY__S.radius;
+    if (y + h > gy__c.h) y = gy__myr() - h - GY__S.radius;
     {
         int saved_layer = gy__c.layer, saved_clip = GY__L.clip;
         gy__c.layer = 2; GY__L.clip = 0;
@@ -2387,7 +2532,7 @@ int gy_context_begin(void) {
     gy__ir r;
     int n = 6, mw = gy__px(200.0f / 15);   /* six rows; 200 DIP wide */
     if (gy__c.released[1] && gy__mouse_in(gy__c.last) && !gy__c.disabled) {
-        gy__c.popup_id = owner; gy__c.popup_kind = 2; gy__c.popup_x = gy__c.mx; gy__c.popup_y = gy__c.my;
+        gy__c.popup_id = owner; gy__c.popup_kind = 2; gy__c.popup_x = gy__mxr(); gy__c.popup_y = gy__myr();
     }
     if (gy__c.popup_id != owner) return 0;
     gy__ctx_owner = owner;
@@ -2530,7 +2675,7 @@ void gy_scroll_end(void) {
         st->f0 -= gy__c.wheel * (float)(GY__S.row_h * 3);
         gy__c.wheel = 0;
         st->f0 = gy__clampf(st->f0, 0, gy__maxf(0, st->f1 - st->f2));
-        gy__c.passes = gy__maxi(gy__c.passes, 1);
+        gy__ask(1);
     }
     if (st->f1 > st->f2 + 0.5f) {              /* the bar and its thumb */
         bar.x = view.x + view.w - GY__S.scroll; bar.y = view.y + 3 * GY__S.line; bar.w = GY__S.scroll - 3 * GY__S.line; bar.h = view.h - 6 * GY__S.line;
@@ -2539,7 +2684,7 @@ void gy_scroll_end(void) {
         thumb.y = bar.y + (int)((float)(bar.h - thumb.h) * st->f0 / gy__maxf(1, st->f1 - st->f2));
         (void)gy__button_logic(id ^ 0xBA5u, bar, &hot, &held);
         if (held && bar.h > thumb.h) {
-            st->f0 = gy__clampf((float)(gy__c.my - bar.y - thumb.h / 2) / (float)(bar.h - thumb.h) * (st->f1 - st->f2), 0, st->f1 - st->f2);
+            st->f0 = gy__clampf((float)(gy__myr() - bar.y - thumb.h / 2) / (float)(bar.h - thumb.h) * (st->f1 - st->f2), 0, st->f1 - st->f2);
         }
         gy__rectf(thumb, hot || held ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
     }
@@ -2603,6 +2748,19 @@ void gy_panel_end(void) {
     GY__L.cur_y = bottom + GY__S.gap; GY__L.col = 0; GY__L.row_extra = 0;
 }
 
+/* the cursor: GUICy sets a shape only through here, so WM_SETCURSOR can answer with the last frame's */
+static void gy__cursor(LPCWSTR shape) { SetCursor(LoadCursorW(NULL, shape)); gy__c.cur_shape = shape; }
+/* after a frame: the last frame chose a shape and this one none, with the mouse in the window: the
+   class cursor back (a skipped move answered WM_SETCURSOR with the old shape, so nothing else will) */
+static void gy__cursor_back(void) {
+    if (gy__c.cur_shape || !gy__c.cur_prev || gy__c.mx == -32768 || gy__c.mx < 0 || gy__c.mx >= gy__c.w || gy__c.my < 0 || gy__c.my >= gy__c.h) return;
+    gy__c.cur_backs++;
+    if (gy__c.hwnd) {
+        HCURSOR c = (HCURSOR)GetClassLongPtrW(gy__c.hwnd, GCLP_HCURSOR);
+        SetCursor(c ? c : LoadCursorW(NULL, (LPCWSTR)IDC_ARROW));
+    }
+}
+
 static void gy__split_px(const char *idl, int dir, float *pos, float def) {
     uint32_t id = gy__id(idl);
     int locked = dir & GY_SPLIT_LOCK;
@@ -2620,7 +2778,7 @@ static void gy__split_px(const char *idl, int dir, float *pos, float def) {
         if (gy__c.pressed[0]) { gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", gy__label_end(idl) == idl ? "this divider" : idl); gy__c.lock_t = gy__c.now; gy_animate(2000); }
         hot = held = 0; if (gy__c.active == id) gy__c.active = 0;
     }
-    if (held) *pos = (float)(dir == GY_H ? gy__c.mx - r.x : gy__c.my - r.y) - dw / 2;
+    if (held) *pos = (float)(dir == GY_H ? gy__mxr() - r.x : gy__myr() - r.y) - dw / 2;
     if (hot && gy__c.dbl[0]) { *pos = def; gy__c.active = 0; }   /* double-click: back to the default */
     p = gy__clampf(*pos, (float)mp, (float)gy__maxi(mp, size - mp - dw));
     *pos = p;
@@ -2628,7 +2786,7 @@ static void gy__split_px(const char *idl, int dir, float *pos, float def) {
     if (dir == GY_H) { a.w = (int)p; b.x = r.x + (int)p + dw; b.w = r.w - (int)p - dw; d.x = r.x + (int)p; }
     else { a.h = (int)p; b.y = r.y + (int)p + dw; b.h = r.h - (int)p - dw; d.y = r.y + (int)p; }
     gy__rectf(dir == GY_H ? (gy__ir){ d.x + 2 * GY__S.line, d.y, 2 * GY__S.line, d.h } : (gy__ir){ d.x, d.y + 2 * GY__S.line, d.w, 2 * GY__S.line }, hot || held ? GY__T.divider_hot : GY__T.divider, (float)GY__S.line);
-    if (hot || held) SetCursor(LoadCursorW(NULL, (LPCWSTR)(dir == GY_H ? IDC_SIZEWE : IDC_SIZENS)));
+    if (hot || held) gy__cursor((LPCWSTR)(dir == GY_H ? IDC_SIZEWE : IDC_SIZENS));
     l = gy__lay_push(GY__L_PANE_A, a, gy__clip_push(a));
     l->id = id; l->split_pos = p;
     l->pane_b = b;
@@ -2781,7 +2939,7 @@ GY__SMALL static void gy__tiles_fit(void) {
     gy__c.lmin_w = (int)((float)(nw + GY__S.pad) / fz + 0.5f); gy__c.lmin_h = (int)((float)(nh + GY__S.pad) / fz + 0.5f);   /* at 100 % */
     q = gy__minf((float)A.w / (float)nw, (float)A.h / (float)nh);
     f = gy__clampf((float)(int)(fz * q * 20.0f + 0.001f) / 20.0f, 0.75f, 1.0f);
-    if (f != fz) { gy__c.fit_want = f; gy__c.passes = gy__maxi(gy__c.passes, 2); }
+    if (f != fz) { gy__c.fit_want = f; gy__ask(2); }
     if (fz <= 0.75f && q < 1) gy__c.giveway = q;   /* even at 75 %: the locked sizes give way */
 }
 
@@ -2962,7 +3120,11 @@ GY__SMALL static int gy__tile_add(const char *name) {
 }
 
 static void gy__tile_ensure(int t) {
-    if (gy__tile_leaf(t) < 0 && !gy__c.tl[t].hidden) gy__tile_insert(t);
+    if (gy__tile_leaf(t) < 0 && !gy__c.tl[t].hidden) {
+        gy__tile_insert(t);
+        if (gy__c.in_frame && gy__c.tlaid == gy__c.frames + 1) gy__ask(1);   /* the chrome was drawn (and hit-tested) from the
+                                                  old tree: one more pass, so the frame settles even after a wake */
+    }
 }
 
 GY__SMALL void gy_tile_open(const char *name) {
@@ -2970,7 +3132,7 @@ GY__SMALL void gy_tile_open(const char *name) {
     if (!gy__init() || (t = gy__tile_add(name)) < 0) return;
     gy__c.tl[t].hidden = 0; gy__c.tl[t].app_closed = 0;
     gy__tile_ensure(t);
-    gy__c.passes = gy__maxi(gy__c.passes, 1);
+    gy__ask(1);
 }
 GY__SMALL void gy_tile_close(const char *name) {
     int t;
@@ -2999,7 +3161,7 @@ GY__SMALL void gy_tiles_reset(void) {
         gy__c.tl[i].hidden = gy__c.tl[i].app_closed;
         if (!gy__c.tl[i].hidden && gy__c.tl[i].seen >= 0) gy__tile_insert(i);
     }
-    gy__c.passes = gy__maxi(gy__c.passes, 1);
+    gy__ask(1);
 }
 GY__SMALL void gy_tile_focus(const char *name) {
     int t = gy__tile_find(gy__hash(name, 0x711E)), leaf = t >= 0 ? gy__tile_leaf(t) : -1, k;
@@ -3102,7 +3264,7 @@ static void gy__tile_chrome(void) {
             float old = t->ratio;
             int before = gy__tiles_short();
             if (hot && gy__c.dbl[0]) { t->ratio = 0.5f; gy__c.active = 0; }
-            else t->ratio = gy__clampf(t->dir == GY_H ? (float)(gy__c.mx - t->r.x) / (float)gy__maxi(1, t->r.w) : (float)(gy__c.my - t->r.y) / (float)gy__maxi(1, t->r.h), 0.1f, 0.9f);
+            else t->ratio = gy__clampf(t->dir == GY_H ? (float)(gy__mxr() - t->r.x) / (float)gy__maxi(1, t->r.w) : (float)(gy__myr() - t->r.y) / (float)gy__maxi(1, t->r.h), 0.1f, 0.9f);
             if (gy__tiles_short() > before) {  /* too far: the divider stops at the last place every tile fits */
                 float ok = old, bad = t->ratio;
                 int it;
@@ -3114,7 +3276,7 @@ static void gy__tile_chrome(void) {
                 gy__tlayout(gy__c.troot, gy__tile_area());
             }
         }
-        if (hot || held) SetCursor(LoadCursorW(NULL, (LPCWSTR)(t->dir == GY_H ? IDC_SIZEWE : IDC_SIZENS)));
+        if (hot || held) gy__cursor((LPCWSTR)(t->dir == GY_H ? IDC_SIZEWE : IDC_SIZENS));
         if (hot || held) gy__rectf(t->dir == GY_H ? (gy__ir){ d.x + 2 * GY__S.line, d.y, 2 * GY__S.line, d.h } : (gy__ir){ d.x, d.y + 2 * GY__S.line, d.w, 2 * GY__S.line }, GY__T.divider_hot, (float)GY__S.line);
     }
     gy__tlayout(gy__c.troot, gy__tile_area());
@@ -3154,7 +3316,7 @@ static void gy__tile_chrome(void) {
             gy__textxy(x + GY__S.pad, bar.y + (bar.h - gy__lineh()) / 2, tl->name, k == t->active ? (n == gy__c.tfocus ? GY__T.text : GY__T.text_dim) : GY__T.text_off);
             x += w + 2 * GY__S.line;
         }
-        if (gy__c.pressed[0] && gy__inside(r, gy__c.mx, gy__c.my)) gy__c.tfocus = n;
+        if (gy__c.pressed[0] && gy__at(r)) gy__c.tfocus = n;
     }
     /* dragging a title onto another tile: the middle stacks it as a tab there, the rest swaps the two */
     if (gy__c.tdrag >= 0) {
@@ -3162,18 +3324,18 @@ static void gy__tile_chrome(void) {
         for (n = 0; n < GY__TNODES && from >= 0; n++) {
             gy__tnode *t = &gy__c.tn[n];
             gy__ir mid;
-            if (!t->used || !t->leaf || n == from || !gy__inside(t->r, gy__c.mx, gy__c.my)) continue;
+            if (!t->used || !t->leaf || n == from || !gy__at(t->r)) continue;
             mid.x = t->r.x + t->r.w * 3 / 10; mid.y = t->r.y + t->r.h * 3 / 10; mid.w = t->r.w * 4 / 10; mid.h = t->r.h * 4 / 10;
             gy__c.layer = 2;
             {   uint32_t ac = GY__T.accent;     /* the accent at a quarter, premultiplied */
                 gy_color tint = 0x40000000u | gy__div255(((ac >> 16) & 255) * 64) << 16 | gy__div255(((ac >> 8) & 255) * 64) << 8 | gy__div255((ac & 255) * 64);
-                gy__box(gy__inside(mid, gy__c.mx, gy__c.my) ? mid : t->r, tint, GY__T.accent, (float)GY__S.radius, (float)(2 * GY__S.line));
+                gy__box(gy__at(mid) ? mid : t->r, tint, GY__T.accent, (float)GY__S.radius, (float)(2 * GY__S.line));
             }
             gy__c.layer = 0;
             if (gy__c.released[0]) {
-                if (gy__inside(mid, gy__c.mx, gy__c.my) ? !gy__may(n, GY_LOCK_TABS | GY_LOCK_SPLIT) || ((gy__c.tl[gy__c.tdrag].lock | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_TABS && !gy__refuse(from))
+                if (gy__at(mid) ? !gy__may(n, GY_LOCK_TABS | GY_LOCK_SPLIT) || ((gy__c.tl[gy__c.tdrag].lock | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_TABS && !gy__refuse(from))
                                                         : !gy__may(from, GY_LOCK_MOVE) || !gy__may(n, GY_LOCK_MOVE)) {}   /* refused: nothing changes */
-                else if (gy__inside(mid, gy__c.mx, gy__c.my) && t->ntabs < GY__TABS) {
+                else if (gy__at(mid) && t->ntabs < GY__TABS) {
                     int d = gy__c.tdrag;
                     gy__tile_remove(d);
                     n = gy__tile_leaf(t->tabs[0]);
@@ -3399,7 +3561,7 @@ static void gy__zoom_keys(void) {
     if (!hit) return;                          /* rounding only on a zoom key: 0.75 is the floor, not a 10 % step */
     z = (float)(int)(z * 10.0f + 0.5f) / 10.0f;   /* whole 10 % steps */
     z = gy__clampf(z, 0.75f, 3.0f);
-    if (z != gy__c.zoom) { gy__c.zoom = z; gy__scale_apply(); gy__c.passes = gy__maxi(gy__c.passes, 1); }
+    if (z != gy__c.zoom) { gy__c.zoom = z; gy__scale_apply(); gy__ask(1); }
 }
 
 GY__SMALL int gy_view_save(char *buf, int cap) {
@@ -3453,6 +3615,40 @@ gy_color gy_test_text_bg(int i) {
 }
 #endif
 
+/* S3: the carried state, filled from gy__c. The memset first: padding, wherever a later field puts it,
+   is zero in both copies. block / nblock come as a pair from one frame: the last frame's at the start,
+   this frame's at the end (gy_end has copied them over by then, so either pair is the same there) */
+static void gy__carry_take(gy__carry *c, int at_end) {
+    uint64_t h = 0x243F6A8885A308D3ull;
+    int i;
+    gy__memset(c, 0, sizeof *c);
+    for (i = 0; i < GY__TA_COUNT; i++) h = gy__mix(h, (uint64_t)(uint32_t)gy__c.tkeys[i]);
+    for (i = 0; i < 7; i++) h = gy__mix(h, (uint64_t)(uint32_t)gy__c.zkeys[i]);
+    for (i = 0; i < gy__c.nowned; i++) h = gy__mix(h, (uint64_t)(uint32_t)gy__c.owned[i]);
+    c->keys = h;
+    h = 0x13198A2E03707344ull;
+    for (i = 0; i < GY__IMAGES; i++) h = gy__mix(h, gy__c.img[i].gen);
+    c->images = h;
+    h = 0xA4093822299F31D0ull;
+    for (i = 0; i < (int)sizeof gy__c.banner && gy__c.banner[i]; i++) h = gy__mix(h, (uint64_t)(unsigned char)gy__c.banner[i]);
+    h = gy__mix(h, 0x1F);
+    for (i = 0; i < (int)sizeof gy__c.error && gy__c.error[i]; i++) h = gy__mix(h, (uint64_t)(unsigned char)gy__c.error[i]);
+    c->banner = h;
+    c->active = gy__c.active; c->focus = gy__c.focus; c->kfocus = gy__c.kfocus; c->popup_id = gy__c.popup_id;
+    c->popup_owner = gy__c.popup_owner; c->tip_id = gy__c.tip_id; c->last_id = gy__c.last_id;
+    c->kvis = gy__c.kvis; c->popup_x = gy__c.popup_x; c->popup_y = gy__c.popup_y; c->popup_kind = gy__c.popup_kind;
+    c->drag_x = gy__c.drag_x; c->drag_y = gy__c.drag_y;
+    c->tfocus = gy__c.tfocus; c->tzoom = gy__c.tzoom; c->tdrag = gy__c.tdrag; c->troot = gy__c.troot; c->ntl = gy__c.ntl;
+    c->tloaded = gy__c.tloaded; c->layout_lock = gy__c.layout_lock; c->nowned = gy__c.nowned; c->high_contrast = gy__c.high_contrast;
+    c->want_full = gy__c.want_full;
+    c->tip_since = gy__c.tip_since; c->lock_t = gy__c.lock_t;
+    c->drag_v = gy__c.drag_v; c->fitz = gy__c.fitz; c->fit_want = gy__c.fit_want; c->giveway = gy__c.giveway;
+    c->last = gy__c.last;
+    if (at_end) { c->nblock = gy__c.nblock_cur; gy__memcpy(c->block, gy__c.block_cur, sizeof c->block); }
+    else { c->nblock = gy__c.nblock_prev; gy__memcpy(c->block, gy__c.block_prev, sizeof c->block); }
+    gy__memcpy(c->lock_msg, gy__c.lock_msg, sizeof c->lock_msg);
+}
+
 void gy_begin(void) {
     gy__lay *l;
     if (!gy__init()) return;
@@ -3475,6 +3671,23 @@ void gy_begin(void) {
     }
     gy__c.nkf = 0;
     if (gy__c.anim_on && (int)(gy__c.now - gy__c.anim_at) >= 0) gy__c.anim_on = 0;   /* this is the frame it asked for */
+    {   gy__arena a = gy__c.frame;             /* last frame's list stays readable in frame_prev (S1) */
+        gy__c.frame = gy__c.frame_prev; gy__c.frame_prev = a; }
+    gy__c.nhits[gy__c.hcur] = 0; gy__c.hit_raw[gy__c.hcur] = 0;   /* this frame's hit tests (S2) */
+    gy__hits_begin();
+    gy__c.moves_pending = 0;
+    gy__c.cur_prev = gy__c.cur_shape; gy__c.cur_shape = NULL;
+    gy__c.hover_sig = 0; gy__c.again = 0; gy__c.nst_before = 0;
+#ifndef GY__SPEED_OUT
+    if (gy__c.only_moves) {                    /* a move frame: what it starts from, for the settle compare (S3) */
+        gy__carry_take(&gy__c.carry0, 0);
+        gy__c.carry_ntl = gy__c.ntl;
+        if (gy__c.ntl > 0) {
+            gy__memcpy(gy__c.carry_tn, gy__c.tn, sizeof gy__c.tn);
+            gy__memcpy(gy__c.carry_tl, gy__c.tl, sizeof(gy__tile) * (size_t)gy__c.ntl);
+        }
+    }
+#endif
     gy__c.frame.used = 0;
     gy__c.inst = NULL; gy__c.ninst = gy__c.cap_inst = 0;
     gy__c.masks = NULL; gy__c.nmasks = 0; gy__c.cut_tip_id = 0;
@@ -3821,28 +4034,60 @@ static void gy__draw_inst(const gy__inst *in, gy__ir clip) {
 
 static int gy__inst_layer(const gy__inst *in) { return (int)(in->c >> 24); }
 
-static void gy__render(void) {
+/* S1: this frame's draw list equals the last one byte for byte (with the same clips, size and
+   background), so every tile hash would come out the same: nothing to hash, nothing to draw */
+static int gy__same_list(void) {
+    if (!(gy__c.speed & GY_SPEED_SAME) || !gy__c.tile_prev || !gy__c.tile_dirty || !gy__c.inst_prev || gy__c.want_full || gy__c.tiles_off)
+        return 0;
+#ifdef GY__SPEED_OUT
+    return 0;                                  /* gystress's twin: the compare compiled out */
+#endif
+    if (gy__c.w != gy__c.w_prev || gy__c.h != gy__c.h_prev || gy__c.theme.bg != gy__c.bg_prev
+        || gy__c.ninst != gy__c.ninst_prev || gy__c.nclips != gy__c.nclips_prev) return 0;
+    {   const uint64_t *a = (const uint64_t *)(const void *)gy__c.inst, *b = (const uint64_t *)(const void *)gy__c.inst_prev;
+        size_t i, n = (size_t)gy__c.ninst * (sizeof(gy__inst) / 8);   /* 48 bytes: 6 words each */
+        for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+    }
+    {   int i;
+        for (i = 0; i < gy__c.nclips; i++) {
+            gy__ir p = gy__c.clips[i], q = gy__c.clips_prev[i];
+            if (p.x != q.x || p.y != q.y || p.w != q.w || p.h != q.h) return 0;
+        }
+    }
+    return 1;
+}
+
+/* 1 when it finished with the tile tables in place (a same list, a full redraw or a dirty-tile
+   frame): then the list can be compared with next frame's; 0 on every early return */
+static int gy__render(void) {
     int i, k, t, tx, ty, nt, x0, y0, x1, y1, full, L, cnt[GY__LAYERS + 1];
     int *ord;                                  /* the instances in drawing order: layer 0, then 1, then 2 */
     uint64_t seed;
     gy__c.tiles_x = (gy__c.w + GY__TILE - 1) / GY__TILE;
     gy__c.tiles_y = (gy__c.h + GY__TILE - 1) / GY__TILE;
     nt = gy__c.tiles_x * gy__c.tiles_y;
+    full = !gy__tiles_ready() || gy__c.tiles_off || gy__c.want_full;   /* (tiles_ready first: it sets up the tables) */
+    gy__c.hashed = 0;
+    if (!full && gy__same_list()) {            /* S1: tile_prev is already right (equal list, equal hashes) */
+        gy__memset(gy__c.tile_dirty, 0, (size_t)nt);
+        gy__c.dirty_tiles = 0;
+        gy__c.same_lists++;
+        return 1;
+    }
     /* one counting sort by layer, so every pass below walks the list once (not once per layer) */
     ord = (int *)gy__arena_push(&gy__c.frame, sizeof(int) * (size_t)(gy__c.ninst + 1));
-    if (!ord) { gy__set_error("GUICy ran out of memory for the draw order", NULL); return; }
+    if (!ord) { gy__set_error("GUICy ran out of memory for the draw order", NULL); gy__c.want_full = 1; return 0; }
     for (L = 0; L <= GY__LAYERS; L++) cnt[L] = 0;
     for (i = 0; i < gy__c.ninst; i++) cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1) + 1]++;
     for (L = 1; L <= GY__LAYERS; L++) cnt[L] += cnt[L - 1];
     for (i = 0; i < gy__c.ninst; i++) ord[cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1)]++] = i;
-    full = !gy__tiles_ready() || gy__c.tiles_off || gy__c.want_full;   /* (tiles_ready first: it sets up the tables) */
     if (full) {                                /* everything, the plain way */
         gy_clear();
         for (k = 0; k < gy__c.ninst; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
         gy__c.dirty_tiles = nt;
         if (gy__c.tile_prev) gy__c.want_full = 0;   /* the next frame can compare */
     }
-    if (!gy__c.tile_prev) return;
+    if (!gy__c.tile_prev) return 0;
     seed = gy__mix(0xC0FFEEull, gy__c.theme.bg);
     for (t = 0; t < nt; t++) gy__c.tile_cur[t] = seed;
     for (k = 0; k < gy__c.ninst; k++) {
@@ -3850,6 +4095,7 @@ static void gy__render(void) {
             gy__ir clip = gy__c.clips[in->clip];
             uint64_t h;
             if (!gy__inst_box(in, clip, &x0, &y0, &x1, &y1)) continue;
+            gy__c.hashed++;
             h = gy__inst_hash(in, clip);
             for (ty = y0 / GY__TILE; ty <= (y1 - 1) / GY__TILE; ty++)
                 for (tx = x0 / GY__TILE; tx <= (x1 - 1) / GY__TILE; tx++) {
@@ -3885,11 +4131,52 @@ static void gy__render(void) {
                 }
     } else for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
     for (t = 0; t < nt; t++) gy__c.tile_prev[t] = gy__c.tile_cur[t];
+    return 1;
 }
 
 void gy_tiles(int on) { gy__c.tiles_off = !on; gy__c.want_full = 1; }
+void gy_speed(int flags) { if (gy__init()) gy__c.speed = flags & GY_SPEED_ALL; }
+int gy_speed_get(void) { return gy__init() ? gy__c.speed : 0; }
 
 static void gy__present(void);
+
+/* at the end of a frame: the pending passes no longer come from moves alone (a later move can't
+   cancel a frame that has run) */
+GY__FN int gy__carry_same(void) {   /* (unused in gystress's GY__SPEED_OUT twin) */
+    gy__carry now;
+    int i, n;
+    gy__carry_take(&now, 1);
+    if (gy__memcmp(&now, &gy__c.carry0, sizeof now) || gy__c.nst_before > GY__ST_SNAP) return 0;
+    for (i = 0; i < gy__c.nst_before; i++) {
+        gy__st a = gy__c.st_before[i], b = gy__c.states[gy__c.st_slot[i]];
+        a.seen = b.seen = 0;
+        if (gy__memcmp(&a, &b, sizeof a)) return 0;
+    }
+    if (gy__c.carry_ntl > 0 || gy__c.ntl > 0) {
+        if (gy__memcmp(gy__c.tn, gy__c.carry_tn, sizeof gy__c.tn)) return 0;
+        n = gy__maxi(gy__c.carry_ntl, gy__c.ntl);
+        for (i = 0; i < n; i++) {               /* whole bytes; a tile's first appearance (seen -1 -> n) counts */
+            gy__tile a = gy__c.tl[i], b = gy__c.carry_tl[i];
+            a.seen = a.seen >= 0; b.seen = b.seen >= 0;
+            if (gy__memcmp(&a, &b, sizeof a)) return 0;
+        }
+    }
+    return 1;
+}
+
+/* S3, at the end of a frame: a move frame whose settle pass would see exactly the same inputs skips it */
+static void gy__settle(void) {
+#ifndef GY__SPEED_OUT
+    if (gy__c.only_moves && gy__c.passes == 1 && (gy__c.speed & GY_SPEED_SETTLE) && !gy__c.edge
+        && !gy__c.hit_raw[gy__c.hcur]          /* a frame that read the mouse as numbers (a drag) may have written the
+                                                  app's own values through a widget's pointer: GUICy can't see those */
+        && !gy__c.again && gy__c.hover_sig == gy__c.hover_sig_prev && !gy__c.want_full && gy__carry_same())
+        { gy__c.passes = 0; gy__c.settles_skipped++; }
+#endif
+    gy__c.only_moves = 0;
+    if (gy__c.again) gy__ask(1);
+}
+void gy_again(void) { gy__c.again = 1; }
 
 void gy_end(void) {
     int i;
@@ -3897,6 +4184,8 @@ void gy_end(void) {
     while (gy__c.nlay > 1) gy__c.nlay--;       /* containers the app left open */
     if (gy__c.cut_tip_id && !gy__c.down[0]) gy__tip_draw(gy__c.cut_tip_id, gy__c.cut_tip);   /* a cut label's whole text */
     if (gy__c.lock_msg[0] && gy__c.now - gy__c.lock_t >= 2000) gy__c.lock_msg[0] = 0;
+    if (gy__c.lock_msg[0]) gy_animate((int)(2000 - (gy__c.now - gy__c.lock_t)));   /* its end, asked again every frame (an
+                                                  earlier animation may have taken the one the refusal asked for) */
     if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1)) {   /* "Locked: <name>" for 2 s; the gold note while sizes give way */
         const char *m = gy__c.lock_msg[0] ? gy__c.lock_msg : "The window is too small: the locked sizes give way until it grows";
         int w = gy__text_w(m, NULL) + 2 * GY__S.pad, h = gy__lineh() + 2 * GY__S.inset, x = (gy__c.w - w) / 2;
@@ -3915,7 +4204,7 @@ void gy_end(void) {
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__c.popup_id && gy__c.pressed[0] | gy__c.pressed[1]) {
         int inside = 0;
-        for (i = 0; i < gy__c.nblock_cur; i++) if (gy__inside(gy__c.block_cur[i], gy__c.mx, gy__c.my)) inside = 1;
+        for (i = 0; i < gy__c.nblock_cur; i++) if (gy__at(gy__c.block_cur[i])) inside = 1;
         if (!inside && gy__c.active != gy__c.popup_id) gy__c.popup_id = 0;
     }
     if (!gy__c.popup_used && gy__c.popup_id) gy__c.popup_id = 0;   /* nobody drew it this frame: it is gone */
@@ -3925,19 +4214,33 @@ void gy_end(void) {
     gy__c.nblock_prev = gy__c.nblock_cur;
     /* tiles loaded from the ini that the app never asked for again are dropped */
     if (gy__c.tloaded && gy__c.ntl) {
-        for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__tile_leaf(i) >= 0) gy__tile_remove(i);
+        for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__tile_leaf(i) >= 0) { gy__tile_remove(i); gy__ask(1); }
         gy__c.tloaded = 0;
     }
+    gy__settle();
     gy__c.in_frame = 0;
-    gy__render();
-    gy__c.frames++;
-    if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present(); }
+    if (!gy__c.test_norender) {
+        if (gy__render()) {                    /* keep the list: the next frame may equal it (S1) */
+            gy__c.inst_prev = gy__c.inst; gy__c.ninst_prev = gy__c.ninst;
+            gy__memcpy(gy__c.clips_prev, gy__c.clips, sizeof(gy__ir) * (size_t)gy__c.nclips);
+            gy__c.nclips_prev = gy__c.nclips;
+            gy__c.w_prev = gy__c.w; gy__c.h_prev = gy__c.h; gy__c.bg_prev = gy__c.theme.bg;
+        } else gy__c.inst_prev = NULL;
+        gy__c.frames++;
+        if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present(); }
+    }
+    if (gy__c.hit_w) gy__c.nhits[gy__c.hcur] = (int)(gy__c.hit_w - gy__c.hits[gy__c.hcur]);
+    gy__c.hit_w = gy__c.hit_end = NULL;        /* no frame: nothing is recorded (a test outside a frame goes nowhere) */
+    gy__c.hits_max = gy__maxi(gy__c.hits_max, gy__c.nhits[gy__c.hcur]);
+    gy__c.hover_sig_prev = gy__c.hover_sig;
+    gy__c.hcur ^= 1;                           /* this frame's hit tests are now the last frame's */
+    gy__cursor_back();
     if (gy__c.released[0]) gy__c.active = 0;
-    if (gy__c.leave_pending && !(gy__c.down[0] | gy__c.down[1] | gy__c.down[2])) { gy_input_mouse(-32768, -32768); gy__c.leave_pending = 0; gy__c.passes = gy__maxi(gy__c.passes, 1); }
+    if (gy__c.leave_pending && !(gy__c.down[0] | gy__c.down[1] | gy__c.down[2])) { gy_input_mouse(-32768, -32768); gy__c.leave_pending = 0; gy__ask(1); }
     gy__memset(gy__c.pressed, 0, sizeof gy__c.pressed);
     gy__memset(gy__c.released, 0, sizeof gy__c.released);
     gy__memset(gy__c.dbl, 0, sizeof gy__c.dbl);
-    gy__c.nkev = 0; gy__c.nchars = 0; gy__c.wheel = 0;
+    gy__c.nkev = 0; gy__c.nchars = 0; gy__c.wheel = 0; gy__c.edge = 0;
 }
 
 /* ================================================================================================
@@ -3947,6 +4250,7 @@ void gy_end(void) {
 static void gy__present(void) {
     HDC wdc = GetDC(gy__c.hwnd);
     int ty, tx;
+    gy__c.presents++;
     if (!wdc) return;
     for (ty = 0; ty < gy__c.tiles_y; ty++)
         for (tx = 0; tx < gy__c.tiles_x; tx++) {
@@ -4046,7 +4350,7 @@ GY__SMALL static int gy__ime(HWND hw, UINT msg, LPARAM lp) {
     } else gy__c.ime[0] = 0;                   /* start or end: nothing composed yet / any more (cancel) */
     gy__ime_place(hw, imc);
     gy__os.imm_release(hw, imc);
-    gy__c.passes = gy__maxi(gy__c.passes, 2);
+    gy__ask(2);
     return 1;
 }
 #endif
@@ -4058,39 +4362,73 @@ static UINT gy__wake_msg(void) {
     return m;
 }
 
+/* --- the input path (speed S2): a move runs frames only when it changes the answer of a hit test --- */
+/* 1 if a move to (x, y) needs a frame: tested against the last finished frame's hit tests */
+static int gy__move_matters(int x, int y) {
+    int h = !gy__c.hcur, n = gy__c.nhits[h], i, fx = gy__c.hit_mx[h], fy = gy__c.hit_my[h];
+    const gy__hit *e = gy__c.hits[h];
+    if (!(gy__c.speed & GY_SPEED_MOVES) || !gy__c.frames || gy__c.in_frame || gy__c.hit_raw[h]
+        || (gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) || gy__c.active || gy__c.tdrag >= 0 || gy__c.leave_pending) return 1;
+    for (i = 0; i < n; i++) if (gy__inside(e[i].r, x, y) != gy__inside(e[i].r, fx, fy)) return 1;
+    return 0;
+}
+/* the one way a mouse move comes in (a window's WM_MOUSEMOVE, a free WM_MOUSELEAVE) */
+static void gy__input_move(int x, int y) {
+    int m = gy__move_matters(x, y);
+    gy_input_mouse(x, y);
+    gy__c.moves++;
+    if (m) {
+        gy__c.only_moves = gy__c.passes == 0 || gy__c.only_moves;
+        gy__c.passes = 2;
+        gy__c.moves_pending++;
+    } else if (gy__c.only_moves) {             /* the cancel: the newest place answers every test as the last
+                                                  frame did, and no frame of the pending ones has begun */
+        gy__c.passes = 0; gy__c.only_moves = 0;
+        gy__c.moves_skipped += 1 + gy__c.moves_pending; gy__c.moves_pending = 0;
+    } else gy__c.moves_skipped++;
+}
+/* every other input asks for frames through here */
+static void gy__ask(int n) { if (gy__c.passes < n) gy__c.passes = n; gy__c.only_moves = 0; }
+/* WM_MOUSEMOVE, outside gy__handle (which is built for size): the hot path */
+static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    (void)wp;
+    if (msg != WM_MOUSEMOVE) return 0;
+    if (!gy__c.tracking) {
+        TRACKMOUSEEVENT te;
+        te.cbSize = sizeof te; te.dwFlags = TME_LEAVE; te.hwndTrack = hw; te.dwHoverTime = 0;
+        gy__c.tracking = TrackMouseEvent(&te);
+    }
+    gy__input_move((short)LOWORD(lp), (short)HIWORD(lp));
+    return 1;
+}
+
 GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
     *res = 0;
-    if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__c.passes = gy__maxi(gy__c.passes, 1); return 1; }   /* gy_wake */
+    if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__ask(1); return 1; }   /* gy_wake */
     switch (msg) {
-    case WM_MOUSEMOVE:
-        if (!gy__c.tracking) {
-            TRACKMOUSEEVENT te;
-            te.cbSize = sizeof te; te.dwFlags = TME_LEAVE; te.hwndTrack = hw; te.dwHoverTime = 0;
-            gy__c.tracking = TrackMouseEvent(&te);
-        }
-        gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp)); gy__c.passes = 2; return 1;
     case WM_MOUSELEAVE:                        /* the mouse left the window; while a click is being handled it waits for the frame's end */
+        gy__c.leaves++;
         gy__c.tracking = 0;
         if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2] | gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]
-            | gy__c.released[0] | gy__c.released[1] | gy__c.released[2]) gy__c.leave_pending = 1;
-        else gy_input_mouse(-32768, -32768);
-        gy__c.passes = 2; return 1;
+            | gy__c.released[0] | gy__c.released[1] | gy__c.released[2]) { gy__c.leave_pending = 1; gy__ask(2); }
+        else gy__input_move(-32768, -32768);   /* nothing held: a move to the outside, through the same filter */
+        return 1;
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
     case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: case WM_MBUTTONDBLCLK:
         SetCapture(hw);
         if (!gy__c.test_clock) gy__c.now = gy__os.ticks();
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp));   /* a click carries its own place: never one left over from before a leave */
         gy_input_button(msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK ? 0 : msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK ? 1 : 2, 1);
-        gy__c.passes = 2; return 1;
+        gy__ask(2); return 1;
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
         ReleaseCapture();
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp));
-        gy_input_button(msg == WM_LBUTTONUP ? 0 : msg == WM_RBUTTONUP ? 1 : 2, 0); gy__c.passes = 2; return 1;
-    case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__c.passes = 2; return 1;
+        gy_input_button(msg == WM_LBUTTONUP ? 0 : msg == WM_RBUTTONUP ? 1 : 2, 0); gy__ask(2); return 1;
+    case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (msg == WM_SYSKEYDOWN && wp == VK_F4) return 0;   /* Alt+F4 still closes */
-        gy_input_key((int)wp, 1); gy__c.passes = 2; return 1;
-    case WM_KEYUP: case WM_SYSKEYUP: gy_input_key((int)wp, 0); gy__c.passes = gy__maxi(gy__c.passes, 1); return 1;
+        gy_input_key((int)wp, 1); gy__ask(2); return 1;
+    case WM_KEYUP: case WM_SYSKEYUP: gy_input_key((int)wp, 0); gy__ask(1); return 1;
     case WM_SYSCHAR: return 1;                 /* no beep for Alt+key */
 #ifndef GUICY_NO_IME
     case WM_IME_STARTCOMPOSITION: case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION:
@@ -4101,11 +4439,15 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         if (c >= 0xD800 && c < 0xDC00) { gy__c.surrogate = c; return 1; }
         if (c >= 0xDC00 && c < 0xE000 && gy__c.surrogate) { gy_input_char(0x10000u + (((uint32_t)gy__c.surrogate - 0xD800u) << 10) + (c - 0xDC00u)); gy__c.surrogate = 0; }
         else gy_input_char(c);
-        gy__c.passes = 2; return 1;
+        gy__ask(2); return 1;
     }
+    case WM_SETCURSOR:                         /* over GUICy's own client area: the cursor the last frame chose
+                                                  (a skipped move ran no frame to set it); else DefWindowProc's */
+        if ((HWND)wp == hw && LOWORD(lp) == HTCLIENT && gy__c.cur_shape) { SetCursor(LoadCursorW(NULL, gy__c.cur_shape)); *res = TRUE; return 1; }
+        return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS: gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update(); return 0;
     case WM_SIZE:                              /* noted; the frame is resized at the next gy_begin (not taken: the app may want it too) */
-        if (wp != SIZE_MINIMIZED) { gy__c.resize_w = LOWORD(lp); gy__c.resize_h = HIWORD(lp); gy__c.passes = 2; }
+        if (wp != SIZE_MINIMIZED) { gy__c.resize_w = LOWORD(lp); gy__c.resize_h = HIWORD(lp); gy__ask(2); }
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -4142,10 +4484,10 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
             gy__scale_apply();
         }
         SetWindowPos(hw, NULL, nr->left, nr->top, nr->right - nr->left, nr->bottom - nr->top, SWP_NOZORDER | SWP_NOACTIVATE);
-        gy__c.passes = 2;
+        gy__ask(2);
         return 1;
     }
-    case WM_SETTINGCHANGE: gy__contrast_check(); gy__c.passes = gy__maxi(gy__c.passes, 1); return 0;
+    case WM_SETTINGCHANGE: gy__contrast_check(); gy__ask(1); return 0;
     case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   /* a same-DPI monitor with another size: only when the move ends */
         float old = gy__c.scale;
         RECT wr, cr;
@@ -4166,6 +4508,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
 static LRESULT CALLBACK gy__wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     LRESULT res;
     if (msg == WM_CLOSE) { gy__c.closed = 1; return 0; }
+    if (gy__move_msg(hw, msg, wp, lp)) return 0;
     if (gy__handle(hw, msg, wp, lp, &res)) return res;
     return DefWindowProcW(hw, msg, wp, lp);
 }
@@ -4191,13 +4534,16 @@ GY__SMALL int gy_attach(void *hwnd) {
     if (!gy__c.memdc || !gy__dib(gy__maxi(r.right, 1), gy__maxi(r.bottom, 1))) return 0;
     gy__c.hwnd = (HWND)hwnd; gy__c.attached = 1;
     gy__monitor_update();
-    gy__c.passes = 2;
+    gy__ask(2);
     return 1;
 }
 
+/* 1: GUICy took it; return 0 from the window procedure. For WM_SETCURSOR that skips DefWindowProc,
+   so the cursor GUICy set stays (the cursor is already set, so returning 0 there is fine) */
 int gy_event(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp) {
     LRESULT res;
     if (!gy__c.ready || (HWND)hwnd != gy__c.hwnd) return 0;
+    if (gy__move_msg((HWND)hwnd, msg, (WPARAM)wp, (LPARAM)lp)) return 1;
     return gy__handle((HWND)hwnd, msg, (WPARAM)wp, (LPARAM)lp, &res);
 }
 
@@ -4240,7 +4586,7 @@ GY__SMALL int gy_open(const gy_desc *d) {
     if (!gy__c.hwnd) { gy__set_error("GUICy could not make its window", "CreateWindowExW failed"); return 0; }
     gy__monitor_update();                      /* the monitor it really opened on */
     ShowWindow(gy__c.hwnd, SW_SHOWDEFAULT);
-    gy__c.passes = 2;
+    gy__ask(2);
     return 1;
 }
 
@@ -4261,7 +4607,7 @@ int gy_frame(void) {
             TranslateMessage(&m); DispatchMessageW(&m);
         }
         if (gy__c.closed) return 0;
-        if (gy__c.anim_on && (int)(gy__os.ticks() - gy__c.anim_at) >= 0) { gy__c.anim_on = 0; gy__c.passes = gy__maxi(gy__c.passes, 1); }
+        if (gy__c.anim_on && (int)(gy__os.ticks() - gy__c.anim_at) >= 0) { gy__c.anim_on = 0; gy__ask(1); }
         if (gy__c.passes > 0) break;
         MsgWaitForMultipleObjectsEx(0, NULL, gy__c.anim_on ? (DWORD)gy__maxi(0, (int)(gy__c.anim_at - gy__os.ticks())) : INFINITE,
                                     QS_ALLINPUT, MWMO_INPUTAVAILABLE);
@@ -4318,6 +4664,7 @@ GY__SMALL void gy_shutdown(void) {
     if (gy__c.memdc) DeleteDC(gy__c.memdc);
     if (gy__c.perm.base) VirtualFree(gy__c.perm.base, 0, MEM_RELEASE);
     if (gy__c.frame.base) VirtualFree(gy__c.frame.base, 0, MEM_RELEASE);
+    if (gy__c.frame_prev.base) VirtualFree(gy__c.frame_prev.base, 0, MEM_RELEASE);
     gy__memset(&gy__c, 0, sizeof gy__c);
 }
 
