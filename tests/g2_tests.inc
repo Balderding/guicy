@@ -1508,6 +1508,7 @@ static int g2_set_tabbed(void) {
 static int g2_set_stacked(void) { return g2_open(720, 460, "A;B;C;D", "gy2:v1:H0.500([D],S0.333,0.333*1([A],[B],[C]))"); }
 static int g2_set_list(void) {
     if (!g2_set_tabbed()) return 0;
+    if (gy__test_no_more) return 1;            /* --no-more: no », no list; the tabbed scene again */
     gy_tile_focus("Log"); g2_scene();
     {   int h = g2_hider_n();
         gy__ir hm = { gy__c.tn[h].r.x + gy__c.tn[h].r.w - gy__c.rs.inset - (gy__c.rs.title - 3 * gy__c.rs.line), gy__c.tn[h].r.y + 2 * gy__c.rs.line, 1, 1 };
@@ -1549,6 +1550,5 @@ static int t_w_g2_idle(void) {
     b = gy_get_stats();
     CHECK(ran == 0 && a.frames == b.frames && a.presents == b.presents && gy__more_is_open(), "5 s of rest with the list open: %d loop frames, %d frames, %d presents", ran, b.frames - a.frames, b.presents - a.presents);
     LOG("the » list open on a real window: 5 s, 0 frames, 0 presents; ");
-    gy_frame(); g2_w_body(); gy_end();
-    return 1;
+    return 1;                                  /* (no gy_frame here: with nothing asked for it would wait for input) */
 }
