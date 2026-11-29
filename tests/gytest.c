@@ -144,6 +144,9 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "a1_tests.inc"
 #include "l1_tests.inc"
 #include "g2_tests.inc"
+#ifdef GUICY_TILING_FULL
+#include "full_tests.inc"
+#endif
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -249,6 +252,34 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "g2_more_locks", t_g2_more_locks, 0 },
     { "g2_more_dirty", t_g2_more_dirty, 0 },
     { "g2_more_idle", t_g2_more_idle, 0 },
+#ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
+    { "full_neutral", t_full_neutral, 1 },
+    { "full_allow_off", t_full_allow_off, 1 },
+    { "full_user_lock", t_full_user_lock, 1 },
+    { "full_user_padlock", t_full_user_padlock, 0 },
+    { "full_code_final", t_full_code_final, 1 },
+    { "full_layout_lock", t_full_layout_lock, 1 },
+    { "full_size_dips", t_full_size_dips, 1 },
+    { "full_size_conflict", t_full_size_conflict, 1 },
+    { "full_line_roundtrip", t_full_line_roundtrip, 1 },
+    { "full_hostile_tail", t_full_hostile_tail, 1 },
+    { "full_allow_off_load", t_full_allow_off_load, 1 },
+    { "full_undo_steps", t_full_undo_steps, 1 },
+    { "full_undo_ring16", t_full_undo_ring16, 1 },
+    { "full_undo_quiet", t_full_undo_quiet, 1 },
+    { "full_undo_gate", t_full_undo_gate, 1 },
+    { "full_undo_lock", t_full_undo_lock, 1 },
+    { "full_undo_load_clears", t_full_undo_load_clears, 1 },
+    { "full_app_place", t_full_app_place, 1 },
+    { "full_fuzz", t_full_fuzz, 1 },
+    { "full_dirty_exact", t_full_dirty_exact, 1 },
+    { "full_nary", t_full_nary, 1 },
+    { "full_nary_pinned", t_full_nary_pinned, 0 },
+    { "full_hiders", t_full_hiders, 1 },
+    { "full_menu_rows", t_full_menu_rows, 1 },
+    { "full_menu_actions", t_full_menu_actions, 1 },
+    { "full_menu", t_full_menu, 0 },
+#endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -271,6 +302,9 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_cursor", t_w_speed_cursor, 1 },
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
+#ifdef GUICY_TILING_FULL
+    { "w_full_idle", t_w_full_idle, 1 },
+#endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 

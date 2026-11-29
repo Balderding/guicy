@@ -94,3 +94,6 @@ g2_more_pick 3f2a161da7f98125
 g2_more_locks 5610e5ec92e686db
 g2_more_dirty a0d03d2c4bc8eab4
 g2_more_idle 8912f72d0e2a9be6
+full_user_padlock 17c1c6b98b8eb930
+full_nary_pinned e8fed9f2a9e8677a
+full_menu f15f78c8c6d3bbc8

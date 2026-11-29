@@ -576,7 +576,7 @@ typedef struct gy__carry {
     int tfocus, tzoom, tdrag, troot, ntl, tloaded, layout_lock, nowned, high_contrast, want_full;
     int tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion;   /* G2: the tab list, the tree index */
 #ifdef GUICY_TILING_FULL
-    int user_lock_ok, uring_n, udrop, umenu, umact;   /* full: read while drawing (the title menu, the layout) */
+    int user_lock_ok, uring_n, udrop, umenu, umact, uspare;   /* full: read while drawing (the title menu, the layout); uspare: no tail hole */
 #endif
     unsigned tip_since, lock_t;
     float drag_v, fitz, fit_want, giveway;
@@ -4172,7 +4172,10 @@ GY__SMALL static int gy__uundo(void) {
         if (gy__tile_leaf(t) >= 0) { if (T->app_closed) { gy__tile_remove(t); T->hidden = 1; T->ulock = 0; T->uw = T->uh = 0; } }
         else if (!T->app_closed) T->hidden = (m >> t & 1) ? 1 : 0;
     }
-    if (ft >= 0) gy_tile_focus(fname);
+    if (ft >= 0) {                             /* the focus stays on the tile it was on, when its leaf is shown (no tab switch) */
+        int l = gy__tile_leaf(gy__tile_find(gy__hash(fname, 0x711E)));
+        if (l >= 0 && gy__tn_shown(l)) gy__c.tfocus = l;
+    }
     if (gy__c.troot >= 0) gy__tlayout(gy__c.troot, gy__tile_area());
     gy__ask(1);
     return 1;
@@ -5010,11 +5013,17 @@ int gy_tiles_load(const char *line) {
 }
 /* one tail entry's name, unescaped by G2's own name reader; 0: a bad name (the entry is skipped) */
 GY__SMALL static int gy__utail_name(const char **ps, char *nm) {
+    char b[4 * GY__NAME_MAX + 8];              /* the entry's name up to its unescaped | (or the end), closed by ] */
+    const char *s = *ps;
+    int n = 0;
     gy__tp q;
+    while (*s && *s != '|' && n < (int)sizeof b - 2) { if (*s == '\\' && s[1]) b[n++] = *s++; b[n++] = *s++; }
+    if (*s && *s != '|') return 0;             /* longer than any good name */
+    b[n++] = ']'; b[n] = 0;
     gy__memset(&q, 0, sizeof q);
-    q.gy2 = 1; q.s = *ps;
-    if (!gy__tp_name(&q, nm) || (*q.s && *q.s != '|')) return 0;
-    *ps = q.s;
+    q.gy2 = 1; q.s = b;
+    if (!gy__tp_name(&q, nm) || q.s != b + n - 1) return 0;   /* a bad name, or a ] inside it */
+    *ps = s;
     return 1;
 }
 #define GY__TLOAD_FN static int gy__tiles_apply
