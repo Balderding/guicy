@@ -1,7 +1,7 @@
 /* gystress - GUICy's stress and speed harness. Offscreen (gy_offscreen), no window, one thread.
 
      gystress              run every scene, print markdown tables
-     gystress NAME...      run only the named scenes (startup typical text buttons anim tiling resize kernels memory)
+     gystress NAME...      run only the named scenes (startup typical text buttons anim tiling resize kernels memory input)
 
    Times with QueryPerformanceCounter. Every timed frame is split in two: the UI pass (gy_begin and
    the widget calls) and gy_end (bookkeeping, the tile hash pass, clears and drawing). Each row gives
@@ -534,6 +534,198 @@ static void scene_kernels(void) {
 }
 
 /* =================================================================================================
+   9. The input path at 1540x950, demo scene (plans/speed.md 4.5). The moves are fed the way GUICy's
+   window procedure feeds them, and each move's passes run the way gy_frame runs them. Built twice:
+   gystress.exe and gystress_out.exe (GY__SPEED_OUT: speed's per-frame code compiled out), and the
+   SPEEDGATE lines of the two are compared by tools/speed_gate.py (the 3 % gate).
+   ================================================================================================= */
+static int g_dclicks, g_dpixel, g_dtex = 1, g_dsize = 1;
+static gy_rect g_dbtn;
+static void demo_body(void) {                  /* examples/demo.c's UI */
+    static const float three[3] = { 160, 160, -1 }, two[2] = { 0.5f, -1 };
+    int i;
+    gy_text("GUICy %s, kernels: %s.  Clicks: %d", GUICY_VERSION, gy_isa_name(), g_dclicks);
+    gy_row(3, three);
+    if (gy_button("Build")) g_dclicks++;
+    g_dbtn = gy_last_rect();
+    if (gy_button("Stop")) g_dclicks = 0;
+    gy_button("Open folder");
+    gy_row(2, two);
+    gy_check("Pixel look", &g_dpixel);
+    gy_check("Textures", &g_dtex);
+    gy_row(3, three);
+    if (gy_select("Small", g_dsize == 0)) g_dsize = 0;
+    if (gy_select("Medium", g_dsize == 1)) g_dsize = 1;
+    if (gy_select("Large", g_dsize == 2)) g_dsize = 2;
+    gy_row(0, NULL);
+    for (i = 0; i < 20; i++) gy_text("Line %d of a longer panel of text, to give the renderer something to skip.", i + 1);
+}
+
+static double m_ui, m_end;
+static int m_passes;
+static void run_passes(body_fn body) {         /* gy_frame's loop: one frame per asked-for pass */
+    while (gy__c.passes > 0) {
+        gy__c.passes--;
+        frame(body);
+        m_ui += f_ui; m_end += f_end; m_passes++;
+    }
+}
+static void feed_move(int x, int y) {          /* WM_MOUSEMOVE, as gy__handle takes it */
+    gy_input_mouse(x, y); gy__c.passes = 2;
+}
+static void feed_leave(void) {                 /* WM_MOUSELEAVE, as gy__handle takes it */
+    gy__c.leaves++;
+    gy__c.tracking = 0;
+    if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) { gy__c.leave_pending = 1; gy__c.passes = 2; }
+    else { gy_input_mouse(-32768, -32768); gy__c.passes = 2; }
+}
+static void speed_mode(int flags) { (void)flags; }   /* the shortcuts on (S0: there are none yet) */
+
+/* the 600 moves of baseline.py's formula, once plain and once with a leave after each move */
+static void path_row(const char *name, int leaves) {
+    int i, w = 1540, h = 950;
+    gy_stats a, b;
+    if (!open_frame(w, h)) return;
+    g_dclicks = 0; g_dpixel = 0; g_dtex = 1; g_dsize = 1;
+    gy_input_mouse(-32768, -32768);
+    frame(demo_body); frame(demo_body);
+    a = gy_get_stats();
+    s_n = 0; m_passes = 0;
+    for (i = 0; i < 600; i++) {
+        int x = (int)(w * (0.1 + 0.8 * ((i * 37) % 100) / 100.0)), y = (int)(h * (0.1 + 0.8 * ((i * 53) % 100) / 100.0));
+        int p0 = m_passes;
+        m_ui = m_end = 0;
+        feed_move(x, y);
+        if (leaves) feed_leave();              /* drained in the same PeekMessage loop as the move */
+        run_passes(demo_body);
+        if (s_n < MAXS) {
+            s_tot[s_n] = m_ui + m_end; s_ui[s_n] = m_ui; s_end[s_n] = m_end;
+            s_dirty[s_n] = m_passes - p0; s_inst[s_n] = gy_get_stats().instances; s_n++;
+        }
+    }
+    b = gy_get_stats();
+    printf("| %s | %d | %.4f | %.4f | %.4f | %.4f | %.2f | %d | %d | %d | %d | %d |\n", name, s_n, pct(s_tot, s_n, 0.5), pct(s_tot, s_n, 0.95),
+           pct(s_ui, s_n, 0.5), pct(s_end, s_n, 0.5), (double)m_passes / 600.0, b.frames_drawn - a.frames_drawn,
+           b.moves_skipped - a.moves_skipped, b.settles_skipped - a.settles_skipped, b.same_lists - a.same_lists, b.leaves - a.leaves);
+    fflush(stdout);
+}
+
+/* the hash loop alone, as gy__render runs it over this frame's list: for the S4 gate */
+static double hash_only_ms(void) {
+    double t0 = now_ms();
+    int k, t, tx, ty, x0, y0, x1, y1, nt = gy__c.tiles_x * gy__c.tiles_y;
+    uint64_t seed = gy__mix(0xC0FFEEull, gy__c.theme.bg);
+    static uint64_t cur[GY__MAX_TILES];
+    for (t = 0; t < nt; t++) cur[t] = seed;
+    for (k = 0; k < gy__c.ninst; k++) {
+        const gy__inst *in = &gy__c.inst[k];
+        gy__ir clip = gy__c.clips[in->clip];
+        uint64_t hh;
+        if (!gy__inst_box(in, clip, &x0, &y0, &x1, &y1)) continue;
+        hh = gy__inst_hash(in, clip);
+        for (ty = y0 / GY__TILE; ty <= (y1 - 1) / GY__TILE; ty++)
+            for (tx = x0 / GY__TILE; tx <= (x1 - 1) / GY__TILE; tx++) { t = ty * gy__c.tiles_x + tx; cur[t] = gy__mix(cur[t], hh); }
+    }
+    for (t = 0; t < nt; t++) if (cur[t] == 1) printf("!");   /* keep the loop */
+    return now_ms() - t0;
+}
+
+/* hover-change moves (on and off the Build button): how much of a move the hash loop still is */
+static void s4_gate(void) {
+    int i;
+    double tot[200], hsh[200];
+    if (!open_frame(1540, 950)) return;
+    gy_input_mouse(-32768, -32768);
+    frame(demo_body); frame(demo_body);
+    for (i = 0; i < 200; i++) {
+        int p0 = m_passes, s0 = gy_get_stats().same_lists;
+        m_ui = m_end = 0;
+        feed_move((i & 1) ? (int)(g_dbtn.x + g_dbtn.w / 2) : 1400, (i & 1) ? (int)(g_dbtn.y + g_dbtn.h / 2) : 900);
+        run_passes(demo_body);
+        tot[i] = m_ui + m_end;
+        hsh[i] = hash_only_ms() * (double)(m_passes - p0 - (gy_get_stats().same_lists - s0));   /* the passes that hashed */
+    }
+    {   double mt = pct(tot, 200, 0.5), mh = pct(hsh, 200, 0.5);
+        printf("\nS4 gate: hover-change move %.4f ms (median, all passes), hash loop %.4f ms of it: **%.1f %%** (S4 is built at 25 %% or more)\n",
+               mt, mh, mt > 0 ? 100.0 * mh / mt : 0.0); }
+}
+
+/* the per-frame cost of speed's own code: three scenes, as move frames and as plain frames */
+static int g_gate_kind;                        /* 1 buttons, 2 stateful widgets, 3 tiles */
+static float g_gsl[256], g_gnum[256];
+static int g_gck[256];
+static char g_ged[256][16];
+static void gate_body(void) {
+    int i;
+    char nm[16];
+    if (g_gate_kind == 1) { gy_grid(100); for (i = 0; i < 1000; i++) gy_button(g_lab[i]); }
+    if (g_gate_kind == 2) {
+        gy_grid(110);
+        for (i = 0; i < 250; i++) {
+            gy_id_push(i);
+            gy_check("c", &g_gck[i]); gy_hovered();
+            gy_slider("s", &g_gsl[i], 0, 1); gy_hovered();
+            gy_number("n", &g_gnum[i], 1, 0, 100); gy_hovered();
+            gy_edit("e", g_ged[i], 16); gy_hovered();
+            gy_id_pop();
+        }
+    }
+    if (g_gate_kind == 3)
+        for (i = 0; i < 8; i++) {
+            snprintf(nm, sizeof nm, "Tile%d", i);
+            if (gy_tile(nm)) { gy_text("Tile %d", i); gy_button(nm); gy_check("On", &g_tck[i]); gy_slider("Amount", &g_tsl[i], 0, 1); }
+        }
+}
+static void gate_setup(int kind) {
+    int i;
+    g_gate_kind = kind;
+    if (!g_lab[0][0]) for (i = 0; i < 20000; i++) snprintf(g_lab[i], sizeof g_lab[i], "B %d", i);
+    for (i = 0; i < 256; i++) { g_gsl[i] = 0.5f; g_gnum[i] = 3; g_gck[i] = i & 1; snprintf(g_ged[i], 16, "e%d", i); }
+    if (!open_frame(1920, 1080)) return;
+    if (kind == 1 || kind == 2) { gy_theme t = *gy_theme_get(); t.gap = 1; gy_theme_set(&t); }
+    gy_input_mouse(1910, 1075);
+    frame(gate_body); frame(gate_body);
+    if (kind == 3) {
+        gy_tiles_load("H0.500(V0.500([Tile0|Tile1],[Tile2]),V0.500(H0.500([Tile3|Tile4],[Tile5]),H0.500([Tile6],[Tile7])))");
+        frame(gate_body); frame(gate_body);
+        gy_input_key(GY_KEY_ALT, 1); gy_input_key('Z', 1); frame(gate_body);
+        gy_input_key('Z', 0); gy_input_key(GY_KEY_ALT, 0); frame(gate_body); frame(gate_body);
+    }
+}
+static void gate_rows(void) {
+    static const char *const names[4] = { "", "1,000 buttons", "1,000 stateful widgets + gy_hovered", "8 tiles, 2 tab stacks, one zoomed" };
+    int kind, mode, i;
+    for (kind = 1; kind <= 3; kind++)
+        for (mode = 0; mode < 2; mode++) {     /* 0 plain frames, 1 move frames */
+            gate_setup(kind);
+            s_n = 0;
+            for (i = 0; i < 220; i++) {
+                gy_input_mouse((i & 1) ? 1910 : 1911, 1075);   /* the same answers to every hit test */
+                if (mode == 1) { /* S0: no move-frame path yet */ }
+                frame(gate_body);
+                if (i >= 20 && s_n < MAXS) { s_ui[s_n] = f_ui; s_end[s_n] = f_end; s_tot[s_n] = f_ui + f_end; s_n++; }
+            }
+            printf("| %s | %s | %d | %.4f | %.4f |\n", names[kind], mode ? "move frames" : "plain frames", s_n, pct(s_ui, s_n, 0.5), pct(s_end, s_n, 0.5));
+            printf("SPEEDGATE %d %d %.6f %.6f\n", kind, mode, pct(s_ui, s_n, 0.5), pct(s_end, s_n, 0.5));
+            fflush(stdout);
+        }
+}
+
+static void scene_input(void) {
+#ifdef GY__SPEED_OUT
+    const char *build = "GY__SPEED_OUT (speed's per-frame code compiled out)";
+#else
+    const char *build = "full";
+#endif
+    printf("\n### 9. Input path at 1540x950, demo scene (build: %s)\n\n", build);
+    printf("| case | moves | total ms per move (median) | p95 | UI ms per move | gy_end ms per move | UI passes per move | frames drawn | moves skipped | settles skipped | same lists | leaves |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    speed_mode(0); path_row("0.5.0 path (S0)", 0); path_row("0.5.0 path (S0), with leaves", 1);
+    s4_gate();
+    printf("\n| scene | frames | n | UI pass ms (median) | gy_end ms (median) |\n|---|---|---|---|---|\n");
+    gate_rows();
+}
+
+/* =================================================================================================
    8. First-frame costs (run first, while the process is cold)
    ================================================================================================= */
 static void ext_body(void) {
@@ -603,6 +795,7 @@ int main(int argc, char **argv) {
     if (want(argc, argv, "tiling")) scene_tiling();
     if (want(argc, argv, "resize")) scene_resize();
     if (want(argc, argv, "kernels")) scene_kernels();
+    if (want(argc, argv, "input")) scene_input();
     gy_shutdown();
     printf("\ngystress: done in %.1f s\n", (now_ms() - g_t0) / 1000.0);
     return 0;

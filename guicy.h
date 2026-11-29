@@ -302,6 +302,13 @@ typedef struct gy_stats {
     unsigned next_wake_ms;                    /* when gy_animate wants the next frame (0: never) */
     int no_font;                               /* characters no installed font has (drawn as the font's
                                                   missing-glyph mark; the last one named in gy_last_error) */
+    int moves, moves_skipped;                 /* since start: mouse moves given to GUICy (a mouse-leave with nothing
+                                                 held counts as a move to the outside); moves that ran no frame */
+    int settles_skipped;                      /* since start: second passes not run */
+    int same_lists;                           /* since start: frames whose draw list equalled the last one */
+    int hashed;                               /* this frame: instances hashed into tiles (0 on a same-list frame) */
+    int presents;                             /* since start: pictures handed to the window (gy__present calls) */
+    int leaves;                               /* since start: WM_MOUSELEAVE messages GUICy handled */
 } gy_stats;
 gy_stats gy_get_stats(void);
 const char *gy_last_error(void);              /* "" when there is none */
@@ -672,6 +679,9 @@ typedef struct gy__ctx {
     unsigned char *tile_dirty;
     int dirty_tiles, frames, frames_drawn;
 
+    /* the input path (speed) */
+    int moves, moves_skipped, settles_skipped, same_lists, hashed, presents, leaves;
+
     /* the window */
     HWND hwnd;
     HBITMAP dib;
@@ -1033,6 +1043,8 @@ gy_stats gy_get_stats(void) {
     s.instances = gy__c.ninst; s.glyph_misses = gy__c.glyph_misses; s.no_font = gy__c.no_font; s.fonts = gy__c.nfonts; s.atlas_pages = gy__c.npages;
     s.tiles = gy__c.tiles_x * gy__c.tiles_y; s.dirty_tiles = gy__c.dirty_tiles; s.frames = gy__c.frames; s.frames_drawn = gy__c.frames_drawn;
     s.next_wake_ms = gy__c.anim_on ? gy__c.anim_at : 0;
+    s.moves = gy__c.moves; s.moves_skipped = gy__c.moves_skipped; s.settles_skipped = gy__c.settles_skipped;
+    s.same_lists = gy__c.same_lists; s.hashed = gy__c.hashed; s.presents = gy__c.presents; s.leaves = gy__c.leaves;
     return s;
 }
 
@@ -3947,6 +3959,7 @@ void gy_end(void) {
 static void gy__present(void) {
     HDC wdc = GetDC(gy__c.hwnd);
     int ty, tx;
+    gy__c.presents++;
     if (!wdc) return;
     for (ty = 0; ty < gy__c.tiles_y; ty++)
         for (tx = 0; tx < gy__c.tiles_x; tx++) {
@@ -4070,6 +4083,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         }
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp)); gy__c.passes = 2; return 1;
     case WM_MOUSELEAVE:                        /* the mouse left the window; while a click is being handled it waits for the frame's end */
+        gy__c.leaves++;
         gy__c.tracking = 0;
         if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2] | gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]
             | gy__c.released[0] | gy__c.released[1] | gy__c.released[2]) gy__c.leave_pending = 1;

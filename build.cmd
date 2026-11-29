@@ -23,8 +23,10 @@ clang %CLANG_FLAGS% %W% -static -o build\probe_dwrite.exe tests\probe_dwrite.c |
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gybench.exe bench\gybench.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gystress.exe bench\gystress.c -lgdi32 -luser32 -lpsapi || exit /b 1
+rem the twin with speed's per-frame code compiled out (plans/speed.md 4.5): tools\speed_gate.py compares the two
+clang %CLANG_FLAGS% %W% -DGY__SPEED_OUT -static -o build\gystress_out.exe bench\gystress.c -lgdi32 -luser32 -lpsapi || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyspike.exe bench\gyspike.c -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32 || exit /b 1
-echo built build\gytest.exe build\probe_dwrite.exe build\demo.exe build\gybench.exe build\gystress.exe build\gyspike.exe build\guicy.o
+echo built build\gytest.exe build\probe_dwrite.exe build\demo.exe build\gybench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o
 exit /b 0
 
 :examples
