@@ -562,23 +562,17 @@ static void demo_body(void) {                  /* examples/demo.c's UI */
 }
 
 static double m_ui, m_end;
-static int m_passes;
+static int m_passes, m_hits[MAXS * 2], m_nhits;
 static void run_passes(body_fn body) {         /* gy_frame's loop: one frame per asked-for pass */
     while (gy__c.passes > 0) {
         gy__c.passes--;
         frame(body);
         m_ui += f_ui; m_end += f_end; m_passes++;
+        if (m_nhits < MAXS * 2) m_hits[m_nhits++] = gy__c.nhits[!gy__c.hcur];   /* this frame's hit tests */
     }
 }
-static void feed_move(int x, int y) {          /* WM_MOUSEMOVE, as gy__handle takes it */
-    gy_input_mouse(x, y); gy__c.passes = 2;
-}
-static void feed_leave(void) {                 /* WM_MOUSELEAVE, as gy__handle takes it */
-    gy__c.leaves++;
-    gy__c.tracking = 0;
-    if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) { gy__c.leave_pending = 1; gy__c.passes = 2; }
-    else { gy_input_mouse(-32768, -32768); gy__c.passes = 2; }
-}
+static void feed_move(int x, int y) { gy__input_move(x, y); }   /* WM_MOUSEMOVE, as gy__move_msg takes it */
+static void feed_leave(void) { LRESULT r; gy__handle(NULL, WM_MOUSELEAVE, 0, 0, &r); }   /* WM_MOUSELEAVE, through gy__handle */
 static int g_speed_flags = GY_SPEED_ALL;
 static void speed_mode(int flags) { g_speed_flags = flags; }   /* the shortcuts on for the next rows (each row opens a new context) */
 
@@ -592,7 +586,7 @@ static void path_row(const char *name, int leaves) {
     gy_input_mouse(-32768, -32768);
     frame(demo_body); frame(demo_body);
     a = gy_get_stats();
-    s_n = 0; m_passes = 0;
+    s_n = 0; m_passes = 0; m_nhits = 0; gy__c.hits_max = 0;
     for (i = 0; i < 600; i++) {
         int x = (int)(w * (0.1 + 0.8 * ((i * 37) % 100) / 100.0)), y = (int)(h * (0.1 + 0.8 * ((i * 53) % 100) / 100.0));
         int p0 = m_passes;
@@ -606,9 +600,12 @@ static void path_row(const char *name, int leaves) {
         }
     }
     b = gy_get_stats();
-    printf("| %s | %d | %.4f | %.4f | %.4f | %.4f | %.2f | %d | %d | %d | %d | %d |\n", name, s_n, pct(s_tot, s_n, 0.5), pct(s_tot, s_n, 0.95),
+    {   int k, j;                              /* hit tests per frame: the median */
+        for (k = 1; k < m_nhits; k++) for (j = k; j > 0 && m_hits[j - 1] > m_hits[j]; j--) { int t = m_hits[j]; m_hits[j] = m_hits[j - 1]; m_hits[j - 1] = t; } }
+    printf("| %s | %d | %.4f | %.4f | %.4f | %.4f | %.2f | %d | %d | %d | %d | %d | %d / %d%s |\n", name, s_n, pct(s_tot, s_n, 0.5), pct(s_tot, s_n, 0.95),
            pct(s_ui, s_n, 0.5), pct(s_end, s_n, 0.5), (double)m_passes / 600.0, b.frames_drawn - a.frames_drawn,
-           b.moves_skipped - a.moves_skipped, b.settles_skipped - a.settles_skipped, b.same_lists - a.same_lists, b.leaves - a.leaves);
+           b.moves_skipped - a.moves_skipped, b.settles_skipped - a.settles_skipped, b.same_lists - a.same_lists, b.leaves - a.leaves,
+           m_nhits ? m_hits[m_nhits / 2] : 0, gy__c.hits_max, gy__c.hits_max >= GY__HITS ? " (hit list full: no move skips)" : "");
     fflush(stdout);
 }
 
@@ -729,9 +726,10 @@ static void scene_input(void) {
     const char *build = "full";
 #endif
     printf("\n### 9. Input path at 1540x950, demo scene (build: %s)\n\n", build);
-    printf("| case | moves | total ms per move (median) | p95 | UI ms per move | gy_end ms per move | UI passes per move | frames drawn | moves skipped | settles skipped | same lists | leaves |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+    printf("| case | moves | total ms per move (median) | p95 | UI ms per move | gy_end ms per move | UI passes per move | frames drawn | moves skipped | settles skipped | same lists | leaves | hits per frame (median / max) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
     speed_mode(0); path_row("gy_speed(0): the 0.5.0 path", 0); path_row("gy_speed(0), with leaves", 1);
     speed_mode(GY_SPEED_SAME); path_row("S1 (SAME)", 0); path_row("S1 (SAME), with leaves", 1);
+    speed_mode(GY_SPEED_SAME | GY_SPEED_MOVES); path_row("S1+S2 (SAME, MOVES)", 0); path_row("S1+S2, with leaves", 1);
     s4_gate();
     printf("\n| scene | frames | n | UI pass ms (median) | gy_end ms (median) |\n|---|---|---|---|---|\n");
     gate_rows();

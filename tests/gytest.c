@@ -223,6 +223,12 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "l1_split_lock", t_l1_split_lock, 0 },
     { "l1_fuzz", t_l1_fuzz, 0 },
     { "speed_same_list", t_speed_same_list, 0 },
+    { "speed_move_filter", t_speed_move_filter, 1 },
+    { "speed_move_audit", t_speed_move_audit, 1 },
+    { "speed_off_equal", t_speed_off_equal, 1 },
+    { "speed_raw_reads", t_speed_raw_reads, 1 },
+    { "speed_cursor", t_speed_cursor, 1 },
+    { "speed_demo_path", t_speed_demo_path, 1 },
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
     { "x1_no_font", t_x1_no_font, 0 },
@@ -230,6 +236,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_open", t_w_open, 0 },
     { "w_dpi", t_w_dpi, 0 },
     { "w_speed_leaves", t_w_speed_leaves, 1 },
+    { "w_speed_open", t_w_speed_open, 1 },
+    { "w_speed_attach", t_w_speed_attach, 1 },
+    { "w_speed_cursor", t_w_speed_cursor, 1 },
+    { "w_speed_idle", t_w_speed_idle, 1 },
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 
