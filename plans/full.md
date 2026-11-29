@@ -2,8 +2,16 @@
 
 Status: spec only, no code changed. Source: PLAN-v2.md L1 (last deliverable bullet), research/tiling-locks-gpu.md
 (ranks 3, 5 and the "no way back" pain point 2), guicy.h 0.5.0 as read on 2026-11-28.
-Revision 9 (2026-11-29): the eighth review's P1 is answered at the end of this file (the seventh,
-sixth, fifth, fourth, third, second and first reviews' answers are kept there).
+Revision 10 (2026-11-29): rebased on G2's N-ary tree (plans/g2.md), because G2 lands before full.
+Every code block and rule that walked the old two-child tree now uses G2's node struct, child
+lists, 64 tiles, gy2 lines and `gy__tn_*` API. The changes are listed in "Master Control wave A
+review (2026-11-29)" at the end. The eighth review's P1 and the older answers are kept there too.
+Revision 11 (2026-11-29): wave A's four P1 fixes (need ranking and user give-way, code placement
+ignores user pins, the commit's scope, check 12 in g2.md), listed in "P1 round" at the end.
+
+**Build order.** Full is built on the merged head after speed and G2 (speed, then g2, then full).
+Where this spec cites a guicy.h line, it is today's 0.5.0 line; G2 moves most tiling code, so the
+builder finds each site by the function name given beside it.
 
 ## 0. What gets built, in one paragraph
 
@@ -12,13 +20,17 @@ when the app calls `gy_allow_user_lock(1)`, Alt+L on the focused tile pins it fo
 be moved, resized, closed or stacked onto by the user until Alt+L again, or until the user's reset key
 (Alt+Shift+Backspace), which puts back the code layout and with it clears every user lock (one undo
 step brings both back). A user lock only adds bits the code lock left free; it never touches a
-developer (code) lock, and wherever a user size and a code size compete, the code size wins. User
+developer (code) lock, wherever a user size and a code size compete the code size wins, a user
+size gives way before any code size does, and a code-locked tile is placed by its rule as if no
+user lock existed. User
 locks are saved in the layout line; code locks never are. (b) **Layout undo:** every user layout
 change pushes the line from before it, together with the set of tiles the user had closed, into a
 ring of 16; Alt+Backspace loads the newest one back. Both go through the L1 gate: `gy_layout_lock(1)`
 refuses both, and an undone line is loaded by the same loader that puts every code-locked tile back
-on its rule place. The default build is the same program as today (`guicy.o` byte-equal is the
-target; 2.6 says what counts if the compiler breaks byte equality).
+on its rule place. The default build is the same program as the merged head before full (speed
+and G2 in; `guicy.o` byte-equal is the target; 2.6 says what counts if the compiler breaks byte
+equality). Everything works on G2's tree: containers with any number of children, tabbed and
+stacked containers, 64 tiles, gy2 lines.
 
 ## 1. Public API (guicy.h, after `gy_tiles_reset`, inside `#ifdef GUICY_TILING_FULL`)
 
@@ -30,10 +42,12 @@ target; 2.6 says what counts if the compiler breaks byte equality).
 #define GY_LOCK_USER (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE | GY_LOCK_FLOAT | GY_LOCK_TABS)
 
 /* a buffer this big always holds gy_tiles_save's line once user locks are in it (a line with
-   user locks can be up to 63 bytes longer per locked tile than one without; 36864 once G2's
-   64 tiles and escaped names are in, see 2.1) */
-#define GY_TILES_LINE 4096       /* with G2 in, G2's 36864 stands here instead (2.1, g2.md 2.1
-                                    "The public define"); this block is its only home */
+   user locks can be up to 276 bytes longer per locked tile than one without, see 2.1).
+   G2 already wrote this define here (g2.md 2.1 "The public define"); full keeps it as it is
+   and adds no second one. This block is its only home. */
+#ifndef GY_TILES_LINE
+#define GY_TILES_LINE 36864
+#endif
 
 /* 1: the user may lock and unlock tiles (Alt+L on the focused tile; your own menu through
    gy_tile_user_lock). 0 (the default): Alt+L is not a tile key (the app gets it), every user lock
@@ -44,10 +58,13 @@ void gy_allow_user_lock(int on);
 
 /* the user's lock on a tile, as from your own menu: on 1 locks, 0 unlocks. Works like Alt+L and
    through the same gate. Returns 1 when it changed something, 0 when refused or not allowed
-   (gy_allow_user_lock(0), gy_layout_lock(1), no such open tile, nothing left to lock, a drag held).
+   (gy_allow_user_lock(0), gy_layout_lock(1), no such open tile, nothing left to lock, a drag held,
+   or the tile is inside a tabbed or stacked container, which can't hold a pinned tile).
    The lock is on the tile, but the gate works per stack: while one tab of a stack is locked, every
    tab in that stack stays where it is, no tab joins it and the stack's dividers hold. Only the
-   locked tab shows the padlock. The reset key and gy_tiles_reset clear every user lock. */
+   locked tab shows the padlock. A user lock never moves a tile you locked: your code-locked
+   tiles are placed by your rules as if no user lock existed, and a user size gives way before
+   any of your sizes does. The reset key and gy_tiles_reset clear every user lock. */
 int  gy_tile_user_lock(const char *name, int on);
 
 /* the locks in force on a tile: returns its code lock (GY_LOCK_*); *user, when not NULL, gets
@@ -55,7 +72,9 @@ int  gy_tile_user_lock(const char *name, int on);
 int  gy_tile_locks(const char *name, int *user);
 
 /* one step back (Alt+Backspace): the layout before the last change the user made. Returns 1 when a
-   step was undone, 0 when there is none, the layout is locked, or a drag is held. */
+   step was undone, 0 when there is none, the layout is locked, a drag is held, or the saved step
+   can no longer be read (say the app changed gy_tiles_version since; the history is then
+   cleared). Uses about 79 KB of stack (2.3). */
 int  gy_layout_undo(void);
 int  gy_layout_undo_count(void);              /* the steps that can be undone, 0..16 */
 #endif
@@ -98,9 +117,14 @@ user's bits (`GY__ULK`, `gy_tile_locks`, the padlock, `gy__fixu`, the save tail)
 
 - `gy__tile` (line ~503) gains, under the switch: `int ulock;` (user bits, written `& GY_LOCK_USER &
   ~lock`, read through `GY__ULK`) and `float uw, uh;` (the DIP size a user SIZE lock holds on each
-  axis; 0 = that axis free).
-- tile actions enum (line ~511): `GY__TA_LOCK, GY__TA_UNDO` go after `GY__TA_RESET`, before
-  `GY__TA_COUNT`, under the switch. `gy__tkey_names` gets `"lock", "undo"` under the switch;
+  axis; 0 = that axis free). They go in the 4-byte group, before G2's `name[64]` and its one-byte
+  `nshow`, so speed's member-size-sum check on `gy__tile` (speed.md 4.1 `speed_carry_fields`)
+  still finds no hole; that check's written-out sum gains the three members in the FULL build.
+  G2's loader copy of `tl[]` (g2.md 2.5) carries them with the rest of the tile, so a refused load
+  puts the user locks back too.
+- tile actions enum (line ~511): `GY__TA_LOCK, GY__TA_UNDO` go after G2's `GY__TA_TABMENU` (the
+  last action once G2 is in, g2.md 1), before `GY__TA_COUNT`, under the switch. So the default
+  build's key order and keys line stay G2's. `gy__tkey_names` gets `"lock", "undo"` under the switch;
   `gy__tile_keys_default` gets `A | 'L', A | GY_KEY_BACK`. The clash check
   (`gy__tile_clash_check`, ~2675) loops to `GY__TA_COUNT` already, so an app that owns Alt+L or
   Alt+Backspace turns them off with today's banner, with one change inside the FULL switch: the
@@ -110,60 +134,112 @@ user's bits (`GY__ULK`, `gy_tile_locks`, the padlock, `gy__fixu`, the save tail)
   owns Alt+L and then allows user locks gets the banner at that moment, and the lock key is off.
 - the context, tiling block (line ~654), under the switch:
   `int user_lock_ok;` (gy_allow_user_lock);
-  `char uring[16][GY__ULINE]; uint32_t uclosed[16]; int uring_at, uring_n;` (`#define GY__ULINE
+  `char uring[16][GY__ULINE]; uint64_t uclosed[16]; int uring_at, uring_n;` (`#define GY__ULINE
   GY_TILES_LINE`);
-  `char ubefore[GY__ULINE]; uint32_t ubefore_closed; int ubefore_ok;` (the line and the user-closed
+  `char ubefore[GY__ULINE]; uint64_t ubefore_closed; int ubefore_ok;` (the line and the user-closed
   set at the start of the current user action);
-  `int udiv;` (the divider node whose drag is open as an undo step, -1 none; `udiv = -1` set in
-  `gy__init` beside `tdrag = -1`). Revision 3's `uratio0` is gone: the end of a divider drag now
-  compares the saved lines (2.5), not the ratio.
-  BSS: 16 x 4096 + 4096 + 16 x 4 + about 20 bytes = about 69,716 bytes (zeroed static data, not exe
-  bytes). Not counted there: the 4,096-byte stack buffer in `gy__uend` and `gy__uundo` (2.3) and the
-  512-byte entry list in the loader (2.4), both on the stack only while they run. With G2 in
-  (`GY_TILES_LINE` 36864, below): 17 x 36864 = about 627 KB of BSS (plus the 16 masks of 8 bytes),
-  36 KB on the stack in each of `gy__uend` and `gy__uundo`, and a 1,024-byte entry list.
-- `lock_msg[48]` stays `[48]` in the default build and becomes `[64]` only under the switch
-  ("Locked by you: " + a 39-byte name; "Code layout (Ctrl+Alt+Shift+Backspace to undo)" is 47), with
-  one `#ifdef` on the field. So the default `gy__c` layout and every field offset stay as today.
-- The user-closed set is a 32-bit mask over tile indices (`GY__TILEMAX` is 32; tile indices never
-  move, `gy__tile_add` only appends): bit t is set when `tl[t].hidden && !tl[t].app_closed`. G2
-  (64 tiles) must make it `uint64_t`.
+  `uint32_t udiv; int udiv_n;` (the divider whose drag is open as an undo step: `udiv` is its
+  widget id and `udiv_n` its container; `udiv_n == -1` means none, and `udiv_n = -1` is set in
+  `gy__init` beside `tdrag = -1`). G2 names a divider by its container n and its index i, and its
+  id is today's `0x7D1Du + n` for i == 0 and `gy__id3(GY__K_DIV, n, i)` for i >= 1 (g2.md 2.3
+  "Ids", 2.7 "Dividers"). So the open drag is "container `udiv_n`, the divider whose id is
+  `udiv`". `udiv_n` and not `udiv` marks "none", because a hashed id can be 0. Revision 3's
+  `uratio0` is gone: the end of a divider drag compares the saved lines (2.5), not the ratio.
+  `int udrop;` (1 while the window is too small for the user sizes even at the 75 % zoom: every
+  user size then acts as unfixed, 2.2 "User sizes give way first"; written only by
+  `gy__tiles_fit`, beside `giveway`). It is drawing state, so it goes in speed's `gy__carry`
+  (4-byte group, one `#ifdef`, like `lock_msg[96]`), in `gy__carry_take` and in
+  `speed_carry_fields`' member sum in the FULL build.
+  `int uplace;` (the tile `gy__tile_insert` is placing, -1 when none; set to -1 in `gy__init`;
+  2.2 "Placement next to a user lock"). Read by no drawing code.
+  BSS: 16 x 36864 + 36864 + 16 x 8 + 8 + about 32 bytes = about 626,856 bytes (about 627 kB of
+  zeroed static data, not exe bytes). Not counted there: the 36,864-byte stack buffer in each of
+  `gy__uend` and `gy__uundo` (2.3) and the 1,024-byte entry list in the loader (2.4), all on the
+  stack only while they run.
+- `lock_msg[48]` stays `[48]` in the default build and becomes `[96]` only under the switch,
+  with one `#ifdef` on the field. The longest message sets it: "Can't pin a tile inside tabs: "
+  is 30 bytes, plus G2's shown name of up to 63 bytes, plus the NUL, is 94. The others are
+  shorter ("Locked by you: " 15 + 63 + 1 = 79, "Unlocked: " 10 + 63 + 1 = 74, "Code layout
+  (Ctrl+Alt+Shift+Backspace to undo)" 47, "Undo lost: the saved layout could not be read" 46,
+  each with its NUL). 96 is a multiple of 8, so the field still ends speed's char-array group
+  with no tail pad. It adds 48 bytes to `gy__c` and 48 to the carry in the FULL build only. So the
+  default `gy__c` layout and every field offset stay as the merged head has them. Speed's
+  `gy__carry` holds `char lock_msg[48]` (speed.md 2.2); in the FULL build it is declared with the
+  same `#ifdef` as `[96]` (`char lock_msg[96];`), so the carry copies and compares the whole
+  message, and `speed_carry_fields`' member sum uses 96 in the FULL build.
+- The user-closed set is a `uint64_t` mask over tile indices (G2's `GY__TILEMAX` is 64): bit t
+  (`1ull << t`) is set when `tl[t].hidden && !tl[t].app_closed`. G2 can reuse a tile slot, but only
+  a slot in its reclaimable set (g2.md 2.5: a tile from a line, never asked for by the app, in no
+  leaf and not `app_closed`). Such a slot can still have its bit set in an old ring entry. Undo
+  then reads the bit for the new tile in that slot: if the line does not hold it, it stays hidden
+  until the app's next `gy_tile` asks for it (closed-set part 2, 2.3), which is what the app wants
+  for a tile it asks for. So reuse needs no extra rule.
 
-Line bound (worst case, the format's own numbers): 32 single-tab leaves with 39-byte names are
-32 x 41 (`[name]`) = 1,312 bytes, plus 31 splits x 9 (`H0.300(` `,` `)`) = 279, so about 1.6 kB of
-tree. The tail is `;u=` plus per tile `1f,16384.000,16384.000,<39-byte name>|` = 63 bytes, so
-3 + 32 x 63 - 1 = 2,018 bytes. Worst line about 3.6 kB; stacks only make it shorter (fewer splits
-and brackets, the same tail). 4096 holds it with about 470 bytes to spare; test 9 builds it. If a
-line ever does not fit, the ring is cleared (2.3, both in `gy__ubegin` and `gy__upush`), so undo
-never skips over a gap. **With G2 the number is G2's.** g2.md owns the line bound (g2.md 2.4, "With
-full's tail", and its section 6): 64 tiles with 63-byte names written escaped give a worst full-build
-gy2 line of 34,690 bytes. So once G2 is in, `GY_TILES_LINE` is 36864 and the loader's limit is the
-same number: `#define GY__LINE_MAX GY_TILES_LINE` under `GUICY_TILING_FULL` (g2.md 2.1). **One rule
-for where it lives:** `GY_TILES_LINE` is defined only in section 1's public block (inside
-`#ifndef GUICY_H`, guicy.h:31-312, right after `gy_tiles_reset` at guicy.h:240), never in the
-implementation half (`#ifdef GUICY_IMPLEMENTATION`, guicy.h:315), because apps size their save
-buffer with it. Without G2 it is 4096. With G2 it is 36864, written by g2.md 2.1 "The public
-define" (`#ifndef GY_TILES_LINE` / `#define GY_TILES_LINE 36864` in this same block). If full
-lands first, G2 replaces full's 4096 there. If G2 lands first, full keeps G2's define in that block
+Line bound: **the number is G2's.** g2.md owns the line bound (g2.md 2.4, "With full's tail", and
+its section 6). The worst gy2 tree is 17,024 bytes (64 leaves, each a 63-byte name of control
+bytes written escaped as 252 bytes, 63 containers). The tail is `;u=` plus per tile
+`1f,16384.000,16384.000,<name>|`, that is 23 + 252 + 1 = 276 bytes with such a name, so
+3 + 64 x 276 - 1 = 17,666 bytes. The worst full-build line is 34,690 bytes. `GY_TILES_LINE` is
+36864 and the loader's limit is the same number: `#define GY__LINE_MAX GY_TILES_LINE` under
+`GUICY_TILING_FULL` (g2.md 2.1). The tail's names are written with G2's escape (2.4), which is why
+a name can take 4 bytes a byte there too. Test 9 builds this worst line. If a line ever does not
+fit (G2's saver returns 0 for a line past `GY__LINE_MAX`, g2.md 2.4), the ring is cleared (2.3,
+both in `gy__ubegin` and `gy__upush`), so undo never skips over a gap. **One rule for where it
+lives:** `GY_TILES_LINE` is defined only in section 1's public block (inside `#ifndef GUICY_H`,
+right after `gy_tiles_reset`, today's guicy.h:240), never in the implementation half
+(`#ifdef GUICY_IMPLEMENTATION`, today's guicy.h:315), because apps size their save buffer with it.
+G2 has already written it there as 36864 (g2.md 2.1 "The public define"); full keeps that define
 and adds no second one. G2's `#if GY_TILES_LINE < 36864` / `#error` in its internal limits block
-is only a guard; `GY__LINE_MAX` stays G2's internal line. At 8192 (this spec's old text) the saver would
-return 0 on a line the loader accepts, and the ring would be cleared on every action.
+is only a guard; `GY__LINE_MAX` stays G2's internal line. A 4096 or 8192 left anywhere (this
+spec's older text) would make the saver return 0 on a line the loader accepts, and the ring would
+be cleared on every action.
 
 ### 2.2 The gate: every read of a tile's lock goes through `GY__TLK`; code sizes rank first
 
-Change these existing sites from `.lock` to `GY__TLK(p)` (the default build compiles them as today):
-- `gy__sub_lock` (the leaf loop), so `gy__may`, `gy__tiles_fit`, `gy__tile_can_split` and the
-  padlock all see user locks. Because it ORs every tab, a user lock on one tab holds the whole stack
-  (stated in the API comment).
-- `gy__tile_insert` (the two `GY_LOCK_TABS` reads in the fallbacks at guicy.h:2887, the focused
-  leaf, and 2892, any stack with room, both through `gy__sub_lock`, plus the new tile's own
-  `.lock & GY_LOCK_TABS` at 2887), `gy__tile_keys` close (`GY__TA_CLOSE`, ~3071), the tab
-  drag start in `gy__tile_chrome` (`tl->lock & GY_LOCK_MOVE`, ~3151), the tab drop
-  (`gy__c.tl[gy__c.tdrag].lock`, ~3174).
-- The padlock test in the title loop (~3147): `lk = GY__TLK(tl) || layout_lock`.
+Change these sites, as G2 has written them, from `.lock` to `GY__TLK(p)` (the default build
+compiles them as G2 has them). This is what g2.md 2.8 "In a full build" asks for:
+- `gy__sub_lock` (the leaf loop; G2 walks all children with first/next above it, g2.md 2.7), so
+  `gy__may`, `gy__tiles_fit`, `gy__tile_can_split`, the padlock and every G2 check that goes
+  through `gy__sub_lock` see user locks. Because it ORs every tab, a user lock on one tab holds the
+  whole stack (stated in the API comment).
+- `gy__tile_insert`: the new tile's own `GY_LOCK_TABS` reads (the focused-leaf stack, the "any
+  stack with room" loop and the `tab_of` rule, g2.md 2.7) and its `GY__NO_HIDER` test (g2.md 2.8).
+  The target-stack reads already go through `gy__sub_lock`; full routes them through
+  `GY__PLOCK`, so a code-locked tile reads the target's code bits only (below).
+- G2's other `GY__NO_HIDER` tests: `gy__may_swap`, the middle drop, `gy__may_insert`,
+  `gy_tile_arrange`, and `gy__tn_check` check 11 (no MOVE, SIZE or TABS tile under a hider).
+- `gy__tile_keys` close (`GY__TA_CLOSE`, today ~3071), the tab drag start (today `tl->lock &
+  GY_LOCK_MOVE` in `gy__tile_chrome`, ~3151; with G2 wherever the leaf chrome starts a drag from
+  `gy__strip`'s `drag` out field), the tab drop (`gy__c.tl[gy__c.tdrag].lock`, today ~3174).
+- The padlock: today the title loop (~3147, `lk = GY__TLK(tl) || layout_lock`); with G2 the leaf
+  strip's `label` callback, which sets `*locked` (g2.md 2.3, `gy__strip_t`). In the FULL build it
+  sets `*locked = 2` for a user padlock (`GY__ULK && !lock && !layout_lock`) and 1 for a code one;
+  `gy__strip` draws the accent pill for 2 (section 3) and counts the pill in the tab's width
+  (`lockw` plus `GY__S.line` each side), in the one `tw[]` measure that both the fit test and the
+  drawing use (g2.md 2.6). The » list rows show the plain padlock (`GY__MORE_LOCKED`) for both.
 
-**Sizes: a code size always beats a user size.** `gy__fix` stays exactly as today (it reads
-`tl->lock & GY_LOCK_SIZE` and `rw`/`rh`: code sizes only). The FULL build adds, after it:
+Not changed to `GY__TLK` (they read the code lock on purpose):
+- G2's loader lock block (g2.md 2.5: "every tile in the loaded tree with MOVE, SIZE, TABS or
+  SPLIT leaves it and is placed again"). It re-places only code-locked tiles, as today; a
+  user-locked tile stays where the line puts it, because the line is the user's own (2.4).
+- `gy_tile_rule`'s re-place trigger (g2.md 2.7). It reacts to the app's new code lock.
+- `gy__tn_check` check 12 ("a tile locked with TABS is alone in its leaf"). In the FULL build it
+  reads the code lock only (`.lock & GY_LOCK_TABS`). A user lock is taken on a tile where it
+  already is, and full never moves a tile to make a lock fit, so a user may pin one tab of a
+  stack of two. The stack then holds as a whole through `gy__sub_lock` (no tab joins, no tab
+  leaves by drag, the dividers hold). g2.md 2.8's last bullet now says the same ("check 11 counts
+  user locks; check 12 reads the code TABS lock only"), so a builder who follows g2.md ships the
+  check full needs. Without this every load or undo of a line with a pinned tab in a shared stack
+  would fail check 12, and G2's loader would refuse it.
+- The target reads in `gy__tile_insert` while it places a tile that holds a code lock (2.2
+  "Placement next to a user lock"): they read the target's code bits only, through
+  `gy__sub_lockc`.
+
+**Sizes: a code size always beats a user size.** `gy__fix` stays exactly as G2 writes it (g2.md
+2.7: a leaf reads `tl->lock & GY_LOCK_SIZE` and `rw`/`rh`, code sizes only; an H/V container on
+its own axis gives 0; across its axis, and for a hider on both axes, the biggest of its
+children's). The FULL build adds, after it, the same walk for user sizes and the per-container
+ranking:
 
 ```c
 #ifdef GUICY_TILING_FULL
@@ -179,106 +255,214 @@ static float gy__fixu(int n, int dir) {
         }
         return f;
     }
-    return t->dir == dir ? 0 : gy__maxf(gy__fixu(t->a, dir), gy__fixu(t->b, dir));
+    if (t->arr == dir) return 0;   /* side by side on dir: no one size (GY_ARR_H/V == GY_H/V) */
+    for (k = t->first; k >= 0; k = gy__c.tn[k].next) f = gy__maxf(f, gy__fixu(k, dir));
+    return f;                      /* across dir, and any hider: the biggest child */
 }
-/* any locked size, code or user: for the gate, the px need and the capture */
+/* any locked size, code or user: for the divider gate and the capture only */
 static float gy__fixa(int n, int dir) { return gy__maxf(gy__fix(n, dir), gy__fixu(n, dir)); }
-#define GY__FIXA gy__fixa
+/* the DIP size child c holds in the layout of H/V container p, on p's axis d (0: none). Code
+   sizes rank first over all children: a user size counts only when no child of p holds a code
+   size on d, and not at all while udrop is set (the window is too small for user sizes). */
+static float gy__kfix(int p, int c, int d) {
+    int k;
+    for (k = gy__c.tn[p].first; k >= 0; k = gy__c.tn[k].next)
+        if (gy__fix(k, d) > 0) return gy__fix(c, d);
+    return gy__c.udrop ? 0 : gy__fixu(c, d);
+}
+/* the px child c of H/V container p needs on p's axis d: its own need, or the size the layout
+   holds for it in p, whichever is bigger. The same ranking as the layout, so a size the layout
+   does not hold never counts in the need. */
+static int gy__kneed(int p, int c, int d) {
+    return gy__maxi(gy__tneed(c, d), (int)(gy__kfix(p, c, d) * gy__c.scale + 0.5f));
+}
+#define GY__FIXA(n, d) gy__fixa(n, d)
+#define GY__KFIX(p, c, d) gy__kfix(p, c, d)
+#define GY__KNEED(p, c, d) gy__kneed(p, c, d)
 #else
-#define GY__FIXA gy__fix
+#define GY__FIXA(n, d) gy__fix(n, d)
+#define GY__KFIX(p, c, d) gy__fix(c, d)
+#define GY__KNEED(p, c, d) gy__tneed(c, d)
 #endif
 ```
 
-`uw`/`uh` are named only inside the switch, so the default build never sees them. Sites:
-- `gy__tlayout` (~2795) gets one block under the switch after today's line:
-  ```c
-  fa = gy__fix(t->a, t->dir); fb = fa > 0 ? 0 : gy__fix(t->b, t->dir);   /* today: code sizes */
-  #ifdef GUICY_TILING_FULL
-  if (fa <= 0 && fb <= 0) { fa = gy__fixu(t->a, t->dir); fb = fa > 0 ? 0 : gy__fixu(t->b, t->dir); }
-  #endif
-  ```
-  So on every split the code sizes are ranked first: if either side holds a code size, that one is
-  used (today's "first side wins" between two code sizes), and a user size is used only when neither
-  side holds a code size (then "first side wins" between two user sizes). A user size that loses is
-  kept in `uw`/`uh` (and in the line) but not held; it holds again as soon as the code size leaves
-  (the app drops the rule's SIZE, or the tree changes). On one tile the two never compete: when the
-  code lock holds SIZE, `GY__ULK` masks the user SIZE bit away.
-- `gy__may_ratio` (~2759), the divider lock check (~3097), `gy__tneed` (~2766) and `gy__ucapture`
-  use `GY__FIXA` (any locked size refuses a divider move, counts in the px need, and is a competitor
-  for a capture). `gy__tneed` therefore counts a losing user size like today's losing code size
-  (both sides of a split are summed): the too-small zoom may come one 5 % step early in that rare
-  case, never late. Stated in section 8.
+`t->arr == dir` is G2's own test: `GY_ARR_H = GY_H` and `GY_ARR_V = GY_V` (g2.md 1), and a hider's
+`arr` (2 or 3) never equals an axis. `uw`/`uh` are named only inside the switch, so the default
+build never sees them. Without the switch the three macros expand to the `gy__fix` or
+`gy__tneed` call G2 writes at each site, so the default build compiles G2's code unchanged. Sites:
+- **The layout fixed set: `GY__KFIX`.** Every place in G2's tiling code that asks "is child c of
+  container p fixed on p's axis, and by how much" in the layout's sense:
+  - `gy__tlayout`, m == 2 (G2 keeps today's arithmetic verbatim): with a = `tn[p].first` and
+    b = `tn[a].next`,
+    ```c
+    fa = GY__KFIX(p, a, dir); fb = fa > 0 ? 0 : GY__KFIX(p, b, dir);   /* a locked size holds its px */
+    ```
+    When a or b holds a code size this is today's line exactly (code sizes, "first side wins").
+    When neither does, it is the user pass of revision 9 ("first side wins" between two user
+    sizes).
+  - `gy__tlayout`, m >= 3: each child's `F_j` (g2.md 2.7) is `(int)(GY__KFIX(p, c_j, dir) * k +
+    0.5f)`, and "every child is fixed" counts `GY__KFIX > 0`. So when any child holds a code size,
+    only code sizes hold in that container; when none does, every user size holds, clamped the
+    way G2 clamps code sizes.
+  - the divider drag's `F_k` and `U`, the grow/shrink keys' `U`, and `gy__tn_unlink`'s fixed
+    siblings in rule (a) (g2.md 2.3, 2.7). They must agree with the layout, or a drag beside a
+    losing user size would move the divider by the wrong px.
+  `gy__tlayout` may work out the "any code size among p's children" flag once per container and
+  pass it down; the result is the same. A user size that loses is kept in `uw`/`uh` (and in the
+  line) but not held; it holds again as soon as the code size leaves (the app drops the rule's
+  SIZE, or the tree changes). On one tile the two never compete: when the code lock holds SIZE,
+  `GY__ULK` masks the user SIZE bit away.
+- **The gates: `GY__FIXA`.** Three sites: `gy__may_div(p, i)` (G2's divider gate, which replaces
+  `gy__may_ratio`: refused when child i or i+1 holds a locked size on p's axis), the divider
+  loop's own inline lock test, and `gy__ucapture`. The inline test is the one that stops a drag.
+  Today it is guicy.h ~3097, `if ((hot || held) && (layout_lock || gy__fix(t->a, ..) > 0 ||
+  gy__fix(t->b, ..) > 0)) { if (pressed[0]) gy__may_ratio(n); hot = held = 0; ... }` ("locked: no
+  drag, no cursor"). It runs right after `gy__button_logic`, so `held` is already set, and it
+  clears `held`, `hot` and `active` before the shares change. G2 keeps this pattern for children
+  i and i+1 (g2.md 2.7, "The lock check is `gy__may_div`"). In the FULL build both of its size
+  reads are `GY__FIXA(c_i, dir)` and `GY__FIXA(c_{i+1}, dir)`; the default build expands them to
+  G2's `gy__fix`. Without this a divider beside a user SIZE lock gives the message on the press
+  but stays draggable on the next frames (tests 4 and 22 catch it). So any locked size, code or
+  user, refuses a move of a divider beside it and is a competitor for a capture.
+- **The px need: `GY__KNEED`.** `gy__tneed`'s leaf term stays G2's (the minimum tile, or the
+  leaf's **code** size through `gy__fix`). In its H/V-on-its-axis sum, each child c counts as
+  `GY__KNEED(p, c, dir)` instead of `gy__tneed(c, dir)`: the child's own need, or the size the
+  layout holds for it in p (min tile vs KFIX px), whichever is bigger. So a user size counts in
+  the need exactly where the layout holds it, at its nearest container on that axis, and a user
+  size that loses to a code size there (`GY__KFIX` 0) does not count at all. Across the axis and
+  for a hider `gy__tneed` stays G2's (the biggest child). A losing **code** size still counts, as
+  today (two code sizes in one container: G2's "first side wins"); that is G2's own rule and not
+  changed. Example, test 5b's state, H(Side, H(Main user uw, Log code 300)): the need is Side +
+  split + max(MIN_W, Main's need) + split + 300, never uw + 300.
+- **User sizes give way first.** In the FULL build `gy__tiles_fit` works in two rounds. Round 1,
+  with `udrop = 0`: the need with user sizes, as G2 computes it, and from it `q` and the zoom
+  the window would need, `fu = (float)(int)(fz * q * 20.0f + 0.001f) / 20.0f` (G2's own 5 % step,
+  not clamped). If `fu >= 0.75f`, or `q >= 1`: `udrop = 0` and G2's rest runs as today (zoom down
+  to 75 %; a user size may zoom the window like a code size, which is a uniform scale and keeps
+  every code size at its DIPs). Otherwise the user sizes can't fit even at the 75 % floor:
+  `udrop = 1`, the need is worked out again (now without any user size, since `GY__KFIX` gives 0
+  for them), and G2's rest runs on that need: the zoom from the code sizes alone, and give-way
+  only if the code sizes alone still do not fit at 75 %. So give-way never shrinks a code size
+  because of a user size. `lmin_w` and `lmin_h` come from the need that is used. While `udrop`
+  is 1 the user sizes act as unfixed in the layout (every `GY__KFIX` site) but stay in
+  `uw`/`uh`, in `ulock` and in the line; the gold note shows as it does under give-way (the
+  condition gains `|| gy__c.udrop` in the FULL build, the same text). `udrop` is worked out fresh
+  on every `gy__tiles_fit` from the round-1 need, so it goes back to 0 as soon as the window is
+  big enough again; the 5 % rounding of `fu` keeps it from flapping between two frames of the same
+  size. The default build has no `udrop` and no second round. Test 5e checks both rounds.
 
-Do NOT change: `gy_tile_rule` (writes the code lock), `gy__fix` itself, and the re-place loop's
-condition in the loader (~3316, it re-places only code-locked tiles: user-locked tiles stay where
-the line puts them, because the line is the user's own).
+Do NOT change: `gy_tile_rule` (writes the code lock), `gy__fix` itself, and the lock block's
+condition in G2's loader (it re-places only code-locked tiles: user-locked tiles stay where the
+line puts them, because the line is the user's own).
 
-**Placement next to a user lock** comes from `GY_LOCK_TABS` in the user set. Today's fallbacks
-already skip such a leaf through `gy__sub_lock`: the focused-leaf tab (guicy.h:2887) and "any stack
-with room" (2892) both test `GY_LOCK_TABS | GY_LOCK_SPLIT`, and `gy__tile_can_split` (2833) refuses a
-MOVE leaf. The `tab_of` branch does not. It is guicy.h:2872-2874,
-`if (T->tab_of[0]) { int o = ..., ol = ...; if (ol >= 0 && gy__c.tn[ol].ntabs < GY__TABS) { ...
-tabs[ntabs++] = t; return; } }`. It runs before the side rule and the fallbacks and reads no lock at
-all. So the FULL build adds one line inside that block, between the `int o, ol` line and the `if`:
+**Placement next to a user lock** comes from `GY_LOCK_TABS` in the user set, and G2 already
+checks it everywhere a tile can stack. Today's fallbacks skip such a leaf through `gy__sub_lock`:
+the focused-leaf tab (today's guicy.h:2887) and "any stack with room" (2892) both test
+`GY_LOCK_TABS | GY_LOCK_SPLIT`, and `gy__tile_can_split` (2833) refuses a MOVE leaf. Today's
+`tab_of` branch (guicy.h:2872-2874) reads no lock at all; revision 9 added a FULL-only line there.
+**G2 replaces that branch** (g2.md 2.7, `gy__tile_insert`): tile t stacks into `ol` only when
+`ntabs < GY__TABS_AUTO`, t itself holds no TABS, `!(gy__sub_lock(ol) & (GY_LOCK_TABS |
+GY_LOCK_SPLIT))`, and the hider rule allows it. Because `gy__sub_lock` reads `GY__TLK` in the
+FULL build (above), a user TABS lock on any tab of `ol` already sends t to its side rule and the
+fallbacks. So **the FULL-only `tab_of` line is gone**: it would only repeat G2's check. With G2
+in, code TABS is honoured by `tab_of` in every build too (G2's check covers code bits; T4 asks for
+the same, t4w5.md). So a new **unlocked** app tile never lands in the user's pinned stack, by
+rule or fallback: it splits another leaf, stacks in another stack, or wraps the root as G2 places
+it, and reports "no room" when nothing is left. A tile with a `side` rule wraps the root (that
+never enters the locked leaf). The user likewise can't drop another tile's title onto the middle
+of a pinned leaf: the drop calls `gy__may(n, GY_LOCK_TABS | GY_LOCK_SPLIT)`, refused with "Locked:
+<name>". And a tab can't be dragged out of a pinned stack (the drag start asks `gy__may(n,
+GY_LOCK_TABS)` for a multi-tab leaf).
+
+**A code-locked tile is placed as if no user lock existed.** Developer locks are final and L1 says
+locks are never read from a line, so a user pin (and the `;u=` tail of a saved, hand-edited or
+ring line) must never decide where a code-locked tile goes. So while `gy__tile_insert` places a
+tile t with `gy__c.tl[t].lock != 0` (the loader's lock block, `gy_tile_rule`'s re-place, an app
+open of a code-locked tile), every read of a **target's** lock in it reads code bits only: the
+`tab_of` check, the focused-leaf stack, the "any stack with room" loop and `gy__tile_can_split`'s
+MOVE/SPLIT test. FULL build only:
+
 ```c
 #ifdef GUICY_TILING_FULL
-            if (ol >= 0) { int k, u = 0; for (k = 0; k < gy__c.tn[ol].ntabs; k++) u |= GY__ULK(&gy__c.tl[gy__c.tn[ol].tabs[k]]); if (u & GY_LOCK_TABS) ol = -1; }
+/* gy__sub_lock with code bits only: the same walk, .lock in place of GY__TLK */
+static int gy__sub_lockc(int n);
+/* the target lock gy__tile_insert reads: code bits only while it places a code-locked tile */
+#define GY__PLOCK(n) (gy__c.uplace >= 0 && gy__c.tl[gy__c.uplace].lock ? gy__sub_lockc(n) : gy__sub_lock(n))
+#else
+#define GY__PLOCK(n) gy__sub_lock(n)
 #endif
 ```
-`ol` is a leaf (`gy__tile_leaf`), so the loop is the leaf part of `gy__sub_lock` with user bits
-only. With `ol = -1` the tile goes on to its side rule and the fallbacks, as a `tab_of` naming a
-closed tile does today. **Code TABS locks are not changed.** Today a leaf whose code lock holds TABS
-still takes a `tab_of` tile (the branch reads no lock). It still does in the FULL build, because
-the line reads `GY__ULK`, never `.lock`. So the FULL build changes placement only when a user lock
-is in force, and `full_neutral` (no user locks) runs today's branch. This holds only without T4:
-plans/t4w5.md (default build) makes the same branch honour code TABS too
-(`gy__sub_lock(ol) & GY_LOCK_TABS`, to match guicy.h 227 'no tab joins its stack'). With T4 in,
-a code-TABS leaf takes no `tab_of` tile in any build; full's user-bit line then stays as written
-and is harmless (T4's check through `gy__sub_lock` already covers code bits). No existing test uses `tab_of`
-(no `tab_of` in `tests/gytest.c` or `tests/*.inc`), so nothing depends on it either way.
-So a new app tile never lands in the user's pinned stack, by rule or fallback:
-it splits another leaf, stacks in another stack, or wraps the root as today, and as today reports
-"no room" when nothing is left. A tile with a `side` rule wraps the root as today (that never enters
-the locked leaf). The user likewise can't drop another tile's title onto the middle of a pinned
-leaf: the drop calls `gy__may(n, GY_LOCK_TABS | GY_LOCK_SPLIT)`, refused with "Locked: <name>". And
-a tab can't be dragged out of a pinned stack (the drag start asks `gy__may(n, GY_LOCK_TABS)` for a
-multi-tab leaf).
+
+`gy__tile_insert` sets `gy__c.uplace = t` on entry and `-1` on every return (in the FULL build its
+body moves into a static helper and the old name becomes a three-line wrapper, so no return is
+missed; the default build keeps G2's function as it is). The wrapper also clears `ulock`, `uw`
+and `uh` of t when the helper returns with t in no leaf ("no room"; 2.4 "A tile out of the tree
+holds no pin"). Those four target reads use
+`GY__PLOCK(n)` in place of `gy__sub_lock(n)`; in the default build it is the same call.
+`gy__tile_can_split` is called only from insert (today 2885 and 2889), so `uplace` is always the
+tile being placed there. The reads of t's own lock (its TABS, its `GY__NO_HIDER`) are not
+changed, and the hider rule for the target (under a hider or not) is tree shape, not a lock.
+The user's pin keeps holding against every user action and against unlocked app tiles (their
+`lock == 0`, so `GY__PLOCK` reads `GY__TLK`). The result: a code-locked tile with `tab_of =
+"Main"` joins Main's stack even while the user has Main pinned, and the loader puts it there with
+or without the tail; the tree after the lock block is a function of the line's tree alone, never
+of its tail. Check 12 stays code TABS only, so such a shared stack is sound. Test 18 checks it.
+
+**Pinned tiles and hiders.** `GY_LOCK_USER` holds MOVE, SIZE and TABS, all three in G2's
+`GY__NO_HIDER` (g2.md 2.8). So no user-locked tile may sit under a tabbed or stacked container,
+exactly as no code-locked one may (check 11). Full keeps that rule in three places: Alt+L and
+`gy_tile_user_lock` refuse a tile whose leaf is under a hider (`gy__tn_under_hider`, 2.3); the
+tail loader skips an entry whose tile is under a hider (2.4 step 6); and G2's `gy_tile_arrange`
+refuses to make a container tabbed or stacked over a pinned tile, because its `GY__NO_HIDER` test
+reads `GY__TLK` (above).
 
 ### 2.3 New internal functions (all `GY__SMALL`, under the switch)
 
-- `static uint32_t gy__uclosed_now(void)`: the user-closed mask (2.1).
-- `static int gy__udrag(void)`: a drag is held: `tdrag >= 0 || udiv >= 0 || (gy__c.down[0] &&
-  gy__c.active - 0x7D1Du < GY__TNODES)`. The last term is only a safety net for an app call made
-  while a divider holds `active` but `udiv` is not yet set. It does not cover tile keys on the
-  press frame: `gy__tile_chrome` calls `gy__tile_keys()` (guicy.h:3090) before the divider loop,
-  and `active` is set only inside that loop by `gy__button_logic` (guicy.h:1828). So on the very
-  press frame of a divider or title drag the keys run with no drag yet: `udiv == -1`, `tdrag == -1`
-  and `active == 0` (cleared on the last release, guicy.h:3935). **A key on the press frame is
+- `static uint64_t gy__uclosed_now(void)`: the user-closed mask (2.1), over `ntl` tiles.
+- `static int gy__udrag(void)`: a drag is held: `tdrag >= 0 || udiv_n >= 0`. Revision 9 had a
+  third term, `gy__c.down[0] && gy__c.active - 0x7D1Du < GY__TNODES`, as a safety net. It is gone:
+  with G2 only divider 0 of a container has an id in that range (the others are hashed,
+  `gy__id3(GY__K_DIV, n, i)`), and it never fired anyway, because the drag-begin line (2.5) sets
+  `udiv_n` in the same divider-loop step in which `gy__button_logic` sets `active`, so no app call
+  and no key can run between the two. Keys on the press frame are not covered either way:
+  `gy__tile_chrome` calls `gy__tile_keys()` (today's guicy.h:3090) before the divider loop, and
+  `active` is set only inside that loop by `gy__button_logic` (guicy.h:1828). So on the very
+  press frame of a divider or title drag the keys run with no drag yet: `udiv_n == -1`, `tdrag ==
+  -1` and `active == 0` (cleared on the last release, guicy.h:3935). **A key on the press frame is
   therefore not refused.** It is applied as its own step, begun and pushed in full, before the
   drag's `gy__ubegin` runs later in the same frame, so the drag's before-line is never
-  overwritten. From the next frame on, `udiv` or `tdrag` is set and keys are refused.
+  overwritten. From the next frame on, `udiv_n` or `tdrag` is set and keys are refused.
 - `static void gy__ubegin(void)`: `ubefore_ok = gy_tiles_save(ubefore, GY__ULINE); ubefore_closed =
   gy__uclosed_now()`. If the save fails (a line too long, 2.1), clear the ring (`uring_n = 0`)
   there: the action that follows can't become a step, so nothing older may be undone over it.
 - `static void gy__uend(void)`: if `ubefore_ok`, save the line now into `char now[GY__ULINE]` on the
-  stack (4,096 bytes, not in the BSS figure); if it differs from `ubefore` or the closed mask
+  stack (36,864 bytes, not in the BSS figure); if it differs from `ubefore` or the closed mask
   differs from `ubefore_closed`, `gy__upush(ubefore, ubefore_closed)`. Clears `ubefore_ok`, so a
   second call for the same action is a no-op. Called only where an action was actually applied
-  (see 2.5). Costs two saves of about 2 kB, only on frames with a tile action; never on an idle or
-  plain frame. A frame over 4 kB makes the MinGW target emit a `___chkstk_ms` probe, which both
-  clang's and gcc's runtime libraries provide; if a build ever fails to link it, the buffer moves
-  into the context instead (BSS +4,096, stated in BENCH.md).
+  (see 2.5). Costs two saves (a few kB for a usual layout, up to 34.7 kB at the worst), only on
+  frames with a tile action; never on an idle or plain frame. A frame over 4 kB makes the MinGW
+  target emit a `___chkstk_ms` probe, which both clang's and gcc's runtime libraries provide; if a
+  build ever fails to link it, the buffer moves into the context instead (BSS +36,864, stated in
+  BENCH.md).
 - `static void gy__ucancel(void)`: `ubefore_ok = 0`. Called on every way a user action ends without
   being applied, and at the start of `gy__tiles_apply` and `gy__uundo`, so a stale before-line can
   never be pushed over a different layout.
-- `static void gy__upush(const char *line, uint32_t closed)`: copy into `uring[uring_at]` and
+- `static void gy__upush(const char *line, uint64_t closed)`: copy into `uring[uring_at]` and
   `uclosed[uring_at]`, `uring_at = (uring_at + 1) & 15`, `uring_n = min(uring_n + 1, 16)`. A line of
   `GY__ULINE` or more bytes: clear the ring instead.
 - `static int gy__ucapture(gy__tile *tl, int leaf)`: the user SIZE axes for the tile. For each axis d
-  (H, V) walk up from the leaf to the nearest ancestor p with `p.dir == d`. The axis is taken only if
-  `GY__FIXA(p.a, d) == 0 && GY__FIXA(p.b, d) == 0` before the lock (no other locked size, code or
-  user, competes on that split); then `uw` (or `uh`) = the leaf's px size on d / `(gy__c.scale *
-  giveway)`, the same factor `gy__tlayout` uses. `gy__c.scale` already includes the fit zoom `fitz`
+  (H, V) walk up from the leaf through `parent` to the nearest ancestor container p with
+  `p.arr == d` (an H or V container; the leaf is never under a hider, see `gy__ulock_set`).
+  **The competitor rule, per container:** the axis is taken only if, before the lock, no child of
+  p holds a locked size on d: `GY__FIXA(c, d) == 0` for every child c of p (walked with
+  `first`/`next`), the child whose branch holds the leaf included. So no other locked size, code
+  or user, competes in that container, at any index. Only p is judged: a locked size in another
+  container on d (an outer one, or one inside a sibling's branch) is not a competitor, because
+  the layout holds each size only in its own nearest container. So Side pinned at the root and
+  Main pinned in the Main/Log container both hold. The rule is the capture's only: the loader
+  (2.4 step 8) keeps whatever the line holds, as a live state does. Then `uw` (or `uh`) = the leaf's px size on d
+  / `(gy__c.scale * giveway)`, the same factor `gy__tlayout` uses (g2.md 2.7: `k = scale *
+  giveway`). `gy__c.scale` already includes the fit zoom `fitz`
   (GUICy's own 75 % zoom when the window is too small), so a size captured while that zoom is active
   is divided by the zoomed factor and comes out as the 100 % DIP size; nothing divides by `fitz` a
   second time. No ancestor on d, or a competitor: that axis stays 0. SIZE goes into `ulock` only if
@@ -287,7 +471,10 @@ multi-tab leaf).
   change when `!user_lock_ok` (no message: the key is then the app's, 2.5), or the tile has no leaf
   (closed or never opened: no message, the API caller sees 0; Alt+L always acts on an open tile).
   Refuses through `gy__refuse` when `layout_lock` ("Locked: the layout"), or (on) the free bits
-  `GY_LOCK_USER & ~lock` are 0 ("Locked: <name>"). Refuses with "Let go of the drag first" when
+  `GY_LOCK_USER & ~lock` are 0 ("Locked: <name>"). (On) refuses with "Can't pin a tile inside
+  tabs: <name>" (the shown name, 2 s, the same message box) when the tile's leaf is under a hider
+  (`gy__tn_under_hider(leaf)`, a `GY__FN` helper G2 ships, g2.md 2.3), because a pinned tile
+  under a hider breaks G2's check 11 (2.2). Refuses with "Let go of the drag first" when
   `gy__udrag()`. On: `ulock = free bits` (SIZE only if `gy__ucapture` took an axis), message
   "Locked by you: <name>". Off: runs whenever the stored `ulock != 0` (not only when `GY__ULK != 0`):
   `ulock = 0, uw = uh = 0`, message "Unlocked: <name>". So stored bits that a later code lock now
@@ -296,12 +483,15 @@ multi-tab leaf).
   saved line (hidden bits are never written to the tail), so `gy__uend` pushes nothing for it; it is
   not an undo step. Code bits are never read for writing here. Wrapped in `gy__ubegin` / `gy__uend`,
   so a lock is one undo step. **`gy__ubegin` runs only after every refusal check** (allow flag, no
-  leaf, layout lock, no free bits, `gy__udrag()`), right before `ulock` is written; `gy__uend`
-  follows the write. A refused call never calls `gy__ubegin`, so a `gy_tile_user_lock` from the
+  leaf, layout lock, no free bits, under a hider, `gy__udrag()`), right before `ulock` is
+  written; `gy__uend` follows the write. When it changed `ulock` it calls `gy__ask(1)` (speed's
+  only way to ask for a frame, speed.md 6 rule 2), so a call from the app's own menu outside a
+  frame redraws the padlock. A refused call never calls `gy__ubegin`, so a `gy_tile_user_lock` from the
   app during a held title drag can't overwrite or cancel the drag's before-line, and the drop stays
   one step.
-- `static void gy__uclear_all(void)`: `ulock = uw = uh = 0` on every tile. Used by the reset key,
-  `gy_tiles_reset`, `gy_allow_user_lock(0)` and the start of `gy__tiles_apply`.
+- `static void gy__uclear_all(void)`: `ulock = uw = uh = 0` on every tile; `gy__ask(1)` when it
+  cleared a bit. Used by the reset key, `gy_tiles_reset`, `gy_allow_user_lock(0)` and the FULL
+  prologue of `gy__tiles_apply`.
 - `static int gy__tkey_text(int a, char *out, int cap)`: the binding of tile action a as the keys
   line writes it (`Alt+Backspace`), the same lookup as `gy_tile_keys_save` (`gy__key_codes` /
   `gy__key_names`, modifiers in the same order); returns 0 for an unbound action. Under the switch
@@ -310,21 +500,34 @@ multi-tab leaf).
   Refuse while `gy__udrag()`: message "Let go of the drag first", return 0; the drag goes on
   unchanged. Ring empty (`uring_n == 0`): message "Nothing to undo", return 0. Otherwise
   `gy__ucancel()`, then pop the newest entry: `i = (uring_at - 1) & 15`, copy `uring[i]` into a
-  4,096-byte stack buffer and take `m = uclosed[i]`, then `uring_at = i` and `uring_n--` (so the
+  36,864-byte stack buffer and take `m = uclosed[i]`, then `uring_at = i` and `uring_n--` (so the
   next push overwrites slot i, and the slot before it is the next pop). When `tfocus >= 0`, remember the
   focused tile's name (`tn[tfocus].tabs[active]`). When `tfocus < 0` (an empty tree: the last
   Alt+W emptied it, guicy.h ~2936, and a `tn[-1]` read has no guard) remember none. Then call
-  `gy__tiles_apply(buffer)` (below), then the closed-set step with `m`, then focus the remembered
-  tile again if there is one and it is still in the tree; otherwise focus stays where the apply put
-  it, `gy__first_leaf(troot)` (guicy.h:3310). Then `gy__tlayout(troot, ...)` only when `troot >= 0`, and
-  `passes >= 1`. The guard is needed: part 1 below can remove every tile (the app closed all the
-  tiles of the popped line after the snapshot), which leaves `troot == -1` and `tfocus == -1`
-  (`gy__tile_remove`, guicy.h ~2939), and `gy__tlayout(n)` starts `gy__tnode *t = &gy__c.tn[n];
-  t->r = r;` with no `n < 0` check (guicy.h ~2789). Does not push (no redo in this
-  group). The copy keeps the line safe even if a later change lets the apply touch the ring.
+  `gy__tiles_apply(buffer)` (below). **If the apply refuses the line** (it returns 0; G2's loader
+  then changes nothing, g2.md 2.5), the history no longer fits the app: say the app changed
+  `gy_tiles_version` since the step was saved, so the ring's `gy2:v<n>:` lines are all refused.
+  Then the ring is cleared (`uring_n = uring_at = 0`), the message is "Undo lost: the saved layout
+  could not be read", and `gy__uundo` returns 0 with the layout as it was. Otherwise run the
+  closed-set step with `m`, then focus the remembered tile again if there is one and it is still in
+  the tree, by the same steps as `gy_tile_focus` (G2 runs `gy__tn_show(leaf)` first, g2.md 2.7, so
+  `tfocus` is always a shown leaf); otherwise focus stays where the apply put it,
+  `gy__first_leaf(troot)` (G2's: the first leaf of the shown branch). Then `gy__tlayout(troot,
+  ...)` only when `troot >= 0`, and `gy__ask(1)`. The guard is needed: part 1 below can remove every
+  tile (the app closed all the tiles of the popped line after the snapshot), which leaves `troot ==
+  -1` and `tfocus == -1` (`gy__tile_remove`, which G2 keeps: an emptied leaf is unlinked, freed and
+  `gy__tn_norm` runs, g2.md 2.7), and `gy__tlayout(n)` starts `gy__tnode *t = &gy__c.tn[n]; t->r =
+  r;` with no `n < 0` check (today's guicy.h ~2789; G2 keeps that start). Does not push (no redo in
+  this group). The copy keeps the line safe even if a later change lets the apply touch the ring.
+  **Stack:** about 79 KB while it runs: the 36,864-byte copy, plus the apply, which is G2's loader
+  (about 41 KB, g2.md 2.2 "Stack use", plus 768 bytes more because each of the 64 tiles in its
+  restore copy holds `ulock`, `uw`, `uh`) and the tail's 1,024-byte entry list (2.4). The doc
+  comment of `gy_layout_undo` (section 1) says so. Fine on the 1 MB main-thread stack; an app that
+  calls it from a small worker-thread stack must not.
   The closed-set step has two parts, in this order:
   1. For every tile t below `ntl` that IS in the tree after the apply and has `app_closed` set:
-     `gy__tile_remove(t); hidden = 1`. (`gy__tload` sets `hidden = 0` on every tile it places, so a
+     `gy__tile_remove(t); hidden = 1; ulock = uw = uh = 0` (a tile out of the tree holds no pin,
+     2.4). (G2's build pass sets `hidden = 0` on every tile it places, so a
      tile the app closed after the snapshot but that the line holds would otherwise come back; an
      undo never reopens a tile the app closed.)
   2. For every tile t below `ntl` that is NOT in the tree after the apply: `app_closed` set: stays
@@ -334,81 +537,142 @@ multi-tab leaf).
      `gy__tile_ensure` at its next `gy_tile`, as today).
   This is what fixes the case "Alt+W on Log, reset, undo": the step before the reset holds the line
   without Log and a mask with Log's bit, so Log stays closed and the line is that step's line.
-- `static int gy__tiles_apply(const char *line)`: today's `gy_tiles_load` body, shared by undo and
-  the app (2.6 gives the exact form that keeps the default build's code as today). Its first line
-  stays today's `if (!gy__init() || !line || !*line) return 0;`. Only after that line, under the
-  switch, comes the FULL prologue: `gy__ucancel()`, `udiv = -1` (the node it named is gone) and
-  `gy__uclear_all()` (2.4). So `gy_tiles_load("")` or `gy_tiles_load(NULL)` (an empty ini value)
-  changes nothing at all: no user lock is cleared, the tree and the ring stay. A broken line (the
-  tree read fails) runs the prologue, then today's "start empty" branch: the user locks go with the
-  tree, which is right, because nothing is left for them to sit on.
-  `gy_tiles_load` = the wrapper in 2.6: an empty or NULL line returns 0 and clears nothing; any other
-  line is applied and then clears the ring, also when it was broken (the layout was replaced by an
-  empty one: an app load, good or broken, is a new start). A title drag held across an app load
-  keeps going as today; its drop then has no before-line and is not an undo step (rare, and the
-  app's load has just cleared the ring anyway).
+- `static int gy__tiles_apply(const char *line)`: G2's `gy_tiles_load` body (g2.md 2.5), shared by
+  undo and the app (2.6 gives the exact form that keeps the default build's code as G2 has it).
+  Its first line stays `if (!gy__init() || !line || !*line) return 0;`. G2 reads a line in two
+  passes and never half-applies one: a check pass that writes nothing, then a copy of the tree and
+  tile state on the stack, then the build. **The FULL prologue** (`gy__ucancel()`, `udiv_n = -1`,
+  `gy__uclear_all()`) runs only after the check pass has passed and the copy is taken, right
+  before the build (2.4 gives the whole order). So `gy_tiles_load("")` or `gy_tiles_load(NULL)`
+  (an empty ini value) changes nothing, and **a line G2 refuses changes nothing either**: no user
+  lock is cleared, the tree, the focus and the ring stay. (Revision 9 had a broken line empty the
+  tree, which was today's loader; G2 keeps the layout instead.) If G2's final checks fail after the
+  build, G2 puts its copy back; the copy holds `tl[]` and so the user locks come back with it, and
+  the call returns 0. Only `ubefore_ok` and `udiv_n` stay cleared then, so a drag held across that
+  call is not an undo step (the same as for an applied load).
+  `gy_tiles_load` = the wrapper in 2.6: an empty or NULL line returns 0 and clears nothing; a line
+  the apply loads (return 1) clears the ring (an app load is a new start); a refused line (return 0)
+  keeps the ring, because nothing changed. A title drag held across an app load keeps going as
+  today; its drop then has no before-line and is not an undo step (rare, and the app's load has
+  just cleared the ring anyway).
 
 ### 2.4 The saved line: a tail for user locks
 
-Today's format is unchanged. Only when at least one tile has user bits (`GY__ULK != 0`),
-`gy_tiles_save` appends:
+G2's gy2 format (g2.md 2.4) is unchanged. A tile **counts for the tail** only when it has user
+bits (`GY__ULK != 0`), is in a leaf (`gy__tile_leaf(t) >= 0`) and that leaf is not under a hider.
+These are the same tiles the loader keeps (step 6), so nothing is written that a load would
+drop. Only when at least one tile counts, `gy_tiles_save` appends, right after the tree, one
+entry per counting tile, in the tree's pre-order (leaves from `troot`, tabs in order):
 
 ```
 ;u=<flags hex>,<uw>,<uh>,<name>|<flags hex>,<uw>,<uh>,<name>...
-H0.300([Side],[Main|Log]);u=1f,512.000,0.000,Main
+gy2:v1:H0.300([Side],[Main|Log]);u=1f,512.000,0.000,Main
 ```
 
-The flags written are `GY__ULK(t)` (never a code bit). `uw`/`uh` with `%.3f` as the ratios are. The
-name is last, so a name with commas reads right; names can't hold `|` already (the tree uses it).
-With no user locks the line is byte-equal to today, so every existing golden and test line stays
-equal. Today's loader stops after the tree and ignores the rest, so a new line also loads in an old
-build (without its user locks). With the tail a line can be up to 63 bytes per locked tile longer,
-so an app's save buffer must be `GY_TILES_LINE` bytes (section 1); a smaller buffer gets
-`gy_tiles_save() == 0` as today when a line doesn't fit. Every new test saves into
+The flags written are `GY__ULK(t)` (never a code bit). `uw`/`uh` with `%.3f` as the shares are.
+The name is the tile's whole stored label (g2.md 2.4a: the `##` part included), written with G2's
+name escape, exactly as the tree writes the same name (g2.md 2.4: `\` before `|` and the other
+bytes the grammar escapes, control bytes as `\xHH`), so a name can hold `|` or `,` and the tail
+still splits right: an entry ends only at an unescaped `|`,
+and the name is last, so the reader takes the first three fields up to the first three commas and
+the rest of the entry is the name. With no user locks the line is byte-equal to G2's, so every
+G2 golden and test line stays equal. G2's saver checks the whole line, tail included, against
+`GY__LINE_MAX` and returns 0 when it would pass it (g2.md 2.4). A tail adds up to 276 bytes per
+locked tile (2.1), so an app's save buffer must be `GY_TILES_LINE` bytes (section 1); a smaller
+buffer gets `gy_tiles_save() == 0` when a line doesn't fit. Every new test saves into
 `char[GY_TILES_LINE]`.
 
-Loader order (`gy__tiles_apply`), so the same line always gives the same tree whatever came before,
-and the line's own user locks are in force while the code-locked tiles are put back:
-1. Today's `if (!gy__init() || !line || !*line) return 0;`, then the FULL prologue (2.3):
-   `gy__ucancel()`, `udiv = -1`, `gy__uclear_all()`. No user lock left over from before the load
-   is seen by anything below.
-2. Today's tree read (`gy__tload`), unchanged. It leaves `s` just after the tree.
-3. The tail, read into a list on the stack before the re-place (one `#ifdef` block between
-   `gy__c.tloaded = 1;` and today's re-place block): if `s` starts with `;u=` and `user_lock_ok`,
-   read entries up to `GY__TILEMAX` into `struct { int t, flags; float uw, uh; } e[GY__TILEMAX]`
-   (32 entries, 512 bytes today; 64 entries, 1,024 bytes once G2 raises `GY__TILEMAX`). Each name
-   is looked up with `gy__tile_find(gy__hash(name, 0x711E))`, never `gy__tile_add` (the tree
-   reader's call): a name GUICy has no tile for is skipped, so a hostile tail can never create tile
-   slots (`ntl` is unchanged by the tail; test 10 checks it). A tile found but not in the tree after
-   step 2 (`gy__tile_leaf(t) < 0`, a closed tile) is skipped too; a tile named twice keeps the
-   first. Flags `& GY_LOCK_USER & ~code lock`; `uw`, `uh` through `gy__atof`, a non-number or a
-   value outside [0, 16384] DIPs makes that axis 0, and SIZE is dropped when both axes are 0. Then
-   the list is applied: `ulock`, `uw`, `uh` are written on those tiles now.
-4. Today's code-lock re-place loop (guicy.h:3315-3317), unchanged. Because step 3 ran first, the
-   line's user locks are in force when it calls `gy__tile_insert`. The `tab_of` branch's FULL-only
-   user-TABS line (2.2) and the fallbacks' `gy__sub_lock` (through `GY__TLK`) skip a leaf the user
-   pinned with TABS, and `gy__tile_can_split` refuses one pinned with MOVE.
-   A code-locked tile whose `tab_of` names a pinned tile therefore lands elsewhere, exactly as it
-   does for an app open (2.2); no tab joins a pinned stack through a load or an undo (test 18).
-5. Commit: for each list entry whose tile is no longer in the tree (its own re-place found no room;
-   a user-locked tile is only re-placed when it also holds a code lock), `ulock = uw = uh = 0`.
-   Then the competitor rule of `gy__ucapture`, on the final tree, in tree order: on each split the
-   first locked size found keeps the axis, a code size on the split always counts as found first,
-   so a hand-edited line can't make two locked sizes fight; an entry that loses both axes loses
-   SIZE. This step only takes user bits away, so it can't change where step 4 put anything; the
-   tree is still a function of the line alone (the SIZE bits step 5 drops were already the line's).
+**Where the tree ends.** G2's gy2 grammar refuses "junk after the end" (g2.md 2.5). In the FULL
+build the check pass treats exactly `;u=` right after the root node as the end of the tree and the
+start of the tail; any other byte there still refuses the line, as G2 says. The whole line, tail
+included, counts toward G2's `GY__LINE_MAX` (36864 in a full build). An old line (no `gy2:`) keeps
+today's rule (bytes after the tree are ignored), and a `;u=` right after its tree is read as a
+tail too. **A default build refuses a gy2 line with a tail** (G2's junk rule, unchanged in the
+default build). Revision 9 said a new line also loads in an old build; with G2 that holds only
+for lines without user locks. Section 8 names it, and section 7 asks g2 whether its default
+build should skip a `;u=` tail instead.
+
+Loader order (`gy__tiles_apply`, on G2's two passes, g2.md 2.5), so the same line always gives the
+same tree whatever came before, and the line's own user locks are in force while the code-locked
+tiles are put back:
+1. `if (!gy__init() || !line || !*line) return 0;` (G2 keeps it).
+2. G2's check pass, which writes nothing, with the tree's end as above. A refused line returns 0
+   here and nothing changes: no user lock, no ring, no `ubefore_ok`, no `udiv_n`.
+3. G2's copy of the tree and tile state on the stack (its `tl[]` copy holds `ulock`, `uw`, `uh`).
+4. The FULL prologue (2.3): `gy__ucancel()`, `udiv_n = -1`, `gy__uclear_all()`. No user lock left
+   over from before the load is seen by anything below.
+5. G2's build pass, unchanged (pre-order nodes, `gy__tile_add` for names, `tleaf_stale = 1`, then
+   `troot`, `tfocus = gy__first_leaf(troot)`, `tzoom = -1`, `tloaded = 1`).
+6. The tail, read into a list on the stack before the lock block (one `#ifdef` block between
+   G2's `tloaded = 1` and its lock block): if the tree ended at `;u=` and `user_lock_ok`, read
+   entries up to `GY__TILEMAX` (64) into `struct { int t, flags; float uw, uh; } e[GY__TILEMAX]`
+   (1,024 bytes). Each name is unescaped by G2's own unescape; an entry whose name breaks G2's name
+   rule (empty, over 63 bytes after unescaping, a bad escape or a raw control byte) is skipped,
+   and reading goes on after the next unescaped `|`. Each good name is looked up with
+   `gy__tile_find(gy__hash(name, 0x711E))` (the whole label, as G2 finds tiles), never
+   `gy__tile_add`: a name GUICy has no tile for is skipped, so a hostile tail can never create
+   tile slots (`ntl` is unchanged by the tail; test 10 checks it). A tile found but not in the tree
+   after step 5 (`gy__tile_leaf(t) < 0`, a closed tile) is skipped, and so is one whose leaf is
+   under a hider (`gy__tn_under_hider`, 2.2 "Pinned tiles and hiders"); a tile named twice keeps
+   the first. Flags `& GY_LOCK_USER & ~code lock`; `uw`, `uh` through `gy__atof` (the tail keeps
+   that leniency; G2's strict number rule is for the tree), and a value that fails `v >= 0 && v <=
+   16384` (a non-number, NaN, out of range) makes that axis 0; SIZE is dropped when both axes are
+   0. Then the list is applied: `ulock`, `uw`, `uh` are written on those tiles now.
+7. G2's lock block, unchanged: every tile with a **code** MOVE, SIZE, TABS or SPLIT lock leaves the
+   tree and is placed again by its rule (its condition reads `.lock`, 2.2). Because step 6 ran
+   first, the line's user locks are in force when it calls `gy__tile_insert`, but every tile the
+   lock block places holds a code lock, so insert reads its targets' code bits only (`GY__PLOCK`,
+   2.2 "A code-locked tile is placed as if no user lock existed"). A code-locked tile whose
+   `tab_of` names a pinned tile therefore joins that tile's stack, exactly as it does for an app
+   open and exactly as it would with the tail cut off: the tail never decides where a code-locked
+   tile goes (test 18). The tail is still read before the lock block, so the hider skip of step 6
+   sees the built tree and nothing else changes order.
+8. G2's `gy__tn_norm(troot)`, then the commit: for each list entry whose tile is no longer in the
+   tree (its own re-place found no room; a user-locked tile is only re-placed when it also holds a
+   code lock), `ulock = uw = uh = 0`. That is the whole commit. **The commit runs no competitor
+   rule** (the earlier text ran the capture's rule here; it is gone). A live state keeps a user size
+   that loses: to a code size in its container (2.2, `GY__KFIX` ranks code first at layout
+   time), to a first user size that a tree change brought into the same two-child container
+   (section 8, G2's "first side wins"; with three or more children every one holds, clamped), or
+   on an axis that no
+   longer has a container. So the loader keeps it too: what the line holds for a tile in the
+   tree is what the tile holds after the load. A losing size is simply not held by the layout,
+   exactly as live, and it holds again when the code size or the other size leaves. Any mix is
+   safe for the layout, because `GY__KFIX` and G2's own m == 2 and m >= 3 rules already pick
+   one meaning for it. So every line a live state saves loads back the same (save, load, save
+   byte-equal; tests 5b, 9, 10, 22), and an undo across such a state brings back every user
+   size. Only the capture (2.3) refuses a second size in a container; a hand-edited line may
+   hold two, and the layout then follows G2's rule. This step only takes user bits away from
+   tiles not in the tree, so it can't change where step 7 put anything; the tree is still a
+   function of the line's tree alone.
+9. G2's final checks: every re-placed tile in a leaf and `gy__tn_check() == 0` (check 11 counts
+   user locks, check 12 only code TABS, 2.2). On a failure G2 puts the copy from step 3 back (user
+   locks included) and returns 0.
+
+**A tile out of the tree holds no pin.** The saver writes no entry for it, so a stored pin
+there would be lost by the next undo (the FULL prologue clears every user lock) or reload, even
+an undo of an unrelated step. So the bits are cleared when the tile leaves the tree by the app:
+`gy_tile_close` (the public call, in the FULL build) sets `ulock = uw = uh = 0` after its
+`gy__tile_remove`, and so does closed-set part 1 of `gy__uundo` (2.3), which removes app-closed
+tiles the same way. The internal `gy__tile_remove` is **not** changed: the code placement's
+remove and insert (the loader's lock block, `gy_tile_rule`'s re-place) must keep a pin. If such
+a re-place finds no room, the FULL wrapper of `gy__tile_insert` (2.2) clears the bits of t when
+it returns with t in no leaf, the same as step 8 does on a load. A user close never meets a pin
+(CLOSE is in the user set). So no tile out of the tree ever holds stored user bits, live or
+after a load.
+
 Any other tail is ignored as today. A broken tail never fails the load. Tiles not named keep
-`ulock = 0` from step 1 (a loaded line is the whole user state).
-After the G2 line format (`gy2:v<n>:`) lands, the same `;u=` tail goes at the end of that line.
+`ulock = 0` from step 4 (a loaded line is the whole user state). If T1 is in, steps 6 and 8 each
+bump `tgen` (section 7).
 
 ### 2.5 Hooks in the existing input code
 
 - `gy__tile_keys`: before `gy__take_key`, skip `GY__TA_LOCK` when `!user_lock_ok` (the key is then
   the app's). **While `gy__udrag()`, every layout-changing tile key is refused**: swap, grow,
   shrink, flip, close, reset, lock and undo are eaten with "Let go of the drag first" and change
-  nothing (no `gy__ubegin`, so the drag's own before-line is never overwritten). Focus moves, zoom
-  and next tab still work as today (not undo steps, and they never touch `ubefore`). A key on the
-  very frame the button goes up is still refused (the drag closes after the keys run); the user
+  nothing (no `gy__ubegin`, so the drag's own before-line is never overwritten). Focus moves, zoom,
+  next tab (G2's Alt+T odometer included) and G2's `tab_menu` key still work as today (not undo
+  steps, and they never touch `ubefore`). A key on the very frame the button goes up is still refused (the drag closes after the keys run); the user
   presses it again. A key on the very press frame is not refused (the drag starts after the keys
   run, see `gy__udrag` in 2.3); it is its own step. Otherwise wrap the action branch (swap, grow,
   shrink, flip, close, reset) in `gy__ubegin()` / `gy__uend()`: a key is applied or refused inside
@@ -452,37 +716,51 @@ After the G2 line format (`gy2:v<n>:`) lands, the same `;u=` tail goes at the en
   this group. The app's own `gy_tiles_reset` is not refused (the app has the power). Option b
   (refuse reset while any user lock exists) was declined: it would leave the user with no one-key
   way back once anything is pinned.
-- `gy__tile_chrome`, dividers. **A press can nudge the divider (today's behaviour, kept).** On the
-  press frame `held` is already true (`gy__button_logic` sets `active` on `pressed[0]`), so today's
-  code (guicy.h ~3105) sets the ratio from the pointer on that frame: `(mx - t->r.x) / t->r.w`. It
-  divides by the whole node width, while `gy__tlayout` lays out `aw = avail * ratio` with `avail =
-  r.w - split`; a press in the middle of the divider gives `(aw + split/2) / r.w`, which equals the
-  old ratio only in lucky cases (ratio 0.5 with an even `avail`). So a press with no movement can
-  move the divider by up to `split/2` px and change the `%.3f` text. The FULL build does not change
-  this (keeping a grab offset would move every existing divider-drag test's end position by up to
-  `split/2` px and break `full_neutral`); instead the step rule follows the saved line: **a press
-  is an undo step exactly when the saved line changed**, like every other action.
+- `gy__tile_chrome`, dividers. G2's divider pass (g2.md 2.7 "Dividers") draws one divider per
+  pair of neighbours i, i+1 in each shown H/V container n. Its id `id` is `0x7D1Du + n` for i == 0
+  and `gy__id3(GY__K_DIV, n, i)` for i >= 1, and its gate is `gy__may_div(n, i)`. Full hooks into
+  that loop, for every divider, whatever its index. **A press can nudge the divider (today's
+  behaviour, kept).** On the press frame `held` is already true (`gy__button_logic` sets `active`
+  on `pressed[0]`), so the code sets the shares from the pointer on that frame. For m == 2 with no
+  fixed child G2 keeps today's formula to the bit: `w_0 = clamp((mx - r.x) / r.w, 0.1, 0.9)`, with
+  `mx` read through speed's `gy__mxr()` (g2.md 6, speed.md 6 rule 1). It divides by the whole node
+  width, while `gy__tlayout` lays out `aw = avail * w_0` with `avail = r.w - split`; a press in the
+  middle of the divider gives `(aw + split/2) / r.w`, which equals the old share only in lucky
+  cases (0.5 with an even `avail`). G2's share-space formula for m >= 3 (or beside a fixed child)
+  measures the edge from the pointer too, so a press there can nudge the same way. So a press with
+  no movement can move the divider by up to `split/2` px and change the `%.3f` text. The FULL build
+  does not change this (keeping a grab offset would move every existing divider-drag test's end
+  position by up to `split/2` px and break `full_neutral`); instead the step rule follows the
+  saved line: **a press is an undo step exactly when the saved line changed**, like every other
+  action.
   A drag opens as an undo step on its first held frame (the press frame):
-  `if (held && udiv != n) { gy__ubegin(); udiv = n; }`, placed before the ratio is changed.
-  **End of a divider drag**, after the divider loop: `if (udiv >= 0 && !gy__c.down[0])` (the button
-  is up: a release, or a lost button with no release message; `held` is not used, because
-  `gy__c.active` is cleared only on `released[0]`, guicy.h:3935, and stays set after a lost button):
-  `tn[udiv].used` -> `gy__uend()` (it compares the saved lines and the closed mask, so it pushes
-  exactly when the drag, or the press alone, changed the line), else -> `gy__ucancel()`; then
-  `if (gy__c.active == 0x7D1Du + udiv) gy__c.active = 0;` and `udiv = -1`. If `tn[udiv]` is gone
-  mid-drag (only an app load can do that, and it sets `udiv = -1` itself) nothing is pushed. So one
-  drag is one step, a press that leaves the saved line equal pushes nothing, a drag cut off by a
-  lost button that did change the line is one step like a released one (the layout did change, by
-  the user), and no stale before-line or stuck `active` is left. A locked divider never starts a
-  step (it is refused before `held` is set).
+  `if (held && (udiv_n != n || udiv != id)) { gy__ubegin(); udiv = id; udiv_n = n; }`, placed
+  before the shares are changed.
+  **End of a divider drag**, after the divider loop: `if (udiv_n >= 0 && !gy__c.down[0])` (the
+  button is up: a release, or a lost button with no release message; `held` is not used, because
+  `gy__c.active` is cleared only on `released[0]`, guicy.h:3935, and stays set after a lost
+  button): `tn[udiv_n].used && !tn[udiv_n].leaf` -> `gy__uend()` (it compares the saved lines and
+  the closed mask, so it pushes exactly when the drag, or the press alone, changed the line), else
+  -> `gy__ucancel()`; then `if (gy__c.active == udiv) gy__c.active = 0;` and `udiv_n = -1`. The
+  compare with `udiv` works for a hashed id too, so a lost button on divider 2 of a row of four
+  leaves no stuck `active` (test 22). If the container is gone mid-drag (an app load sets `udiv_n =
+  -1` itself; an app `gy_tile_close` can collapse it through `gy__tn_norm`), either the node is
+  free (`gy__ucancel`) or `gy__uend` compares the lines and pushes only a real change. So one drag
+  is one step, a press that leaves the saved line equal pushes nothing, a drag cut off by a lost
+  button that did change the line is one step like a released one (the layout did change, by the
+  user), and no stale before-line or stuck `active` is left. A locked divider never starts a step:
+  the loop's inline lock test (2.2 "The gates", through `GY__FIXA`) clears `held` on the same
+  frame, right after `gy__button_logic` set it and before the drag-begin line runs, and calls
+  `gy__may_div` on the press for the message.
   **Double-click to the middle**, in this order on the second press's frame: `held` is true there
   too (the second press sets `active` like the first), so the drag-begin line above runs first and
-  opens the step (`gy__ubegin`, `udiv = n`); the double-click branch does not call `gy__ubegin`
-  again. It sets `ratio = 0.5f` and `active = 0` as today, then calls `gy__uend()`, which pushes if
-  the line changed and clears `ubefore_ok`. `udiv` stays `n` until the button goes up; the end of
-  the drag then calls `gy__uend()`, a no-op because `ubefore_ok` is already 0, and clears `udiv`.
-  Until the button goes up `gy__udrag()` is true (`udiv >= 0`), so layout keys are refused ("Let go
-  of the drag first") for those frames. A double-click is two presses: the first one is an ordinary
+  opens the step (`gy__ubegin`, `udiv`, `udiv_n`); the double-click branch does not call
+  `gy__ubegin` again. It sets G2's middle (`w_i = w_{i+1} = P / 2`, so 0.5 for m == 2, today's
+  value) and `active = 0` as today, then calls `gy__uend()`, which pushes if the line changed and
+  clears `ubefore_ok`. `udiv_n` stays `n` until the button goes up; the end of the drag then calls
+  `gy__uend()`, a no-op because `ubefore_ok` is already 0, and clears `udiv_n`. Until the button
+  goes up `gy__udrag()` is true (`udiv_n >= 0`), so layout keys are refused ("Let go of the drag
+  first") for those frames. A double-click is two presses: the first one is an ordinary
   press (a step only if it nudged the line), the second is at most one more step.
 - `gy__tile_chrome`, title drags: `gy__ubegin()` where `tdrag` is set from -1 (the press). `gy__uend()`
   only in the two branches that applied a change (the stack branch after the tab is added, the swap
@@ -499,17 +777,28 @@ After the G2 line format (`gy2:v<n>:`) lands, the same `;u=` tail goes at the en
   so the flag is set in a context that is already made and the first `gy_begin` / `gy_offscreen` /
   `gy_tiles_load` can't wipe it (`gy__init` zeroes the whole context only while `!ready`). Then
   `user_lock_ok = on != 0`. On 1: `gy__tile_clash_check()` (2.1). On 0: `gy__uclear_all()`;
-  `passes >= 1`; the ring stays (its lines will load without their user locks).
+  `gy__ask(1)`; the ring stays (its lines will load without their user locks).
   Order for apps (section 1 and README): call `gy_allow_user_lock(1)` before `gy_tiles_load`, or the
   line's user locks are dropped; test 9 checks both orders. `gy_shutdown` zeroes the context and
   with it the flag, so an app that shuts down and starts again calls it again.
 
 ### 2.6 Keeping the default build's code as today
 
-- `gy__fix`, `gy_tile_keys_save`, `gy_tile_keys_load` and the re-place loop are not touched.
-- `GY__TLK(p)` is `((p)->lock | 0)` without the switch, the same expression as today's `p->lock`.
+"Today" in this section means the merged head before full (speed and G2 in).
+- `gy__fix`, `gy_tile_keys_save`, `gy_tile_keys_load` and G2's loader lock block are not touched.
+- `GY__TLK(p)` is `((p)->lock | 0)` without the switch, the same expression as G2's `p->lock`.
   Sites that index (`gy__c.tl[gy__c.tdrag].lock`) take `GY__TLK(&gy__c.tl[gy__c.tdrag])`.
-- `GY__FIXA` is `gy__fix` without the switch, so the four sites call what they call today.
+- `GY__FIXA(n, d)` and `GY__KFIX(p, c, d)` are `gy__fix(n, d)` and `gy__fix(c, d)` without the
+  switch, `GY__KNEED(p, c, d)` is `gy__tneed(c, d)` and `GY__PLOCK(n)` is `gy__sub_lock(n)`, so
+  every site (2.2) calls what G2 calls there. The `GY__FIXA` sites are `gy__may_div`, the divider
+  loop's inline "locked: no drag, no cursor" test (both children i and i+1) and `gy__ucapture`. `gy__tiles_fit`'s second round (`udrop`), the
+  gold note's `|| udrop` and `gy__tile_insert`'s `uplace` wrapper are FULL-only `#ifdef` blocks.
+- `gy__tn_check`: check 11 reads `GY__TLK` (the same expression as G2's without the switch);
+  check 12 keeps `.lock` in both builds (2.2). So the default build's check is G2's.
+- The FULL-only `;u=` end of the gy2 tree in G2's check pass (2.4) is one `#ifdef` block; the
+  default build's check pass is G2's.
+- `gy__strip`'s user pill (`*locked == 2`, 2.2) is one `#ifdef` block; the default build never
+  sets 2 and draws G2's strip.
 - `gy_tiles_load` keeps its body in place under one name macro:
   ```c
   #ifdef GUICY_TILING_FULL
@@ -518,37 +807,39 @@ After the G2 line format (`gy2:v<n>:`) lands, the same `;u=` tail goes at the en
       int r;
       if (!gy__init() || !line || !*line) return 0;          /* an empty ini value: nothing changes */
       r = gy__tiles_apply(line);
-      gy__c.uring_n = gy__c.uring_at = 0;                    /* good or broken, an app load is a new start */
+      if (r) gy__c.uring_n = gy__c.uring_at = 0;             /* an app load is a new start; a refused
+                                                                line changed nothing (G2) */
       return r;
   }
   #define GY__TLOAD_FN static int gy__tiles_apply
   #else
   #define GY__TLOAD_FN int gy_tiles_load
   #endif
-  GY__SMALL GY__TLOAD_FN(const char *line) { /* today's body; the FULL blocks inside #ifdef */ }
+  GY__SMALL GY__TLOAD_FN(const char *line) { /* G2's body; the FULL blocks inside #ifdef */ }
   ```
   so the default build compiles the same function under the same name, not a split one.
 - `gy__tile_clash_check` gains one line inside `#ifdef GUICY_TILING_FULL` in its action loop
   (2.1); the default build compiles the loop as today.
 - The reset branch's layout-lock refusal (2.5) is one line inside `#ifdef GUICY_TILING_FULL`; the
   default build's reset branch is today's.
-- The `tab_of` branch's user-TABS line (2.2) is one line inside `#ifdef GUICY_TILING_FULL`; the
-  default build's `gy__tile_insert` is today's.
+- Revision 9's FULL-only `tab_of` line is gone (2.2): G2's own `tab_of` check covers it.
 - All other additions are whole blocks inside `#ifdef GUICY_TILING_FULL`.
 
-Gate (test 1): `guicy.o` byte-equal (`cmp` of the default build's object against today's). If clang
--O2 still gives a different object for a change that is code-free in the default build (a
-different symbol order, an alignment pad), the gate falls back to all of: `.text` size equal to
-today's (`size`), `objdump -d` of each function equal except for addresses, every default golden and
-`--old-theme` hash equal, 69 + 5 tests passing. BENCH.md says which form passed.
+Gate (test 1): `guicy.o` byte-equal (`cmp` of the default build's object against the merged
+head's before full). If clang -O2 still gives a different object for a change that is code-free in
+the default build (a different symbol order, an alignment pad), the gate falls back to all of:
+`.text` size equal to the merged head's (`size`), `objdump -d` of each function equal except for
+addresses, every default golden and `--old-theme` hash equal, every default test row of the merged
+head passing (speed's and G2's rows included), with and without `--speed-off` and `--no-more`.
+BENCH.md says which form passed.
 
 ## 3. Interactions
 
 - **Locks / L1 finality.** No path writes `.lock` except `gy_tile_rule`. `ulock` is masked with
   `~lock` on every write (key, API, loader) and again on every read (`GY__ULK`), because
-  `gy_tile_rule` may add code bits later. Sizes: a code size beats a user size on every split
-  (`gy__tlayout`, 2.2), so a code size set after the user's lock, or reached by a later tree change,
-  always holds. `gy_layout_lock(1)` refuses Alt+L, the API, the reset key and undo (the reset-key
+  `gy_tile_rule` may add code bits later. Sizes: a code size beats a user size in every container,
+  at any number of children (`GY__KFIX` in `gy__tlayout`, 2.2), so a code size set after the user's
+  lock, or reached by a later tree change, always holds. `gy_layout_lock(1)` refuses Alt+L, the API, the reset key and undo (the reset-key
   refusal is new and FULL-only: today's reset key is not refused, see 2.5). Undo loads
   through the loader, which clears user locks, then re-places every code-locked tile by its rule, so
   an old ring line can't move a code-locked tile (even one locked after the line was saved). Code
@@ -557,14 +848,39 @@ today's (`size`), `objdump -d` of each function equal except for addresses, ever
   stacking with the usual "Locked: <name>", exactly as a code lock, until Alt+L on it again or the
   reset key (which clears every user lock, one undo step; see 2.5). A lock on one tab holds its whole
   stack (the gate is per leaf); only that tab shows the padlock. The app's own calls still work on
-  it (the app has the power; only the user is held), with one placement rule: a new app tile never
+  it (the app has the power; only the user is held). An app `gy_tile_close` takes the pin down
+  with the tile (2.4 "A tile out of the tree holds no pin"); one placement rule stays: a new app tile never
   stacks into a user-locked leaf, by fallback or by `tab_of` (TABS in the user set, 2.2). Undo may
   change a user lock, because each lock or unlock is its own step on the history (undo steps back
   over the lock first).
+- **G2's containers.** A container may hold any number of children (2.2: the ranking, the gate
+  and the capture work per container, over all its children). Tabbed and stacked containers
+  ("hiders") never hold a pinned tile: Alt+L refuses one under a hider, the tail loader skips it,
+  and G2's `gy_tile_arrange` refuses to hide a pinned tile (2.2 "Pinned tiles and hiders"). So
+  G2's check 11 holds for user locks too. A user may pin one tab of a shared stack; check 12 reads
+  only code TABS so that stays legal (2.2). Alt+T, the » list and G2's branch switching are not
+  layout changes and never push a step (they change only `active`, as a tab click does); a
+  `gy_tile_arrange` by the app is an app call and never pushes. Undo restores hiders and their
+  shown child with the line (G2 writes `*` for the shown child).
+- **Speed's rules (speed.md 6).** Full reads no mouse position of its own: the divider hooks sit
+  in G2's divider loop, which reads `mx` through `gy__mxr()`. Every frame request is `gy__ask(1)`
+  (in `gy__uundo`, `gy__ulock_set`, `gy__uclear_all`, `gy_allow_user_lock(0)`); full writes
+  `gy__c.passes` nowhere, so `speed_raw_reads` (c) holds. Full sets no cursor. State that drawing
+  reads: `ulock`, `uw`, `uh` live in `tl[]`, which speed's `gy__carry_same` compares as whole
+  bytes (speed.md 2.3, after Master Control's change 1); `lock_msg` is in the carry at the FULL
+  size (2.1); `active` (cleared at a lost-button end) is in the carry already. The ring,
+  `ubefore*`, `udiv`, `udiv_n`, `uplace` and `user_lock_ok` are read by no drawing code; `udrop`
+  changes the layout, so it is in the carry (2.1). Every write of them
+  and of the user locks happens on an edge (a press, a release, a key, an app call), never on a
+  pure move frame, so a settle skip can't hide a change (speed rule 3: stating it is enough). The
+  full scenes join `speed_move_audit` and `speed_settle_audit` (section 4).
 - **Scaling (D1).** `uw`/`uh` are DIPs, captured with the layout's own factor (scale x giveway, where
   scale already includes the fit zoom) and applied through `gy__fixu` x `gy__c.scale`, like rule
-  sizes. The too-small-screen zoom and the give-way rule treat user SIZE locks like code ones (they
-  enter `gy__tiles_fit` via `gy__sub_lock` and `gy__tneed` via `GY__FIXA`). Nothing new in px.
+  sizes. A user size that the layout holds counts in the need (`gy__tneed` via `GY__KNEED`, 2.2)
+  and may start the 75 % zoom like a code size; one it does not hold never counts. Below the 75 %
+  floor the user sizes give way first (`udrop`, 2.2), so give-way only ever shrinks code sizes for
+  code sizes. `udrop` changes only inside `gy__tiles_fit`, as `giveway` does, and is in the carry
+  (2.1). Nothing new in px.
 - **Keyboard focus.** Both keys are tile keys: they act only when no widget has keyboard focus
   (`gy__c.focus == 0`, today's rule), so Alt+Backspace in an edit box is never taken. Alt+L acts on
   the focused tile (Alt+arrows to reach it). Rebindable through `gy_tile_keys_load`; clash-checked;
@@ -588,9 +904,10 @@ today's (`size`), `objdump -d` of each function equal except for addresses, ever
 - **Idle.** No timer, no per-frame work. The only animation is the existing 2 s message
   (`gy_animate(2000)`), then frames stop. The ring is touched only inside input frames.
 - **Hot path.** Nothing added to pixel kernels or to plain frames; `gy__sub_lock` gains one AND/OR per
-  tab, only in tiling code; `gy__tlayout` gains one `gy__fixu` walk per split only when neither side
-  has a code size (tiling code, layout frames only); the divider loop gains one compare per frame
-  while tiles exist.
+  tab, only in tiling code; `gy__tlayout` gains, per H/V container, one pass over its children for
+  the "any code size" flag and a `gy__fixu` walk per child only when no child has a code size
+  (tiling code, layout frames only); the divider loop gains one compare per frame while tiles
+  exist.
 
 ## 4. Build changes
 
@@ -598,9 +915,17 @@ today's (`size`), `objdump -d` of each function equal except for addresses, ever
   build\gytest_full.exe tests\gytest.c ...`, and `build\guicy_full.o` beside `build\guicy.o` (for the kB
   number). `build.cmd examples` adds one gcc `-Werror` build of `hello.c` with `-DGUICY_TILING_FULL`.
 - `tests/full_tests.inc`, included from gytest.c under `#ifdef GUICY_TILING_FULL`; the TESTS rows
-  likewise (gytest_full has 69 + 22 off-screen rows and 5 + 1 windowed). New golden lines append to
-  `tests/golden/hashes.txt` (the default gytest never looks them up). The tile-keys check in
-  `v1_tests.inc` reads with `strstr`, so the longer keys line passes.
+  likewise (gytest_full has every off-screen row of the merged head plus 24 rows, and every
+  windowed row plus 1). New golden lines append to `tests/golden/hashes.txt` (the default gytest
+  never looks them up). The tile-keys check in `v1_tests.inc` reads with `strstr`, so the longer
+  keys line passes.
+- The run matrix after the merge (Master Control's change 11), all hidden through tools/low.py:
+  gytest default, `--old-theme`, `--speed-off`, `--no-more`, and `gytest_full` with each of the
+  same four switches. Grep the whole output for " FAIL" and check the exit code of every run.
+- **Speed audits.** In its own commit, full adds its scenes to `speed_move_audit` and
+  `speed_settle_audit` (speed.md 6 rule 3): the l1 scene with Main user-locked (the pill padlock),
+  the lock message showing, a divider drag held as an open undo step (`udiv_n >= 0`), and a
+  two-tab stack with one tab pinned.
 - New helpers in `full_tests.inc` (the l1 helpers `a_swap ... a_drag_out` are hard-coded to Side and
   stay usable for the Side actions): `m_swap` (focus Main, Alt+Shift+Right), `m_grow` (focus Main,
   Alt+=), `m_divider` (drag the Main/Log divider 90 px), `m_flip` (focus Main, Alt+F), `m_close`
@@ -610,32 +935,39 @@ today's (`size`), `objdump -d` of each function equal except for addresses, ever
   title, move onto Log, then `gy__c.down[0] = 0` with no release message, a frame: the lost-button
   end); `m_lost_div` (press on the Main/Log divider, move 60 px, then the same lost-button end);
   `m_divclick` (press and release in the middle of the Main/Log divider, the `a_divider` spot
-  `x = a.x + a.w + split/2`, no movement); `m_dblclick` (two `m_divclick`s inside the double-click
-  time on the test clock, as the existing divider double-click test drives it, with a save after
+  `x = a.x + a.w + split/2`, no movement; with G2 that is divider 0 of the Main/Log container);
+  `m_dblclick` (two `m_divclick`s inside the double-click time on the test clock, as the existing divider double-click test drives it, with a save after
   each press's release; test 14d holds the second press one extra frame, with no movement, before
   its release).
   `full_open(lock)` = `l1_open(lock)` then `gy_allow_user_lock(1)` and one `l1_scene` frame
   (`l1_open` calls `gy_shutdown`, which clears the allow flag with the context). It honours
   `l1_tall` (900 x 800 instead of 900 x 500) through `l1_open`, as `t_l1_flags` uses it for the
-  flip.
+  flip. `full_line(s)` = `gy_tiles_load(s)` plus one `l1_scene` frame, for the gy2 lines that
+  tests 22 and 23 load.
 
 ## 5. Tests (all off screen unless named `w_`; each draws with the 3 kernels and they agree)
 
-Scene: the l1 scene (`l1_open`): Side (code rule, left, 200 DIPs), Main, Log; 900 x 500. Every test
-first asserts the tree it expects (`H0.<r>([Side],H0.<r>([Main],[Log]))`: Log beside Main), so the
-Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
+Scene: the l1 scene (`l1_open`): Side (code rule, left, 200 DIPs), Main, Log; 900 x 500. On G2's
+tree that is two nested two-child H containers (G2 never folds or merges containers, g2.md 2.3
+`gy__tn_norm`). Every test first asserts the tree it expects
+(`gy2:v1:H0.<r>([Side],H0.<r>([Main],[Log]))`: Log beside Main), so the Main/Log divider is
+divider 0 of an H container with two children. Tests 22 and 23 load their own gy2 lines for rows
+of three or four and for hiders. All new saves use `char[GY_TILES_LINE]`. Every test also asserts
+`gy__tn_check() == 0` after each step (G2's tree checks, with check 11 counting user locks).
 
-1. **Default build unchanged** (not a test, a gate step, 2.6): `gytest.exe` all 69 + 5 pass with
-   today's goldens and `--old-theme`; `guicy.o` byte-equal to today's, or the 2.6 fallback.
+1. **Default build unchanged** (not a test, a gate step, 2.6): `gytest.exe` passes every row of
+   the merged head (speed and G2 in) with its goldens, under the default, `--old-theme`,
+   `--speed-off` and `--no-more`; `guicy.o` byte-equal to the merged head's, or the 2.6 fallback.
 2. **`full_neutral`**: run inside gytest_full, every existing test row passes against the existing
-   golden lines and `--old-theme` hashes (the FULL build with nothing turned on looks the same).
-   Plus: `gy_tiles_save` of the l1 scene equals the default build's string (a literal in the test).
+   golden lines and `--old-theme` hashes (the FULL build with nothing turned on looks the same),
+   also under `--speed-off` and `--no-more`. Plus: `gy_tiles_save` of the l1 scene equals the
+   default build's gy2 string (a literal in the test).
 3. **`full_allow_off`**: `gy_allow_user_lock(0)`, Alt+L on Main: `gy_key_pressed('L')` with Alt
    is 1 for the app, `gy_tile_locks("Main", &u)` gives u == 0, line byte-equal.
    `gy_tile_user_lock("Main", 1)` returns 0, `lock_msg` empty. `gy_tile_user_lock("Nope", 1)` with
    allow on returns 0, `lock_msg` empty.
 4. **`full_user_lock`**: one case per action, each like `l1_case`: `full_open(GY_LOCK_MOVE)`, focus
-   Main, Alt+L (u == `GY_LOCK_USER`, SIZE taken on H, on the Main/Log split), save a, the action,
+   Main, Alt+L (u == `GY_LOCK_USER`, SIZE taken on H, in the Main/Log container), save a, the action,
    save b: a == b and `lock_msg` == "Locked: Main" (for `m_stack_into` "Locked: Main" as the drop
    target). Then a fresh `full_open(GY_LOCK_MOVE)`, Alt+L twice (u == 0, "Unlocked: Main"), save a,
    the same action, save b: a != b. Actions: `m_swap, m_grow, m_divider, m_flip, m_close, m_stack,
@@ -644,28 +976,49 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
    minus the title bars, and `gy__tiles_short` can refuse the flip there for a reason that is not a
    lock, so the unlocked half's `a != b` could fail as a refused flip; at 800 px the unlocked flip
    always fits. The unlocked half also asserts `lock_msg` does not start with "Locked". `l1_tall`
-   goes back to 0 after the case. The divider refused is the Main/Log one, which `gy__may_ratio`
-   refuses because `GY__FIXA(Main, H) > 0`. Golden `full_user_padlock`: the frame with Main user-locked (the
+   goes back to 0 after the case. The divider refused is the Main/Log one, which
+   `gy__may_div(p, 0)` refuses because `GY__FIXA(Main, H) > 0` (Main is child 0 of p). Golden `full_user_padlock`: the frame with Main user-locked (the
    accent pill padlock) beside Side code-locked (the dim padlock).
 5. **`full_code_final`**: Side with code `GY_LOCK_MOVE | GY_LOCK_CLOSE`. Alt+L on Side: u ==
    `GY_LOCK_SIZE | GY_LOCK_FLOAT | GY_LOCK_TABS` (only the free bits), code lock still
    `MOVE | CLOSE`. Alt+L again: u == 0, code lock unchanged, Alt+W still refused. A Side with
    `GY_LOCK_ALL`: Alt+L refused ("Locked: Side"). A layout where only code locks exist saves with no
    `;u=` (strstr == NULL).
-   Size cases, each from `full_open(0)` with the tree asserted as H(Main, Log) inside the root split:
+   Size cases, each from `full_open(0)` with the tree asserted as H(Main, Log) inside the root
+   container:
    a. Same tile: user-lock Main, then the app calls `gy_tile_rule("Main", {.lock = GY_LOCK_SIZE, .w =
       300})`: `gy_tile_locks("Main", &u)` gives SIZE in the code lock and u without SIZE; Main's
       width is round(300 x scale), not the captured one; the save tail's flags hold no SIZE.
    b. Code size on the sibling, user tile on side a: user-lock Main (side a), then
       `gy_tile_rule("Log", {.lock = GY_LOCK_SIZE, .w = 300})`: Log's width is round(300 x scale),
-      Main takes the rest (Main.w + split + Log.w == the split's width); Main keeps its user bits and
+      Main takes the rest (Main.w + split + Log.w == the container's width); Main keeps its user bits and
       its `uw` (in the tail). The app then drops Log's lock (`gy_tile_rule("Log", {0})`): Main's width
       is its captured `uw` again.
    c. Code size on side a, user tile on side b: user-lock Log (side b; it captures H), then
       `gy_tile_rule("Main", {.lock = GY_LOCK_SIZE, .w = 300})`: Main is round(300 x scale) wide, Log
       takes the rest.
-   d. In all three the Main/Log divider is refused (`gy__may_ratio`), and through a 5-step resize
+   d. In all three the Main/Log divider is refused (`gy__may_div`), and through a 5-step resize
       sweep (900..1600 px) the code-sized tile keeps its width every step.
+   e. User sizes never make code sizes give way (2.2 "The px need" and "User sizes give way
+      first"). From `full_open(GY_LOCK_SIZE)` (Side code-sized at 200), at scale 1. **A losing user
+      size:** case b's state (Main user-locked with `uw`, then Log given code SIZE 300). Read `uw`,
+      `MIN_W = GY__TILE_MIN_W`, `s = GY__S.split`, `pad = GY__S.pad`; assert `uw > MIN_W + 40` (the
+      case needs it). Resize to `W = 200 + s + MIN_W + s + 300 + pad + 20` plus whatever the tile
+      area takes off the window (read once from `gy__tile_area()` at 900 px), so the code sizes
+      plus `MIN_W` fit at 100 % and `200 + uw + 300` does not. Frames until idle. Assert `fitz ==
+      1`, `giveway == 1`, `udrop == 0`, Log.w == round(300 x scale), Side.w == 200, Main.w ==
+      the inner container's width - s - Log.w and >= MIN_W, `lmin_w <= W`, and Main still holds
+      its user bits and `uw` (the tail is unchanged). Under revision 10's rule (`GY__FIXA` in the
+      need) this window started the zoom; this assert is the one that catches it. **A held user
+      size that is too big:** fresh `full_open(GY_LOCK_SIZE)`, lock Main (it holds H in the
+      Main/Log container, no code size there), then set Main's `uw` through the test's internal
+      access so that `200 + uw + MIN_W` fits at 85 % of a window W1 but not at 100 %, and a window
+      W2 where it does not fit even at 75 % but `200 + MIN_W + MIN_W` fits at 100 %. At W1: `fitz`
+      == 0.85 (+-0.05, G2's step), `giveway == 1`, `udrop == 0`, Main.w == round(uw x scale).
+      At W2: `udrop == 1`, `fitz == 1`, `giveway == 1`, Side.w == 200, Main's width comes from its
+      share (not `uw`), the gold note is on, Main keeps its user bits, and the save equals the one
+      at W1. Back to W1: `udrop == 0` and Main.w == round(uw x scale) again. `gy__tn_check() == 0`
+      at each step.
 6. **`full_layout_lock`**: `gy_layout_lock(1)`: Alt+L, `gy_tile_user_lock`, Alt+Shift+Backspace,
    Alt+Backspace and `gy_layout_undo` all refused, line byte-equal, user locks unchanged,
    `gy_layout_undo_count` unchanged (made 3 before). The reset key is sent with Main user-locked
@@ -680,36 +1033,67 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
    below `lmin_w` until GUICy's 75 % zoom is on (assert `fitz < 1`), lock Main there, read `uw`;
    read Main's px width P at the zoomed frame and assert `uw == P / (scale * giveway)` there, to the
    `%.3f` text. Grow the window back until the zoom is off (`fitz == 1`): Main.w ==
-   `(int)(uw * scale + 0.5f)` (the rounding gy__tlayout uses, guicy.h 2795-2796), and Main.w holds
+   `(int)(uw * scale + 0.5f)` (the rounding gy__tlayout uses, today's guicy.h 2795-2796, which G2
+   keeps verbatim for two children, g2.md 2.7), and Main.w holds
    through a second sweep. (Do not compare `uw` with Main.w / scale at 100 %: that is rounded.)
 8. **`full_size_conflict`**: `full_open(0)`, H(Main, Log): lock Main, then Log: Log's `uw` == 0 (the
-   split already has a locked size), Log still MOVE-locked. Sweep as in 7 (from `max(700, lmin_w +
-   20)`): Main.w constant, Log takes the rest, no gap (Main.w + split + Log.w == the split's width
+   container already has a locked size), Log still MOVE-locked. Sweep as in 7 (from `max(700, lmin_w +
+   20)`): Main.w constant, Log takes the rest, no gap (Main.w + split + Log.w == the container's width
    every step).
 9. **`full_line_roundtrip`**: lock Main; save gives exactly
-   `<today's tree>;u=1f,<uw>,0.000,Main` (built with sprintf of the read `uw`); keep the leaf rects.
+   `gy2:v1:<the l1 tree>;u=1f,<uw>,0.000,Main` (built with sprintf of the read `uw`); keep the leaf
+   rects.
    Restart, in the documented order: `gy_shutdown()`; `gy_allow_user_lock(1)` as the very first
    GUICy call (it makes the context itself); then `open_at(900, 500)`, `gy_scale_set(1)`, the same
    Side rule, `gy_tiles_load(line)`, three `l1_scene` frames. Assert `user_lock_ok == 1` after
    `open_at` (the flag survived the setup), Main's user bits == `GY_LOCK_USER`, every leaf rect
    equal, save byte-equal. Wrong order: `gy_shutdown()`, `open_at`, the rule, `gy_tiles_load(line)`
    with allow still off, then `gy_allow_user_lock(1)`: `gy_tile_locks("Main", &u)` gives u == 0 and
-   the save has no `;u=` (the documented loss). Worst-case buffer: open at 4000 x 2400 a scene of 32 tiles with 39-byte names, assert
-   32 single-tab leaves, save the line without tail (length T), then set every tile's `ulock =
-   GY_LOCK_USER`, `uw = uh = 16384` through the test's internal access (no capture, so no competitor
-   rule; the save writes what is stored). Save into `char[GY_TILES_LINE]`: return 1, length ==
-   T + 2,018 exactly (the tail of 2.1), length < `GY_TILES_LINE`; the test logs T and the total
-   (expected about 3.6 kB) for BENCH.md.
-10. **`full_hostile_tail`**: 12 hand-made tails on a good tree: flags `ff` and `-1`, an unknown name,
-    an entry on code-locked Side asking for `0`, `uw` of `1e30`, `-5`, `nan`, `abc`, 200 entries, a
-    tail without commas, `;u=` alone, a name of 60 bytes, two locked sizes on one split. Each loads
-    with return 1, no crash, user bits always `& GY_LOCK_USER & ~code`, out-of-range axes 0, Side on
-    its l1 invariant (x, 200 DIPs, one tab), the two-sizes line keeps only the first. After every
-    load `gy__c.ntl` equals its value before the load (the 200-entry tail has 200 new names and
-    creates no tile slot; names are looked up, never added, 2.4).
+   the save has no `;u=` (the documented loss). **Two pins in nested containers** (2.3 capture
+   scope, 2.4 step 8): fresh `full_open(0)`, tree asserted as H(Side, H(Main, Log)). Alt+L on Side
+   (it captures H in the root container: `GY__FIXA` of the Main/Log container on H is 0), then
+   Alt+L on Main (it captures H in the Main/Log container). Assert both have SIZE with `uw > 0`;
+   read Side.w and Main.w; save S1 (its tail holds both entries). `gy_tiles_load(S1)`, three
+   `l1_scene` frames: return 1, both still have SIZE and the same `uw` text, Side.w and Main.w
+   unchanged, save S2 == S1 byte for byte. Once more through an undo: focus Log (unlocked), Alt+W
+   (allowed, and it changes the line; a grow on Log would move divider 0 of the Main/Log
+   container, which `gy__may_div` refuses beside pinned Main, and the load just before cleared the
+   ring). Assert count == 1, then Alt+Backspace: count == 0, Log is back in the tree, the save ==
+   S1, both widths unchanged. **A closed pinned tile** (2.4 "A tile out of the tree holds no
+   pin"): fresh `full_open(0)`, Alt+L on Main, then `gy_tile_close("Main")` by the app:
+   `gy_tile_locks("Main", &u)` gives u == 0 and the save has no `;u=`. Save Sa,
+   `gy_tiles_load(Sa)`, save Sb: Sa == Sb byte for byte. **Worst-case buffer** (this is also the full-build
+   case of g2_load_bounds, g2.md 4.3, which full adds because G2 lands first): a fresh context with
+   no tiles at 4000 x 2400, with `gy_allow_user_lock(1)` called right after `gy_shutdown` and before
+   the first load (gy_shutdown clears the allow flag, and 2.4 step 6 reads the `;u=` tail only when
+   `user_lock_ok` is set), loads G2's H chain `gy2:v1:H0.500([n0],H0.500([n1],...))` with 64 names,
+   each 63 control bytes written escaped as `\xHH` (63 H containers, no hider, 16,830 bytes). Assert
+   return 1, 64 single-tab leaves, and the save without tail byte-equal to the loaded line (length
+   T == 16,830). Then set every tile's `ulock = GY_LOCK_USER`, `uw = uh = 16384` through the test's
+   internal access (no capture, so no competitor rule; the save writes what is stored). Save into
+   `char[GY_TILES_LINE]`: return 1, length == T + 17,666 == 34,496 exactly (the tail of 2.1),
+   length < `GY_TILES_LINE`. Reload that line: return 1, `gy__tn_check() == 0`, and the save is
+   byte-equal to the loaded line (2.4 step 8 drops nothing for a tile in the tree; the layout
+   holds only one size per container, but every tile keeps its stored bits). A 36,865-byte line is refused (G2's `GY__LINE_MAX`), with the layout as it
+   was. The test logs T and the total for BENCH.md.
+10. **`full_hostile_tail`**: 16 hand-made tails on a good gy2 tree: flags `ff` and `-1`, an
+    unknown name, an entry on code-locked Side asking for `0`, `uw` of `1e30`, `-5`, `nan`, `abc`,
+    200 entries, a tail without commas, `;u=` alone, a name of 64 bytes after unescaping, a name
+    with a bad escape (`\q`), a name with a raw control byte, an escaped name that matches a tile
+    (`A\|B` for the tile "A|B", which gets its bits), and two locked sizes in one container. Each
+    loads with return 1, no crash, user bits always `& GY_LOCK_USER & ~code`, out-of-range axes 0,
+    bad names skipped with the entries after them still read, Side on its l1 invariant (x, 200
+    DIPs, one tab). The two-sizes line (Main and Log, both with H, in the Main/Log container)
+    keeps both entries: both tiles hold SIZE and their `uw`, the layout holds only Main's (G2's
+    "first side wins", Log takes the rest), and save, load, save is byte-equal. After every load `gy__c.ntl` equals
+    its value before the load (the 200-entry tail has 200 new names and creates no tile slot;
+    names are looked up, never added, 2.4; at most 64 entries are read).
+    The tree's end: `gy2:v1:[Main];x=1` and `gy2:v1:[Main] ;u=1f,0,0,Main` are refused (G2's junk
+    rule; only `;u=` right after the tree is a tail), with the layout as it was.
     Empty loads: `gy_tiles_load("")` and `gy_tiles_load(NULL)` with Main user-locked and 2 undo
     steps made: both return 0, Main's user bits unchanged, the save byte-equal, count still 2. A
-    broken line (`"H0.5([Main"`): returns 0, the tree is empty as today, count 0.
+    broken line (`"H0.5([Main"`, and `gy2:v1:[]`): returns 0, and with G2 the layout, focus, zoom,
+    Main's user bits and the count (2) are all as before (G2 never half-applies a line, 2.3).
     Same line, different past: load line X after a state with Main user-locked, and after a state
     with no user locks: the two trees (save without tail) are byte-equal.
 11. **`full_allow_off_load`**: with allow off, load the line from 9: u == 0, save has no tail. Allow
@@ -746,16 +1130,16 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
        A divider press without movement (`m_divclick`) is a step exactly when it changed the saved
        line (2.5). It starts from its own fresh `full_open(0)` (the last-tile close above leaves
        count 2 and no Main/Log divider), with the tree asserted as H(Main, Log) inside the root
-       split, as in test 5, and count == 0. From that fresh start: save Lx before, Ly after, assert
+       container, as in test 5, and count == 0. From that fresh start: save Lx before, Ly after, assert
        `count == (strcmp(Lx, Ly) != 0)`,
-       `ubefore_ok == 0` and `udiv == -1`; the test logs which way it went (for the l1 scene at
+       `ubefore_ok == 0` and `udiv_n == -1`; the test logs which way it went (for the l1 scene at
        900 px it is expected to nudge, since the root and Main/Log ratios are not 0.5 with an even
        avail, but the assert does not depend on it).
     b. Tab click: make a two-tab stack (`m_stack`), then `gy_tiles_load` of the line just saved (an
        app load clears the ring: count 0); `m_tabclick` on the inactive tab: the active tab changes,
        count stays 0.
     c. Drags and keys: fresh `full_open(0)`. Save La; `m_lost_div` (it moved the divider): count 1,
-       `gy__c.active == 0`, `udiv == -1`. Save Lb; press on Main's title, move onto Log's lower
+       `gy__c.active == 0`, `udiv_n == -1`. Save Lb; press on Main's title, move onto Log's lower
        edge, Alt+= mid-drag: refused, "Let go of the drag first", count still 1; release: the swap
        applies, count 2. Save Lc; press on the Main/Log divider, move 60 px, Alt+= and Alt+L
        mid-drag: both refused, Main has no user lock; release: count 3. Save Ld; one Alt+= on Main:
@@ -772,11 +1156,15 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
        double-click branch never both push. The second press's frame sends no key (keys run
        before the divider loop, so a key there would be applied as its own step, 2.3). On the next
        frame, with the button still down and no movement, Alt+= is sent: refused ("Let go of the
-       drag first", count unchanged, `udiv` == that node, so `gy__udrag()` is true). After the
-       release `udiv == -1`, `ubefore_ok == 0`, and one undo gives L1 byte for byte.
+       drag first", count unchanged, `udiv_n` == that container and `udiv` == its divider 0 id
+       `0x7D1Du + n`, so `gy__udrag()` is true). After the release `udiv_n == -1`, `ubefore_ok == 0`, and one undo gives L1 byte for byte.
 15. **`full_undo_gate`**: put a hostile line into the ring through the test's internal access
-    (`gy__upush("H0.900([Main],[Side])", 0)`, Side code-locked): undo leaves Side back on its rule
-    place (l1 invariant). Closed-set part 1: save L, the app calls `gy_tile_close("Log")`, push L
+    (`gy__upush("H0.900([Main],[Side])", 0)`, an old-format line, Side code-locked): undo leaves
+    Side back on its rule place (l1 invariant). **A step that can't be read:** two steps made, then
+    `gy__upush("gy2:v1:[]", 0)` (a line G2 refuses): Alt+Backspace returns nothing done, the message
+    is "Undo lost: the saved layout could not be read", the line is byte-equal to before, and the
+    count is 0. The same after two real steps and `gy_tiles_version(2)` (the ring holds `gy2:v1:`
+    lines): `gy_layout_undo()` returns 0, the layout is unchanged, the count is 0. Closed-set part 1: save L, the app calls `gy_tile_close("Log")`, push L
     (which holds Log) through internal access, undo: Log is not in the tree, `hidden == 1`, and it
     stays out through three `l1_scene` frames. Part 2: a tile the app opened after the snapshot is
     back after one `l1_scene` frame. Empty tree: save L, the app calls `gy_tile_close` on Side, Main
@@ -793,31 +1181,40 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
 17. **`full_undo_load_clears`**: 3 steps, then `gy_tiles_load(good line)`: count 0.
 18. **`full_app_place`**: `full_open(0)`, lock Main. The app opens "Tool" (no rule): Tool is not in
     Main's leaf, Main's leaf has one tab, Main's rect is unchanged. The app opens "Notes" with
-    `tab_of = "Main"`: Notes does not join Main's leaf (TABS in the user set; it opens by the
-    fallback, in another leaf or wrapping the root), Main's leaf still has one tab and Main's rect
-    is unchanged. Unlock Main, close and reopen Notes: now it stacks with Main (the rule is honoured
-    again). Code TABS control: fresh `full_open(0)`, `gy_tile_rule("Main", {.lock = GY_LOCK_TABS})`,
-    no user lock, the app opens Notes with `tab_of = "Main"`: without T4, Notes joins Main's leaf, as
-    today (the FULL line reads only user bits, 2.2); with T4 landed, Notes does not join it (T4's
-    code-TABS check). Whichever of full and T4 lands second writes the with-T4 form.
-    Through the loader (2.4 step 4): fresh `full_open(0)`, the app adds a rule "Pin" with `tab_of =
-    "Main"` and code `GY_LOCK_MOVE` (so the loader re-places it), user-locks Main, then opens Pin:
-    Pin is not in Main's leaf. Save L (Main pinned, Pin elsewhere). `gy_tiles_load(L)`: Main's leaf
-    has one tab, Pin is in the tree but not in Main's leaf, the save == L. The same through an undo:
-    make one grow step on Log, then Alt+Backspace (which loads the ring's copy of L): Main's leaf
-    still has one tab. And the line with the tail cut off (`;u=` and after removed), loaded: Pin now
-    joins Main's leaf (no user lock, the rule is honoured), which shows the tail's bits were in force
-    during the re-place and not only after it. The "not in Main's leaf" asserts pass only with the
-    2.2 line in the `tab_of` branch (guicy.h:2872-2874 alone stacks Notes and Pin into Main), so this
-    test is the one that proves the line is there.
+    `tab_of = "Main"`: Notes does not join Main's leaf (TABS in the user set, seen by G2's `tab_of`
+    check through `gy__sub_lock`; it opens by the fallback, in another leaf or wrapping the root),
+    Main's leaf still has one tab and Main's rect is unchanged. Unlock Main, close and reopen
+    Notes: now it stacks with Main (the rule is honoured again). Code TABS control: fresh
+    `full_open(0)`, `gy_tile_rule("Main", {.lock = GY_LOCK_TABS})`, no user lock, the app opens
+    Notes with `tab_of = "Main"`: Notes does not join Main's leaf (G2's own code-TABS check, in
+    every build).
+    A code-locked tile ignores the pin (2.2 "A code-locked tile is placed as if no user lock
+    existed", 2.4 step 7): fresh `full_open(0)`, the app adds a rule "Pin" with `tab_of = "Main"`
+    and code `GY_LOCK_MOVE` (so the loader re-places it), user-locks Main, then opens Pin: Pin
+    joins Main's leaf (two tabs, Main's rect unchanged, Main still holds `GY_LOCK_USER`),
+    `gy__tn_check() == 0`. Save L (Main pinned, with its tail). Through the loader:
+    `gy_tiles_load(L)`: Pin is in Main's leaf, Main still pinned, the save == L. The line with the
+    tail cut off (`;u=` and after removed), loaded: Pin is in Main's leaf too, and the save equals
+    L with its tail cut off: the tree part of both saves is byte-equal, so the tail did not change
+    where the code-locked tile went. Through an undo: load L again (count == 0), focus Log
+    (unlocked), Alt+W (allowed, and it changes the line; a grow on Log would be refused beside
+    pinned Main, so no step would be made). Assert count == 1, then Alt+Backspace, which loads
+    the ring's copy of L through `gy__tiles_apply` and so runs the lock block with `GY__PLOCK`:
+    count == 0, Pin is in Main's leaf and the save == L.
+    These asserts pass only when insert reads its targets through
+    `GY__PLOCK` (2.2); a build that reads `GY__TLK` there fails the "joins Main's leaf" asserts.
+    The 'Tool' and unlocked 'Notes' cases above are unchanged: the pin holds against unlocked app
+    tiles.
 19. **`full_fuzz`**: the l1 fuzz (10,000 events, same seed scheme, which already sends the reset key
     at `r < 86`) plus Alt+L, Alt+Backspace, keys sent mid-drag, and loads of lines with `;u=` tails.
-    After each event: Side on its scaled l1 invariant; count <= 16; `udiv == -1` whenever
-    `down[0] == 0`. **Zoom and give-way (option b).** A user SIZE lock can raise the need above a
+    It also loads gy2 lines with a row of three and with a TABBED container around Log (Side and
+    Main outside it). After each event: Side on its scaled l1 invariant; count <= 16; `udiv_n ==
+    -1` whenever `down[0] == 0`; `gy__tn_check() == 0`; no user-locked tile under a hider. **Zoom and give-way (option b).** A user SIZE lock can raise the need above a
     fuzz resize (700..1299 x 400..699). Alt+L can capture Main at 600-980 px. `gy__tneed`
-    (guicy.h:2766, through `GY__FIXA`) sums it with Side's 200, Log's minimum, the splits and the pad,
+    (guicy.h:2766, through `GY__KNEED` where the layout holds it, 2.2) sums it with Side's 200, Log's minimum, the splits and the pad,
     `gy__tiles_fit` (2774-2786) sets `fit_want < 1` and `gy_begin` (3464) applies it. Side is then
-    drawn at round(200 x 0.75..0.95) px, or less under give-way. A load with a `;u=` tail or an app
+    drawn at round(200 x 0.75..0.95) px, or less under give-way (a user size never causes
+    give-way: below the 75 % floor it drops out first, `udrop`, 2.2). A load with a `;u=` tail or an app
     open can do the same without a resize, so clamping the resizes would not be enough. So the fuzz
     does not keep the window above `lmin_w`; it checks the scaled form instead. Let
     `k = gy__c.scale * (gy__c.giveway > 0 ? gy__c.giveway : 1)`, read after the event's frames (the
@@ -834,17 +1231,20 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
     which a tile is in the tree that was not before it; the l1 fuzz makes no app `gy_tile_open`
     calls, so these are the tiles `gy__tile_ensure` puts back after an undo, load or reset), a
     leaf-out event (an event after which a tile that was in the tree is not: a close, or a title drop
-    that stacked a leaf away), or a code size now competes on that split (`gy__fix` of the sibling
-    > 0; the code size then holds, which the invariant checks instead, as round(size x k) px). After
+    that stacked a leaf away), or a code size now competes in that container (`gy__fix` of another
+    child > 0; the code size then holds, which the invariant checks instead, as round(size x k)
+    px). After
     a leaf-out event, or a zoom or give-way event as above, the check is instead: the pinned tile is
     still in the tree with the same user bits. Why: a close or
     stack-away of an unlocked sibling is legal, and `gy__tile_remove` (guicy.h ~2936) puts the
-    sibling in the parent's place, so H(Side,H(Main,Log)) with Main pinned becomes H(Side,Main) and
+    sibling in the parent's place (G2's `gy__tn_norm` replaces a one-child container by its child),
+    so H(Side,H(Main,Log)) with Main pinned becomes H(Side,Main) and
     Main's size and place change; and the close check reads only the closed tile's own bits
     (guicy.h:3071), so an unlocked tab may leave a pinned stack. The tree path and the rect origin
-    are not checked at all: a leaf-out changes the path, and a divider on a higher split of the same
-    direction can move the pinned leaf without changing its size (`gy__fix` and `gy__fixu` return 0
-    across a same-direction split, guicy.h ~2741), which the gate allows for code sizes today too.
+    are not checked at all: a leaf-out changes the path, and a divider in a higher container of the
+    same direction can move the pinned leaf without changing its size (`gy__fix` and `gy__fixu`
+    return 0 for an H/V container on its own axis, g2.md 2.7), which the gate allows for code sizes
+    too.
     Over the run: at least one user lock taken, one undo applied, one reset that cleared a
     user lock, one key refused mid-drag, one unlocked tile moved and one resized. The test LOGs how
     many events ended with `fitz < 1` or `giveway < 1` (a count only, no minimum).
@@ -870,38 +1270,82 @@ Main/Log divider is an H divider. All new saves use `char[GY_TILES_LINE]`.
     `DefWindowProc`. The test asserts it too: both counts in its proc stay 0. Asserts after Alt+L: `gy_tile_locks("Main",
     &u)` gives u == `GY_LOCK_USER`, count == 1. Then the same four messages with `VK_BACK` in place of
     'L': count == 0, u == 0. Then wait out the 2 s message, then 60 s: 0 frames and 0 presents. Read through `gy_get_stats()`:
-    `frames` (every `gy_end`) and `frames_drawn`, which is the present count for a window:
-    `gy__present` has one call site, guicy.h:3934, `if (gy__c.dirty_tiles) { gy__c.frames_drawn++;
-    if (gy__c.hwnd) gy__present(); }`. Both deltas over the 60 s must be 0. No new field.
+    `frames` (every `gy_end`), `frames_drawn`, and speed's `presents` (speed.md 2.1, the one
+    present counter every group uses since speed). Today `gy__present` has one call site,
+    guicy.h:3934, `if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present();
+    }`, and speed counts each present in `presents`. All three deltas over the 60 s must be 0. No
+    new field.
+22. **`full_nary`** (G2's rows). `full_open(0)`, then `full_line` of
+    `gy2:v1:H0.250,0.250,0.250([Side],[Main],[Log],[Tool])` (one H container, four children; Side
+    keeps its rule and no code lock, so the loader re-places nothing). Lock Main: SIZE taken on H
+    (no other child holds a size). Lock Log: Log's `uw` == 0 (Main holds a size in that
+    container), Log still MOVE-locked. Dividers 0 and 1 (both touch Main) are refused by
+    `gy__may_div` with "Locked: Main"; divider 2 (Log/Tool, id `gy__id3(GY__K_DIV, n, 2)`) moves:
+    a +60 px drag moves it by 60 px within 1 px, Main.w is unchanged, and it is one undo step
+    (`udiv` held that hashed id; after the release `udiv_n == -1`, `ubefore_ok == 0`; one undo gives
+    the line before the drag byte for byte). `m_lost_div` on divider 2: count + 1, `gy__c.active ==
+    0`, `udiv_n == -1`. A code size on another child: `gy_tile_rule("Tool", {.lock = GY_LOCK_SIZE,
+    .w = 150})`: Tool is round(150 x scale) px, Main's user size is not held (Main's width comes
+    from its share) but kept in `uw` and in the tail; the app drops Tool's lock: Main.w is
+    round(`uw` x scale) again. Through a 5-step resize sweep (900..1600 px) each held size keeps its
+    px and the four widths plus three splits fill the container. Then Alt+W on Tool (unlocked
+    now): the row has three children, Main keeps its width, and the step undoes to the four-child
+    line byte for byte.
+    Golden `full_nary_pinned`: the four-child row with Main pinned.
+23. **`full_hiders`** (G2's tabbed and stacked containers). `full_open(0)`, `full_line` of
+    `gy2:v1:H0.300([Side],T0.500([Main],[Log]))`. Alt+L on Main (shown in the TABBED container):
+    refused, "Can't pin a tile inside tabs: Main", u == 0, line byte-equal, count 0.
+    `gy_tile_user_lock("Main", 1)` returns 0. The same with `S` (STACKED). A tail entry for Main on
+    that line (`...;u=1f,0.000,0.000,Main`): loads with return 1, Main has no user bits. Arrange:
+    `full_line` of the l1 tree, lock Main, then `gy_tile_arrange("Main", GY_ARR_TABBED)`: returns 0
+    (G2's hider rule through `GY__TLK`), the line byte-equal. Shared stack: make [Main|Log] (an
+    `m_stack`), lock Main (the active tab): u == `GY_LOCK_USER`, `gy__tn_check() == 0` (check 12
+    reads code TABS only, 2.2); Side's title dropped on the stack's middle is refused ("Locked:
+    Main"); save, load the line again: return 1, Main still pinned, save byte-equal. Undo over a
+    hider: from the l1 tree, the app calls `gy_tile_arrange("Main", GY_ARR_TABBED)` (an app call,
+    no step), the user grows Side (one step), undo: the line is the tabbed one byte for byte (G2's
+    `T...*k` restores the shown child).
 
 ## 6. Size estimate
 
-FULL build: about +2.30 kB of code (keys, the drag refusal and two branches 0.35, the cancel and
-end calls on the close and reset early exits 0.02, the reset
-refusal under the layout lock and the three empty-tree guards in undo 0.05, the `tab_of` user-TABS
-line 0.03, ring, closed mask
-and undo with both closed-set parts 0.45, cancel and the divider step 0.15, `gy__fixu` and the
-ranked layout 0.1, the save tail 0.3, the tail loader with its checks, the entry list and the
-commit step 0.55, capture 0.2, the key text for messages 0.05, the allow call with its init and
-clash check, and the clash-check skip 0.05) plus about 69,716 bytes of zeroed static data (BSS, not
-in the exe).
-Default build: +0 bytes (2.6). PLAN-v2 said +1 kB; the extra is the hostile-tail checks, the size
-capture and the review fixes. BENCH.md gets both numbers for the FULL build: code kB
+FULL build: about +2.5 kB of code (keys, the drag refusal and two branches 0.35, the cancel and
+end calls on the close and reset early exits 0.02, the reset refusal under the layout lock and the
+three empty-tree guards in undo 0.05, ring, 64-bit closed mask and undo with both closed-set parts
+and the refused-line case 0.47, cancel and the divider step 0.15, `gy__fixu`, `gy__kfix` and the
+ranked layout over N children 0.15, the save tail with G2's name escape 0.3, the tail loader with
+its checks, the unescape, the entry list and the per-container commit step 0.6, the `;u=` end of
+the gy2 tree 0.03, capture over a container's children and the hider refusal 0.22, the user pill
+in `gy__strip` 0.03, the key text for messages 0.05, the allow call with its init and clash check,
+and the clash-check skip 0.05, `gy__kneed`, the second fit round with `udrop` and the gold-note
+term 0.08, `gy__sub_lockc`, `GY__PLOCK` and insert's `uplace` wrapper 0.04). Revision 9's `tab_of` line (0.03) is gone: G2's check covers it.
+Static data: about 626,856 bytes of zeroed BSS (2.1), not in the exe.
+Default build: +0 bytes over the merged head (2.6). PLAN-v2 said +1 kB; the extra is the
+hostile-tail checks, the size capture, the review fixes and the N-child rules. BENCH.md gets both numbers for the FULL build: code kB
 (`guicy_full.o` text minus `guicy.o` text) and BSS bytes (`gy__c` size from both, via `size` or a
 `sizeof(gy__c)` print in gytest_full), and test 9's worst line length. There is no cap.
 
 ## 7. Dependencies on other groups
 
-- **Needs nothing first.** It sits on L1 as built (gate, loader re-place, `gy__fix`, tile keys).
-- **g2** (containers, `gy2:v<n>:` lines, 64 tiles): if g2 lands first, put the `;u=` tail on the new
-  line, keep G2's public `#define GY_TILES_LINE 36864` (g2.md 2.1 "The public define") as section
-  1's define in place of 4096, with G2's `#define GY__LINE_MAX GY_TILES_LINE` (g2.md owns that
-  number; see 2.1), size the loader's entry list by `GY__TILEMAX` (64) and make the closed mask
-  `uint64_t`; `gy__ucapture` walks
-  n-child containers (the "competitor" check becomes "no other child of that container holds a size
-  on its axis"), and the ranking in `gy__tlayout` becomes "code sizes first over all children, user
-  sizes only if no child holds a code size". If full lands first, g2 keeps the tail, the mask, the
-  ranking and the ring working; `old_layouts` and `full_line_roundtrip` must pass on g2's tree.
+- **Needs speed and G2 first.** The wave order is speed, then g2, then full, each branch cut from
+  the merged head of the one before (Master Control's change 11). Full sits on L1 as built (gate,
+  loader re-place, `gy__fix`, tile keys) as G2 rewrites it.
+- **speed:** full follows speed.md 6's rules (section 3, "Speed's rules"): `gy__ask` for frames,
+  no mouse reads of its own, `lock_msg` at the FULL size in `gy__carry`, its scenes in both speed
+  audits, and the three new tile fields in speed's member-size sum for `gy__tile`.
+- **g2** (containers, `gy2:v<n>:` lines, 64 tiles): full is written on G2's tree. What it takes
+  from g2.md: the node struct and child lists (2.2), the `gy__tn_*` API (`gy__tn_under_hider`,
+  `gy__tn_check`, `gy__tn_norm`, `gy__tile_leaf`, 2.3), divider ids and `gy__may_div` (2.3, 2.7),
+  the two-pass loader with its copy and restore (2.5), the gy2 grammar and name escape (2.4,
+  2.4a), the public `GY_TILES_LINE 36864` and `GY__LINE_MAX` (2.1), the hider rule (2.8), and
+  `gy__strip`'s `*locked` out field (2.3). Full adds the `;u=` tail on the gy2 line, sizes the
+  entry list by `GY__TILEMAX` (64), keeps a `uint64_t` closed mask, and works the capture, the
+  ranking and the commit per container over all children (2.2, 2.3, 2.4). Full also adds
+  g2_load_bounds' full-build case, because it lands second (test 9). **Two notes for g2's own
+  round**: (1) done in wave A's P1 round: g2.md 2.8's last bullet now says "check 11 counts
+  user locks; check 12 reads the code TABS lock only, full.md 2.2", so a builder who follows
+  g2.md ships the check 12 that full needs. (2) A default build refuses a gy2 line that carries a `;u=` tail (G2's junk rule, 2.4 here);
+  if a line from a FULL-built app should load in a default build, g2's default check pass would
+  need to end the tree at `;u=` too (a few bytes). Until then section 8 names the loss.
 - **t1** (drop zones, Alt+drag, divider menu): every new user drop or menu action must call
   `gy__ubegin`, then `gy__uend` only when applied and `gy__ucancel` on every other end, refuse while
   `gy__udrag()` if it is not the drag itself, and go through the gate via `GY__TLK`. The user set has
@@ -909,11 +1353,11 @@ capture and the review fixes. BENCH.md gets both numbers for the FULL build: cod
   stack zone shows over a pinned leaf. **If T1 is in, every lock and undo write bumps `tgen`**
   (t1.md 2.7 owns `tgen` and its writer list; t1.md 7 asks this of full): `gy__ulock_set` when it
   changes `ulock`, `gy__uclear_all` when it clears a bit, the loader's tail apply and its commit
-  step (2.4 steps 3 and 5), and every undo apply (`gy__uundo`). One `tgen++` each, so T1's
+  step (2.4 steps 6 and 8), and every undo apply (`gy__uundo`). One `tgen++` each, so T1's
   drop-zone verdict cache never shows a stack zone over a just-pinned leaf. Without T1 there is no
   `tgen` and nothing to do.
-- **t4** (tab_of): T4 makes the tab_of branch honour code TABS; 2.2 and test 18's control follow it
-  once T4 is in.
+- **t4** (tab_of): T4 asks the `tab_of` branch to honour code TABS; G2 already does (g2.md 2.7),
+  so full has no `tab_of` line of its own any more (2.2) and test 18's control expects G2's rule.
 - **t4** (floating): FLOAT in `GY_LOCK_USER` must be honoured by float and scratchpad; float moves are
   undo steps; floating tiles count in the closed mask as today's hidden ones do.
 - **t2, t3, t6** (layout types, workspaces, resize mode, presets): each user change follows the same
@@ -923,22 +1367,31 @@ capture and the review fixes. BENCH.md gets both numbers for the FULL build: cod
 - **w2** (menubar Alt letters): Alt+L may clash with an app menu letter; the existing clash check
   turns the tile key off with a banner, which is the agreed behaviour.
 - **w5** (inner windows, lockable): if inner windows take user locks, they reuse `gy__ulock_set`.
-- **speed, g1, p1, t5, w1, w3, w4, w6**: no dependency. w6 (second window): the ring lives in the
-  context, so each context gets its own (another 69,716 bytes of BSS each); nothing to do now.
+- **g1, p1, t5, w1, w3, w4, w6**: no dependency. w6 (second window): the ring lives in the
+  context, so each context gets its own (another 626,856 bytes of BSS each); nothing to do now.
 
 ## 8. Risks
 
 - **A user SIZE lock that is too big** raises the window's minimum and can push GUICy into its 75 %
-  zoom, then give-way. That is the same rule as code locks and it is visible (gold note); unlocking
-  undoes it. The capture refuses no size; tests 7 and 8 sweep only widths above `lmin_w`. The fuzz
-  (test 19) does reach the zoom and give-way, so its Side check is scaled by `scale x giveway` and
-  its pinned-size check is skipped on any event that touches the zoom or give-way.
-- **Locked sizes competing.** Two locked sizes on one split can't both hold. Code beats user always
-  (2.2), so L1 finality holds whatever order the locks came in. Between two user sizes the capture
-  and the loader give an axis only to the first; layouts reached later (a tree change bringing two
-  user sizes under one split) fall back to "first side wins", as for two code sizes today. A losing
-  size still counts in `gy__tneed` (as a losing code size does today), so the fit zoom may start
-  one step early in that case, never late. The fuzz invariant (test 19) skips events after which a
+  zoom, like a code size; the zoom is a uniform scale, so every code size keeps its DIPs. It never
+  causes give-way: when the user sizes don't fit even at 75 %, they drop out of the need and the
+  layout first (`udrop`, 2.2 "User sizes give way first"), and give-way then runs on the code
+  sizes alone. So a user pin never shrinks a developer size. It is visible (the gold note shows
+  while `udrop` is set) and growing the window or unlocking undoes it; the pin and its `uw` stay.
+  A user size that loses to a code size in its container is not held and does not count in the
+  need at all (`GY__KNEED`, 2.2). The capture refuses no size; tests 7 and 8 sweep only widths
+  above `lmin_w`, test 5e checks the drop. The fuzz (test 19) does reach the zoom and give-way, so
+  its Side check is scaled by `scale x giveway` and its pinned-size check is skipped on any event
+  that touches the zoom or give-way.
+- **Locked sizes competing.** In one container, code beats user always (2.2), so L1 finality
+  holds whatever order the locks came in. Between two user sizes the capture gives an axis only
+  to the first in a container. The loader keeps what the line holds (2.4 step 8), as a live state
+  does, so a hand-edited line may bring two; it and layouts reached later (a tree change bringing two user
+  sizes into one container) follow G2's rule for code sizes: with two children "first side wins",
+  with three or more every one holds, clamped to the room (g2.md 2.7). A user size that loses to
+  another user size (two children, "first side wins") still counts in the need, as a losing code
+  size does today, so the fit zoom may start one step early in that case, never late; one that
+  loses to a code size never counts (`GY__KNEED`, 2.2). The fuzz invariant (test 19) skips events after which a
   tile entered or left the tree, and checks the code size instead where one now competes.
 - **Undo surprising the user**: undo brings back a tile the user closed only when the step it goes
   back to had it open; it never reopens one the app closed (closed-set part 1). Focus is kept by
@@ -960,8 +1413,18 @@ capture and the review fixes. BENCH.md gets both numbers for the FULL build: cod
 - **A divider drag cut off by a lost button** keeps its last position and is one undo step, as a
   released drag is (2.5); `active` is cleared so the divider does not stay stuck. A title drag cut
   off the same way drops nothing and is no step.
-- **The 69,716-byte ring** is static data; harmless for exe size, but `gy__c` grows. If someone embeds
-  GUICy where BSS matters, they leave the switch off.
+- **The 627 kB ring** (626,856 bytes with `ubefore`, 2.1) is static data; harmless for exe size,
+  but `gy__c` grows by that much. If someone embeds GUICy where BSS matters, they leave the switch
+  off. Any by-value copy of `gy__c` (speed's audit driver, Master Control's change 2) must not sit
+  on the stack in `gytest_full`.
+- **Stack.** `gy__uend` puts 36 kB on the stack; `gy__uundo` about 79 kB (its 36 kB copy, G2's
+  loader at about 42 kB, the 1 kB entry list; 2.3). Fine on the 1 MB main-thread stack; the doc
+  comment of `gy_layout_undo` says so, for apps that drive GUICy from a small worker-thread stack.
+- **A FULL line with user locks does not load in a default build** (2.4 "Where the tree ends"):
+  G2's default check pass refuses the `;u=` tail as junk and keeps the layout as it was. A line
+  without user locks has no tail and loads in both. Section 7 asks g2 whether to change that.
+- **A changed `gy_tiles_version` drops the undo history** at the next undo (2.3: the ring's lines
+  carry the old version, G2 refuses them, the ring is cleared with a message).
 - **Key clashes**: Alt+L and Alt+Backspace may already be app keys; the clash check covers apps
   that call `gy_keys_owned`. An app that doesn't loses those keys to GUICy only while the switch is
   compiled in and (for Alt+L) user locks are allowed.
@@ -1215,3 +1678,158 @@ P2, declined: none other than the default keys-loader change above.
   it throws away what the user is still doing); a lock on one tab holds the stack, stated (a leaf
   lock declined: the lock follows the tile through saves and moves); BSS reported; `fitz` divided
   once; a loaded line is the whole user state.
+
+## Master Control wave A review (2026-11-29)
+
+Source: reviews/EVAL-waveA-2026-11-29-0107.md, change 4 (full), plus the review's other notes
+that touch full (changes 1, 2 and 11, and "Memory"). Each change, and where it went:
+
+1. **Rebased on G2's N-ary tree.** Status line and build order (top); section 0 says full works on
+   G2's tree. Every tree walk now uses G2's node (`arr`, `first`/`next`, `nkids`) and API.
+2. **`gy__fixu` over `first`/`next`** (2.2 code block): a leaf as before; an H/V container on its
+   own axis 0; across, and for a hider, the biggest child. The same rule as G2's `gy__fix`.
+3. **The N-child ranking** (2.2): new `gy__kfix(p, c, d)` and `GY__KFIX`: "code sizes first over
+   all children; user sizes only if no child holds a code size". It replaces the `fa`/`fb` user
+   pass and is used by every layout-sense read of a fixed child (`gy__tlayout` for m == 2 and
+   m >= 3, the divider drag's `F_k` and `U`, grow/shrink, `gy__tn_unlink`). `GY__FIXA` stays for
+   the gates, now `gy__may_div` (was `gy__may_ratio`). Both macros expand to G2's `gy__fix` call in
+   the default build (2.6).
+4. **`gy__ucapture`'s competitor rule per container** (2.3): no child of the container, the leaf's
+   own branch included, may hold a locked size on that axis. The loader's commit (2.4 step 8)
+   uses the same per-container rule.
+5. **`udiv` as G2's divider id** (2.1, 2.3, 2.5): `uint32_t udiv` (0x7D1Du + n for divider 0,
+   `gy__id3(GY__K_DIV, n, i)` otherwise) plus `int udiv_n` (its container; -1 = none). Drag
+   begin, end, lost-button `active` clear and double-click rewritten for any index. The old
+   `active - 0x7D1Du` safety net in `gy__udrag` is dropped, with the reason. Tests 14 and 22 use it.
+6. **A `uint64_t` closed mask** (2.1, 2.3): `uclosed[16]`, `ubefore_closed`, `gy__uclosed_now`,
+   `gy__upush`; a note on G2's slot reuse.
+7. **`GY_TILES_LINE` 36864 everywhere** (section 1 block, 2.1 line bound, 2.3 buffers, 6, 7, 8):
+   no 4096 left. G2's define is kept, not added again. Line bound now G2's: 17,024 + 17,666 =
+   34,690 bytes.
+8. **Stack budget stated** (section 1 doc comment of `gy_layout_undo`, 2.3, 8): `gy__uend` 36 kB,
+   `gy__uundo` about 79 kB (36 kB copy + G2's loader about 42 kB + 1 kB entry list).
+9. **Speed rule 3 and speed's other rules** (section 3 "Speed's rules", 2.1, 2.3, 2.5, 4): user
+   locks change only on edges, which is stated; every `passes` write became `gy__ask(1)`; the
+   divider uses `gy__mxr`; `lock_msg` at the FULL size (now `[80]` for G2's 63-byte names) in the
+   carry; the new tile fields in speed's member-size sum (review change 1); full's scenes join both
+   speed audits (review change 11).
+10. **The tail on the gy2 line** (2.4): names written with G2's escape and read with its unescape;
+    in the FULL build the gy2 check pass ends the tree at `;u=` (G2 refuses other junk). A default
+    build refuses a gy2 line with a tail (section 8, and a note for g2 in section 7).
+11. **The loader order on G2's two passes** (2.3, 2.4, 2.6): the FULL prologue runs after G2's
+    check pass and copy, so a refused line changes nothing (no user lock cleared, ring kept); the
+    wrapper clears the ring only on success; G2's restore brings user locks back with `tl[]`.
+12. **Undo of a line G2 refuses** (2.3, section 1, test 15, 8): the ring is cleared with "Undo lost:
+    the saved layout could not be read" (say after a `gy_tiles_version` change).
+13. **Hiders** (2.2 "Pinned tiles and hiders", 2.3, 2.4, 3, test 23): Alt+L refuses a tile under
+    a tabbed or stacked container; the tail skips one; G2's `gy_tile_arrange` refuses to hide a
+    pinned tile. Check 11 counts user locks; check 12 reads code TABS only, so one tab of a shared
+    stack may stay pinned (2.2). g2.md 2.8 needs "11 only" in g2's round (section 7).
+14. **The `tab_of` line is gone** (2.2, 2.6, 6, 7, test 18): G2's own `tab_of` check reads
+    `gy__sub_lock`, which sees user TABS through `GY__TLK`, and honours code TABS in every build.
+15. **The padlock pill moves into `gy__strip`** (2.2, 2.6): `*locked = 2` for a user lock, the
+    pill counted in G2's one width measure.
+16. **Tests adjusted to G2's tree** (section 5): gy2 literals; `gy__tn_check() == 0` after every
+    step; `gy__may_div`; "container" for "split"; test 9's worst line is G2's 64-tile chain
+    (34,496 bytes with the tail; also g2_load_bounds' full-build case, which full adds); test 10's
+    broken lines keep the layout, plus escape and junk cases; test 18's control expects G2's rule;
+    test 19 loads rows of three and a tabbed container; test 21 also reads speed's `presents`.
+    New: test 22 `full_nary` (a four-child row, divider 2's hashed id, a code size on another
+    child) and test 23 `full_hiders`. Row count: every merged-head row plus 24 off-screen and 1
+    windowed (section 4).
+17. **Test matrix** (section 4, tests 1 and 2; review change 11): default, `--old-theme`,
+    `--speed-off`, `--no-more`, for gytest and gytest_full, hidden through tools/low.py, every
+    FAIL line grepped and every exit code checked.
+18. **Memory** (2.1, 6, 7, 8): BSS about 626,848 bytes; the w6 note and the risk updated; a
+    pointer to review change 2 (no by-value `gy__c` copy on the stack in `gytest_full`).
+19. **Size** (section 6): about +2.4 kB (was +2.30): the N-child rules, the tail escape, the hider
+    refusal, the refused undo and the pill in, the `tab_of` line out.
+
+Still to do before coding, as the review asks: one critic pass on just this delta. Behaviour is
+unchanged except where G2 forces it (a refused line keeps the layout and the ring; a pinned tile
+can't be inside tabs; a FULL line with a tail does not load in a default build).
+
+### P1 round (2026-11-29)
+
+Four P1s from Master Control's wave A review. Each was checked against guicy.h (0.5.0:
+`gy__tneed` 2764-2769, `gy__tiles_fit` 2774-2786, `gy__tile_can_split` 2831-2833, insert's stack
+reads 2885-2892, the gold note 3900) and g2.md (2.3, 2.7, 2.8, 4.3). All four were real.
+
+1. **The need used a size the layout never holds, so a user size could cause give-way.** True:
+   the leaf term of `gy__tneed` read `GY__FIXA`, the layout ranks with `GY__KFIX`. Fixed: new
+   `GY__KNEED(p, c, d)` (2.2 code block): each child of an H/V container counts on its axis as
+   max(its need, its `GY__KFIX` px); the leaf term is G2's (code sizes only). `GY__FIXA` is kept
+   only for the divider gate and the capture. New "User sizes give way first" (2.2): when the user
+   sizes don't fit even at 75 %, `udrop = 1` drops them from the need and the layout before
+   give-way touches a code size. New field `udrop` (2.1, in speed's carry). Went to: section 0,
+   the API comment of `gy_tile_user_lock`, 2.1, 2.2, 2.6, section 3 "Scaling", test 5e (new case:
+   test 5b's state at a width where code sizes plus `MIN_W` fit at 100 % but `uw` does not:
+   `fitz == 1`, `giveway == 1`, Log == round(300 x scale), Side == 200 px; plus a held user size
+   too big for 75 %), test 19's text, section 8 (both size bullets). BSS +8 bytes (626,856; item
+   18 of the list above still shows the old figure).
+2. **A user pin moved a code-locked tile.** True: insert's `tab_of` and stack checks read
+   `gy__sub_lock` through `GY__TLK` for every tile, and test 18 asserted that the tail decided
+   Pin's place. This reverses the fifth review's P2 answer ("Loader order let a re-placed
+   code-locked tile join a pinned stack"), which picked the other way and so broke section 0 and
+   L1. Fixed: while insert places a tile with a code lock, its target reads (the `tab_of` check,
+   the focused-leaf stack, the "any stack" loop, `gy__tile_can_split`) read code bits only, through
+   `gy__sub_lockc` and `GY__PLOCK` (2.2 "A code-locked tile is placed as if no user lock
+   existed"); new field `uplace` (2.1). The user's pin still holds against user actions and
+   unlocked app tiles. Went to: section 0, the API comment, 2.1, 2.2, 2.4 step 7, 2.6, test 18
+   (the loader, cut-tail and undo cases reversed: Pin joins Main's leaf with or without the tail
+   and the tree part of the save is the same; Tool and unlocked Notes unchanged). If the user
+   would rather have user pins win over code placement, that is a user decision; this spec now
+   follows section 0 and the L1 rule.
+3. **The loader's commit judged entries in the wrong scope.** True: "every other entry under that
+   container" also hit entries in inner containers, so Side pinned at the root plus Main pinned
+   in the Main/Log container did not round-trip. Fixed: 2.4 step 8 now uses the capture's own
+   scope (each entry competes only in its nearest container on each axis, against that
+   container's children, code sizes first); 2.3's capture says the same in so many words. Test 9
+   gains "Two pins in nested containers" (save, load, save byte-equal, both widths unchanged, also
+   through an undo).
+4. **Check 12 contradicted g2.md.** True: g2.md 2.8 said checks 11 and 12 both count user locks.
+   Fixed in g2.md itself: 2.8's last bullet and the `gy__tn_check` comment in 2.3 now say check 11
+   counts user locks and check 12 reads code TABS only; g2.md 4.3's pointer is now "full.md 2.4
+   step 8" and "per container" (was "step 5", "per split"). g2.md's own wave A section has a line
+   for it. Here: 2.2's check 12 bullet and section 7 note (1) say it is done.
+
+No new test rows (cases went into tests 5, 9 and 18), so section 4's row count stands. Size
+(section 6): about +0.12 kB, now about +2.5 kB in all. One critic pass on this round is still
+due before coding.
+
+### P1 round 2 (2026-11-29)
+
+Five P1s from Master Control's wave A review. Each was checked against guicy.h (the divider
+loop's inline lock test at ~3097, `gy_tile_close` at 2975-2980) and g2.md (2.7 "Dividers" and
+grow/shrink, 4.3). All five were real.
+
+1. **The divider loop's inline lock test was not a `GY__FIXA` site.** True: `gy__may_div` only
+   gives the message; the loop's "locked: no drag, no cursor" test clears `held` after
+   `gy__button_logic` set it, and it read `gy__fix`. Fixed: it is a named `GY__FIXA` site for
+   children i and i+1 (2.2 "The gates", 2.6). 2.5's "before `held` is set" now says the test
+   clears `held` on the same frame, before the drag-begin line.
+2. **The loader's commit dropped user sizes a live state keeps.** True: step 8 dropped every
+   user size in a container with a code size, and the second of two user sizes, while 2.2 and
+   tests 5b, 5e and 22 keep them live; undo and reload lost them for good. Fixed: step 8 only
+   clears tiles that left the tree; no competitor rule on load (2.4 step 8). The capture's note
+   (2.3), test 9's worst-case reload (now byte-equal), test 10's two-sizes line (both kept, the
+   layout holds the first), the "Locked sizes competing" risk (section 8) and g2.md 4.3's
+   full-build note were updated to match.
+3. **Tail entries for closed pinned tiles.** True: the saver wrote every tile with user bits,
+   the loader skipped those not in the tree. Fixed: the saver writes only tiles in a leaf not
+   under a hider, in pre-order (2.4). New rule "A tile out of the tree holds no pin" (2.4): the
+   app's `gy_tile_close` and undo's closed-set part 1 (2.3) clear the tile's user bits; the
+   internal `gy__tile_remove` used by code placement does not; the insert wrapper clears them on
+   "no room" (2.2). Section 3 says the app's close takes the pin down. Test 9 gains "A closed
+   pinned tile" (pin Main, app closes it, save, load, save byte-equal).
+4. **The undo legs of tests 9 and 18 never undid anything.** True: a grow on Log moves divider
+   0 beside pinned Main, which `gy__may_div` refuses, and the load just before had cleared the
+   ring. Fixed: both now use Alt+W on Log (unlocked), assert count == 1 before Alt+Backspace and
+   count == 0 after, then the old asserts.
+5. **`lock_msg[80]` was too short.** True: "Can't pin a tile inside tabs: " is 30 bytes, so 30 +
+   63 + 1 = 94. Fixed: `[96]` in the FULL build (2.1, with every message's size), the carry's
+   declaration and `speed_carry_fields`' sum likewise (2.1), and the `udrop` note's reference.
+   Item 9 of the list above still shows the old `[80]`.
+
+No new test rows. Size: no real change (a few clears and a saver test). One critic pass on this
+round is still due before coding.
