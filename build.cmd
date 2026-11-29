@@ -1,6 +1,6 @@
 @echo off
 rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW target).
-rem   build.cmd          gytest.exe and probe_dwrite.exe, plus build\guicy.o (the library alone)
+rem   build.cmd          gytest.exe, gytest_full.exe and probe_dwrite.exe, plus build\guicy.o and guicy_full.o (the library alone)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
 rem   build.cmd examples examples\hello.c and fifteen.c from a bare folder, with clang and with MinGW gcc
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
@@ -19,6 +19,9 @@ if /i "%1"=="examples" goto examples
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+rem the GUICY_TILING_FULL build (plans/full.md 4): user locks, layout undo, the title menu
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_TILING_FULL -c -o build\guicy_full.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_TILING_FULL -static -o build\gytest_full.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\probe_dwrite.exe tests\probe_dwrite.c || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
@@ -27,7 +30,7 @@ clang %CLANG_FLAGS% %W% -static -o build\gystress.exe bench\gystress.c -lgdi32 -
 rem the twin with speed's per-frame code compiled out (plans/speed.md 4.5): tools\speed_gate.py compares the two
 clang %CLANG_FLAGS% %W% -DGY__SPEED_OUT -static -o build\gystress_out.exe bench\gystress.c -lgdi32 -luser32 -lpsapi || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyspike.exe bench\gyspike.c -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32 || exit /b 1
-echo built build\gytest.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o
+echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
 exit /b 0
 
 :examples
@@ -41,8 +44,10 @@ for %%C in (clang gcc) do (
 )
 pushd work\exbuild\clang
 for %%F in (hello fifteen) do clang %CLANG_FLAGS% %W% -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
 pushd work\exbuild\gcc
 for %%F in (hello fifteen) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
-echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe
+echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe hello_full.exe
