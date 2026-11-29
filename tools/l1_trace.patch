@@ -1,0 +1,58 @@
+# g2.md 4.1: apply to the commit before G2 (2a5c686): git apply tools/l1_trace.patch
+# Adds only gytest's --trace switch and l1_fuzz's trace line (work\l1_fuzz_trace_old.txt); no library change.
+diff --git a/tests/gytest.c b/tests/gytest.c
+index e3e0f05..f7eb70a 100644
+--- a/tests/gytest.c
++++ b/tests/gytest.c
+@@ -20,6 +20,8 @@
+ #include <string.h>
+ 
+ static int g_isa;                              /* the kernels the current run uses */
++static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
++static void l1_trace(int i, unsigned rng);
+ static char g_log[16384];                       /* what a test reports (shown with its result) */
+ 
+ static int frame_open(int w, int h) {
+@@ -140,6 +142,19 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
+ #include "l1_tests.inc"
+ #include "speed_tests.inc"
+ 
++/* --trace (g2.md 4.1): one line per l1_fuzz event: its index, the generator state before it and the
++   saved line before it */
++static void l1_trace(int i, unsigned rng) {
++    static FILE *f;
++    char line[512], path[MAX_PATH];
++    if (g_isa != GY_ISA_AVX2) return;
++    if (!f) { snprintf(path, sizeof path, "%s\\work\\l1_fuzz_trace_old.txt", g_root); f = fopen(path, "w"); }
++    if (!f) return;
++    if (!gy_tiles_save(line, sizeof line)) line[0] = 0;
++    fprintf(f, "%d %u %s\n", i, rng, line);
++    fflush(f);
++}
++
+ /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
+ static const gy_theme g_old_theme = {
+     GY_RGB(30,31,34), GY_RGB(40,41,45), GY_RGB(50,52,57), GY_RGB(64,66,72), GY_RGB(224,226,230), GY_RGB(160,164,172), GY_RGB(100,103,110),
+@@ -322,6 +337,7 @@ int main(int argc, char **argv) {
+         else if (!strcmp(argv[a], "--windowed")) windowed = 1;
+         else if (!strcmp(argv[a], "--old-theme")) old_theme = 1;
+         else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
++        else if (!strcmp(argv[a], "--trace")) g_trace = 1;
+         else named = 1;
+     }
+     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
+diff --git a/tests/l1_tests.inc b/tests/l1_tests.inc
+index 600ed26..93439a8 100644
+--- a/tests/l1_tests.inc
++++ b/tests/l1_tests.inc
+@@ -209,7 +209,9 @@ static int t_l1_fuzz(void) {
+     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
+     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
+     for (i = 0; i < 10000 && !bad; i++) {
+-        unsigned r = l1_rand() % 100;
++        unsigned r;
++        if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
++        r = l1_rand() % 100;
+         gy_tiles_save(before, sizeof before);
+         if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); key(l1_scene, (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
+         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500); l1_drag(x0, y0, (int)(l1_rand() % 900), (int)(l1_rand() % 500)); }
