@@ -2,6 +2,8 @@
 
 Each spec builds its stated default unless the user picks otherwise.
 
+**Decided by Master Control at the user's word, 2026-11-29** (the user: "Give those questions to mcp and let him decide"). Every question takes its default except 6, 10 and 25, marked below.
+
 ## Faster input path (speed.md)
 
 1. If the 9-round median puts GUICy under the Win32 controls app per mouse move, may README and compare.md say 'a mouse move costs less than native Win32 controls' (with the method linked)? Default: the numbers go into BENCH.md and compare.md only, and the README sentence stays out until you say yes.
@@ -26,7 +28,7 @@ Each spec builds its stated default unless the user picks otherwise.
 ## T1 drop zones (t1.md)
 
 6. Dragging a title onto the edge of a tile will split that tile on that side, with a preview, instead of swapping the two tiles as it does today. Swapping stays on Alt+Shift+arrows. Is that fine, or should holding Ctrl on release keep today's swap (about +0.1 kB)?
-   **Built unless you say otherwise:** split on drop, no Ctrl swap.
+   **Decided:** YES, holding Ctrl on release keeps today's swap (+0.1 kB): drag-to-swap stays one key away. (was: split on drop, no Ctrl swap.)
 
 ## P1 docks and row items (p1.md)
 
@@ -42,7 +44,7 @@ Each spec builds its stated default unless the user picks otherwise.
    **Built unless you say otherwise:** per-tile Alt+L only.
 
 10. Should lock, unlock and undo also be one click away with the mouse (a right-click menu on a tile's title), or keys and the app's own menu only?
-   **Built unless you say otherwise:** keys and the app's own menu only.
+   **Decided:** YES, a right-click menu on a tile's title with Lock / Unlock / Undo (plus Close and Float where they exist). Items a developer lock forbids show disabled with "Locked by the app"; it never offers to undo a developer lock. (was: keys and the app's own menu only.)
 
 ## T2 layout types (t2.md)
 
@@ -101,7 +103,7 @@ Each spec builds its stated default unless the user picks otherwise.
 ## W2 menus and tabs (w2.md)
 
 25. Menu letters against the default tile keys (Alt+F flip, Alt+W close, Alt+T next tab meet File, Window, Tools). Pick one. (a) The menu letter wins, the tile key goes off, and a gold banner shows on every start until the key is changed in the ini. (b) The menu letter wins quietly while the tile key is still its default, and the banner shows only when the user's own ini key clashes. (c) The default tile keys that clash move to Alt+Shift letters, so no default ever clashes, and old ini lines keep what they say.
-   **Built unless you say otherwise:** (a): the menu letter wins, gold banner until the ini key changes.
+   **Decided:** (c). The default tile keys that clash (Alt+F, Alt+W, Alt+T) move to Alt+Shift+letter; old ini lines keep what they say; the gold banner shows only when the user's OWN ini key clashes. (was: (a): the menu letter wins, gold banner until the ini key changes.)
 
 ## W3 every button, slider and edit box (w3.md)
 

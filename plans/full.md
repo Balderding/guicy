@@ -8,6 +8,10 @@ lists, 64 tiles, gy2 lines and `gy__tn_*` API. The changes are listed in "Master
 review (2026-11-29)" at the end. The eighth review's P1 and the older answers are kept there too.
 Revision 11 (2026-11-29): wave A's four P1 fixes (need ranking and user give-way, code placement
 ignores user pins, the commit's scope, check 12 in g2.md), listed in "P1 round" at the end.
+Revision 12 (2026-11-29): the user's answer to question 10 (QUESTIONS.md): a right-click menu on
+a tile's title (2.7, tests 24 and 25), listed in "Question 10 round" at the end.
+Revision 13 (2026-11-29): two menu P1s (a pick never moves the focus; Unlock is live only for
+bits the user can see), listed in "Menu P1 round" at the end.
 
 **Build order.** Full is built on the merged head after speed and G2 (speed, then g2, then full).
 Where this spec cites a guicy.h line, it is today's 0.5.0 line; G2 moves most tiling code, so the
@@ -30,7 +34,11 @@ refuses both, and an undone line is loaded by the same loader that puts every co
 on its rule place. The default build is the same program as the merged head before full (speed
 and G2 in; `guicy.o` byte-equal is the target; 2.6 says what counts if the compiler breaks byte
 equality). Everything works on G2's tree: containers with any number of children, tabbed and
-stacked containers, 64 tiles, gy2 lines.
+stacked containers, 64 tiles, gy2 lines. (c) **The title menu** (2.7): a right-click on a tile's
+title opens a small menu with Lock or Unlock, Close and Undo layout (and Float, once T4 adds it).
+Each row does exactly what its key does, through the same gate. A row a code lock forbids is
+shown greyed with the hint "Locked by the app"; the menu never offers to unlock or undo a code
+lock. The keys stay as they are.
 
 ## 1. Public API (guicy.h, after `gy_tiles_reset`, inside `#ifdef GUICY_TILING_FULL`)
 
@@ -85,7 +93,10 @@ add locks of their own (gy_allow_user_lock); they never weaken yours." README ge
 two keys in the key table (with "default" beside each, since both can be rebound), and one sentence
 beside `gy_tiles_save`: "With GUICY_TILING_FULL save into a buffer of GY_TILES_LINE bytes; a smaller
 one can return 0 once the user has locked tiles." And beside `gy_tiles_load`: "Call
-gy_allow_user_lock(1) before gy_tiles_load, or the line's user locks are dropped." `GY_LOCK_FLOAT` in the user set does nothing until
+gy_allow_user_lock(1) before gy_tiles_load, or the line's user locks are dropped." README, in the
+tiling part: "With GUICY_TILING_FULL a right-click on a tile's title opens a menu: Lock or Unlock,
+Close, Undo layout. Rows your locks forbid are greyed and say Locked by the app." No new public
+function: the menu is GUICy's own chrome (2.7). `GY_LOCK_FLOAT` in the user set does nothing until
 T4 builds floating; it is there so a user lock taken today still means "pinned" after T4.
 
 Tile key names (gy_tile_keys_save/load): `lock` (default Alt+L) and `undo` (default Alt+Backspace).
@@ -136,6 +147,11 @@ user's bits (`GY__ULK`, `gy_tile_locks`, the padlock, `gy__fixu`, the save tail)
   `int user_lock_ok;` (gy_allow_user_lock);
   `char uring[16][GY__ULINE]; uint64_t uclosed[16]; int uring_at, uring_n;` (`#define GY__ULINE
   GY_TILES_LINE`);
+  `user_lock_ok` and `uring_n` are read while drawing: the title menu (2.7) shows the Lock and
+  Unlock rows only when `user_lock_ok`, and greys Undo layout with "Nothing to undo" when
+  `uring_n == 0`. So both go in speed's `gy__carry` (4-byte group, one `#ifdef`, like `udrop`), in
+  `gy__carry_take` and in `speed_carry_fields`' member sum in the FULL build. 8 bytes. The ring's
+  lines, `uclosed[]` and `uring_at` stay out: no drawing code reads them;
   `char ubefore[GY__ULINE]; uint64_t ubefore_closed; int ubefore_ok;` (the line and the user-closed
   set at the start of the current user action);
   `uint32_t udiv; int udiv_n;` (the divider whose drag is open as an undo step: `udiv` is its
@@ -823,6 +839,13 @@ bump `tgen` (section 7).
 - The reset branch's layout-lock refusal (2.5) is one line inside `#ifdef GUICY_TILING_FULL`; the
   default build's reset branch is today's.
 - Revision 9's FULL-only `tab_of` line is gone (2.2): G2's own `tab_of` check covers it.
+- The title menu (2.7): the strip's `rtab` / `rtab_r` out fields and the one line in
+  `gy__strip` that sets them, the open line in the leaf chrome, the `gy__umenu()` call after the
+  leaf loop and the `gy__umenu_run()` call after `gy__tile_keys()` are each one `#ifdef` block.
+  So is the leaf chrome's focus-on-press line (2.7 "A pick never moves the focus"): the FULL form
+  adds `&& !gy__upop()`, the default form is speed's line as today, and `gy__upop` itself is a
+  FULL-only block.
+  The default build has no title menu: a right-click on a title does nothing, as today.
 - All other additions are whole blocks inside `#ifdef GUICY_TILING_FULL`.
 
 Gate (test 1): `guicy.o` byte-equal (`cmp` of the default build's object against the merged
@@ -832,6 +855,161 @@ the default build (a different symbol order, an alignment pad), the gate falls b
 addresses, every default golden and `--old-theme` hash equal, every default test row of the merged
 head passing (speed's and G2's rows included), with and without `--speed-off` and `--no-more`.
 BENCH.md says which form passed.
+
+### 2.7 The title menu (question 10, decided 2026-11-29)
+
+The user's rule: every feature one click or one key away. The keys stay as they are (Alt+L,
+Alt+Backspace, Alt+W, and T4's Alt+F2 later). This adds the click.
+
+**What the user sees.** A right-click on a tile's name in its title bar opens a small menu at the
+pointer. The menu is for that tile (the tab right-clicked, in a stack), not for the focused one.
+Rows, top to bottom:
+
+| Row | Shown when | Greyed, with this hint | Does |
+|---|---|---|---|
+| Lock | `user_lock_ok` and the stored `ulock == 0` | "Locked by the app" when `layout_lock`, or when the code lock leaves no free bit (`(GY_LOCK_USER & ~lock) == 0`); "Can't pin a tile inside tabs" when the leaf is under a hider (`gy__tn_under_hider`) | `gy__ulock_set(t, 1)` |
+| Unlock | `user_lock_ok` and the stored `ulock != 0` | "Locked by the app" when `layout_lock`, or when a code lock now hides every stored bit (`GY__ULK(&tl[t]) == 0`) | `gy__ulock_set(t, 0)` |
+| Close | always | "Locked by the app" when the code lock holds CLOSE or `layout_lock`; "Locked by you" when only the user's bits hold CLOSE (`GY__ULK`) | `gy__uclose(t)` (below) |
+| Float | only once T4 is in (section 7) | T4's gate, with the same two hints | T4's float action |
+| Undo layout | always | "Locked by the app" when `layout_lock`; "Nothing to undo" when `uring_n == 0` | `gy__uundo()` |
+
+The rules for code locks:
+- **A code lock is never offered to the user.** Unlock shows only for the user's own stored bits
+  and clears only `ulock` (2.3), so the tile's code lock is the same after it. Unlock is live only
+  when `GY__ULK(&tl[t]) != 0`, so at least one bit the user can see gets freed. When a later code
+  lock hides every stored bit, the title shows the code padlock, not the user pill (the pill needs
+  `GY__ULK && !lock`), and an "off" leaves the tile just as locked. So the row is greyed there,
+  with "Locked by the app": a live "Unlock" would promise to free a tile only the app holds.
+  Alt+L still clears those hidden stored bits (2.3, 2.5), so the action stays one key away. A tile with only a
+  code lock shows Lock, greyed when the code lock leaves nothing to add. With some bits free,
+  Lock is live and adds only the free bits, as Alt+L does.
+- **Undo never undoes a code lock.** Code locks are never in a saved line (section 3), and undo
+  loads through the loader that puts every code-locked tile back on its rule (2.3). So the row
+  can't move or free a code-locked tile.
+- **The layout lock is the app's lock**, so under `gy_layout_lock(1)` every row is greyed with
+  "Locked by the app".
+- With `gy_allow_user_lock(0)` there is no Lock and no Unlock row (the app turned user locks off);
+  Close and Undo layout stay, as their keys do.
+
+A greyed row is drawn by today's disabled look (`text_off`) and picks nothing; the menu stays
+open. Its hint is a normal tip: it shows after the usual 500 ms while the pointer is on the row
+(`gy__tip_draw`, today's tip box: `tip` fill, `border`, `text`). No new colours. Esc closes the
+menu, a click outside closes it, and so does a pick (today's context-menu rules).
+
+**Built from the existing popup machinery.** The menu is a plain right-click menu:
+`gy_context_begin`, one `gy_menu_item` per row, `gy_context_end` (guicy.h ~2385-2410). Greyed rows
+are wrapped in `gy_disable_begin` / `gy_disable_end`, which is also how W2 says to grey a row
+(w2.md section 1). The labels are plain ("Lock", no `&`, no `\t`), so they draw the same before
+W2 and through W2's plain-row path after it (w2.md 2.7). So the menu works on today's code and is
+restyled by W2 with no change here. It uses the one popup slot, so a combo, another context menu,
+G2's » list or T1's divider menu can never be open at the same time (g2.md 2.3 "When the » list
+is open").
+
+**How it opens.** Under the switch `gy__strip_t` gains two out fields, `int rtab; gy__ir rtab_r;`
+(the shown tab a right button was released over this frame, and its rect; `rtab = -1` none). In
+`gy__strip`, where each shown tab's rect is known, one line sets them on
+`gy__c.released[1] && gy__mouse_in(tab)`. The leaf chrome, after its `gy__strip` call: when
+`rtab >= 0`, no drag is held (`!gy__udrag()`) and `!gy__c.disabled`, it sets `umenu = tile + 1`
+and `umenu_r = rtab_r`. Only leaf title strips open it. G2's TABBED strips and STACKED title
+rows name containers, not tiles, and get no menu in this group.
+
+New context fields (tiling block, under the switch): `int umenu;` (the tile whose menu is open,
+plus 1; 0 none, so a zeroed context is right), `int umact;` (a picked row waiting to run, 0
+none), `gy__ir umenu_r;` (the rect it opened on). All three are drawing or input state, so they
+go in speed's `gy__carry` (4-byte group, one `#ifdef`, like `udrop`), in `gy__carry_take` and in
+`speed_carry_fields`' member sum in the FULL build. 24 bytes.
+
+```c
+#ifdef GUICY_TILING_FULL
+enum { GY__UM_LOCK = 1, GY__UM_UNLOCK, GY__UM_CLOSE, GY__UM_UNDO };   /* T4 adds GY__UM_FLOAT */
+
+/* one row; why != NULL: greyed, never picked, its hint as a tip */
+GY__SMALL static int gy__umrow(const char *label, const char *why, int row) {
+    int hit;
+    if (why) gy_disable_begin();
+    hit = gy_menu_item(label);
+    if (why) {
+        gy_disable_end();
+        if (gy__mouse_in(gy__c.last)) gy__tip_draw(gy__id3(GY__K_TMENU, gy__c.umenu - 1, 1 + row), why);
+    }
+    return hit && !why;
+}
+
+/* after the leaf loop in gy__tile_chrome: draws the open menu, keeps the pick for the next frame */
+GY__SMALL static void gy__umenu(void) {
+    int t = gy__c.umenu - 1, leaf;
+    gy__ir last = gy__c.last; uint32_t last_id = gy__c.last_id;
+    if (t < 0) return;
+    leaf = gy__tile_leaf(t);
+    if (leaf < 0) { gy__c.umenu = 0; return; }      /* the tile left the tree: nobody draws the
+                                                       menu, so today's code closes it */
+    gy__c.last = gy__c.umenu_r; gy__c.last_id = gy__id3(GY__K_TMENU, t, 0);
+    if (gy_context_begin()) {
+        /* rows as in the table; each gy__umrow that returns 1 sets gy__c.umact */
+        gy_context_end();
+    } else gy__c.umenu = 0;                         /* closed (Esc, a click outside, a pick) */
+    gy__c.last = last; gy__c.last_id = last_id;
+}
+#endif
+```
+
+`GY__K_TMENU` is a new kind constant, the next free value after G2's and T1's (g2.md 2.3 "Ids"),
+so the menu's owner id and the tip ids are G2-style hashed ids. `gy__c.last` and `last_id` are put
+back, so the app's next `gy_tip` or `gy_context_begin` never sees the title.
+
+**When the pick runs.** `gy_menu_item` returns 1 on the release frame, after `gy__tile_keys` has
+already run. The pick is kept in `umact` and `gy__ask(1)` asks for the next frame. There,
+`gy__umenu_run()` runs right after `gy__tile_keys()` in `gy__tile_chrome` (the same point the keys
+run, before the dividers, the titles and the tile contents are laid out), then `umact = 0`. So a
+pick meets exactly the state a key meets, and nothing is drawn from a tree that changed
+mid-frame. Each row checks its gate again there (an app call between the two frames may have
+locked or closed the tile): `gy__ulock_set` and `gy__uundo` already do; `gy__uclose` does too.
+The Unlock case also checks `GY__ULK(&tl[t]) != 0` again before it calls `gy__ulock_set(t, 0)`.
+When it is 0 (the app hid every stored bit between the two frames), it refuses through
+`gy__refuse(leaf)` ("Locked: <name>") and changes nothing. So the menu never runs an unlock that
+the row would now grey.
+When the row changed the tree, `gy__tlayout(troot, ...)` runs only when `troot >= 0` (the last
+tile closed leaves an empty tree, as Alt+W can). An app `gy_tiles_load` or `gy_tiles_reset`
+between the two frames clears `umact` (the FULL prologue of `gy__tiles_apply`, 2.4, and
+`gy_tiles_reset`), so a stale pick never runs on a new layout. Refusals give today's messages
+("Locked: <name>", "Let go of the drag first", ...), as the keys do.
+
+- `static int gy__uclose(int t)`: the Alt+W branch's FULL body for tile t instead of the focused
+  tab: refuse with `gy__refuse(leaf)` when `(GY__TLK(&tl[t]) | (layout_lock ? GY_LOCK_ALL : 0)) &
+  GY_LOCK_CLOSE`; refuse with "Let go of the drag first" while `gy__udrag()`; no leaf: return 0.
+  Otherwise `gy__ubegin()`, `gy__tile_remove(t)`, `tl[t].hidden = 1`, `gy__uend()`, `gy__ask(1)`.
+  So a menu close is one undo step, counts in the user-closed mask (2.1) and is undone like
+  Alt+W. A non-active tab of a stack can be closed this way; the stack keeps its shown tab.
+- The Alt+W branch itself is not changed (keys stay as they are).
+
+**A pick never moves the focus.** The menu opens at the pointer on the title and runs down over
+the tile's body, so the left press on a row lands inside the leaf's rect. Today's leaf chrome sets
+the focus on any left press inside that rect with a raw rect test that ignores popups (guicy.h
+~3157, `if (gy__c.pressed[0] && gy__inside(r, gy__c.mx, gy__c.my)) gy__c.tfocus = n;`; speed turns
+it into `gy__at(r)`, G2 keeps it). Unlike `gy__button_logic`, it is not blocked by `block_prev`.
+So in the FULL build that line skips a press inside last frame's popup block, the same rects
+`gy__mouse_in` skips on layer 0:
+```c
+#ifdef GUICY_TILING_FULL
+        if (gy__c.pressed[0] && gy__at(r) && !gy__upop()) gy__c.tfocus = n;
+#else
+        if (gy__c.pressed[0] && gy__at(r)) gy__c.tfocus = n;     /* speed's form, as today */
+#endif
+```
+```c
+#ifdef GUICY_TILING_FULL
+/* the pointer is on last frame's popup block (this menu, a combo list, G2's » list) */
+GY__SMALL static int gy__upop(void) {
+    int i;
+    for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 1;
+    return 0;
+}
+#endif
+```
+Every rect test goes through `gy__at`, so speed's `speed_raw_reads` (b) stays at 0 and S2 sees
+the answer. So the menu scene ends with the same `tfocus` as the key scene. The same holds for any
+popup over a tile in the FULL build (a combo list from the app's tile, G2's » list): a press on it
+no longer focuses the tile under it. The default build keeps today's line.
 
 ## 3. Interactions
 
@@ -863,14 +1041,18 @@ BENCH.md says which form passed.
   `gy_tile_arrange` by the app is an app call and never pushes. Undo restores hiders and their
   shown child with the line (G2 writes `*` for the shown child).
 - **Speed's rules (speed.md 6).** Full reads no mouse position of its own: the divider hooks sit
-  in G2's divider loop, which reads `mx` through `gy__mxr()`. Every frame request is `gy__ask(1)`
+  in G2's divider loop, which reads `mx` through `gy__mxr()`; the title menu (2.7) tests the
+  pointer only through `gy__mouse_in`, as every widget does, and opens on a release edge. Every frame request is `gy__ask(1)`
   (in `gy__uundo`, `gy__ulock_set`, `gy__uclear_all`, `gy_allow_user_lock(0)`); full writes
   `gy__c.passes` nowhere, so `speed_raw_reads` (c) holds. Full sets no cursor. State that drawing
   reads: `ulock`, `uw`, `uh` live in `tl[]`, which speed's `gy__carry_same` compares as whole
   bytes (speed.md 2.3, after Master Control's change 1); `lock_msg` is in the carry at the FULL
-  size (2.1); `active` (cleared at a lost-button end) is in the carry already. The ring,
-  `ubefore*`, `udiv`, `udiv_n`, `uplace` and `user_lock_ok` are read by no drawing code; `udrop`
-  changes the layout, so it is in the carry (2.1). Every write of them
+  size (2.1); `active` (cleared at a lost-button end) is in the carry already. The ring's
+  lines, `uclosed[]`, `uring_at`, `ubefore*`, `udiv`, `udiv_n` and `uplace` are read by no drawing
+  code; `udrop` changes the layout, so it is in the carry (2.1). The title menu (2.7) reads
+  `user_lock_ok` (the Lock and Unlock rows) and `uring_n` (Undo layout greyed with "Nothing to
+  undo") while drawing, so both are in the carry too (2.1), with the menu's `umenu`, `umact` and
+  `umenu_r`. Every write of them
   and of the user locks happens on an edge (a press, a release, a key, an app call), never on a
   pure move frame, so a settle skip can't hide a change (speed rule 3: stating it is enough). The
   full scenes join `speed_move_audit` and `speed_settle_audit` (section 4).
@@ -901,6 +1083,15 @@ BENCH.md says which form passed.
 - **Dirty tiles.** Every change is drawn as ordinary instances; a padlock or pill appearing widens
   the title and changes its instances, so the hash per 64x64 tile catches it. Nothing bypasses the
   hash. Test 20 checks it with the user padlock on screen.
+- **The title menu (2.7).** Each row runs the same function as its key, through the same gate,
+  at the same point in the frame, so every rule above holds for a click as for a key: one undo
+  step per change, refused during a drag, refused under the layout lock, no code lock ever
+  cleared. A code-lock refusal is visible before the click (the greyed row and "Locked by the
+  app"), not only after it. The menu opens only from a right-button release, so a left title drag
+  never meets it; a right-click while a drag is held opens nothing. T1's move mode clears
+  `pressed[1]` and `released[1]` (t1.md 2.7 and 3.1), so no title menu opens there either. Keyboard: the
+  keys are unchanged; after W2 the open menu also takes W2's arrow keys and Enter (w2.md 2.7).
+  Theme: today's popup box and disabled text, no new colours, no red, no teal.
 - **Idle.** No timer, no per-frame work. The only animation is the existing 2 s message
   (`gy_animate(2000)`), then frames stop. The ring is touched only inside input frames.
 - **Hot path.** Nothing added to pixel kernels or to plain frames; `gy__sub_lock` gains one AND/OR per
@@ -915,7 +1106,7 @@ BENCH.md says which form passed.
   build\gytest_full.exe tests\gytest.c ...`, and `build\guicy_full.o` beside `build\guicy.o` (for the kB
   number). `build.cmd examples` adds one gcc `-Werror` build of `hello.c` with `-DGUICY_TILING_FULL`.
 - `tests/full_tests.inc`, included from gytest.c under `#ifdef GUICY_TILING_FULL`; the TESTS rows
-  likewise (gytest_full has every off-screen row of the merged head plus 24 rows, and every
+  likewise (gytest_full has every off-screen row of the merged head plus 26 rows, and every
   windowed row plus 1). New golden lines append to `tests/golden/hashes.txt` (the default gytest
   never looks them up). The tile-keys check in `v1_tests.inc` reads with `strstr`, so the longer
   keys line passes.
@@ -924,8 +1115,12 @@ BENCH.md says which form passed.
   same four switches. Grep the whole output for " FAIL" and check the exit code of every run.
 - **Speed audits.** In its own commit, full adds its scenes to `speed_move_audit` and
   `speed_settle_audit` (speed.md 6 rule 3): the l1 scene with Main user-locked (the pill padlock),
-  the lock message showing, a divider drag held as an open undo step (`udiv_n >= 0`), and a
-  two-tab stack with one tab pinned.
+  the lock message showing, a divider drag held as an open undo step (`udiv_n >= 0`), a
+  two-tab stack with one tab pinned, and the title menu open on Side with a greyed row and its
+  hint showing (2.7).
+- New helpers for the menu: `m_rclick(name)` (right press and release on that tile's tab title,
+  no movement, then one frame), `m_pick(label)` (left press and release on the menu row with that
+  label, then one more frame so the pick runs, 2.7 "When the pick runs").
 - New helpers in `full_tests.inc` (the l1 helpers `a_swap ... a_drag_out` are hard-coded to Side and
   stay usable for the Side actions): `m_swap` (focus Main, Alt+Shift+Right), `m_grow` (focus Main,
   Alt+=), `m_divider` (drag the Main/Log divider 90 px), `m_flip` (focus Main, Alt+F), `m_close`
@@ -1305,10 +1500,64 @@ of three or four and for hiders. All new saves use `char[GY_TILES_LINE]`. Every 
     hider: from the l1 tree, the app calls `gy_tile_arrange("Main", GY_ARR_TABBED)` (an app call,
     no step), the user grows Side (one step), undo: the line is the tabbed one byte for byte (G2's
     `T...*k` restores the shown child).
+24. **`full_menu_rows`** (2.7: which rows, greyed or live, and the hints). Each case starts from
+    `full_open(0)` unless named. Rows are read back as the popup's text instances (label and
+    colour): a greyed row's text is `text_off`, a live one's `text`.
+    a. `m_rclick("Main")`: `popup_id` is the menu's owner, `popup_kind == 2`, `umenu == Main + 1`,
+       the box at the pointer. Rows: Lock, Close, Undo layout; Undo layout greyed (count 0). The
+       pointer on it, the test clock moved 600 ms: one tip with "Nothing to undo".
+    b. **Code lock leaves nothing free:** `gy_tile_rule("Side", .lock = GY_LOCK_USER)`,
+       `m_rclick("Side")`: Lock and Close greyed, each tip "Locked by the app"; no Unlock row.
+       A click on the greyed Lock: the menu stays open, `umact == 0`, the line byte-equal, count
+       unchanged, `gy_tile_locks("Side", &u)` gives the same code lock and u == 0.
+    c. **Some bits free:** Side with code `GY_LOCK_MOVE` only: Lock is live. Code CLOSE on Log:
+       Log's Close greyed, "Locked by the app".
+    d. **The user's own lock:** lock Main by Alt+L, `m_rclick("Main")`: rows Unlock, Close, Undo
+       layout; Close greyed with "Locked by you"; no Lock row.
+    e. **Never an offer to unlock a code lock:** Main locked by Alt+L, then the app adds code
+       `GY_LOCK_USER` to Main (stored bits now hidden, `GY__ULK == 0`, the code padlock on the
+       title): the row is Unlock, **greyed**, tip "Locked by the app"; no Lock row. A click on
+       it: the menu stays open, `umact == 0`, the stored `ulock` unchanged, count unchanged.
+       Then Alt+L on Main: u == 0, the code lock the same as before, no step pushed (2.3 "off"
+       on hidden bits); the menu now shows Lock, greyed with "Locked by the app".
+       **Some bits hidden:** Main locked by Alt+L, then code `GY_LOCK_MOVE` only: Unlock is live
+       (`GY__ULK != 0`). Pick it: u == 0, the code lock still `GY_LOCK_MOVE`.
+       **A stale Unlock:** pick a live Unlock on Main, then before the next frame the app adds
+       code `GY_LOCK_USER`: refused with "Locked: Main", the stored `ulock` unchanged.
+    f. `gy_layout_lock(1)`: every row greyed, each tip "Locked by the app".
+    g. `gy_allow_user_lock(0)`: rows Close and Undo layout only.
+    h. Under a hider (`full_line` of `gy2:v1:H0.300([Side],T0.500([Main],[Log]))`), on Main's
+       own title: Lock greyed, "Can't pin a tile inside tabs".
+    i. **Opening and closing:** a right-click while a title drag is held (`m_stack` stopped
+       before its release): no menu (`umenu == 0`, `popup_id == 0`). Esc closes it. A left click
+       outside closes it. A right-click on Log's title while Main's menu is open: Log's menu
+       (one popup slot). The app closes Main while its menu is open: next frame `umenu == 0`,
+       `popup_id == 0`. `gy__c.last` and `last_id` after `gy__umenu` equal their values before.
+    j. Golden **full_menu** of case b with the tip showing (normal theme). Under `--old-theme`
+       no full_* golden runs (section 3).
+25. **`full_menu_actions`** (2.7: a pick does what its key does). For each row, two fresh scenes:
+    one uses the key on the focused tile, the other `m_rclick` + `m_pick` on the same tile with
+    another tile focused. After each: the saved lines byte-equal, the user-closed masks equal,
+    `gy_layout_undo_count()` equal, `gy__tn_check() == 0`, the popup closed, `umact == 0`.
+    Lock on Main = Alt+L on Main. Unlock = Alt+L again. Close on Log = Alt+W on Log; undo brings
+    Log back in both. Undo layout after one grow = Alt+Backspace. The menu acts on the tile it
+    was opened on: open on Log with Main focused, pick Lock: Log locked, Main not, `tfocus`
+    unchanged (the press on the row lands inside Log's rect; `gy__upop` skips it, 2.7). The
+    same with the menu's box over Main's body: `tfocus` unchanged. A left press on Log's body
+    with no popup open: `tfocus` becomes Log (today's rule kept). A press on an app combo's open
+    list over Log's body (FULL build): `tfocus` unchanged. Close on the non-active tab of [Main|Log]: Log closed, Main still shown. Close on
+    the last tile: the tree empty, no `gy__tlayout(-1)` (the run ends with exit code 0 and no
+    " FAIL"). **A stale pick:** pick Close on Log, then before the next frame the app calls
+    `gy_tile_rule("Log", .lock = GY_LOCK_CLOSE)`: refused with "Locked: Log", line byte-equal; the
+    same with `gy_tiles_load` in between: `umact == 0`, nothing runs. **A drag in between:**
+    pick Lock, and on the next frame's press start a divider drag: the lock runs first (it runs
+    before the divider loop), the drag then opens its own step; count == 2 after the release.
+    With T1 in: `tgen` grows by one per applied pick. After W2 lands, tests 24 and 25 run again
+    unchanged on W2's head; only the golden is made again, in W2's own commit (the new look).
 
 ## 6. Size estimate
 
-FULL build: about +2.5 kB of code (keys, the drag refusal and two branches 0.35, the cancel and
+FULL build: about +2.89 kB of code in all. Locks and undo are about +2.5 kB of it (keys, the drag refusal and two branches 0.35, the cancel and
 end calls on the close and reset early exits 0.02, the reset refusal under the layout lock and the
 three empty-tree guards in undo 0.05, ring, 64-bit closed mask and undo with both closed-set parts
 and the refused-line case 0.47, cancel and the divider step 0.15, `gy__fixu`, `gy__kfix` and the
@@ -1318,6 +1567,12 @@ the gy2 tree 0.03, capture over a container's children and the hider refusal 0.2
 in `gy__strip` 0.03, the key text for messages 0.05, the allow call with its init and clash check,
 and the clash-check skip 0.05, `gy__kneed`, the second fit round with `udrop` and the gold-note
 term 0.08, `gy__sub_lockc`, `GY__PLOCK` and insert's `uplace` wrapper 0.04). Revision 9's `tab_of` line (0.03) is gone: G2's check covers it.
+Revision 12 adds the title menu (2.7): about +0.35 kB (the strip's out line and the open line
+0.04, `gy__umenu` with its five rows, gates and hints 0.2, `gy__umenu_run` 0.05, `gy__uclose`
+0.06). Revision 13 adds about +0.04 kB (`gy__upop` and its call 0.03, the Unlock row's
+`GY__ULK` grey and its run-time check 0.01). So the FULL build is now **about +2.89 kB** of
+code. The 24 bytes of new fields add to the
+context and to speed's carry in the FULL build only.
 Static data: about 626,856 bytes of zeroed BSS (2.1), not in the exe.
 Default build: +0 bytes over the merged head (2.6). PLAN-v2 said +1 kB; the extra is the
 hostile-tail checks, the size capture, the review fixes and the N-child rules. BENCH.md gets both numbers for the FULL build: code kB
@@ -1350,22 +1605,40 @@ hostile-tail checks, the size capture, the review fixes and the N-child rules. B
   `gy__ubegin`, then `gy__uend` only when applied and `gy__ucancel` on every other end, refuse while
   `gy__udrag()` if it is not the drag itself, and go through the gate via `GY__TLK`. The user set has
   no SPLIT, so the "no zones over SPLIT tiles" rule stays code-only; TABS is in the user set, so no
-  stack zone shows over a pinned leaf. **If T1 is in, every lock and undo write bumps `tgen`**
+  stack zone shows over a pinned leaf. T1's divider menu and the title menu (2.7) share the one
+  popup slot and open on different rects (a divider, a title), so they never meet.
+  **If T1 is in, every lock and undo write bumps `tgen`**
   (t1.md 2.7 owns `tgen` and its writer list; t1.md 7 asks this of full): `gy__ulock_set` when it
   changes `ulock`, `gy__uclear_all` when it clears a bit, the loader's tail apply and its commit
-  step (2.4 steps 6 and 8), and every undo apply (`gy__uundo`). One `tgen++` each, so T1's
+  step (2.4 steps 6 and 8), every undo apply (`gy__uundo`), and the title menu's close
+(`gy__uclose`, 2.7) unless T1 already bumps `tgen` inside `gy__tile_remove`. One `tgen++` each, so T1's
   drop-zone verdict cache never shows a stack zone over a just-pinned leaf. Without T1 there is no
   `tgen` and nothing to do.
 - **t4** (tab_of): T4 asks the `tab_of` branch to honour code TABS; G2 already does (g2.md 2.7),
   so full has no `tab_of` line of its own any more (2.2) and test 18's control expects G2's rule.
 - **t4** (floating): FLOAT in `GY_LOCK_USER` must be honoured by float and scratchpad; float moves are
-  undo steps; floating tiles count in the closed mask as today's hidden ones do.
+  undo steps; floating tiles count in the closed mask as today's hidden ones do. **The Float row
+  of the title menu (2.7)** is T4's to add, when T4 lands on a head with full in: one enum value
+  `GY__UM_FLOAT`, one `gy__umrow("Float", why, row)` between Close and Undo layout (on a floating
+  tile the label is "Back into the layout"), and one case in `gy__umenu_run` that calls the same
+  function as T4's `float` key (Alt+F2), inside `gy__ubegin` / `gy__uend`. `why` is "Locked by the
+  app" when T4's gate refuses on a code bit (FLOAT, MOVE or SIZE in `lock`, or `layout_lock`) and
+  "Locked by you" when only the user's bits refuse. If T4's float cards draw their own title
+  strip, they set `umenu` on a right-click there too, so a floating tile gets the same menu. T4
+  adds a case to tests 24 and 25 (the row's three states, and pick = Alt+F2). Until then there is
+  no Float row; nothing in full refers to T4's code.
 - **t2, t3, t6** (layout types, workspaces, resize mode, presets): each user change follows the same
   begin / end-when-applied / cancel rule; a preset load is one step; workspaces each need their own
   ring or the ring holds the whole multi-workspace line (t3 decides; the line grows, so
   `GY_TILES_LINE` again).
 - **w2** (menubar Alt letters): Alt+L may clash with an app menu letter; the existing clash check
-  turns the tile key off with a banner, which is the agreed behaviour.
+  turns the tile key off with a banner, which is the agreed behaviour. **W2 restyles menus**
+  (w2.md 2.7); the title menu (2.7) must work before and after. It uses only what W2 keeps:
+  `gy_context_begin` / `gy_menu_item` / `gy_context_end` with their signatures, greyed rows by
+  `gy_disable_begin` / `gy_disable_end` (w2.md section 1), plain labels. One thing W2 must keep
+  for the hints: after `gy_menu_item` returns, `gy__c.last` is that row's rect (today `gy__next`
+  sets it). If W2's row code ever stops setting it, `gy__umrow` takes the row rect from W2's row
+  instead; tests 24 and 25 rerun on W2's head catch either way.
 - **w5** (inner windows, lockable): if inner windows take user locks, they reuse `gy__ulock_set`.
 - **g1, p1, t5, w1, w3, w4, w6**: no dependency. w6 (second window): the ring lives in the
   context, so each context gets its own (another 626,856 bytes of BSS each); nothing to do now.
@@ -1400,6 +1673,10 @@ hostile-tail checks, the size capture, the review fixes and the N-child rules. B
 - **Reset clears the user's pins.** Intended (2.5), and one undo brings them back; the message after
   the reset key names the current undo key only when it cleared a user lock. Message text only,
   today's box.
+- **The title menu takes the right button on tile titles** in FULL builds (2.7). Titles are
+  GUICy's own chrome, so no app widget sits there today, and the default build is unchanged. A
+  pick runs one frame after the click (2.7 "When the pick runs"); the frame is asked for at once,
+  so the user sees no delay, and a stale pick re-checks its gate.
 - **Keys during a drag are refused.** A user who presses Alt+= while dragging sees "Let go of the
   drag first" and nothing changes; this keeps "one drag is one step". Focus moves and zoom still
   work.
@@ -1438,6 +1715,15 @@ hostile-tail checks, the size capture, the review fixes and the N-child rules. B
    enough?
 2. Should locking and undo also be one click away with the mouse (a right-click menu on a tile's
    title with Lock / Unlock / Undo layout), or keys and the app's own menu only?
+   **Decided: YES** (QUESTIONS.md question 10). A right-click menu on a tile's title with Lock /
+   Unlock / Close / Undo layout, and Float once T4 lands (section 7). A row a code lock forbids is
+   greyed with "Locked by the app"; the menu never offers to unlock or undo a code lock. Keys stay
+   as they are. Built in 2.7, tested by 24 and 25. Decided by Master Control at the user's word,
+   2026-11-29.
+   Revision 13: a menu pick never moves the focus (a press on a popup skips the leaf's
+   focus-on-press), and Unlock is live only when the user's own bits show (`GY__ULK != 0`).
+   With every stored bit hidden by a code lock, it is greyed with "Locked by the app"; Alt+L
+   still clears them. Decided by Master Control at the user's word, 2026-11-29.
 
 ## Answered review
 
@@ -1833,3 +2119,47 @@ grow/shrink, 4.3). All five were real.
 
 No new test rows. Size: no real change (a few clears and a saver test). One critic pass on this
 round is still due before coding.
+
+### Question 10 round (2026-11-29)
+
+The user's answer to question 10 (QUESTIONS.md), passed on by Master Control: YES, a right-click
+menu on a tile's title. Folded in as revision 12:
+
+1. **The title menu** (new 2.7): rows Lock or Unlock, Close, Undo layout; Float is T4's to add
+   (section 7). Each row runs the same function as its key at the same point in the frame
+   (`gy__ulock_set`, the new `gy__uclose`, `gy__uundo`). Built only from today's popup machinery
+   (`gy_context_begin`, `gy_menu_item`, `gy_context_end`, `gy_disable_begin`/`_end`, `gy__tip_draw`,
+   guicy.h ~2304-2418), so it works before W2 and after W2's restyle (section 7 "w2").
+2. **Code locks:** a row a code lock forbids (or the app's layout lock) is greyed with the hint
+   "Locked by the app". Unlock shows only for the user's stored bits; undo never holds a code
+   lock. So the menu never offers to unlock or undo a developer lock (2.7 table, tests 24b, 24e).
+3. **Keys unchanged.** The Alt+W branch and every tile key are as before.
+4. **Default build:** no menu; every addition is an `#ifdef` block (2.6), so the byte-equal gate
+   (test 1) stands.
+5. **Fields:** `umenu`, `umact`, `umenu_r` (24 bytes), in speed's carry in the FULL build (2.7).
+6. **Tests:** two new rows, 24 `full_menu_rows` and 25 `full_menu_actions`, plus a menu scene in
+   both speed audits (section 4). Rows: +26 (was +24). One new golden, `full_menu`.
+7. **Size:** about +0.35 kB; the FULL build is now about +2.85 kB of code (section 6).
+
+No sibling spec was edited. One critic pass on this round is still due before coding.
+
+### Menu P1 round (2026-11-29)
+
+Two P1s from Master Control on the title menu. Both were checked against guicy.h and were real.
+
+1. **A pick moved the focus.** True: the leaf chrome's focus-on-press (guicy.h ~3157) is a raw
+   rect test. It is not blocked by `block_prev`, as `gy__button_logic` is through `gy__mouse_in`
+   (~1817). `gy_context_begin` (~2385) opens the box at the pointer, down over the tile's body.
+   So the press on the Lock row set `tfocus` to Log, and test 25 failed on a correct build.
+   Fixed the first way: in the FULL build the line skips a press inside last frame's popup
+   block, through the new `gy__upop` (tested with `gy__at`, for speed). 2.6 lists it as one more
+   `#ifdef` site. Test 25 gains the covered-Main, no-popup and combo cases.
+2. **Unlock was live on a tile only a code lock held.** True: with every stored bit hidden,
+   `GY__ULK == 0`, the title shows the code padlock (the pill needs `GY__ULK && !lock`), and the
+   "off" leaves the tile as locked. Fixed: Unlock is live only when `GY__ULK(&tl[t]) != 0`;
+   otherwise it is greyed with "Locked by the app". The run-time check repeats the test. Alt+L
+   still clears the hidden stored bits. Test 24e now expects the greyed row, and gains the
+   some-bits-hidden and stale-Unlock cases.
+
+No new test rows (24 and 25 grow). Size: about +0.04 kB; the FULL build is about +2.89 kB of
+code. No sibling spec was edited. One critic pass on this round is still due before coding.
