@@ -3,12 +3,16 @@
    Build:   clang -O2 demo.c -lgdi32 -luser32        (or gcc)
    Run:     demo.exe                  the window (it sleeps until there is input)
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
-            (tile "+": the Containers page; "+list": that page with the notes' tab list open)
+            (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
+            Widgets pinned by the user, with its title menu open)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
    containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
-   tabs do not all fit (the » lists them). Everything is made in code: no files are read. */
+   tabs do not all fit (the » lists them). The user may pin tiles of their own (Alt+L, or a right-click
+   on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
+   no files are read. */
+#define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md) */
 #define GUICY_IMPLEMENTATION
 #include "../guicy.h"
 #include <stdio.h>
@@ -188,6 +192,16 @@ static void guide_tile(void) {
     gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+T all tabs");
     gy_text_col(t->text_dim, "Alt+Shift+Backspace reset");
     gy_text_col(t->text_dim, "Drag a title bar to swap or stack tiles.");
+
+    gy_section("Your own locks and undo");
+    gy_text_wrap("Alt+L pins the focused tile for you (the green padlock): it stays where it is, at its size. "
+                 "Right-click a title for Lock, Close and Undo layout. Rows the app's own locks forbid are greyed.");
+    gy_text_col(t->text_dim, "Alt+L lock or unlock, Alt+Backspace undo");
+    gy_row(2, two);
+    if (gy_button("Undo layout")) gy_layout_undo();
+    gy_tip("Alt+Backspace does it too");
+    gy_text("Steps to undo: %d", gy_layout_undo_count());
+    gy_row(0, NULL);
     if (gy_tree("Ini lines")) {
         gy_tile_keys_save(line, sizeof line); gy_text_wrap(line);
         gy_view_save(line, sizeof line);      gy_text_wrap(line);
@@ -564,6 +578,7 @@ static void setup(void) {
     /* the developer's rules, before the first frame: Guide on the left, 300 DIPs, locked */
     gy_tile_rule("Guide", (gy_rule){ .side = GY_SIDE_LEFT, .w = 300, .lock = GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE });
     gy_tile_rule("Pictures", (gy_rule){ .tab_of = "Canvas" });
+    gy_allow_user_lock(1);                     /* the user's own pins: Alt+L and the title menu */
     gy_font_add("Segoe UI", 22, 1);            /* font 1: a bold heading */
     isa_sel = gy_isa_set(GY_ISA_AVX2);         /* the best the CPU has */
     make_themes();
@@ -632,6 +647,28 @@ int main(int argc, char **argv) {
         gy_scale_set(1);
         setup();
         gy_input_mouse(-100, -100);
+        if (argc >= 6 && !strcmp(argv[5], "+lock")) {   /* Widgets pinned by the user, its title menu open */
+            gy_rect r;
+            unsigned now = 10000;
+            int x, y;
+            gy_input_time(now);
+            for (i = 0; i < 3; i++) { gy_begin(); ui(); gy_end(); }
+            gy_tile_user_lock("Widgets", 1);
+            gy_input_time(now += 2500);        /* the "Locked by you" note has gone */
+            gy_begin(); ui(); gy_end();
+            if (!gy_tile_rect("Widgets", &r)) { fprintf(stderr, "demo: no Widgets tile\n"); return 1; }
+            x = (int)r.x + 20; y = (int)r.y - 16;  /* on its name in the title bar */
+            gy_input_mouse(x, y); gy_begin(); ui(); gy_end();
+            gy_input_button(1, 1); gy_begin(); ui(); gy_end();
+            gy_input_button(1, 0); gy_begin(); ui(); gy_end();
+            gy_input_mouse(x + 20, y + 16 + 40); gy_begin(); ui(); gy_end();   /* onto the greyed Close row */
+            gy_input_time(now += 700);
+            for (i = 0; i < 2; i++) { gy_begin(); ui(); gy_end(); }
+            i = write_png(argv[2], gy_pixels(), gy_width(), gy_height());
+            gy_shutdown();
+            if (!i) { fprintf(stderr, "demo: could not write %s\n", argv[2]); return 1; }
+            return 0;
+        }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
             if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(1);   /* "+": the Containers page */
