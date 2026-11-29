@@ -6,6 +6,9 @@
      gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
      gytest --windowed   the w_* tests, on a desktop of their own
+     gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
+                         the g2 tests are left out (g2.md 4.1)
+     gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1)
      gytest NAME...      run only the named tests
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
@@ -20,6 +23,8 @@
 #include <string.h>
 
 static int g_isa;                              /* the kernels the current run uses */
+static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
+static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
 
 static int frame_open(int w, int h) {
@@ -138,6 +143,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "x1_tests.inc"
 #include "a1_tests.inc"
 #include "l1_tests.inc"
+#include "g2_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -222,6 +228,27 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "l1_too_small", t_l1_too_small, 0 },
     { "l1_split_lock", t_l1_split_lock, 0 },
     { "l1_fuzz", t_l1_fuzz, 0 },
+    { "g2_old_convert", t_g2_old_convert, 0 },
+    { "g2_nary_layout", t_g2_nary_layout, 0 },
+    { "g2_nary_locked", t_g2_nary_locked, 0 },
+    { "g2_divider_nary", t_g2_divider_nary, 0 },
+    { "g2_keys_nary", t_g2_keys_nary, 0 },
+    { "g2_norm", t_g2_norm, 0 },
+    { "g2_pools", t_g2_pools, 0 },
+    { "g2_hostile_load", t_g2_hostile_load, 0 },
+    { "g2_version", t_g2_version, 0 },
+    { "g2_api", t_g2_api, 0 },
+    { "g2_tabbed", t_g2_tabbed, 0 },
+    { "g2_tabbed_locks", t_g2_tabbed_locks, 0 },
+    { "g2_load_bounds", t_g2_load_bounds, 0 },
+    { "g2_load_fuzz", t_g2_load_fuzz, 0 },
+    { "g2_lock_fuzz", t_g2_lock_fuzz, 0 },
+    { "g2_more_fit", t_g2_more_fit, 0 },
+    { "g2_more_stable", t_g2_more_stable, 0 },
+    { "g2_more_pick", t_g2_more_pick, 0 },
+    { "g2_more_locks", t_g2_more_locks, 0 },
+    { "g2_more_dirty", t_g2_more_dirty, 0 },
+    { "g2_more_idle", t_g2_more_idle, 0 },
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -243,6 +270,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_attach", t_w_speed_attach, 1 },
     { "w_speed_cursor", t_w_speed_cursor, 1 },
     { "w_speed_idle", t_w_speed_idle, 1 },
+    { "w_g2_idle", t_w_g2_idle, 1 },
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 
@@ -258,8 +286,8 @@ static uint64_t fnv64(const uint32_t *px, int n, int w, int h) {
     return x;
 }
 
-static char g_names[128][32];
-static uint64_t g_hash[128];
+static char g_names[256][32];
+static uint64_t g_hash[256];
 static int g_nh;
 
 static void load_hashes(const char *path) {
@@ -267,7 +295,7 @@ static void load_hashes(const char *path) {
     char name[64];
     unsigned long long h;
     if (!f) return;
-    while (g_nh < 128 && fscanf(f, "%63s %llx", name, &h) == 2) { strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h; }
+    while (g_nh < 256 && fscanf(f, "%63s %llx", name, &h) == 2) { strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h; }
     fclose(f);
 }
 
@@ -312,7 +340,8 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0;
+    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
+    FILE *counts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\guicy */
@@ -322,6 +351,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--windowed")) windowed = 1;
         else if (!strcmp(argv[a], "--old-theme")) old_theme = 1;
         else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
+        else if (!strcmp(argv[a], "--no-more")) no_more = 1;
+        else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else named = 1;
     }
     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
@@ -346,6 +377,9 @@ int main(int argc, char **argv) {
     snprintf(hashes, sizeof hashes, "%s\\tests\\golden\\hashes.txt", g_root);
     load_hashes(hashes);
     if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
+    if (no_more) { gy__test_no_more = 1; update = 0; }   /* strips as before G2: the same goldens (g2.md 4.1) */
+    snprintf(out, sizeof out, "%s\\work\\more_counts%s.txt", g_root, windowed ? "_w" : "");
+    counts = fopen(out, "w");                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
@@ -353,8 +387,10 @@ int main(int argc, char **argv) {
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
         if ((TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') != windowed) continue;   /* w_* only under --windowed */
+        if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
         g_log[0] = 0;
+        gy__test_more_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
             g_isa = isa;
             if (!TESTS[i].fn()) { ok = 0; break; }
@@ -368,6 +404,7 @@ int main(int argc, char **argv) {
             gy_shutdown();
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
+        if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
         if (!ok) { printf("FAIL %s: %s%s\n", TESTS[i].name, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
         if (h[0] != h[1] || h[1] != h[2]) {
             printf("FAIL %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name,
@@ -387,6 +424,7 @@ int main(int argc, char **argv) {
             printf("FAIL %s: differs from the golden (%016llx, golden %016llx)\n", TESTS[i].name, (unsigned long long)h[2], (unsigned long long)g_hash[k]); fails++;
         } else printf("PASS %s (3 kernels equal) %s\n", TESTS[i].name, g_log);
     }
+    if (counts) fclose(counts);
     if (update) save_hashes(hashes);
     printf("%d test(s), %d failed\n", ran, fails);
     return fails;

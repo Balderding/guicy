@@ -646,3 +646,89 @@ one `gy_frame` call: 0 frames, 0 presents over 60 s.
   "beat Win32 controls" goal is not met, and the README makes no speed claim (Q1).
 - **Size:** +15.9 kB (124.4 to 140.3) against the spec's estimate of about 2.7. About 11.5 kB of it is
   S3 always-inlining `gy__mouse_in` and `gy__button_logic`, which the button scene's gate needed.
+
+## G2: containers and tab overflow (plans/g2.md, wave A, 2026-11-29)
+
+### What was built (branch wave-a/g2)
+
+The tile tree is N-ary: a container holds any number of children (first/next lists) and has one
+arrangement, `GY_ARR_H`, `GY_ARR_V`, `GY_ARR_TABBED` or `GY_ARR_STACKED` (`gy_tile_arrange`). Pools:
+64 tiles, 16 tabs a stack (automatic placement still stops at 8), 128 nodes, depth 64. A tile's whole
+label (`##` part too, 63 bytes) is what is saved. Lines are `gy2:v<n>:...` with a strict grammar; old
+lines load by the old rules; the loader checks the whole line before it changes anything. A strip
+whose tabs don't fit shows the tabs around the active one and a » that lists them all; Alt+Shift+T
+opens the same list (with every tabbed or stacked container around the stack); Alt+T steps the tabs,
+then the containers' branches, odometer style. No MOVE, SIZE or TABS tile is ever inside a tabbed or
+stacked container.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss | `sizeof gy__c` |
+|---|---|---|---|---|---|
+| main 2a5c686 (before) | 129,013 | 11,346 | **140.4** | 238,152 | 236,024 |
+| wave-a/g2 | 155,189 | 13,696 | **168.9** | 277,304 | 274,512 |
+
++28.5 kB against the spec's estimate of about +12.4 kB. The biggest parts: the TABBED/STACKED chrome (4.7 kB), the strip
+with its overflow and » (4.4 kB), the gy2 parser (3.0 kB), the generic list (2.5 kB), the tree API
+(unlink by px, shares, link, norm: about 2.6 kB) and the tile chrome growing inside `gy_tile`
+(+1.6 kB). Every widget call site inlines speed's `GY__HOT` `gy__mouse_in` / `gy__button_logic`, which
+is part of the strip's and the list's size. The cold parts (loader, saver, checks, the list, the hider
+chrome) are built for size (`GY__SMALL`). The node grows from 84 to 148 bytes and the tile from 116 to
+144: with speed's copies of the tree (`carry_tn`, `carry_tl`) that is +38.5 KB of `gy__c` (the spec's
++19 KB counted one copy).
+
+### Tests
+
+| run | tests | result |
+|---|---|---|
+| normal | 100 off screen (79 + 21 new) | 0 failed |
+| `--old-theme` | 100 | 0 failed (the 21 new tests got their old-theme lines with `--update`, named) |
+| `--speed-off` | 100 | 0 failed |
+| `--windowed` | 11 (10 + `w_g2_idle`) | 0 failed |
+
+The new tests: g2_old_convert, g2_nary_layout, g2_nary_locked, g2_divider_nary, g2_keys_nary, g2_norm,
+g2_pools, g2_hostile_load, g2_version, g2_api, g2_tabbed, g2_tabbed_locks, g2_load_bounds (53 bad
+lines refused whole, the worst default-build line of 16,956 bytes round-trips), g2_load_fuzz (10,000
+lines: 1,151 accepted, 8,849 refused, every accepted one sound and save-load-save byte-equal),
+g2_lock_fuzz (10,000 events, 373 list visits), g2_more_fit, g2_more_stable, g2_more_pick,
+g2_more_locks, g2_more_dirty, g2_more_idle; and `w_g2_idle` (the list open on a real window: 5 s, 0
+frames, 0 presents). Speed's audits got three G2 scenes (an overflowing TABBED strip, a STACKED
+container, the TABBED list open): 0 mismatches, moves skipped 92-93 %, settles skipped in all three.
+`speed_carry_fields` passes with G2's carry fields (carry 312, node 148, tile 144 bytes, no holes).
+
+### The look-neutral proof (g2.md 4.1)
+
+- `gytest --no-more` (no », no tab_menu key, no list): every test from before G2 gives the pre-G2
+  golden, byte for byte, in all four runs (`--no-more`, with `--old-theme`, with `--speed-off`, with
+  both). The one line that differs from the committed hashes is fix_tile_many, whose committed golden
+  is now its » picture: under `--no-more` it gives 8ec9bdac50403198 / 99a9f9755c3480be, which are
+  2a5c686's lines exactly. The g2 tests are left out of `--no-more`; the audits keep the tabbed and stacked scenes (no »), and the list scene is the tabbed one there.
+- l1_fuzz: `tools/fuzz_trace_cmp.py` on the pre-G2 trace (2a5c686 with `tools/l1_trace.patch`) and
+  G2's `--no-more --trace l1_fuzz`: the first difference is in the line after event 53, which loaded
+  `garbage(` (the old loader emptied the layout, G2 keeps it); none before it. Its golden did not
+  change: the test ends on a reset, so its last picture is the code layout either way.
+- With the » on, `tools/g2_golden_rule.py`: one golden changed, fix_tile_many (count 48: its 8-tab
+  stacks draw a »), in both hash files. Old tests that drew a » or opened a list: fix_tile_many 48,
+  old_layouts 36 (its last frame is blank, golden unchanged), l1_too_small 12 (unchanged), l1_fuzz
+  1,326 (unchanged, ends on a reset), the speed audits. x1_focus_walk, x1_focus_keys and
+  x1_focus_ring drew none, so no setup change was needed there.
+
+### Timing (offscreen, AVX2, 1540x950, the tile scene, best of 7 rounds)
+
+| | 8 tiles: full redraw | 8 tiles: a hover frame | 8 tiles: one `gy_tile` | 64 asked: full redraw | 64 asked: hover | 64 asked: `gy_tile` |
+|---|---|---|---|---|---|---|
+| 2a5c686 | 0.547 ms | 0.003 ms | 0.039 us | 0.795 ms (32 placed: the old pool) | 0.014 ms | 0.061 us |
+| wave-a/g2 | 0.554 ms | 0.003 ms | 0.035 us | 1.024 ms (64 placed, 8-tab stacks with ») | 0.030 ms | 0.059 us |
+
+At 8 tiles G2 is inside the noise; `gy_tile` is an index read now (`tleaf[]`), a little cheaper. At 64
+the two rows are not the same scene: the old pool placed only 32 tiles. The hover frames are mostly
+skipped by speed's move filter, so they cost near nothing on both. Scratch program: work/sz/tbench.c
+(offscreen, AVX2, best of 7 rounds of 50 frames).
+
+### Open follow-ups
+
+- Size: +28.5 kB against the estimate of +12.4 kB (see above); the strip and the tile chrome are on
+  the per-frame path and were left at -O2.
+- A one-tab child of a tabbed container still shows its own title bar under the strip (risk 5).
+- The full-build worst-line case of g2_load_bounds (with full's `;u=` tail) is for full's round, as
+  g2.md 4.3 says when G2 lands first.

@@ -320,6 +320,9 @@ static const sd_scene SD_SCENES[] = {
     { "l1_split_lock", sd_set_split_lock, sp_scene, &sp_pos, sizeof sp_pos, 600, 200 },
     { "l1_layout_lock", sd_set_layout_lock, l1_scene, NULL, 0, 900, 500 },
     { "demo", sd_set_demo, sd_demo_ui, &SDD, sizeof SDD, 1540, 950 },
+    { "g2_tabbed", g2_set_tabbed, g2_scene, &G, sizeof G, 720, 460 },     /* G2 (g2.md 4.3): an overflowing TABBED strip */
+    { "g2_stacked", g2_set_stacked, g2_scene, &G, sizeof G, 720, 460 },   /* a STACKED container's 3 title rows */
+    { "g2_list", g2_set_list, g2_scene, &G, sizeof G, 720, 460 },         /* the TABBED strip's » list open */
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
 #define SD_NSCENES ((int)(sizeof SD_SCENES / sizeof SD_SCENES[0]))
@@ -633,8 +636,8 @@ static int t_speed_cursor(void) {
         int n, x = -1, y = -1;
         if (!tiles_open(720, 460)) return 0;
         gy_speed(GY_SPEED_ALL);
-        for (n = 0; n < GY__TNODES; n++) if (gy__c.tn[n].used && !gy__c.tn[n].leaf && gy__c.tn[n].dir == GY_H) {
-            gy__tnode *a = &gy__c.tn[gy__c.tn[n].a];
+        for (n = 0; n < GY__TNODES; n++) if (gy__c.tn[n].used && !gy__c.tn[n].leaf && gy__c.tn[n].arr == GY_ARR_H) {
+            gy__tnode *a = &gy__c.tn[gy__c.tn[n].first];
             x = a->r.x + a->r.w + gy__c.rs.split / 2; y = a->r.y + a->r.h / 2; break;
         }
         CHECK(x >= 0, "no side-by-side divider in tile_layout");
@@ -877,12 +880,12 @@ static int t_speed_carry_fields(void) {
     gy__ir r0;
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
-    sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48;
+    sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
+        + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48 + 16;   /* G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
-    sum = 6 * sizeof(int) + sizeof(float) + 2 * sizeof(int) + GY__TABS * sizeof(int) + sizeof(gy__ir);
+    sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
-    sum = sizeof(uint32_t) + 40 + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40;
+    sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
     CHECK(sizeof(gy__tile) == sum, "gy__tile is %d bytes, its members %d", (int)sizeof(gy__tile), (int)sum);
     {   gy__carry a, b;                        /* padding bytes never count */
         if (!tiles_open(720, 460)) return 0;

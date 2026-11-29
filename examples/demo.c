@@ -3,9 +3,12 @@
    Build:   clang -O2 demo.c -lgdi32 -luser32        (or gcc)
    Run:     demo.exe                  the window (it sleeps until there is input)
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
+            (tile "+": the Containers page; "+list": that page with the notes' tab list open)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
-   "Pictures" (a tab in Canvas's stack). Everything is made in code: no files are read. */
+   "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
+   containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
+   tabs do not all fit (the » lists them). Everything is made in code: no files are read. */
 #define GUICY_IMPLEMENTATION
 #include "../guicy.h"
 #include <stdio.h>
@@ -25,6 +28,8 @@ static gy_rect popup_at;
 static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
+static void page_set(int p);
+static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
 
 /* --- pictures made in code ------------------------------------------------------------------------ */
 static uint32_t rgba(int r, int g, int b, int a) { return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24; }
@@ -153,6 +158,12 @@ static void guide_tile(void) {
     if (gy_check("Redraw only the tiles that changed", &tiles_on)) gy_tiles(tiles_on);
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
+    gy_section("Pages");
+    {   static const char *const pages[2] = { "Showcase", "Containers" };
+        gy_row(2, two);
+        if (gy_chips(pages, 2, &page_sel) && page_sel != page) page_set(page_sel);
+        gy_row(0, NULL); }
+
     gy_section("Tiles");
     gy_text_wrap("This panel is locked by the code: it stays on the left at its width and can't be closed (the padlock).");
     gy_row(2, two);
@@ -174,7 +185,8 @@ static void guide_tile(void) {
     gy_text_col(t->text_dim, "Alt+Shift+arrows: swap tiles");
     gy_text_col(t->text_dim, "Alt+= / Alt+-: grow, shrink");
     gy_text_col(t->text_dim, "Alt+F flip, Alt+Z zoom, Alt+W close");
-    gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+Backspace reset");
+    gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+T all tabs");
+    gy_text_col(t->text_dim, "Alt+Shift+Backspace reset");
     gy_text_col(t->text_dim, "Drag a title bar to swap or stack tiles.");
     if (gy_tree("Ini lines")) {
         gy_tile_keys_save(line, sizeof line); gy_text_wrap(line);
@@ -188,6 +200,76 @@ static void guide_tile(void) {
     gy_text("Held now:%s%s%s", gy_mods() & GY_MOD_CTRL ? " Ctrl" : "", gy_mods() & GY_MOD_ALT ? " Alt" : "", gy_mods() & GY_MOD_SHIFT ? " Shift" : "");
     if (gy_last_error()[0]) gy_text_col(t->warn, "Last note: %s", gy_last_error());
     gy_scroll_end();
+}
+
+/* --- the Containers page: containers of any number of tiles, and a stack of twelve notes ------------ */
+static const char *const notes[12] = {         /* longer tile names; the part after ## keeps two equal names apart */
+    "Plans for the next build##n1", "Shapes to try on the canvas##n2", "Colours that pass the contrast check##n3",
+    "Keys people asked for##n4", "Questions##n5", "A long tile name that the layout line saves whole##n6",
+    "Notes##n7", "Notes##n8", "Bugs seen this week##n9", "Words for the guide##n10", "Ideas##n11", "Done##n12" };
+static const char *const note_text[12] = {
+    "Rows of tiles that hold more than two, without nesting splits.", "A star, rings and a curve that crosses itself.",
+    "Text on every panel stays 4.5 : 1 or better.", "Alt+Shift+T lists every tab of the focused stack.",
+    "Should a one-tab child of a tabbed container keep its own title bar?", "Names up to 63 bytes are saved whole, the ## part too.",
+    "Two tiles may show the same name: each keeps its own place.", "This one is also called Notes, with another ## part.",
+    "None today.", "Short words, one idea a line.", "A container that shows its children as title rows.", "Twelve tabs in one stack." };
+static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabbed", "Stacked" };
+static void page_set(int p) {
+    int i;
+    page = page_sel = p;
+    if (p) {                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
+        static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
+            "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
+            "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
+            "Words for the guide##n10|Ideas##n11|Done##n12]),S0.333,0.333([Containers],[Canvas],[Pictures])))";
+        gy_tile_open("Containers");
+        for (i = 0; i < 12; i++) gy_tile_open(notes[i]);
+        gy_tiles_load(line);
+        group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
+    } else {
+        gy_tile_close("Containers");
+        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
+        gy_tiles_reset();
+    }
+}
+static void containers_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    int a;
+    gy_scroll_begin("containers", 0);
+    gy_font(1);
+    gy_text("Containers");
+    gy_font(0);
+    gy_text_wrap("A container holds any number of tiles and lays them out one way: side by side, top to bottom, "
+                 "tabbed (one shown, a tab strip on top) or stacked (one title row per child, one shown under them).");
+    gy_section("Widgets and Text");
+    gy_row(2, (const float[2]){ -1, -1 });   /* two chips a row: the names stay whole in a narrow tile */
+    a = group_arr;
+    if (gy_chips(arr_names, 4, &a) && gy_tile_arrange("Widgets", a)) group_arr = a;
+    gy_row(0, NULL);
+    gy_section("This container");
+    gy_row(2, (const float[2]){ -1, -1 });   /* two chips a row: the names stay whole in a narrow tile */
+    a = side_arr;
+    if (gy_chips(arr_names, 4, &a) && gy_tile_arrange("Containers", a)) side_arr = a;
+    gy_row(0, NULL);
+    gy_push_col(GY_COL_TEXT, t->text_dim);
+    gy_text_wrap("Each arrangement keeps the sizes, so going back to side by side gives the old widths.");
+    gy_pop_col();
+    gy_section("A stack of twelve");
+    gy_text_wrap("The notes stack holds twelve tabs. The tabs that fit are shown around the one you picked; "
+                 "the » button at the right end lists them all. Alt+Shift+T opens the same list from the keys, "
+                 "with every tabbed or stacked container around the stack.");
+    gy_text_col(t->text_dim, "Alt+T steps the tabs, then the containers' branches.");
+    gy_section("Names");
+    gy_text_wrap("A tile's whole name is saved, up to 63 bytes: two tiles may both show the name Notes and still keep their own places.");
+    if (gy_button_accent("Back to the showcase")) page_set(0);
+    gy_scroll_end();
+}
+static void note_tile(int i) {
+    char shown[64];
+    int n = (int)(strstr(notes[i], "##") - notes[i]);
+    memcpy(shown, notes[i], (size_t)n); shown[n] = 0;   /* the shown part, up to ## */
+    gy_text_col(gy_theme_get()->heading, "%s", shown);
+    gy_text_wrap(note_text[i]);
 }
 
 /* --- the Widgets tile: two panes side by side (or stacked when the tile is narrow) ---------------- */
@@ -471,6 +553,11 @@ static void ui(void) {
     if (gy_tile("Widgets")) widgets_tile();
     if (gy_tile("Canvas")) canvas_tile();
     if (gy_tile("Pictures")) pictures_tile();
+    if (page) {
+        int i;
+        if (gy_tile("Containers")) containers_tile();
+        for (i = 0; i < 12; i++) if (gy_tile(notes[i])) note_tile(i);
+    }
 }
 
 static void setup(void) {
@@ -546,8 +633,14 @@ int main(int argc, char **argv) {
         setup();
         gy_input_mouse(-100, -100);
         for (i = 0; i < 4; i++) {
-            if (i == 1 && argc >= 6) gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
+            if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(1);   /* "+": the Containers page */
+            if (i == 2 && argc >= 6 && !strcmp(argv[5], "+list")) {   /* and the notes' list, by its key */
+                gy_tile_focus(notes[4]);
+                gy_input_key(GY_KEY_ALT, 1); gy_input_key(GY_KEY_SHIFT, 1); gy_input_key('T', 1);
+            }
             gy_begin(); ui(); gy_end();
+            if (i == 2 && argc >= 6 && !strcmp(argv[5], "+list")) { gy_input_key('T', 0); gy_input_key(GY_KEY_SHIFT, 0); gy_input_key(GY_KEY_ALT, 0); }
         }
         i = write_png(argv[2], gy_pixels(), gy_width(), gy_height());
         gy_shutdown();

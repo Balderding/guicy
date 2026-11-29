@@ -209,7 +209,9 @@ static int t_l1_fuzz(void) {
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
     for (i = 0; i < 10000 && !bad; i++) {
-        unsigned r = l1_rand() % 100;
+        unsigned r;
+        if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
+        r = l1_rand() % 100;
         gy_tiles_save(before, sizeof before);
         if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); key(l1_scene, (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500); l1_drag(x0, y0, (int)(l1_rand() % 900), (int)(l1_rand() % 500)); }

@@ -37,10 +37,15 @@ Version 0.5.0. **Feature freeze:** no new features for now; bug fixes only.
   rectangles, circles, ellipses and filled polygons.
 - **Tiling:** each part of a tool lives in its own tile. Tiles split, stack as tabs, swap, grow,
   zoom and close with Alt keys or the mouse, and the layout saves as one line for an ini file.
+  A container holds any number of tiles side by side, top to bottom, tabbed or stacked
+  (`gy_tile_arrange`); a stack whose tabs don't fit shows a » that lists them all (Alt+Shift+T).
+  Up to 64 tiles, 16 tabs a stack, names up to 63 bytes.
 - **Developer locks:** a rule pins a tile to a side of the window at a fixed size, and locks can stop
   the user moving, resizing, closing or stacking it. A lock can't be undone by the user: not by key,
   click or a hand-edited saved line. Only a window too small for the locked sizes, even after GUICy
   shrinks its own scale to 75 %, makes them give way, and they come back when the window grows.
+  The layout reset (Alt+Shift+Backspace) is the code's layout: it puts a locked tile back where your
+  code places it. A locked tile is never inside a tabbed or stacked container.
 
   ![Locked side panel with a padlock](docs/img/tiles-locked.png)
 
