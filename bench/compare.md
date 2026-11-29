@@ -44,6 +44,29 @@
 
 Idle CPU in % of one core = ms per 60 s / 600: GUICy 0 %, ImGui drawing 2.2 %, Nuklear D3D11 3.6 %, raygui 10 %.
 
+### 2026-11-29: the speed group (branch wave-a/speed at 08888bd), GUICy against Win32 again
+
+Taken with tools/speed_rounds.py: 9 rotated rounds, 6,000 moves each, 10 s idle, **measured spans**
+(idle rate and move window from `perf_counter` at both ends, not nominal), and process cycles beside
+CPU time. So these figures are not exactly comparable with the 600-move rows above. Details in BENCH.md
+("speed").
+
+| App | CPU ms per move, median [min-max] | cycles per move, median [min-max] |
+|---|---|---|
+| Win32 controls | 0.0391 [-0.0615-0.0703] | 132,411 [96,515-147,897] |
+| GUICy 0.5.0 (5cfd825) | 0.2396 [0.1484-0.3125] | 901,497 [592,982-953,214] |
+| GUICy demo, wave-a/speed 08888bd | 0.0651 [0.0188-0.1484] | 245,610 [165,183-274,009] |
+
+**The two apps don't take the same path on the hidden desktop.** GUICy calls `TrackMouseEvent` on a
+move when it is not tracking, and because the real cursor is never over the hidden window, Windows posts
+a `WM_MOUSELEAVE` back at once: **1,000 leaves per 1,000 posted moves** (counted). So GUICy handles two
+messages and one `TrackMouseEvent` per posted move; with the speed group it runs no frame for either
+(0 frames over the 6,000 moves). The Win32 controls app's own code asks for no tracking; its themed
+controls may track inside comctl32, which is in its figure but not counted (the app was not changed, to
+keep what is measured the same). A real mouse on a real desktop brings no leave while the cursor stays
+inside the window. Posted moves also skip the hit-test and cursor messages a real mouse brings, for both
+apps, so the absolute figures are low for both.
+
 ### Imports and library code compiled
 
 | App | DLL imports (besides KERNEL32 and the Windows UCRT `api-ms-win-crt-*`) | library lines compiled |

@@ -65,7 +65,8 @@ def idle_check(name, exe, log):
         ok = False
         why.append("no exit line: the app did not close within 10 s")
     a, b = r.get("idle_from", 0), r.get("idle_to", 0)
-    inside = [d for d in lines if a <= d["t"] <= b]
+    frame_lines = lines[:-1] if r.get("closed_clean") else lines   # the last line is the exit line, written after the close
+    inside = [d for d in frame_lines if a <= d["t"] <= b]
     if inside:
         ok = False
         for d in inside:
@@ -116,6 +117,13 @@ def main():
         sys.stdout.flush()
 
     demo = os.path.join(ROOT, "build", "demo.exe")
+    if "--idle-only" in args:                  # only the counted idle checks of the GUICy exes (--extra NAME=EXE adds one)
+        ok = idle_check("demo", demo, log)
+        for i, x in enumerate(args):
+            if x == "--extra":
+                n, e = args[i + 1].split("=", 1); ok &= idle_check(n, e, log)
+        print("idle check: %s" % ("pass" if ok else "FAILED"))
+        return 0 if ok else 1
     if "--leaves" in args:
         r = count_run("demo", demo, 600, log)
         c = r["counts"]
