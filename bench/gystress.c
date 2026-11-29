@@ -579,13 +579,15 @@ static void feed_leave(void) {                 /* WM_MOUSELEAVE, as gy__handle t
     if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) { gy__c.leave_pending = 1; gy__c.passes = 2; }
     else { gy_input_mouse(-32768, -32768); gy__c.passes = 2; }
 }
-static void speed_mode(int flags) { (void)flags; }   /* the shortcuts on (S0: there are none yet) */
+static int g_speed_flags = GY_SPEED_ALL;
+static void speed_mode(int flags) { g_speed_flags = flags; }   /* the shortcuts on for the next rows (each row opens a new context) */
 
 /* the 600 moves of baseline.py's formula, once plain and once with a leave after each move */
 static void path_row(const char *name, int leaves) {
     int i, w = 1540, h = 950;
     gy_stats a, b;
     if (!open_frame(w, h)) return;
+    gy_speed(g_speed_flags);
     g_dclicks = 0; g_dpixel = 0; g_dtex = 1; g_dsize = 1;
     gy_input_mouse(-32768, -32768);
     frame(demo_body); frame(demo_body);
@@ -670,10 +672,15 @@ static void gate_body(void) {
             gy_id_pop();
         }
     }
+    if (g_gate_kind == 4) demo_body();
     if (g_gate_kind == 3)
         for (i = 0; i < 8; i++) {
             snprintf(nm, sizeof nm, "Tile%d", i);
-            if (gy_tile(nm)) { gy_text("Tile %d", i); gy_button(nm); gy_check("On", &g_tck[i]); gy_slider("Amount", &g_tsl[i], 0, 1); }
+            if (gy_tile(nm)) {                 /* a tile with a real body: 4 widgets and 24 rows */
+                int k;
+                gy_text("Tile %d", i); gy_button(nm); gy_check("On", &g_tck[i]); gy_slider("Amount", &g_tsl[i], 0, 1);
+                for (k = 0; k < 24; k++) gy_text("Row %d of tile %d, a line of text in the tile's body", k, i);
+            }
         }
 }
 static void gate_setup(int kind) {
@@ -681,7 +688,9 @@ static void gate_setup(int kind) {
     g_gate_kind = kind;
     if (!g_lab[0][0]) for (i = 0; i < 20000; i++) snprintf(g_lab[i], sizeof g_lab[i], "B %d", i);
     for (i = 0; i < 256; i++) { g_gsl[i] = 0.5f; g_gnum[i] = 3; g_gck[i] = i & 1; snprintf(g_ged[i], 16, "e%d", i); }
-    if (!open_frame(1920, 1080)) return;
+    if (!open_frame(kind == 4 ? 1540 : 1920, kind == 4 ? 950 : 1080)) return;
+    gy_speed(kind == 4 ? GY_SPEED_ALL : GY_SPEED_ALL & ~GY_SPEED_SAME);   /* 1-3: the same-list shortcut off in both
+                                                  builds, so the rows show the cost of the rest, not S1's saving */
     if (kind == 1 || kind == 2) { gy_theme t = *gy_theme_get(); t.gap = 1; gy_theme_set(&t); }
     gy_input_mouse(1910, 1075);
     frame(gate_body); frame(gate_body);
@@ -693,14 +702,16 @@ static void gate_setup(int kind) {
     }
 }
 static void gate_rows(void) {
-    static const char *const names[4] = { "", "1,000 buttons", "1,000 stateful widgets + gy_hovered", "8 tiles, 2 tab stacks, one zoomed" };
+    static const char *const names[5] = { "", "1,000 buttons", "1,000 stateful widgets + gy_hovered", "8 tiles, 2 tab stacks, one zoomed",
+                                          "demo scene, hover on/off (never a same list: the S1 compare's cost)" };
     int kind, mode, i;
-    for (kind = 1; kind <= 3; kind++)
-        for (mode = 0; mode < 2; mode++) {     /* 0 plain frames, 1 move frames */
+    for (kind = 1; kind <= 4; kind++)
+        for (mode = 0; mode < (kind == 4 ? 1 : 2); mode++) {   /* 0 plain frames, 1 move frames */
             gate_setup(kind);
             s_n = 0;
             for (i = 0; i < 220; i++) {
-                gy_input_mouse((i & 1) ? 1910 : 1911, 1075);   /* the same answers to every hit test */
+                if (kind == 4) gy_input_mouse((i & 1) ? (int)(g_dbtn.x + g_dbtn.w / 2) : 1400, (i & 1) ? (int)(g_dbtn.y + g_dbtn.h / 2) : 900);
+                else gy_input_mouse((i & 1) ? 1910 : 1911, 1075);   /* the same answers to every hit test */
                 if (mode == 1) { /* S0: no move-frame path yet */ }
                 frame(gate_body);
                 if (i >= 20 && s_n < MAXS) { s_ui[s_n] = f_ui; s_end[s_n] = f_end; s_tot[s_n] = f_ui + f_end; s_n++; }
@@ -719,7 +730,8 @@ static void scene_input(void) {
 #endif
     printf("\n### 9. Input path at 1540x950, demo scene (build: %s)\n\n", build);
     printf("| case | moves | total ms per move (median) | p95 | UI ms per move | gy_end ms per move | UI passes per move | frames drawn | moves skipped | settles skipped | same lists | leaves |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n");
-    speed_mode(0); path_row("0.5.0 path (S0)", 0); path_row("0.5.0 path (S0), with leaves", 1);
+    speed_mode(0); path_row("gy_speed(0): the 0.5.0 path", 0); path_row("gy_speed(0), with leaves", 1);
+    speed_mode(GY_SPEED_SAME); path_row("S1 (SAME)", 0); path_row("S1 (SAME), with leaves", 1);
     s4_gate();
     printf("\n| scene | frames | n | UI pass ms (median) | gy_end ms (median) |\n|---|---|---|---|---|\n");
     gate_rows();

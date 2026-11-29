@@ -106,6 +106,15 @@ void gy_wake(void);                           /* from any thread: run a frame so
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
 void gy_tiles(int on);                        /* 0: redraw every pixel every frame (to test the tiles) */
+/* --- speed: shortcuts on the input path (all on by default; each one gives the same pixels) ---- */
+enum {
+    GY_SPEED_SAME   = 1,   /* a frame whose draw list equals the last one hashes no tiles */
+    GY_SPEED_MOVES  = 2,   /* a mouse move that changes no hit test of the last frame runs no frame */
+    GY_SPEED_SETTLE = 4,   /* after a move, the second pass runs only if the first changed something */
+    GY_SPEED_ALL    = 7
+};
+void gy_speed(int flags);   /* which shortcuts are on; 0 gives two full passes per input, as in 0.5.0 */
+int  gy_speed_get(void);
 
 /* --- an app's own window and loop -------------------------------------------------------------- */
 int  gy_attach(void *hwnd);                   /* draw into the app's window (an HWND); 1 on success */
@@ -680,7 +689,17 @@ typedef struct gy__ctx {
     int dirty_tiles, frames, frames_drawn;
 
     /* the input path (speed) */
+    int speed;                                 /* GY_SPEED_* on (gy__init sets GY_SPEED_ALL) */
+    gy__arena frame_prev;                      /* last frame's arena: its list stays readable (S1) */
+    gy__inst *inst_prev;                       /* NULL: no list to compare with (before the first frame, after a
+                                                  render that failed or had no tile tables); a successful full
+                                                  redraw keeps its list here like any other frame */
+    int ninst_prev, nclips_prev, w_prev, h_prev;
+    gy__ir clips_prev[256];
+    gy_color bg_prev;
     int moves, moves_skipped, settles_skipped, same_lists, hashed, presents, leaves;
+    int test_norender;                         /* test only (like test_clock): gy_end skips gy__render and
+                                                  the present; the audit driver's forced frames set it */
 
     /* the window */
     HWND hwnd;
@@ -730,6 +749,7 @@ static const gy_theme gy__theme_dark = {
 #ifdef GUICY_TESTS
 static const gy_theme *gy__test_theme;          /* gytest --old-theme: each context starts with this theme */
 static int gy__test_flat_select;                /* and with choices drawn flat, as before 2026-11-23 */
+static int gy__test_speed_off;                  /* gytest --speed-off: each context starts with gy_speed(0) */
 #endif
 
 static int gy__px(float em) {                  /* an em size to whole device pixels at the current scale */
@@ -975,7 +995,8 @@ GY__SMALL static int gy__init(void) {
     if (gy__c.ready) return 1;
     gy__memset(&gy__c, 0, sizeof gy__c);
     gy__ncorners = 0;                          /* its pages went with the last context's arena */
-    if (!gy__arena_init(&gy__c.perm, (size_t)1 << 30) || !gy__arena_init(&gy__c.frame, (size_t)1 << 30)) {
+    if (!gy__arena_init(&gy__c.perm, (size_t)1 << 30) || !gy__arena_init(&gy__c.frame, (size_t)1 << 30)
+        || !gy__arena_init(&gy__c.frame_prev, (size_t)1 << 30)) {
         gy__set_error("GUICy could not reserve its memory", NULL); return 0;
     }
     gy__c.theme = gy__theme_dark;
@@ -992,6 +1013,11 @@ GY__SMALL static int gy__init(void) {
     if (n && n < sizeof isa) gy_isa_set(isa[0] == 's' && isa[1] == 'c' ? GY_ISA_SCALAR : isa[0] == 's' ? GY_ISA_SSE2 : GY_ISA_AVX2);
     else gy_isa_set(GY_ISA_AVX2);
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = gy__c.tdrag = -1;
+    gy__c.speed = GY_SPEED_ALL;
+    gy__c.inst_prev = NULL;
+#ifdef GUICY_TESTS
+    if (gy__test_speed_off) gy__c.speed = 0;
+#endif
     gy__tile_keys_default();
     gy__zoom_keys_default();
     gy__c.ready = 1;
@@ -3487,6 +3513,8 @@ void gy_begin(void) {
     }
     gy__c.nkf = 0;
     if (gy__c.anim_on && (int)(gy__c.now - gy__c.anim_at) >= 0) gy__c.anim_on = 0;   /* this is the frame it asked for */
+    {   gy__arena a = gy__c.frame;             /* last frame's list stays readable in frame_prev (S1) */
+        gy__c.frame = gy__c.frame_prev; gy__c.frame_prev = a; }
     gy__c.frame.used = 0;
     gy__c.inst = NULL; gy__c.ninst = gy__c.cap_inst = 0;
     gy__c.masks = NULL; gy__c.nmasks = 0; gy__c.cut_tip_id = 0;
@@ -3833,28 +3861,60 @@ static void gy__draw_inst(const gy__inst *in, gy__ir clip) {
 
 static int gy__inst_layer(const gy__inst *in) { return (int)(in->c >> 24); }
 
-static void gy__render(void) {
+/* S1: this frame's draw list equals the last one byte for byte (with the same clips, size and
+   background), so every tile hash would come out the same: nothing to hash, nothing to draw */
+static int gy__same_list(void) {
+    if (!(gy__c.speed & GY_SPEED_SAME) || !gy__c.tile_prev || !gy__c.tile_dirty || !gy__c.inst_prev || gy__c.want_full || gy__c.tiles_off)
+        return 0;
+#ifdef GY__SPEED_OUT
+    return 0;                                  /* gystress's twin: the compare compiled out */
+#endif
+    if (gy__c.w != gy__c.w_prev || gy__c.h != gy__c.h_prev || gy__c.theme.bg != gy__c.bg_prev
+        || gy__c.ninst != gy__c.ninst_prev || gy__c.nclips != gy__c.nclips_prev) return 0;
+    {   const uint64_t *a = (const uint64_t *)(const void *)gy__c.inst, *b = (const uint64_t *)(const void *)gy__c.inst_prev;
+        size_t i, n = (size_t)gy__c.ninst * (sizeof(gy__inst) / 8);   /* 48 bytes: 6 words each */
+        for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+    }
+    {   int i;
+        for (i = 0; i < gy__c.nclips; i++) {
+            gy__ir p = gy__c.clips[i], q = gy__c.clips_prev[i];
+            if (p.x != q.x || p.y != q.y || p.w != q.w || p.h != q.h) return 0;
+        }
+    }
+    return 1;
+}
+
+/* 1 when it finished with the tile tables in place (a same list, a full redraw or a dirty-tile
+   frame): then the list can be compared with next frame's; 0 on every early return */
+static int gy__render(void) {
     int i, k, t, tx, ty, nt, x0, y0, x1, y1, full, L, cnt[GY__LAYERS + 1];
     int *ord;                                  /* the instances in drawing order: layer 0, then 1, then 2 */
     uint64_t seed;
     gy__c.tiles_x = (gy__c.w + GY__TILE - 1) / GY__TILE;
     gy__c.tiles_y = (gy__c.h + GY__TILE - 1) / GY__TILE;
     nt = gy__c.tiles_x * gy__c.tiles_y;
+    full = !gy__tiles_ready() || gy__c.tiles_off || gy__c.want_full;   /* (tiles_ready first: it sets up the tables) */
+    gy__c.hashed = 0;
+    if (!full && gy__same_list()) {            /* S1: tile_prev is already right (equal list, equal hashes) */
+        gy__memset(gy__c.tile_dirty, 0, (size_t)nt);
+        gy__c.dirty_tiles = 0;
+        gy__c.same_lists++;
+        return 1;
+    }
     /* one counting sort by layer, so every pass below walks the list once (not once per layer) */
     ord = (int *)gy__arena_push(&gy__c.frame, sizeof(int) * (size_t)(gy__c.ninst + 1));
-    if (!ord) { gy__set_error("GUICy ran out of memory for the draw order", NULL); return; }
+    if (!ord) { gy__set_error("GUICy ran out of memory for the draw order", NULL); gy__c.want_full = 1; return 0; }
     for (L = 0; L <= GY__LAYERS; L++) cnt[L] = 0;
     for (i = 0; i < gy__c.ninst; i++) cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1) + 1]++;
     for (L = 1; L <= GY__LAYERS; L++) cnt[L] += cnt[L - 1];
     for (i = 0; i < gy__c.ninst; i++) ord[cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1)]++] = i;
-    full = !gy__tiles_ready() || gy__c.tiles_off || gy__c.want_full;   /* (tiles_ready first: it sets up the tables) */
     if (full) {                                /* everything, the plain way */
         gy_clear();
         for (k = 0; k < gy__c.ninst; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
         gy__c.dirty_tiles = nt;
         if (gy__c.tile_prev) gy__c.want_full = 0;   /* the next frame can compare */
     }
-    if (!gy__c.tile_prev) return;
+    if (!gy__c.tile_prev) return 0;
     seed = gy__mix(0xC0FFEEull, gy__c.theme.bg);
     for (t = 0; t < nt; t++) gy__c.tile_cur[t] = seed;
     for (k = 0; k < gy__c.ninst; k++) {
@@ -3862,6 +3922,7 @@ static void gy__render(void) {
             gy__ir clip = gy__c.clips[in->clip];
             uint64_t h;
             if (!gy__inst_box(in, clip, &x0, &y0, &x1, &y1)) continue;
+            gy__c.hashed++;
             h = gy__inst_hash(in, clip);
             for (ty = y0 / GY__TILE; ty <= (y1 - 1) / GY__TILE; ty++)
                 for (tx = x0 / GY__TILE; tx <= (x1 - 1) / GY__TILE; tx++) {
@@ -3897,9 +3958,12 @@ static void gy__render(void) {
                 }
     } else for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
     for (t = 0; t < nt; t++) gy__c.tile_prev[t] = gy__c.tile_cur[t];
+    return 1;
 }
 
 void gy_tiles(int on) { gy__c.tiles_off = !on; gy__c.want_full = 1; }
+void gy_speed(int flags) { if (gy__init()) gy__c.speed = flags & GY_SPEED_ALL; }
+int gy_speed_get(void) { return gy__init() ? gy__c.speed : 0; }
 
 static void gy__present(void);
 
@@ -3941,9 +4005,16 @@ void gy_end(void) {
         gy__c.tloaded = 0;
     }
     gy__c.in_frame = 0;
-    gy__render();
-    gy__c.frames++;
-    if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present(); }
+    if (!gy__c.test_norender) {
+        if (gy__render()) {                    /* keep the list: the next frame may equal it (S1) */
+            gy__c.inst_prev = gy__c.inst; gy__c.ninst_prev = gy__c.ninst;
+            gy__memcpy(gy__c.clips_prev, gy__c.clips, sizeof(gy__ir) * (size_t)gy__c.nclips);
+            gy__c.nclips_prev = gy__c.nclips;
+            gy__c.w_prev = gy__c.w; gy__c.h_prev = gy__c.h; gy__c.bg_prev = gy__c.theme.bg;
+        } else gy__c.inst_prev = NULL;
+        gy__c.frames++;
+        if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present(); }
+    }
     if (gy__c.released[0]) gy__c.active = 0;
     if (gy__c.leave_pending && !(gy__c.down[0] | gy__c.down[1] | gy__c.down[2])) { gy_input_mouse(-32768, -32768); gy__c.leave_pending = 0; gy__c.passes = gy__maxi(gy__c.passes, 1); }
     gy__memset(gy__c.pressed, 0, sizeof gy__c.pressed);
@@ -4332,6 +4403,7 @@ GY__SMALL void gy_shutdown(void) {
     if (gy__c.memdc) DeleteDC(gy__c.memdc);
     if (gy__c.perm.base) VirtualFree(gy__c.perm.base, 0, MEM_RELEASE);
     if (gy__c.frame.base) VirtualFree(gy__c.frame.base, 0, MEM_RELEASE);
+    if (gy__c.frame_prev.base) VirtualFree(gy__c.frame_prev.base, 0, MEM_RELEASE);
     gy__memset(&gy__c, 0, sizeof gy__c);
 }
 

@@ -10,7 +10,8 @@ frame (UI + gy_end) in every scene. It prints the table and exits 0 either way (
 import os, statistics, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NAMES = {1: "1,000 buttons", 2: "1,000 stateful widgets + gy_hovered", 3: "8 tiles, 2 tab stacks, one zoomed"}
+NAMES = {1: "1,000 buttons", 2: "1,000 stateful widgets + gy_hovered", 3: "8 tiles, 2 tab stacks, one zoomed",
+         4: "demo scene, hover on/off (no same lists: the S1 compare)"}
 
 
 def run(exe):

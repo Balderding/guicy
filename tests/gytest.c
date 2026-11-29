@@ -3,6 +3,9 @@
      gytest              run every test; print PASS/FAIL per test; exit code = number of failures
      gytest --update     take the current pictures as the new goldens (only after looking at them)
      gytest --shots      also write every picture to work\out (they are written anyway when a test fails)
+     gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
+     gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
+     gytest --windowed   the w_* tests, on a desktop of their own
      gytest NAME...      run only the named tests
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
@@ -219,6 +222,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "l1_too_small", t_l1_too_small, 0 },
     { "l1_split_lock", t_l1_split_lock, 0 },
     { "l1_fuzz", t_l1_fuzz, 0 },
+    { "speed_same_list", t_speed_same_list, 0 },
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
     { "x1_no_font", t_x1_no_font, 0 },
@@ -295,7 +299,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0;
+    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\guicy */
@@ -304,6 +308,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--shots")) shots = 1;
         else if (!strcmp(argv[a], "--windowed")) windowed = 1;
         else if (!strcmp(argv[a], "--old-theme")) old_theme = 1;
+        else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
         else named = 1;
     }
     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
@@ -322,11 +327,12 @@ int main(int argc, char **argv) {
     }
     if (old_theme) {                           /* the proof that the 11-23 theme moved only colours and the choices' look:
                                                   the old theme and flat choices against the old goldens, byte for byte */
-        gy__test_theme = &g_old_theme; gy__test_flat_select = 1; update = 0;
+        gy__test_theme = &g_old_theme; gy__test_flat_select = 1; update = update && named;   /* only a named new test gets a line */
         snprintf(hashes, sizeof hashes, "%s\\tests\\golden\\hashes-old-theme.txt", g_root);
     } else
     snprintf(hashes, sizeof hashes, "%s\\tests\\golden\\hashes.txt", g_root);
     load_hashes(hashes);
+    if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
