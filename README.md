@@ -5,7 +5,7 @@ An immediate-mode GUI library for Windows in **one C header**. It draws with its
 and uses **no CPU at all** while nothing happens. It needs nothing but Windows itself: link GDI32 and
 USER32, and the program is one exe.
 
-![GUICy's widgets](docs/img/widgets.png)
+![The GUICy demo](docs/img/demo.png)
 
 ```c
 #define GUICY_IMPLEMENTATION
@@ -27,7 +27,8 @@ int main(void) {
 clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 ```
 
-Version 0.5.0. **Feature freeze:** no new features for now; bug fixes only.
+Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.6.0.exe` from the release.
 
 ## What is in it
 
@@ -48,6 +49,16 @@ Version 0.5.0. **Feature freeze:** no new features for now; bug fixes only.
   code places it. A locked tile is never inside a tabbed or stacked container.
 
   ![Locked side panel with a padlock](docs/img/tiles-locked.png)
+
+- **Containers (new in 0.6):** a container holds any number of tiles and lays them out side by side,
+  top to bottom, tabbed (one shown, with a tab strip) or stacked (one title row each, one shown under
+  them). The app or the user can switch a container's arrangement, and switching back keeps the sizes.
+  A stack holds up to 16 tabs; the tabs that fit are shown around the one picked, and the » button
+  (or Alt+Shift+T) lists them all. A tile's whole name, up to 63 bytes, is saved in the layout line.
+
+  ![Containers: tabbed and stacked](docs/img/containers.png)
+
+  ![A stack of twelve tabs with its » list open](docs/img/tab-list.png)
 
 - **Scaling:** every size is in font units, so the whole UI follows the monitor's DPI, the screen's
   resolution, the font size and Ctrl+= / Ctrl+- / Ctrl+wheel zoom, the way VS Code does. It works per
@@ -80,7 +91,7 @@ The same small scene in each library, built with the same compiler and measured 
 runs each, medians. The method and every run are in [bench/compare.md](bench/compare.md), and
 GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
-The library alone is about 124 kB of code and data (`guicy.o`, clang -O2).
+The library alone is about 169 kB of code and data (`guicy.o`, clang -O2).
 
 ### Fewer frames since 0.6
 
@@ -104,17 +115,17 @@ window) bypasses the move filter, as before: it decides itself when to run frame
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
   not tested yet.
-- `build.cmd` builds the tests, the demo and the benchmarks into `build\`. It expects an LLVM setup
+- `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 69 tests off screen. Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 100 tests off screen. Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
-  people sit beside it). `gytest --windowed` runs 5 more with real windows on a desktop of its own, so
+  people sit beside it). `gytest --windowed` runs 11 more with real windows on a desktop of its own, so
   they never take your focus.
 
 ## Not in this version
 
 - A GPU renderer. The plan is a mixed one, where each kind of frame goes to whichever of the GPU and
-  the CPU measures faster on that machine; it waits for the feature freeze to lift.
+  the CPU measures faster on that machine; it is being built.
 - A second top-level window.
 - Colour emoji, and right-to-left or complex-script shaping.
 - Anything but Windows.
