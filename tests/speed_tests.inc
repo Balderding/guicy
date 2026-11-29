@@ -269,7 +269,7 @@ static void sd_step(const sd_ev *e) {
 /* --- the scenes the audits walk ------------------------------------------------------------------- */
 typedef struct sd_scene { const char *name; int (*setup)(void); void (*ui)(void); void *app; size_t app_n; int w, h; } sd_scene;
 static struct { int clicks, pixel, tex, size; } SDD;   /* the demo's own state */
-static void sd_demo_ui(void) {                 /* examples/demo.c's UI at 1540x950 */
+static void sd_demo_ui(void) {                 /* examples/benchscene.c's UI at 1540x950 */
     static const float three[3] = { 160, 160, -1 }, two[2] = { 0.5f, -1 };
     int i;
     gy_begin();

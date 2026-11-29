@@ -1,66 +1,562 @@
-/* demo - a small GUICy window. It sleeps until there is input, and redraws only what changed.
-   Used by tools/baseline.py to measure GUICy the same way as the Nuklear apps (hidden desktop).
-   With GY_STATS_FILE set, a line of GUICy's counters is appended to that file after every gy_end
-   (and one more when the window closes), so tools/speed_rounds.py can count frames over an idle spell. */
+/* demo.c - every feature of GUICy in one window, laid out with GUICy's own tiles.
+
+   Build:   clang -O2 demo.c -lgdi32 -luser32        (or gcc)
+   Run:     demo.exe                  the window (it sleeps until there is input)
+            demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
+
+   The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
+   "Pictures" (a tab in Canvas's stack). Everything is made in code: no files are read. */
 #define GUICY_IMPLEMENTATION
 #include "../guicy.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
 
-static HANDLE stats_file = INVALID_HANDLE_VALUE;
+/* --- the app's state ---------------------------------------------------------------------------- */
+static int clicks, middle_clicks, opt_a = 1, grey_out, choice = 1, chip, pick = -1, style;
+static int detail = 3, count = 12, animate, rings = 5, isa_sel, theme_sel, font_sel = 1, scale_sel;
+static int tiles_on = 1, layout_locked, shot_mode;
+static float size = 48, amount = 0.62f, split_pos = 300, split_pos_v = 260;
+static char name[64] = "Lantern", note[128] = "", typed[128] = "Type here: ABC, 日本語, 한국어", layout_line[512] = "";
+static char entered[64] = "";
+static int popup_open;
+static gy_rect popup_at;
+static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
+static gy_theme dark, light;
+static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 
-static void put_num(char *b, int *n, const char *name, unsigned long long v) {
-    char d[24];
-    int k = 0;
-    while (*name) b[(*n)++] = *name++;
-    do { d[k++] = (char)('0' + v % 10); v /= 10; } while (v);
-    while (k) b[(*n)++] = d[--k];
+/* --- pictures made in code ------------------------------------------------------------------------ */
+static uint32_t rgba(int r, int g, int b, int a) { return (uint32_t)r | (uint32_t)g << 8 | (uint32_t)b << 16 | (uint32_t)a << 24; }
+
+static void make_rings(uint32_t *px, int n) {  /* 64x64 rings, n of them (redone when the slider moves) */
+    int x, y;
+    for (y = 0; y < 64; y++)
+        for (x = 0; x < 64; x++) {
+            int dx = x - 32, dy = y - 32, d = (int)sqrtf((float)(dx * dx + dy * dy));
+            int band = d * n / 32;
+            px[y * 64 + x] = d >= 32 ? rgba(0, 0, 0, 0) : band & 1 ? rgba(230, 190, 90, 255) : rgba(46, 74, 128, 255);
+        }
 }
 
-static void stats_line(void) {
-    gy_stats s;
-    char b[256];
-    int n = 0;
-    DWORD wrote;
-    if (stats_file == INVALID_HANDLE_VALUE) return;
-    s = gy_get_stats();
-    put_num(b, &n, "t=", GetTickCount64());
-    put_num(b, &n, " frames=", (unsigned)s.frames);
-    put_num(b, &n, " drawn=", (unsigned)s.frames_drawn);
-    put_num(b, &n, " presents=", (unsigned)s.presents);
-    put_num(b, &n, " moves=", (unsigned)s.moves);
-    put_num(b, &n, " skipped=", (unsigned)s.moves_skipped);
-    put_num(b, &n, " leaves=", (unsigned)s.leaves);
-    b[n++] = '\r'; b[n++] = '\n';
-    WriteFile(stats_file, b, (DWORD)n, &wrote, NULL);
+static void make_images(void) {
+    /* 16x16 pixel art from a map of letters: a little house under a tree */
+    static const char *art[16] = {
+        "................", "..........ggg...", ".........ggGgg..", "....yy...gGggg..", "...yyyy...ggg...",
+        "..yyyyyy...b....", ".yyyyyyyy..b....", "..wwwwww...b....", "..wnnwww...b....", "..wnnwdw..ggg...",
+        "..wwwwdw.ggggg..", "..wwwwdw........", "GGGGGGGGGGGGGGGG", "gGgGgGgGgGgGgGgG", "gggggggggggggggg", "................" };
+    static uint32_t pix[16 * 16], alpha[48 * 48], tiny[8 * 8], grad[96 * 96], rng[64 * 64];
+    int x, y;
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++) {
+            char c = art[y][x];
+            pix[y * 16 + x] = c == 'g' ? rgba(70, 150, 70, 255) : c == 'G' ? rgba(110, 196, 112, 255) : c == 'y' ? rgba(230, 190, 90, 255)
+                            : c == 'w' ? rgba(200, 204, 212, 255) : c == 'n' ? rgba(46, 74, 128, 255) : c == 'd' ? rgba(120, 90, 50, 255)
+                            : c == 'b' ? rgba(110, 80, 50, 255) : rgba(0, 0, 0, 0);
+        }
+    for (y = 0; y < 48; y++)                   /* a green disc whose edge fades out (straight alpha) */
+        for (x = 0; x < 48; x++) {
+            int dx = x - 24, dy = y - 24, d2 = dx * dx + dy * dy, a = d2 < 18 * 18 ? 255 : d2 < 24 * 24 ? 255 - (d2 - 18 * 18) * 255 / (24 * 24 - 18 * 18) : 0;
+            alpha[y * 48 + x] = rgba(104, 196, 112, a);
+        }
+    for (y = 0; y < 8; y++)                    /* 8x8 checks, to see nearest against smooth scaling */
+        for (x = 0; x < 8; x++) tiny[y * 8 + x] = (x + y) & 1 ? rgba(230, 190, 90, 255) : rgba(46, 74, 128, 255);
+    for (y = 0; y < 96; y++)                   /* navy to gold */
+        for (x = 0; x < 96; x++) {
+            int t = (x + y) * 255 / 190;
+            grad[y * 96 + x] = rgba(30 + (230 - 30) * t / 255, 50 + (190 - 50) * t / 255, 110 + (90 - 110) * t / 255, 255);
+        }
+    make_rings(rng, rings);
+    img_pixel = gy_image_make(16, 16, pix, GY_FMT_RGBA);
+    img_alpha = gy_image_make(48, 48, alpha, GY_FMT_RGBA);
+    img_tiny = gy_image_make(8, 8, tiny, GY_FMT_RGBA);
+    img_grad = gy_image_make(96, 96, grad, GY_FMT_RGBA);
+    img_rings = gy_image_make(64, 64, rng, GY_FMT_RGBA);
 }
 
-int main(void) {
-    static const float three[3] = { 160, 160, -1 }, two[2] = { 0.5f, -1 };
-    int clicks = 0, pixel = 0, tex = 1, size = 1, i;
-    WCHAR path[MAX_PATH];
-    DWORD np = GetEnvironmentVariableW(L"GY_STATS_FILE", path, MAX_PATH);
-    if (np && np < MAX_PATH)
-        stats_file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (!gy_open(&(gy_desc){ .title = "GUICy demo", .w = 1540, .h = 950, .min_w = 640, .min_h = 400 })) return 1;
-    while (gy_frame()) {
-        gy_text("GUICy %s, kernels: %s.  Clicks: %d", GUICY_VERSION, gy_isa_name(), clicks);
-        gy_row(3, three);
-        if (gy_button("Build")) clicks++;
-        if (gy_button("Stop")) clicks = 0;
-        gy_button("Open folder");
-        gy_row(2, two);
-        gy_check("Pixel look", &pixel);
-        gy_check("Textures", &tex);
-        gy_row(3, three);
-        if (gy_select("Small", size == 0)) size = 0;
-        if (gy_select("Medium", size == 1)) size = 1;
-        if (gy_select("Large", size == 2)) size = 2;
-        gy_row(0, NULL);
-        for (i = 0; i < 20; i++) gy_text("Line %d of a longer panel of text, to give the renderer something to skip.", i + 1);
-        gy_end();                              /* the same work gy_frame does at its top; here, so a line follows every gy_end */
-        stats_line();
+/* a light theme: the dark one's sizes with other colours (green, gold, navy and greys, never red or teal) */
+static void make_themes(void) {
+    dark = *gy_theme_get();
+    light = dark;
+    light.bg = GY_RGB(222, 224, 228);       light.panel = GY_RGB(240, 241, 244);   light.card = GY_RGB(226, 229, 234);
+    light.border = GY_RGB(132, 138, 150);   light.text = GY_RGB(22, 24, 28);       light.text_dim = GY_RGB(70, 74, 84);
+    light.text_off = GY_RGB(140, 144, 152); light.heading = GY_RGB(128, 92, 10);   light.button = GY_RGB(208, 212, 220);
+    light.button_hot = GY_RGB(190, 196, 208); light.button_down = GY_RGB(172, 178, 192);
+    light.accent = GY_RGB(36, 120, 52);     light.accent_hot = GY_RGB(46, 140, 64); light.accent_text = GY_RGB(255, 255, 255);
+    light.field = GY_RGB(255, 255, 255);    light.field_hot = GY_RGB(248, 249, 251); light.select = GY_RGB(176, 198, 236);
+    light.good = GY_RGB(30, 120, 48);       light.warn = GY_RGB(128, 92, 10);      light.bad = GY_RGB(96, 76, 180);
+    light.divider = GY_RGB(196, 200, 208);  light.divider_hot = light.accent;     light.tip = GY_RGB(250, 250, 252);
+    light.shadow = 0x33000000u;
+}
+
+/* a job on another thread: it only sets a number and calls gy_wake, the UI shows it */
+static DWORD WINAPI work(LPVOID arg) {
+    int i;
+    (void)arg;
+    for (i = 0; i <= 100; i += 2) { InterlockedExchange(&work_done, i); gy_wake(); Sleep(40); }
+    InterlockedExchange(&work_done, -1); gy_wake();
+    return 0;
+}
+
+/* --- the Guide tile: version, live counters, size, look, tiles, keys ------------------------------ */
+static void guide_tile(void) {
+    static const float two[2] = { -1, -1 }, three[3] = { -1, -1, -1 };
+    static const char *const fonts[4] = { "13", "15", "18", "22" }, *const isas[3] = { "Scalar", "SSE2", "AVX2" };
+    static const char *const themes[2] = { "Dark", "Light" };
+    static const int font_px[4] = { 13, 15, 18, 22 };
+    const gy_theme *t = gy_theme_get();
+    gy_stats s = gy_get_stats();
+    char line[256];
+
+    gy_text_col(t->heading, "GUICy %s, kernels: %s", GUICY_VERSION, gy_isa_name());
+    gy_scroll_begin("guide", 0);
+
+    gy_section("Live counters");
+    gy_text("Frames run: %d", s.frames);
+    gy_text("Frames that changed a pixel: %d", s.frames_drawn);
+    gy_text("Last frame drew %d of %d screen tiles", s.dirty_tiles, s.tiles);
+    gy_text("Draw items: %d, fonts: %d, atlas pages: %d", s.instances, s.fonts, s.atlas_pages);
+    gy_text_col(s.next_wake_ms ? t->warn : t->good, s.next_wake_ms ? "A timer is set: frames keep coming" : "No timer: asleep until there is input");
+    gy_text_wrap("Leave the mouse still: the numbers stop, because no frame runs and the CPU is idle.");
+
+    gy_section("Size");
+    gy_row(3, three);
+    if (gy_button("Zoom -")) gy_zoom_set(gy_zoom() - 0.1f);
+    if (gy_button("100 %")) gy_zoom_set(1);
+    if (gy_button("Zoom +")) gy_zoom_set(gy_zoom() + 0.1f);
+    gy_row(0, NULL);
+    gy_text("Zoom %d %%, %.2f device px per DIP", (int)(gy_zoom() * 100 + 0.5f), gy_scale());
+    gy_push_col(GY_COL_TEXT, t->text_dim);   /* dim wrapped text: one theme colour changed for a moment */
+    gy_text_wrap("Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel zoom too.");
+    gy_pop_col();
+    gy_row(5, (const float[5]){ 50, -1, -1, -1, -1 });
+    gy_text("Font");
+    if (gy_chips(fonts, 4, &font_sel)) gy_font_size(font_px[font_sel]);
+    gy_row(0, NULL);
+    if (gy_combo("Scale by", &scale_sel, "DPI and resolution\0DPI only\0Fixed 100 %\0")) {
+        gy_scale_mode(scale_sel == 0 ? GY_SCALE_DPI_AND_RESOLUTION : scale_sel == 1 ? GY_SCALE_DPI_ONLY : GY_SCALE_FIXED);
+        if (scale_sel == 2) gy_scale_set(1);
     }
-    stats_line();                              /* the exit line */
-    if (stats_file != INVALID_HANDLE_VALUE) CloseHandle(stats_file);
+
+    gy_section("Look");
+    gy_row(3, (const float[3]){ 50, -1, -1 });
+    gy_text("Theme");
+    if (gy_chips(themes, 2, &theme_sel)) gy_theme_set(theme_sel ? &light : &dark);
+    gy_row(0, NULL);
+    gy_push_col(GY_COL_TEXT, t->text_dim);
+    gy_text_wrap("Windows' high contrast mode switches the colours by itself.");
+    gy_pop_col();
+    gy_text("Pixel kernels (they give the same bytes):");
+    gy_row(3, three);
+    if (gy_chips(isas, 3, &isa_sel)) isa_sel = gy_isa_set(isa_sel);
+    gy_row(0, NULL);
+    if (gy_check("Redraw only the tiles that changed", &tiles_on)) gy_tiles(tiles_on);
+    gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
+
+    gy_section("Tiles");
+    gy_text_wrap("This panel is locked by the code: it stays on the left at its width and can't be closed (the padlock).");
+    gy_row(2, two);
+    if (gy_button_accent("Reset layout")) gy_tiles_reset();
+    gy_tip("Alt+Shift+Backspace does it too");
+    if (gy_button("Open all tiles")) { gy_tile_open("Widgets"); gy_tile_open("Text"); gy_tile_open("Canvas"); gy_tile_open("Pictures"); }
+    if (gy_button("Close Text")) gy_tile_close("Text");
+    if (gy_button("Focus Widgets")) gy_tile_focus("Widgets");
+    gy_row(0, NULL);
+    gy_check("Lock the whole layout", &layout_locked);
+    gy_layout_lock(layout_locked);
+    gy_edit("Line##layout", layout_line, sizeof layout_line);
+    gy_tip("The layout as one line, for an ini file");
+    gy_row(2, two);
+    if (gy_button("Save layout")) gy_tiles_save(layout_line, sizeof layout_line);
+    if (gy_button("Load layout")) gy_tiles_load(layout_line);
+    gy_row(0, NULL);
+    gy_text_col(t->text_dim, "Alt+arrows: focus a tile");
+    gy_text_col(t->text_dim, "Alt+Shift+arrows: swap tiles");
+    gy_text_col(t->text_dim, "Alt+= / Alt+-: grow, shrink");
+    gy_text_col(t->text_dim, "Alt+F flip, Alt+Z zoom, Alt+W close");
+    gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+Backspace reset");
+    gy_text_col(t->text_dim, "Drag a title bar to swap or stack tiles.");
+    if (gy_tree("Ini lines")) {
+        gy_tile_keys_save(line, sizeof line); gy_text_wrap(line);
+        gy_view_save(line, sizeof line);      gy_text_wrap(line);
+        gy_tree_end();
+    }
+
+    gy_section("Keyboard");
+    gy_text_wrap("Tab and Shift+Tab walk every widget; Enter or Space presses the focused one; arrows step sliders and numbers. "
+                 "Keys of this app: A turns the animation on or off, C counts.");
+    gy_text("Held now:%s%s%s", gy_mods() & GY_MOD_CTRL ? " Ctrl" : "", gy_mods() & GY_MOD_ALT ? " Alt" : "", gy_mods() & GY_MOD_SHIFT ? " Shift" : "");
+    if (gy_last_error()[0]) gy_text_col(t->warn, "Last note: %s", gy_last_error());
+    gy_scroll_end();
+}
+
+/* --- the Widgets tile: two panes side by side (or stacked when the tile is narrow) ---------------- */
+static void widgets_left(void) {
+    static const float two[2] = { -1, -1 }, three[3] = { -1, -1, -1 }, four[4] = { -1, -1, -1, -1 };
+    static const char *const chips[4] = { "Iron", "Wood", "Stone", "Glass" };
+    const gy_theme *t = gy_theme_get();
+    gy_scroll_begin("left", 0);
+    gy_section("Buttons");
+    gy_row(3, three);
+    if (gy_button("Click me")) clicks++;
+    gy_tip("A tooltip: it shows after half a second");
+    if (gy_button_accent("Primary")) clicks += 10;
+    if (gy_button_key("Count (C)", 'C')) clicks++;
+    gy_row(3, (const float[3]){ 110, -1, -1 });
+    gy_button("A button whose label is far too long for it");
+    gy_spacer();
+    gy_push_col(GY_COL_BUTTON, GY_RGB(46, 74, 128));   /* theme colours changed for one widget */
+    gy_push_col(GY_COL_TEXT, GY_RGB(236, 238, 242));
+    if (gy_button("Navy")) clicks++;
+    gy_pop_col(); gy_pop_col();
+    gy_row(0, NULL);
+    gy_button("Hover or middle-click me");
+    if (gy_clicked(2)) middle_clicks++;
+    gy_text_col(t->text_dim, "Clicks: %d, middle clicks: %d%s", clicks, middle_clicks, gy_hovered() ? " (hovered)" : "");
+
+    gy_section("Choices");
+    gy_row(2, two);
+    gy_check("Option", &opt_a);
+    gy_check("Grey out", &grey_out);
+    gy_tip("Greys out the row below: it ignores input");
+    gy_row(3, three);
+    if (grey_out) gy_disable_begin();
+    if (gy_select("Small", choice == 0)) choice = 0;
+    if (gy_select("Medium", choice == 1)) choice = 1;
+    if (gy_select("Large", choice == 2)) choice = 2;
+    if (grey_out) gy_disable_end();
+    gy_row(4, four);
+    gy_chips(chips, 4, &chip);
+    gy_row(0, NULL);
+    gy_combo("Style", &style, "Plain\0Striped\0Dotted\0Checked\0");
+
+    gy_section("Numbers");
+    gy_slider("Size", &size, 8, 512);
+    gy_slider_i("Detail", &detail, 1, 8);
+    gy_row(2, two);
+    gy_number("Amount", &amount, 0.01f, 0, 1);
+    gy_number_i("Count", &count, 0, 99);
+    gy_row(0, NULL);
+    gy_progress(amount);
+    gy_tip("The progress bar follows Amount");
+
+    gy_section("Text input");
+    {
+        int f = gy_edit("Name", name, sizeof name);
+        if (f & GY_EDIT_ENTER) { snprintf(entered, sizeof entered, "%s", name); gy_unfocus(); }
+    }
+    gy_edit("Note", note, sizeof note);
+    gy_tip("Shift+arrows or the mouse select; Ctrl+C, X, V use the clipboard; Ctrl+Z undoes");
+    gy_text_col(t->text_dim, entered[0] ? "Enter took: %s" : "Press Enter in Name to take it.", entered);
+    gy_scroll_end();
+}
+
+static void widgets_right(void) {
+    static const char *const kinds[8] = { "Oak", "Pine", "Birch", "Ash", "Elm", "Fir", "Yew", "Lime" };
+    int i, first, last;
+    float prog = work_done >= 0 ? (float)work_done / 100.0f : 0;
+    gy_scroll_begin("right", 0);
+    gy_section("Menus and popups");
+    gy_row(2, (const float[2]){ -1, -1 });
+    gy_button("Right-click me");
+    if (gy_context_begin()) {
+        if (gy_menu_item("Count one")) clicks++;
+        if (gy_menu_item("Count ten")) clicks += 10;
+        if (gy_menu_item("Back to zero")) clicks = 0;
+        gy_context_end();
+    }
+    if (gy_button("Open a popup")) { gy_rect r = gy_last_rect(); popup_at = (gy_rect){ r.x, r.y + r.h + 4, 240, 110 }; popup_open = 1; gy_popup_open("pop"); }
+    if (gy_button("Show a banner")) gy_error("A banner at the bottom of the window: for problems the user should see.");
+    if (gy_button("Clear banner")) gy_error("");
+    gy_row(0, NULL);
+    if (popup_open && gy_popup_begin("pop", popup_at)) {
+        gy_text("A popup of the app's own.");
+        gy_text_col(gy_theme_get()->text_dim, "Esc or the button closes it.");
+        if (gy_button("Close")) { gy_popup_close(); popup_open = 0; }
+        gy_popup_end();
+    }
+
+    gy_section("Work on a thread");
+    if (work_done < 0) { if (gy_button("Start a job") && !shot_mode) CreateThread(NULL, 0, work, NULL, 0, NULL); }
+    else gy_text("Working: %d %%", (int)work_done);
+    gy_progress(prog);
+    gy_tip("The thread calls gy_wake; no timer runs while it waits");
+
+    gy_section("Tree");
+    if (gy_tree("Garden")) {
+        if (gy_tree("Trees")) { gy_text("Oak"); gy_text("Pine"); gy_tree_end(); }
+        if (gy_tree("Paths")) { gy_text("Gravel"); gy_text("Stone"); gy_tree_end(); }
+        gy_text("Pond");
+        gy_tree_end();
+    }
+
+    gy_section("A grid of choices");
+    gy_grid(70);
+    for (i = 0; i < 8; i++) if (gy_select(kinds[i], pick == i)) pick = pick == i ? -1 : i;
+    gy_row(0, NULL);
+    gy_row_h(36);                              /* taller rows for a moment */
+    gy_row(2, (const float[2]){ -1, -1 });
+    for (i = 0; i < 2; i++) { gy_id_push(i); if (gy_button("Same label")) clicks++; gy_id_pop(); }   /* one label, two widgets */
+    gy_row_h(0);
+    gy_row(0, NULL);
+
+    gy_section("10,000 rows");
+    gy_scroll_begin("rows", 150);           /* only the rows on screen are made */
+    gy_scroll_rows(10000, &first, &last);
+    for (i = first; i <= last; i++) gy_text("Row %d of 10,000", i + 1);
+    gy_scroll_end();
+    gy_scroll_end();
+}
+
+static void widgets_tile(void) {
+    int narrow = gy_avail().w < 560;
+    if (narrow) gy_split("wsv", GY_V, &split_pos_v, 260); else gy_split("wsh", GY_H, &split_pos, 300);
+    widgets_left();
+    gy_pane();
+    widgets_right();
+    gy_split_end();
+}
+
+/* --- the Text tile --------------------------------------------------------------------------------- */
+static void text_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    gy_scroll_begin("text", 0);
+    gy_font(1);
+    gy_text("Text and scripts");
+    gy_font(0);
+    gy_text_wrap("Wrapped text: this paragraph breaks at the edge of its tile, and the row grows to hold every line. "
+                 "Drag the divider beside the tile and the lines break again at the new width.");
+    gy_section("Any script, through Windows' own fonts");
+    gy_text("Japanese: こんにちは、世界");
+    gy_text("Chinese: 你好，世界");
+    gy_text("Korean: 안녕하세요");
+    gy_text("Symbols: → ← ≤ ≥ ∑ √ ∞ ° € ✓ ★ ♪");
+    gy_text("One-colour emoji: ☀ ☂ ⛄ 🌲 🐢 🚀 🎲");
+    gy_section("Long labels");
+    gy_row(2, (const float[2]){ 150, -1 });
+    gy_button("Long labels are cut with an ellipsis");
+    gy_text_col(t->text_dim, "<- hover it for the whole text");
+    gy_row(0, NULL);
+    gy_text_col(t->good, "Good: done.");
+    gy_text_col(t->warn, "Warn: needs a look.");
+    gy_section("Typing");
+    gy_edit("Edit", typed, sizeof typed);
+    gy_text_col(t->text_dim, "IME input works here (Japanese, Chinese, Korean): the text being made is underlined.");
+    gy_text_col(t->text_dim, "This line is %d DIPs wide; a line is %d DIPs high.", (int)gy_text_width("This line is 000 DIPs wide; a line is 00 DIPs high."), (int)gy_line_height());
+    gy_scroll_end();
+}
+
+/* --- the Canvas tile ------------------------------------------------------------------------------- */
+static void star(float cx, float cy, float r, float turn, gy_color c) {   /* five points, crossing itself */
+    float xy[10];
+    int i;
+    for (i = 0; i < 5; i++) {
+        float a = turn + (float)i * 4.0f * 3.14159265f / 5.0f - 3.14159265f / 2;
+        xy[i * 2] = cx + r * cosf(a); xy[i * 2 + 1] = cy + r * sinf(a);
+    }
+    gy_canvas_poly(xy, 5, c);                  /* non-zero winding: the middle is filled too */
+}
+
+/* a caption, left out when its cell is too narrow for it */
+static void caption(float x, float y, float cell_w, const char *s) {
+    if (gy_text_width(s) <= cell_w - 16) gy_canvas_text((int)x, (int)y, s, gy_theme_get()->text_dim);
+}
+
+static void canvas_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    float turn = 0, pulse = 0;
+    gy_rect a;
+    float cw, ch, x, y;
+    int i;
+    gy_row(2, (const float[2]){ -1, -1 });
+    gy_check("Animate (key A)", &animate);
+    gy_tip("Off: no timer, no frames, no CPU");
+    gy_text_col(t->text_dim, animate ? "gy_animate asks for frames" : "Idle: nothing is drawn");
+    gy_row(0, NULL);
+    if (animate) {
+        unsigned ms = shot_mode ? 1000 : GetTickCount();
+        turn = (float)(ms % 6000) / 6000.0f * 2 * 3.14159265f;
+        pulse = 0.5f + 0.5f * sinf(turn * 2);
+        gy_animate(16);                        /* about 60 frames a second, only while the box is on */
+    }
+    a = gy_avail();
+    if (a.w < 60 || a.h < 60) return;
+    gy_canvas_box(a, t->card, t->border, 6, 1);
+    cw = a.w / 3; ch = a.h / 2;
+
+    /* lines and dashes */
+    x = a.x + 12; y = a.y + 24;
+    caption(x, a.y + 4, cw, "Lines, dashes");
+    for (i = 0; i < 5; i++) gy_canvas_line(x, y + i * (ch - 40) / 5, x + cw - 24, y + 6 + i * (ch - 40) / 5 + 10, 1 + i, t->accent);
+    gy_canvas_dash(x, a.y + ch - 10, x + cw - 24, a.y + ch - 10, 2, 6, t->warn);
+    /* rectangles */
+    x = a.x + cw + 12;
+    caption(x, a.y + 4, cw, "Rectangles");
+    gy_canvas_rect((gy_rect){ x, y, cw - 24, (ch - 40) / 2 }, t->select, 8);
+    gy_canvas_box((gy_rect){ x, y + (ch - 40) / 2 + 8, cw - 24, (ch - 40) / 2 - 8 }, t->panel, t->accent, 4, 2);
+    /* circles */
+    x = a.x + 2 * cw + 12;
+    caption(x, a.y + 4, cw, "Circles");
+    {
+        int r = (int)fminf((cw - 24) / 6, (ch - 40) / 2), cy = (int)(a.y + ch / 2 + 8);
+        gy_canvas_circle((int)(x + r), cy, r, t->accent);
+        gy_canvas_circle((int)(x + 3 * r), cy, (int)(r * (0.6f + 0.4f * pulse)), t->warn);
+        gy_canvas_circle((int)(x + 5 * r), cy, r / 2, t->select);
+    }
+    /* ellipses: filled, a border, a dashed border */
+    y = a.y + ch;
+    x = a.x + 12;
+    caption(x, y + 4, cw, "Ellipses");
+    {
+        float rx = (cw - 36) / 6, ry = (ch - 40) / 3, cy = y + ch / 2 + 8;
+        gy_canvas_ellipse(x + rx, cy, rx, ry, t->accent, 0, 0, 0);
+        gy_canvas_ellipse(x + 3 * rx + 6, cy, rx, ry, 0, t->warn, 2, 0);
+        gy_canvas_ellipse(x + 5 * rx + 12, cy, rx, ry, t->select, t->text, 2, 5);
+    }
+    /* polygons */
+    x = a.x + cw + 12;
+    caption(x, y + 4, cw, "Polygons");
+    {
+        float r = fminf(cw / 4, (ch - 30) / 2) - 4, cy = y + ch / 2 + 8;
+        float arrow[14] = { x, cy - r / 3, x + r, cy - r / 3, x + r, cy - r, x + 2 * r, cy, x + r, cy + r, x + r, cy + r / 3, x, cy + r / 3 };
+        gy_canvas_poly(arrow, 7, t->good);     /* concave */
+        star(x + 3 * r + 8, cy, r, turn, t->warn);
+    }
+    /* something that moves while Animate is on */
+    x = a.x + 2 * cw + 12;
+    caption(x, y + 4, cw, animate ? "Moving" : "Moving (off)");
+    {
+        float cx = x + (cw - 24) / 2, cy = y + ch / 2 + 8, r = fminf(cw, ch) / 3;
+        gy_canvas_ellipse(cx, cy, r, r, 0, t->border, 1, 4);
+        gy_canvas_line(cx, cy, cx + r * cosf(turn), cy + r * sinf(turn), 3, t->accent);
+        gy_canvas_circle((int)(cx + r * cosf(turn * 2)), (int)(cy + r * sinf(turn * 2)), 6, t->warn);
+    }
+}
+
+/* --- the Pictures tile (a tab in Canvas's stack) ---------------------------------------------------- */
+static void pictures_tile(void) {
+    static uint32_t px[64 * 64];
+    const gy_theme *t = gy_theme_get();
+    gy_rect a;
+    float s;
+    gy_row(3, (const float[3]){ 80, 80, -1 });
+    gy_image(img_pixel, 64, 64);               /* 16x16 drawn at 64 DIPs: nearest, so it stays sharp */
+    gy_image(img_pixel, GY_IMG_DEVICE_PX, GY_IMG_DEVICE_PX);   /* the same at its own pixels */
+    gy_image(img_alpha, 48, 48);               /* straight alpha, blended over the panel */
+    gy_text_col(t->text_dim, "64 DIPs");
+    gy_text_col(t->text_dim, "1:1 pixels");
+    gy_text_col(t->text_dim, "Soft edge (alpha)");
+    gy_row(0, NULL);
+    if (gy_slider_i("Rings", &rings, 1, 16)) { make_rings(px, rings); gy_image_update(img_rings, px, GY_FMT_RGBA); }
+    gy_tip("The picture is made again in code and sent with gy_image_update");
+    a = gy_avail();
+    if (a.w < 60 || a.h < 60) return;
+    s = fminf((a.w - 48) / 4, a.h - 24);       /* four pictures in a row, as big as the space allows */
+    if (s > 160) s = 160;
+    gy_canvas_image(img_tiny, (gy_rect){ a.x, a.y, s, s }, 0);
+    gy_canvas_image(img_tiny, (gy_rect){ a.x + s + 16, a.y, s, s }, 1);
+    gy_canvas_image(img_grad, (gy_rect){ a.x + 2 * (s + 16), a.y, s, s }, 1);
+    gy_canvas_image(img_rings, (gy_rect){ a.x + 3 * (s + 16), a.y, s, s }, 0);
+    caption(a.x, a.y + s + 4, s + 16, "Nearest");
+    caption(a.x + s + 16, a.y + s + 4, s + 16, "Smooth");
+    caption(a.x + 2 * (s + 16), a.y + s + 4, s + 16, "Gradient");
+    caption(a.x + 3 * (s + 16), a.y + s + 4, s + 16, "Updated");
+}
+
+/* --- one frame of the whole UI --------------------------------------------------------------------- */
+static void ui(void) {
+    if (gy_key_pressed('A')) animate = !animate;   /* the app's own key (not while typing) */
+    if (gy_tile("Guide")) guide_tile();
+    if (gy_tile("Text")) text_tile();
+    if (gy_tile("Widgets")) widgets_tile();
+    if (gy_tile("Canvas")) canvas_tile();
+    if (gy_tile("Pictures")) pictures_tile();
+}
+
+static void setup(void) {
+    /* the developer's rules, before the first frame: Guide on the left, 300 DIPs, locked */
+    gy_tile_rule("Guide", (gy_rule){ .side = GY_SIDE_LEFT, .w = 300, .lock = GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE });
+    gy_tile_rule("Pictures", (gy_rule){ .tab_of = "Canvas" });
+    gy_font_add("Segoe UI", 22, 1);            /* font 1: a bold heading */
+    isa_sel = gy_isa_set(GY_ISA_AVX2);         /* the best the CPU has */
+    make_themes();
+    make_images();
+}
+
+/* --- a PNG writer for --shot (stored deflate: no compression, but a valid PNG) --------------------- */
+static uint32_t crc_table[256];
+static uint32_t crc(uint32_t c, const unsigned char *p, size_t n) {
+    size_t i;
+    if (!crc_table[1]) {
+        uint32_t k, v; int j;
+        for (k = 0; k < 256; k++) { v = k; for (j = 0; j < 8; j++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1; crc_table[k] = v; }
+    }
+    for (i = 0; i < n; i++) c = crc_table[(c ^ p[i]) & 255] ^ (c >> 8);
+    return c;
+}
+static void be32(unsigned char *p, uint32_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+static void chunk(FILE *f, const char *type, const unsigned char *data, uint32_t n) {
+    unsigned char b[4];
+    uint32_t c = crc(0xFFFFFFFFu, (const unsigned char *)type, 4);
+    c = crc(c, data, n) ^ 0xFFFFFFFFu;
+    be32(b, n); fwrite(b, 1, 4, f); fwrite(type, 1, 4, f); fwrite(data, 1, n, f);
+    be32(b, c); fwrite(b, 1, 4, f);
+}
+static int write_png(const char *path, const uint32_t *px, int w, int h) {
+    size_t row = (size_t)w * 3 + 1, raw = row * (size_t)h, blocks = raw / 65535 + 1, at = 0, done = 0, x, y;
+    unsigned char *z = (unsigned char *)malloc(raw + blocks * 5 + 6), *r = (unsigned char *)malloc(raw), hdr[13];
+    uint32_t s1 = 1, s2 = 0;
+    FILE *f;
+    if (!z || !r) return 0;
+    for (y = 0; y < (size_t)h; y++) {          /* filter 0, then R G B (the frame is 0xAARRGGBB, opaque) */
+        r[y * row] = 0;
+        for (x = 0; x < (size_t)w; x++) {
+            uint32_t p = px[y * (size_t)w + x];
+            r[y * row + 1 + x * 3] = (unsigned char)(p >> 16); r[y * row + 2 + x * 3] = (unsigned char)(p >> 8); r[y * row + 3 + x * 3] = (unsigned char)p;
+        }
+    }
+    z[at++] = 0x78; z[at++] = 0x01;            /* zlib header */
+    while (done < raw || done == 0) {
+        size_t n = raw - done > 65535 ? 65535 : raw - done;
+        z[at++] = done + n == raw; z[at++] = (unsigned char)n; z[at++] = (unsigned char)(n >> 8);
+        z[at++] = (unsigned char)~n; z[at++] = (unsigned char)(~n >> 8);
+        memcpy(z + at, r + done, n); at += n; done += n;
+        if (!n) break;
+    }
+    for (x = 0; x < raw; x++) { s1 = (s1 + r[x]) % 65521; s2 = (s2 + s1) % 65521; }
+    be32(z + at, s2 << 16 | s1); at += 4;
+    be32(hdr, (uint32_t)w); be32(hdr + 4, (uint32_t)h);
+    hdr[8] = 8; hdr[9] = 2; hdr[10] = hdr[11] = hdr[12] = 0;   /* 8-bit RGB */
+    f = fopen(path, "wb");
+    if (f) {
+        fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
+        chunk(f, "IHDR", hdr, 13); chunk(f, "IDAT", z, (uint32_t)at); chunk(f, "IEND", NULL, 0);
+        fclose(f);
+    }
+    free(z); free(r);
+    return f != NULL;
+}
+
+int main(int argc, char **argv) {
+    if (argc >= 3 && !strcmp(argv[1], "--shot")) {   /* a picture without a window */
+        int w = argc >= 5 ? atoi(argv[3]) : 1540, h = argc >= 5 ? atoi(argv[4]) : 950, i;
+        shot_mode = 1;
+        if (!gy_offscreen(w, h)) { fprintf(stderr, "demo: %s\n", gy_last_error()); return 1; }
+        gy_scale_set(1);
+        setup();
+        gy_input_mouse(-100, -100);
+        for (i = 0; i < 4; i++) {
+            if (i == 1 && argc >= 6) gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
+            gy_begin(); ui(); gy_end();
+        }
+        i = write_png(argv[2], gy_pixels(), gy_width(), gy_height());
+        gy_shutdown();
+        if (!i) { fprintf(stderr, "demo: could not write %s\n", argv[2]); return 1; }
+        return 0;
+    }
+    if (!gy_open(&(gy_desc){ .title = "GUICy demo", .w = 1540, .h = 950, .min_w = 900, .min_h = 600 })) return 1;
+    setup();
+    while (gy_frame()) ui();
     gy_shutdown();
     return 0;
 }

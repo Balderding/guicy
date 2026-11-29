@@ -2,7 +2,7 @@
 
 ## Method
 
-- One small app per library, all drawing the same scene as `examples/demo.c` at a 1540x950
+- One small app per library, all drawing the same scene as `examples/benchscene.c` (named `demo.c` until 2026-11-29) at a 1540x950
   client area: a line of text, 3 buttons (Build, Stop, Open folder), 2 checkboxes, 3 selectables
   (Small, Medium, Large) and 20 lines of text. App sources and the build script are in
   `X:\gui-compare\apps\` (`build_all.sh`, `run_all.sh`). The exes are in `X:\gui-compare\build\`.

@@ -1,9 +1,9 @@
-"""speed_rounds.py - the timing rounds of plans/speed.md 4.5: GUICy's demo against the Win32 controls app.
+"""speed_rounds.py - the timing rounds of plans/speed.md 4.5: GUICy's bench scene against the Win32 controls app.
 
     python -I tools/low.py python -I tools/speed_rounds.py [--rounds N] [--extra NAME=EXE ...]
-    python -I tools/speed_rounds.py --leaves          only the leave question: one 600-move count run of build\\demo.exe
+    python -I tools/speed_rounds.py --leaves          only the leave question: one 600-move count run of build\\benchscene.exe
 
-Each round runs X:\\gui-compare\\build\\win32_native.exe, work\\speed\\demo-0.5.0.exe and build\\demo.exe
+Each round runs X:\\gui-compare\\build\\win32_native.exe, work\\speed\\demo-0.5.0.exe and build\\benchscene.exe
 (plus any --extra exe), one at a time, in an order rotated each round, through tools/baseline.py with
 GY_IDLE_S=10 and GY_MOVES=6000, all on baseline.py's own hidden desktop. No priority or affinity changes.
 
@@ -116,7 +116,7 @@ def main():
         print(json.dumps(r))
         sys.stdout.flush()
 
-    demo = os.path.join(ROOT, "build", "demo.exe")
+    demo = os.path.join(ROOT, "build", "benchscene.exe")
     if "--idle-only" in args:                  # only the counted idle checks of the GUICy exes (--extra NAME=EXE adds one)
         ok = idle_check("demo", demo, log)
         for i, x in enumerate(args):

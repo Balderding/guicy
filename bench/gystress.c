@@ -541,7 +541,7 @@ static void scene_kernels(void) {
    ================================================================================================= */
 static int g_dclicks, g_dpixel, g_dtex = 1, g_dsize = 1;
 static gy_rect g_dbtn;
-static void demo_body(void) {                  /* examples/demo.c's UI */
+static void demo_body(void) {                  /* examples/benchscene.c's UI */
     static const float three[3] = { 160, 160, -1 }, two[2] = { 0.5f, -1 };
     int i;
     gy_text("GUICy %s, kernels: %s.  Clicks: %d", GUICY_VERSION, gy_isa_name(), g_dclicks);

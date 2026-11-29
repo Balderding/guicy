@@ -18,7 +18,7 @@ Environment:
   GY_IDLE_S      seconds of idle (default 60)
   GY_MOVES       moves to post (default 600). 0 = the idle-only mode: no move window; after the idle
                  window WM_CLOSE is posted and the app gets 10 s to exit (closed_clean, exit)
-  GY_STATS_FILE  passed through to the app (examples/demo.c writes its counters there)
+  GY_STATS_FILE  passed through to the app (examples/benchscene.c writes its counters there)
 idle_from / idle_to (GetTickCount64) are written around the idle window.
 
 usage: python -I baseline.py NAME EXE [EXTRA_FILE ...]
