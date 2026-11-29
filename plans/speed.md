@@ -1,6 +1,6 @@
 # Speed: a faster input path
 
-Build spec, 2026-11-28, revised after three reviews the same day (see "Answered review" at the end). Group
+Build spec, 2026-11-28, revised after three reviews the same day and two more on 2026-11-29 (see "Answered review" at the end). Group
 id **speed**. Source: bench/compare.md (GUICy 0.104 ms per move against Win32 controls 0.052),
 PLAN-v2.md section 1 ("Win32 controls tie GUICy on CPU per move"), research/gpu.md 3.1 ("skip
 identical frames"), research/cpu.md 3.1 (the two-pass rule). The freeze is lifted and there is no
@@ -26,7 +26,8 @@ never changes anything either.
 | S4 | **Re-hash only what changed** (built only if S0's numbers say the hash loop is still 25 % or more of a hover move) | part of the hash loop on hover-change moves |
 
 Plus one fix that S2 needs: GUICy answers `WM_SETCURSOR` with the cursor its last frame chose, so a
-skipped move over a divider keeps the resize arrows.
+skipped move over a divider keeps the resize arrows, and a frame that leaves the divider sets the
+arrow back itself.
 
 Line numbers below are today's `guicy.h` (0.5.0 + tools commit 42ad55d). They move as parts land;
 the function names are what binds.
@@ -150,6 +151,8 @@ Put them in a new block after `/* dirty tiles */`:
     gy__tile carry_tl[GY__TILEMAX];
     int carry_ntl;                             /* ntl as the frame began: how much of carry_tl is valid */
     LPCWSTR cur_shape;                         /* the cursor this frame chose (NULL: the class arrow) */
+    LPCWSTR cur_prev;                          /* cur_shape of the frame before (gy__cursor_back) */
+    int cur_backs;                             /* test only: times gy__cursor_back chose the arrow */
     int moves, moves_skipped, settles_skipped, same_lists, hashed, presents, leaves;
     int moves_pending;                         /* moves since the last gy_begin that asked for a frame (S2 cancel) */
     int test_norender;                         /* test only (like test_clock): gy_end skips gy__render and
@@ -213,6 +216,7 @@ None is `GY__SMALL`; they are on the move path. None runs per pixel.
 | `static int gy__carry_same(void)` | same place | `gy__carry_take(&now, 1)`, then all of: `memcmp` with `carry0`; `nst_before <= GY__ST_SNAP`; every `st_before[i]` against `states[st_slot[i]]` with `seen` masked; when `carry_ntl > 0 \|\| ntl > 0`, `tn[]` against `carry_tn[]`, and `tl[i]` against `carry_tl[i]` for `i < max(carry_ntl, ntl)`, comparing each field byte-equal except `seen`, which compares as `(seen >= 0)` on both sides (a tile's first appearance, `seen` going from -1 to a frame number, is read at today's 3000 and 3928 and so counts as a change). 1 if all equal. |
 | `static int gy__same_list(void)` | before `gy__render` | 1 when `GY_SPEED_SAME` is on, `tile_prev != NULL` and `tile_dirty != NULL` (the tables exist), `inst_prev != NULL`, `!want_full`, `!tiles_off`, `w == w_prev`, `h == h_prev`, `theme.bg == bg_prev`, `ninst == ninst_prev`, `nclips == nclips_prev`, and `memcmp` of `inst` and of `clips[0..nclips)` both equal. |
 | `static void gy__cursor(LPCWSTR shape)` | before `gy__split_px` | `SetCursor(LoadCursorW(NULL, shape)); cur_shape = shape;` |
+| `static void gy__cursor_back(void)` | after `gy__cursor` | Gives the arrow back when a frame stops choosing a shape. When `cur_shape == NULL`, `cur_prev != NULL` and the mouse is inside the client (`mx != -32768`, `0 <= mx < w`, `0 <= my < h`): `cur_backs++`, and when `hwnd` is set, `SetCursor` with the window's class cursor (`(HCURSOR)GetClassLongPtrW(hwnd, GCLP_HCURSOR)`, which is `IDC_ARROW` for `gy_open`, today's line 4213), or `LoadCursorW(NULL, IDC_ARROW)` when the class has none (an attached app may register its class with no cursor). Offscreen (`hwnd == NULL`) it only counts, so the offscreen test can see the decision. |
 | `static int gy__move_msg(HWND, UINT, WPARAM, LPARAM)` | before `gy__wndproc` | the fast path for `WM_MOUSEMOVE`, outside `GY__SMALL` code (gy__handle is built for size): TrackMouseEvent if not tracking, then `gy__input_move`. `gy__wndproc` and `gy_event` call it before `gy__handle`. |
 
 **The `gy__ask` sites, in full** (today's lines):
@@ -285,7 +289,7 @@ The two decrements stay as they are: `gy_begin`'s attached-loop `passes--` (3462
 - **`gy_input_button`, `gy_input_key`, `gy_input_char`, `gy_input_wheel`**: set `gy__c.edge = 1`.
 - **`gy_begin`**: swap `frame` and `frame_prev` (a struct swap of the two arena descriptors), then
   empty `frame` as today. Clear `hits[hcur]`, `hit_raw[hcur]`, `hover_sig`, `again`, `nst_before`,
-  `cur_shape`. If `only_moves`: `gy__carry_take(&carry0, 0)`, `carry_ntl = ntl`, and when
+  `cur_shape` (first `cur_prev = cur_shape`). If `only_moves`: `gy__carry_take(&carry0, 0)`, `carry_ntl = ntl`, and when
   `ntl > 0` copy `tn` and `tl[0..ntl)`. Measured (4.5).
 - **`gy_end`**, after the tile clean-up and before `gy__render`, `gy__settle()`:
   ```c
@@ -339,7 +343,16 @@ The two decrements stay as they are: `gy_begin`'s attached-loop `passes--` (3462
   is already set and DefWindowProc is not called to reset it. `w_speed_attach` checks this through
   a real app procedure (4.3).
 - **The two `SetCursor` calls** (`gy__split_px`, the tile divider) become `gy__cursor(...)`.
-  `gy_begin` sets `cur_shape = NULL`, so a frame that sets no shape gives the arrow back.
+  These two are today's only `SetCursor` calls (2631, 3117). Nothing in `guicy.h` sets the arrow
+  back: today the arrow returns because each real move sends `WM_SETCURSOR` to DefWindowProc, and
+  Windows sends it during the move's hit test, before the `WM_MOUSEMOVE` is read, so before the
+  frame. With the new `WM_SETCURSOR` case, the move that leaves a divider is answered with the
+  last frame's `cur_shape` (size-WE) and DefWindowProc is skipped. So `gy_begin` keeps the last
+  frame's shape in `cur_prev` and then sets `cur_shape = NULL`, and **`gy_end` calls
+  `gy__cursor_back()`** right after `gy__render` (and the present). A frame that chose a shape last
+  time and none now sets the class arrow itself, so the resize arrows don't stay over plain
+  content while the mouse rests. A frame that runs because of the leave (`mx == -32768`) sets
+  nothing: the cursor is over another window then.
 - **`gy__init`**: `speed = GY_SPEED_ALL`; reserve `frame_prev` like `frame`; `inst_prev = NULL`.
 - **`gy_get_stats`**: fills the seven new fields.
 - **`gy_shutdown`**: frees `frame_prev` too.
@@ -530,7 +543,7 @@ real frame would pack another glyph over it. Also `gy_end` renders into `px`. So
 | `speed_carry_fields` | the carry compare sees the fields review found | Unit checks on `gy__carry_same` with a hand-built state: changing only `troot`, only `ntl` (a tile added past the old count), only `tloaded`, only a tile's `seen` from -1 to a frame, only `last_id` / `last`, or evicting a state slot, each gives "changed". Changing only a tile's `seen` from frame n to n+1 gives "same". A carry whose padding bytes are filled with 0xAA before `gy__carry_take` compares equal to a clean one. `sizeof(gy__carry)` equals the written-out sum of the `sizeof` of every member (no hole inside; a new field must be added to the sum). 300 new state slots in one move frame: `nst_before == GY__ST_SNAP + 1`, `st_before[]` untouched past its end (a guard canary after the array, test build only), result "changed". |
 | `speed_off_equal` | the shortcuts change no pixel | The `tiles` path, `click_check`, `v1_popup_trap`, `tile_keys` and `l1_fuzz` (its 10,000 events) run through the driver with `GY_SPEED_ALL` and with 0: the frame hash after every input is equal. |
 | `speed_raw_reads` | no later code reads the mouse or asks for frames behind the filter's back | Reads `guicy.h` from the repo folder. (a) Every `gy__c.mx` / `gy__c.my` is allowed only in `gy_input_mouse`, `gy_input_button`, `gy__at`, `gy__mxr`, `gy__myr`, `gy__move_matters`; any other is a FAIL naming the line. (b) Lines that call `gy__inside` with the mouse, outside `gy__at`'s own body (found by name, as in (a)): must be 0. (c) Every write `gy__c.passes =` (and `gy__c.passes +=`) is allowed only inside `gy__ask`, `gy__input_move` and `gy__settle`; the two `gy__c.passes--` decrements (in `gy_begin` and `gy_frame`) are allowed by name; any other write is a FAIL naming the line. |
-| `speed_cursor` | a skipped move keeps the resize arrows | Split scene: hover the divider, `cur_shape == IDC_SIZEWE`; 10 moves along the divider are skipped and `cur_shape` stays; The `hw == wp` rule with real values: a fake non-NULL `hw = (HWND)(uintptr_t)0x1230` (the `WM_SETCURSOR` path calls only `SetCursor` / `LoadCursorW`, never anything on `hw`): `gy__handle(hw, WM_SETCURSOR, (WPARAM)hw, HTCLIENT)` returns 1 with `res == TRUE`; `wp = 0x1240` (a child's) returns 0; `wp = 0` returns 0; `HTCAPTION` returns 0; over empty space after a frame it returns 0. The NULL == NULL case is run once too, only to show it is no special path. The real window handle is covered by `w_speed_cursor` and `w_speed_attach` (4.3). |
+| `speed_cursor` | a skipped move keeps the resize arrows | Split scene: hover the divider, `cur_shape == IDC_SIZEWE`; 10 moves along the divider are skipped and `cur_shape` stays; The `hw == wp` rule with real values: a fake non-NULL `hw = (HWND)(uintptr_t)0x1230` (the `WM_SETCURSOR` path calls only `SetCursor` / `LoadCursorW`, never anything on `hw`): `gy__handle(hw, WM_SETCURSOR, (WPARAM)hw, HTCLIENT)` returns 1 with `res == TRUE`; `wp = 0x1240` (a child's) returns 0; `wp = 0` returns 0; `HTCAPTION` returns 0; over empty space after a frame it returns 0. The NULL == NULL case is run once too, only to show it is no special path. The real window handle is covered by `w_speed_cursor` and `w_speed_attach` (4.3). **The arrow comes back:** a frame with the mouse on the divider (`cur_shape == IDC_SIZEWE`, `cur_backs` read), then a move off it into empty space and one frame, with no `WM_SETCURSOR` sent: `cur_shape == NULL` and `cur_backs` up by exactly 1. One more frame there: `cur_backs` does not move (`cur_prev` is NULL now). A frame after a leave (`mx == -32768`) right after a divider frame: `cur_backs` does not move. Both cases also with the tile divider of the `tile_layout` scene. |
 | `speed_demo_path` | the saving, in counts | The demo scene at 1540x950, the 600 moves of baseline.py's formula (`x = w*(0.1+0.8*((i*37)%100)/100)`, same for y with 53). Logged: frames, UI passes, moves skipped, settles skipped, same lists, instances hashed, dirty tiles, hits per frame (median and `hits_max`), against the `gy_speed(0)` run. Pass: UI passes at most half of the old run's, and the final pixel hash equal. Run a second time with `SP_LEAVES` (a leave after each move, if S0 found that the hidden desktop does that): logged the same way, with leaves; pass there is no more UI passes than the `gy_speed(0)` run with the same leaves, and the final pixel hash equal. The leaves run is the one that predicts the measured path; the plain run is what a real mouse on a real desktop gets. Both sets of numbers go into BENCH.md beside the timing (4.5). |
 | `speed_rehash_equal` (only with S4) | S4 gives the same tile hashes | The `speed_move_audit` walk with S4 on and off: `tile_cur[]` and `dirty_tiles` byte-equal after every frame. |
 
@@ -555,8 +568,30 @@ real frame would pack another glyph over it. Also `gy_end` renders into `px`. So
 |---|---|---|
 | `w_open` (changed) | the old two-pass `gy_frame` path is still exact | It calls `gy_frame` twice per posted move, so it now starts with `gy_speed(0)`. Its golden and checks are unchanged. |
 | `w_speed_open` | the real window path with the shortcuts on | `gy_open` 420x200, `w_path`. Per step: post the messages, pump them with `PeekMessageW` / `DispatchMessageW`, then `while (gy_wants_frame()) { gy_frame(); w_body(); gy_end(); }`. A watchdog thread posts `gy_wake` after 5 s and the test fails if it fires. Final instance hash and pixel hash equal `w_offscreen`'s; `frames` and `frames_drawn` logged; frames below `2 * W_STEPS`. |
-| `w_speed_attach` | `gy_event` filters the same way, and answers `WM_SETCURSOR` through an app's procedure | `gy_attach` to the test app window. Real `WM_MOUSEMOVE` by `SendMessageW` through the app's procedure and `gy_event`, frames only while `gy_wants_frame()`. The same final hashes as offscreen; with `gy_speed(0)` exactly 2 frames per input. Then the split scene in the attached window: after a frame over the divider, `SendMessageW(hwnd, WM_SETCURSOR, (WPARAM)hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE))` goes through the app's procedure, which returns 0 because `gy_event` returned 1; DefWindowProc is not called, and `GetCursor()` is the size-WE cursor. Over empty space `gy_event` returns 0, the app calls DefWindowProc, and the cursor is the class arrow. Then a child window of a **test-registered class** `gytest_ibeam` (`WNDCLASSW.hCursor = LoadCursorW(NULL, IDC_IBEAM)`, its own class, so no other window's cursor changes; not `STATIC`, whose class cursor is the arrow and is shared by every `STATIC` in the process) inside the attached window. While GUICy's last frame chose the size-WE cursor, `SendMessageW(parent, WM_SETCURSOR, (WPARAM)child, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE))`: `gy_event` returns 0, the app calls DefWindowProc, which sets the class cursor of the window in `wParam`, and after the send `GetCursor() == LoadCursorW(NULL, IDC_IBEAM)` (it becomes the I-beam; GUICy did not keep its size-WE cursor over the child). |
-| `w_speed_cursor` | `WM_SETCURSOR` through `gy_open`'s own window | The split scene in a `gy_open` window: after a frame over the divider, `SendMessageW(WM_SETCURSOR, hwnd, HTCLIENT)` returns TRUE and `GetCursor()` is the size-WE cursor; over empty space the class arrow. |
+| `w_speed_attach` | `gy_event` filters the same way, and answers `WM_SETCURSOR` through an app's procedure | `gy_attach` to the test app window. Real `WM_MOUSEMOVE` by `SendMessageW` through the app's procedure and `gy_event`, frames only while `gy_wants_frame()`. The same final hashes as offscreen; with `gy_speed(0)` exactly 2 frames per input. Then the split scene in the attached window, with every move below made under **the cursor-check rule** (after this table): after a frame over the divider, `SendMessageW(hwnd, WM_SETCURSOR, (WPARAM)hwnd, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE))` goes through the app's procedure, which returns 0 because `gy_event` returned 1; DefWindowProc is not called, and `GetCursor()` is the size-WE cursor. Over empty space `gy_event` returns 0, the app calls DefWindowProc, and the cursor is the class arrow. Then a child window of a **test-registered class** `gytest_ibeam` (`WNDCLASSW.hCursor = LoadCursorW(NULL, IDC_IBEAM)`, its own class, so no other window's cursor changes; not `STATIC`, whose class cursor is the arrow and is shared by every `STATIC` in the process) inside the attached window. While GUICy's last frame chose the size-WE cursor, `SendMessageW(parent, WM_SETCURSOR, (WPARAM)child, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE))`: `gy_event` returns 0, the app calls DefWindowProc, which sets the class cursor of the window in `wParam`, and after the send `GetCursor() == LoadCursorW(NULL, IDC_IBEAM)` (it becomes the I-beam; GUICy did not keep its size-WE cursor over the child). |
+| `w_speed_cursor` | `WM_SETCURSOR` through `gy_open`'s own window | The split scene in a `gy_open` window, with every move below made under **the cursor-check rule** (after this table): after a frame over the divider, `SendMessageW(WM_SETCURSOR, hwnd, HTCLIENT)` returns TRUE and `GetCursor()` is the size-WE cursor; over empty space the class arrow. **No message in between:** a frame over the divider (`GetCursor()` is size-WE), then a posted move into empty space, pumped, and its frame run, with **no** `WM_SETCURSOR` sent by the test after the frame: `GetCursor() == LoadCursorW(NULL, IDC_ARROW)`. (A posted move sends no `WM_SETCURSOR` of its own, so only `gy__cursor_back` can have set the arrow; risk 9.) |
+
+**The cursor-check rule** (`w_speed_cursor` and `w_speed_attach`, for the move onto the divider,
+the move into empty space, and the divider frame before the child-window send). The real cursor is
+never over the hidden window. So when GUICy is not tracking, each move calls TrackMouseEvent
+(today `gy__handle` 4065-4069; in this spec `gy__move_msg`, 2.3), and Windows may post a
+`WM_MOUSELEAVE` at once. The leave sets `tracking = 0` (4073), so the next move asks again. The
+test's pump would drain that leave, and its frame would run at `mx == -32768`: the divider frame
+would never end hot, and after the move into empty space `gy__cursor_back` would do nothing
+(it needs `mx != -32768`, 2.3). The checks would then fail on the hidden desktop, which is the
+case 3.1 calls common. So, for each of these moves:
+1. First pump the queue empty and run frames while `gy_wants_frame()`, so no leave from an
+   earlier move is still waiting.
+2. Set `gy__c.tracking = 1` (test code may touch `gy__c`, as the offscreen tests do; gytest.c
+   defines `GUICY_IMPLEMENTATION`). `gy__move_msg` then skips TrackMouseEvent, and no leave is
+   asked for.
+3. Read `gy_get_stats().leaves`, deliver the move (posted for `w_speed_cursor`, `SendMessageW`
+   through the app's procedure for `w_speed_attach`), pump, and run its frame.
+4. Read `leaves` again. Log both values. The check fails if `leaves` moved, so a leave can't slip
+   in unseen, and the cursor checks run only after this.
+At the end of each test, `gy__c.tracking = 0` again, so the window asks for tracking on its next
+real move as today. This rule is test code only: nothing in `guicy.h` changes, and `w_speed_idle`
+(which counts leaves as `L`) does not use it.
 | `w_speed_idle` | **idle is 0 frames and 0 presents**, counted | `gy_open` 420x250 with the v1 widgets scene (no focused edit box, so no caret animation) and the split scene beside it. Run frames until `gy_wants_frame()` is 0 and no animation is pending (`gy_get_stats().next_wake_ms == 0`). Before the wait the last frame is run with the mouse in **empty space** (a posted move to a point no widget, divider or tile rect covers, checked by `gy__move_matters` against every recorded rect being 0), so a mouse-leave can't hit a widget either. Read `frames`, `frames_drawn`, `presents`, `moves`, `moves_skipped`, `leaves`. A watchdog thread then sleeps: at 20 s it sends `WM_SETCURSOR` (HTCLIENT, `wp` = the window) to the window, at 30 s it posts a `WM_MOUSEMOVE` to the same empty-space point and one to a second empty-space point (both skipped moves), and at 60 s it posts `gy_wake`. The main thread is in one `gy_frame()` call the whole time. When it returns: the elapsed time is at least 60 s (it woke for the watchdog's wake and nothing earlier), and `frames`, `frames_drawn` and `presents` equal the values before the wait (the wake's own frame has started but not ended, so it is not counted yet). The move counts include the leaves: with `L` = how much `leaves` went up during the wait (0, 1 or 2 on the hidden desktop, logged), `moves` went up by exactly `2 + L` and `moves_skipped` by exactly `2 + L`. `L` is not fixed in advance, because whether Windows posts the leave depends on the desktop; what is fixed is that every move and every leave was skipped. Then `gy_end` and the test ends. A second watchdog at 90 s posts `WM_QUIT` and fails the test if it fires. This test takes 60 s; `gytest --windowed` runs it last and prints that it is waiting. |
 
 ### 4.4 The driver's own clock rule, once more
@@ -706,9 +741,9 @@ GUICy loses the bar only through leaves, the report says that with the numbers o
 | S1 same list (compare, keep the previous list, arena swap, render's return value and the reset in `gy_end`, `test_norender`) | 0.35 |
 | S2 move filter (`gy__at`, raw readers, `gy__move_matters`, `gy__input_move`, `gy__move_msg`, 25 `gy__ask` sites) | 0.9 |
 | S3 settle (`gy__carry` with the new fields, take and compare, `gy__st_snap` on three paths, hover signature, `gy__settle`) | 0.9 |
-| `WM_SETCURSOR`, `gy__cursor` | 0.15 |
+| `WM_SETCURSOR`, `gy__cursor`, `gy__cursor_back` | 0.2 |
 | `gy_speed`, `gy_speed_get`, `gy_again`, 7 stats | 0.25 |
-| **Total without S4** | **about 2.65** |
+| **Total without S4** | **about 2.7** |
 | S4 re-hash (only if the gate says so) | +0.7 |
 
 bss grows by about 180 kB (hit lists at 4,096, snapshots, the tile copy), which takes no file space.
@@ -810,6 +845,35 @@ Group-specific:
 ---
 
 ## Answered review
+
+### Fifth review (2026-11-29)
+
+The P1 is fixed:
+- **P1, the cursor checks fail when a leave comes with each move.** Checked against `guicy.h`:
+  the `WM_MOUSEMOVE` case calls TrackMouseEvent whenever `tracking == 0` (4065-4069), and
+  `WM_MOUSELEAVE` sets `tracking = 0` (4073) and, with nothing held, moves the mouse to
+  (-32768, -32768). `gy__move_msg` (2.3) keeps that tracking rule. On the hidden desktop the real
+  cursor is never over the window, so a leave can follow every move and be drained before the
+  frame. Then the divider frame never ends hot, and `gy__cursor_back` does nothing at
+  `mx == -32768`, so both `GetCursor()` checks could fail. New: the cursor-check rule after the
+  4.3 table. `w_speed_cursor` and `w_speed_attach` drain the queue, set `gy__c.tracking = 1`
+  before each cursor-check move so no leave is asked for, and fail if `gy_get_stats().leaves`
+  moved across the move (both values logged). Test code only: size unchanged, about 2.7 kB (5).
+
+### Fourth review (2026-11-29)
+
+The P1 is fixed:
+- **P1, the resize arrows stay after leaving a divider.** Checked against `guicy.h`: the only
+  `SetCursor` calls are at 2631 (`gy__split_px`) and 3117 (the tile divider); nothing sets the
+  arrow back, so today the arrow comes only from DefWindowProc answering the real move's
+  `WM_SETCURSOR`, which comes before the frame. The spec's new case skipped that DefWindowProc
+  with the last frame's size-WE cursor, and the next frame set `cur_shape = NULL` but no cursor.
+  New: `cur_prev`, and `gy__cursor_back` called from `gy_end` sets the class cursor
+  (`GetClassLongPtrW(hwnd, GCLP_HCURSOR)`, the arrow for `gy_open` at 4213; the plain arrow when
+  the class has none) when the last frame chose a shape, this one chose none, and the mouse is in
+  the client (2.1, 2.3, 2.4). Tested with no `WM_SETCURSOR` after the frame: offscreen in
+  `speed_cursor` through the test-only `cur_backs` count, and in `w_speed_cursor` through
+  `GetCursor()` (4.1, 4.3). Size: +0.05 kB, total about 2.7 (5).
 
 ### Third review (2026-11-28)
 

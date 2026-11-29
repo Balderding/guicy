@@ -1,0 +1,99 @@
+# Questions for the user from the wave 0 specs
+
+Each spec builds its stated default unless the user picks otherwise.
+
+## Faster input path (speed.md)
+
+1. If the 9-round median puts GUICy under the Win32 controls app per mouse move, may README and compare.md say 'a mouse move costs less than native Win32 controls' (with the method linked)? Default: the numbers go into BENCH.md and compare.md only, and the README sentence stays out until you say yes.
+
+## G1 hybrid GPU renderer (GUICY_GPU) (g1.md)
+
+2. Visible check B: once G1 is built, may one GUICy window with GUICY_RENDER=gpu be shown on your screen (SW_SHOWNOACTIVATE, at a time you name)? It would check the mouse over the GPU child, no black frame at the mode switches, the real present cost, the latency wait on S_OK presents, the repaint after occlusion, and live drag-resize in mode P. If not, these stay 'not seen' in BENCH.md and go on the first-port checklist.
+
+## G2 containers + tab overflow (g2.md)
+
+3. New tiles: keep today's rule, where a new tile halves the focused tile and every picture stays the same (the spec's choice), or switch to i3's rule, where it joins the row and the row shares the width equally, which moves some goldens?
+
+4. Tile labels over 63 bytes: refuse them, so every saved line maps back to the same tiles (the spec's choice), or keep placing them as today but leave them out of the saved line?
+
+5. Stacked containers (i3 stacking, about 0.5 kB): keep them in the default build (the spec's choice), or move them under GUICY_TILING_FULL?
+
+## T1 drop zones (t1.md)
+
+6. Dragging a title onto the edge of a tile will split that tile on that side, with a preview, instead of swapping the two tiles as it does today. Swapping stays on Alt+Shift+arrows. Is that fine, or should holding Ctrl on release keep today's swap (about +0.1 kB)?
+
+## P1 docks and row items (p1.md)
+
+7. Should the full-build parts of P1 (strictness, wrap rows, sticky headings) be on by default, or stay behind GUICY_TILING_FULL as planned? Without a size cap the switch saves only about 1.6 kB of code and 14.6 KB of context.
+
+8. Should gy_layout_lock(1) also lock today's two-pane gy_split dividers? This spec leaves gy_split as it is, because changing it changes behaviour apps already rely on. No pixels move either way.
+
+## GUICY_TILING_FULL: user locks and layout undo (full.md)
+
+9. Should the user also get one key that locks the whole layout for themselves (say Alt+Shift+L, saved in the line), or is per-tile Alt+L enough?
+
+10. Should lock, unlock and undo also be one click away with the mouse (a right-click menu on a tile's title), or keys and the app's own menu only?
+
+## T2 layout types (t2.md)
+
+11. Where should the five automatic arrangements live? Option A: only in the GUICY_TILING_FULL build. The default build gets Alt+Space over side by side, top to bottom, tabbed and stacked, and reads the new lines, for about +1.75 kB. Option B: all of T2 on by default, with GUICY_NO_AUTO_LAYOUTS to turn it off, for about +4.65 kB more in every app.
+
+## T3 workspaces (t3.md)
+
+12. Default build or FULL only for workspaces? The spec keeps them under GUICY_TILING_FULL, so the default build stays byte-equal; in every build they would cost about +5.4 kB and stay off until gy_workspaces is called.
+
+13. Should a pinned tile move into a band along one window side (the spec's choice), or stay at its own place on each workspace, i3-style?
+
+14. Should gy_layout_lock also stop Alt+1..9 switching? The first build ships 'allowed' and t3_locks is written for that; choosing 'refused' flips that one cell.
+
+## T4 floating/scratchpad/auto-hide + W5 inner windows and modals (t4w5.md)
+
+15. Float by dragging out: keep cancel-on-release outside every drop zone (spec's choice), or float the tile where it is released, as VS and i3 do?
+
+16. Auto-hide panels: open on click or Enter only (spec's choice), or also when the mouse rests on the name for 400 ms?
+
+17. Should gy_layout_lock(1) also fix inner windows and modals, or only tiles (spec's choice)?
+
+18. Keep the scratchpad and auto-hide in the default build (spec's choice, about 3 kB), or move them under GUICY_TILING_FULL?
+
+## T5 slots, regions, attention, closed strip, gaps, focus follows mouse (t5.md)
+
+19. The closed-tiles strip: on by default (spec's choice; changes the pictures of tests that close a tile, proved by the count rule) or off?
+
+20. Tiles the user closed: keep them closed after a restart via the saved line (spec's choice), or let them all open at start as today?
+
+21. An empty slot: folded away with no room (spec's choice), or an i3-style placeholder card showing the slot's name?
+
+## T6 resize mode, minimap, overview, presets, slide animations (t6.md)
+
+22. Which build should T6 go in? This spec puts all of it in GUICY_TILING_FULL, so the default build and bbb_kit only get the modifier-repeat fix. The other choice is resize mode and the minimap in the default build too (about +2.2 kB there).
+
+23. Should the minimap be on by default in the build that has it? This spec says on, after Alt is held alone for 500 ms. The other choice is off until the app calls gy_tile_minimap(500).
+
+## W1 lists and tables (w1.md)
+
+24. Should gy_layout_lock(1) also lock every table's column widths? The spec follows gy_split today: only GY_COLUMN_LOCK / GY_TABLE_LOCK lock them (section 8, decision 1).
+
+## W2 menus and tabs (w2.md)
+
+25. Menu letters against the default tile keys (Alt+F flip, Alt+W close, Alt+T next tab meet File, Window, Tools). Pick one. (a) The menu letter wins, the tile key goes off, and a gold banner shows on every start until the key is changed in the ini. (b) The menu letter wins quietly while the tile key is still its default, and the banner shows only when the user's own ini key clashes. (c) The default tile keys that clash move to Alt+Shift letters, so no default ever clashes, and old ini lines keep what they say.
+
+## W3 every button, slider and edit box (w3.md)
+
+26. Tab in the multi-line box: walk the focus unless the app sets GY_TEXT_TABS (the plan), or type tabs by default?
+
+27. Right-click edit menu in one-line fields: off unless GY_FIELD_MENU (the plan, so no app's right-click changes), or on everywhere?
+
+28. A built-in 'show password' eye button: not in the plan. Do you want one?
+
+## W4 pickers (w4.md)
+
+29. Date order in the field: keep ISO 2026-11-28 as the default with flags for DMY/MDY, or read Windows' own short-date setting so each user sees their own order?
+
+30. First day of the week: keep Monday as the default (GY_DATE_SUNDAY flag for Sunday), or read it from Windows' setting?
+
+## W6 second OS window and gy_ctx_set (w6.md)
+
+31. Should a second window (Models, a pop-out) be owned by the main window by default, with no taskbar button of its own, always above the main window and minimised with it? GY_OSWIN_FREE would give it its own taskbar button.
+
+32. Should dragging tiles between windows (drag a title out to pop it out, drag the window back in to dock it) be built as a follow-up on T1's drop zones (about +2 kB), or should pop-out stay key, code and close button only?
