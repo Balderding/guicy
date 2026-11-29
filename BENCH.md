@@ -462,3 +462,29 @@ Found on the way:
   only tile, the next one goes beside the whole layout, opposite it.
 - Not built (as planned): the `GUICY_TILING_FULL` user locks and layout undo, and the plan's "one log
   line" after a load re-applies the locks (GUICy has no log yet; the result is in the tests).
+
+## speed: a faster input path (plans/speed.md, wave A, 2026-11-29)
+
+### bbb_kit walk
+
+Read only, as the first step of S2 and before any S2 code was committed: X:\bases, branch
+`guicy-port` at af67817 (that day's head). `redraw()` is `gy_wake()` (gui/bbb_kit.c:195). A site that
+changes drawn state without `redraw()` used to show on the next mouse move; with S2 a move that
+crosses no hit rect runs no frame, so it shows only on the next edge input, animation or wake.
+
+| site (gui/bbb_kit.c at af67817) | what it changes | drawn | reaches `redraw()` | verdict |
+|---|---|---|---|---|
+| 1894, timer 7 (tooltip's 500 ms) | `tipShown` | yes | yes | fine |
+| 1927-1935, timer 3 (meters) | the meters | yes | yes, falls through when `meters_shown()` changed | fine |
+| 1936-1947, timer 1 (`anim++`), timers 2 and 5 | the picked-card outline; digit entry; the Big view shrink | yes | yes (fall through to 1948) | fine |
+| 1895, timer 8, `th_poll` (gui/theme_sample.c:38) | the theme picture | yes, while `thShow` | yes | fine |
+| 1892, `WM_ENDED`, `on_ended` | the job's end state | yes | yes (ends in `redraw()`) | fine |
+| 425-448 and 449, `WM_LINE` records `log` (only while Details shows), `error`, `fetch`, `fetched`, `choice`, `skip`, `retry`, `built` | head, sub, cells, the log | yes | yes | fine |
+| gui/gy_face.c:456, 471 | the footer height, the hint | yes | yes (`gy_wake`) | fine |
+| **1937-1945, timer 4, `live_poll()` then `return 0`** | each building card's live note (`L->nt`, stage segments, plan picture, `shownLeft`) | yes | **no** | **needs a fix**: `redraw()` when `live_poll` changed a note. Hidden today by timer 1's 60 ms redraw while `busy`; late when `throttle_ok(1)` holds a tick back |
+| **424, `on_line`, a line that is not a JSON record** | `logw(t)`: the Details log | yes, while Details shows | **no** | **needs a fix**: `if (showDetails) redraw();` as the `log` record does |
+| 427, the `folder` record | `outFolder` | no (used by Open folder only) | no | fine, not drawn |
+
+The two fixes are for the bbb session on guicy-port (through the Master Control session), not made by
+this group. S2 lands before them: each stale picture is the app's bug, and both are named in
+plans/speed.md risk 3.
