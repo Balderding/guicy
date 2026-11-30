@@ -283,6 +283,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_dock_lock", t_p1_dock_lock, 1 },
     { "p1_dock_small", t_p1_dock_small, 1 },
     { "p1_dock_too_small", t_p1_dock_too_small, 1 },
+    { "p1_dock_order", t_p1_dock_order, 1 },
     { "p1_dock_tiles", t_p1_dock_tiles, 1 },
     { "p1_splitn", t_p1_splitn, 1 },
     { "p1_splitn_lock", t_p1_splitn_lock, 1 },

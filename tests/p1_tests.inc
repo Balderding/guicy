@@ -1513,6 +1513,38 @@ static int dz_run(int tiles) {
     CHECK(gy_scale() == 1 && p1_req(s0, P1Z.strip) && p1_req(r0, P1Z.rest) && !memcmp(&keep, &P1Z.size, sizeof keep), "grown back: scale %.3f, strip %d", (double)gy_scale(), P1Z.strip.w);
     return 1;
 }
+/* p1_dock_order (Master Control, 2026-11-30): the user's order under a locked root dock, at every width
+   from roomy to far too small: the UI scale goes down to the 75 % floor first, and only then do the
+   locked sizes (the dock and a locked tile) give way, in proportion. A sweep, not two sample widths */
+static int t_p1_dock_order(void) {
+    int w, need, steps = 0, floor_w = -1, give_w = -1;
+    gy_shutdown();
+    if (!p1_open(1000, 500, 1)) return 0;
+    memset(&P1Z, 0, sizeof P1Z); P1Z.size = 400; P1Z.lock = 1; P1Z.tiles = 1;
+    gy_tile_rule("Side", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_SIZE });
+    frames(dz_scene, 4);
+    need = gy__c.dock_lock_w + gy__tneed(gy__c.troot, GY_H) + gy__c.rs.pad;
+    for (w = need + 40; w >= need * 4 / 10; w -= 7) {
+        float sc, gw;
+        gy_offscreen(w, 500); frames(dz_scene, 4);
+        sc = gy_scale(); gw = gy__c.giveway; steps++;
+        CHECK(sc >= 0.75f && sc <= 1, "at %d: scale %.3f", w, (double)sc);
+        CHECK(gw >= 1 || sc == 0.75f, "at %d the locked sizes give way (%.3f) while the scale is still %.3f", w, (double)gw, (double)sc);
+        if (gw >= 1) CHECK(P1Z.strip.w == gy__rnd(400 * sc) && P1Z.side_tile.w == (int)(200 * gy__c.scale + 0.5f),
+                           "at %d (scale %.3f, no give-way) the dock is %d px, the tile %d px, want %d, %d", w, (double)sc, P1Z.strip.w, P1Z.side_tile.w, gy__rnd(400 * sc), (int)(200 * gy__c.scale + 0.5f));
+        else {
+            int hi = (gy__c.w - gy__c.rs.pad) - gy__c.rs.row_h - gy__c.rs.split;
+            CHECK(P1Z.strip.w == gy__mini(gy__rnd(400 * 0.75f * gw), hi) && P1Z.side_tile.w == (int)(200 * gy__c.scale * gw + 0.5f),
+                  "at %d (give-way %.3f) the dock is %d px, the tile %d px: not in proportion", w, (double)gw, P1Z.strip.w, P1Z.side_tile.w);
+        }
+        if (sc == 0.75f && floor_w < 0) floor_w = w;
+        if (gw < 1 && give_w < 0) give_w = w;
+    }
+    CHECK(floor_w > 0 && give_w > 0 && give_w <= floor_w, "the floor came at %d, the give-way at %d", floor_w, give_w);
+    LOG("%d widths from %d down: the scale reached 75 %% at %d, the locked sizes gave way from %d on, in proportion; ", steps, need + 40, floor_w, give_w);
+    gy_offscreen(1000, 500); frames(dz_scene, 6);
+    return 1;
+}
 static int t_p1_dock_too_small(void) {
     int hi;
     if (!dz_run(0) || !dz_run(1)) return 0;
