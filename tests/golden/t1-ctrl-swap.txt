@@ -1,0 +1,1 @@
+gy2:v1:H0.500(V0.500(H0.500([Log],[Settings]),[Picker]),[Preview])

@@ -47,6 +47,17 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   A container holds any number of tiles side by side, top to bottom, tabbed or stacked
   (`gy_tile_arrange`); a stack whose tabs don't fit shows a » that lists them all (Alt+Shift+T).
   Up to 64 tiles, 16 tabs a stack, names up to 63 bytes.
+- **Drop zones (new in T1):** a title drag starts after 4 DIPs, so a click on a tab never moves it.
+  The tile under the pointer shows five guides: its sides split it, its middle stacks the tile there
+  as a tab, and a tinted box shows exactly where the tile will land. A zone your locks forbid, or one
+  that would put a tile under its smallest size or change GUICy's own zoom, is not offered. Hold Ctrl
+  as you let go to swap the two tiles as before; Esc cancels. Alt+Shift+M (key name `move`) does the
+  same with keys: arrows pick the tile, Tab the zone, Enter drops, Esc cancels; while it is on every
+  key is GUICy's (a key you poll with `gy_key_down` still reads as held). With GUICY_TILING_FULL: the
+  window's edges take drops too, Alt+drag moves a tile by its body and Alt+right-drag resizes it
+  (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
+  Alt+Ctrl+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
+  Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
 - **Developer locks:** a rule pins a tile to a side of the window at a fixed size, and locks can stop
   the user moving, resizing, closing or stacking it. A lock can't be undone by the user: not by key,
   click or a hand-edited saved line. Only a window too small for the locked sizes, even after GUICy

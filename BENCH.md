@@ -1599,3 +1599,175 @@ it is. End / Home on 50,000,000 rows at scale 2: 1.52 ms.
   blocking. Fix idea: a range select through a sorted-index range (select by rank, not by scattered writes).
 - Master Control's pick (section 8): `gy_layout_lock(1)` does not lock column widths; only `GY_COLUMN_LOCK`
   and `GY_TABLE_LOCK` do.
+
+## t1: drop zones for tile drags (plans/t1.md and its Master Control wave B review, wave B, 2026-11-30)
+
+### What was built (branch wave-b/t1, cut from main 9b45b4d)
+
+- **The drag** starts only after 4 DIPs (`gy__dip(4)`); a click on a tab never moves anything and never
+  shows a note. Past the threshold `gy__c.active` holds the drag's own id (`gy__id3(GY__K_DRAG, t, 0)`), so
+  no widget or divider hovers or clicks under it.
+- **Five zones** on the shown leaf under the pointer: title-sized guide squares first, then today's 40 %
+  middle box (MID stacks a tab), then the nearest side by the diagonals (LEFT / RIGHT / TOP / BOTTOM split
+  the leaf, or its tabbed or stacked parent as a whole). A side drop beside a leaf in a same-direction
+  parent takes half that leaf's share; otherwise the leaf is wrapped 50/50.
+- **One gate** (`gy__drop_sim`): the drop is run on the live tree (the raw `gy__tile_unplace`, then
+  `gy__drop_place`), measured and put back byte for byte (`tleaf_stale` after). Offered only when every
+  MOVE path holds (or only shortens by the removal's own collapse), every SIZE px holds, no tile goes
+  under its minimum, `gy__tiles_fit_calc` gives the live zoom, give-way and (full) `udrop`, and the line
+  or a rect changes (SAME otherwise). The zones are cached per (tile, target, area, scale, fitz, giveway,
+  `tgen`); entering a leaf tries 5 drops (full: +4 for the strips, once per key), moving inside it none.
+- **The preview** is the tried rect itself: a tint of the accent at 25 % with a 2-line accent border, on
+  layer 2. `gy__drop_commit` tries the drop once more on the live tree at the release (and at Enter, and
+  for a preselection) and lands it only on a fresh OK with the same rect.
+- **Ctrl at the release** (user decision 1): today's swap with today's gate (`gy__swap_gate_q`: MOVE on
+  both leaves, G2's hider rule; the hook list for T3/T4/T5 is in its comment). While Ctrl is held the
+  guides go and the preview shows both stacks' places.
+- **Esc** (taken in `gy_begin`, before any app code or popup), a release over no zone, a lost button,
+  `WM_CAPTURECHANGED` from another window and `WM_KILLFOCUS` cancel. The button-up now releases the
+  capture only when no button is held, inside `own_release`.
+- **Alt+Shift+M** (`move`, Q25's default): the move mode. Arrows pick the leaf (`gy__tile_neighbour`),
+  Tab / Shift+Tab the open zone, Enter drops, Esc or any other key ends it; every key event and
+  character of the frame is the mode's (taken in `gy_begin`), and a mouse press ends it unseen.
+- **Full build** (`GUICY_TILING_FULL`): the window's four outer strips (`2 * GY__S.split` deep, inside
+  `gy__tile_area()`, so never over a root dock; a strip acts on the root at 25 %), Alt+drag of a tile
+  body, Alt+right-drag from the nearest inner edge (exact in px: `gy__share_for_px` inverts the layout's
+  rounding; `GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` give the gestures to the app), the preselection
+  (Alt+Ctrl+arrows, `gy_tile_presel`, tried with a zeroed phantom slot, placed quietly by
+  `gy__tile_insert`, no undo step), the divider menu (right-click: Equal sizes, Swap sides, Join as
+  tabs, Turn; greyed rows say "Locked by the app") and Alt+Shift+E (`equal`).
+- **The eight `tdrag` sites** are gone: `td.tile` ("a drag exists") and `td.on` ("past 4 DIPs").
+  `gy__move_matters` and `gy__udrag` read `GY__DRAG_HELD()` (full: an Alt+right-drag too); the load
+  prune keeps `t != td.tile`; full_tests reads `td.tile`.
+- **Full's undo step** no longer opens at the press: `gy__drop_apply` and `gy__swap_commit` wrap the
+  change in `gy__ubegin` / `gy__uend`, so a click, a refused drop, a cancel and a lost button push
+  nothing (full_undo_quiet's lost-drag row: count 0, `ubefore_ok` 0). `move` and `equal` join the
+  mid-drag refusal and `gy__ubegin` lists; the presel keys are in neither.
+- `gy__tiles_fit` is `gy__tiles_fit_calc` (main's body: P1's dock terms, full's `udrop` rounds, saved and
+  restored) plus its writes. `tgen` is bumped by every tree, share, lock, load, reset, fit and drop write.
+- Speed's rules: no new `passes` write (`gy__ask` only), the mouse through `gy__at` / `gy__mxr` /
+  `gy__myr`; the drag's fields, `tgen` and (full) the preselection, the Alt+right-drag and the divider
+  menu are in `gy__carry` (`speed_carry_fields`' sums grow by them).
+- `gy_input_key` drops 0xFD-0xFF (the pseudo keys never come in as keys).
+- `gy__tn_check`: no new code (T1 relies on 11 and 15); T4 18-21, T5 30-38, T3 40-49 stay free.
+- Id kinds: `GY__K_DRAG` 0x6208, `GY__K_DIVMENU` 0x6209, and a `_Static_assert` that the kinds stay
+  below full's `GY__K_TMENU` (0x6220).
+- The demo's **Drop zones** page (a choice in Guide; the pages are now a table later groups append to):
+  `build\demo.exe --shot out.png 1540 950 +t1` holds Draft's title over Outline's left zone.
+- README: a Drop zones bullet; the header comment above `gy_tile_keys_save` names the new keys.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| 9b45b4d (before), default build | 182,747 | 15,916 | **198.7** | 336,024 |
+| wave-b/t1, default build | 193,595 | 16,598 | **210.2** | 406,920 |
+| 9b45b4d, GUICY_TILING_FULL | 198,571 | 16,958 | **215.5** | 979,672 |
+| wave-b/t1, GUICY_TILING_FULL | 216,139 | 18,332 | **234.5** | 1,083,528 |
+
++11.5 kB default and +19.0 kB full against the spec's about 3.9 and 7.5 (report only, no cap). Most of
+it is the gate (the five stages, the MOVE / SIZE / fit / SAME checks, the quiet twins), the move mode,
+the swap and the drag frame in the default build; the full build adds the divider menu's four actions,
+the preselection, the two Alt gestures and the strips. BSS +70.9 kB default (the tree copy 18.9 kB, the
+two `GY__LINE_MAX` lines 41 kB, the paths and rects 9.4 kB) and +103.9 kB full (its lines are 36,864
+bytes each: 73.7 kB).
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 155 (131 + 24), 0 failed | 192 (161 + 31), 0 failed |
+| `--old-theme` | 155, 0 failed | 192, 0 failed |
+| `--speed-off` | 155, 0 failed | 192, 0 failed |
+| `--no-more` | 134, 0 failed, fix_tile_many SKIP | 171, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 13 (+ `w_t1_drag`), 0 failed, 195 s | 14, 0 failed, 225 s |
+| `--long` | | 192, 0 failed |
+
+New rows: t1_threshold, t1_zone_geom, t1_zone_left / right / top / bottom / mid, t1_preview_exact,
+t1_round_trip, t1_cancel, t1_locks, t1_side_panel, t1_min_size, t1_fuzz, t1_dirty, t1_idle,
+t1_keys_move, t1_scale, t1_zone_mid_150, t1_rest_neutral, t1_tabs16, t1_fit_edge, t1_stale,
+t1_ctrl_swap; full only t1f_neutral, t1f_alt_drag, t1f_alt_resize, t1f_edges, t1f_presel,
+t1f_divider_menu, t1f_fuzz; windowed w_t1_drag. Goldens (looked at first, old-theme lines too):
+the five zones, t1_zone_mid_150, t1_fit_edge, t1_ctrl_swap; full t1f_edges, t1f_presel,
+t1f_divider_menu. Every older line of `hashes.txt` and `hashes-old-theme.txt` is unchanged (the diff
+adds lines only). No existing golden moved; full_tests' `m_drag_out` and the two title drops of the
+undo tests now drop 30 px up from Log's bottom (10 px up is the full build's bottom strip) and land in
+Log's LEFT zone; their counts are unchanged.
+
+The proofs: `t1_rest_neutral` (t_scene at rest: 92 instances, the same 48-byte list hash as the
+pre-T1 build, default and full); `t1_preview_exact` (80 cases, twice: 54 offered, each the result to
+the pixel, 24 closed for room, 2 SAME, the hidden ones byte-equal, hover changes nothing live, Settings
+SIZE-locked keeps 180 px and the zoom); `t1_fuzz` (1,000 events quick, 10,000 `--long`; every zone
+applied, Ctrl swaps applied and refused, the hider refusals counted); `t1_dirty` (moves inside a zone:
+0 dirty tiles, 0 drops tried; entering a tile: 5).
+
+Speed's audits walk three T1 scenes (a title drag held over a zone, the move mode, full: a
+preselection) with presses on the title rows, so the quick walks start real title drags: 0 mismatches
+quick and `--long`; moves skipped 76-92 % (none while a drag is held), settles skipped.
+The first `--long` run found one real bug: an Alt+right-press the gesture took but refused (no inner
+divider, or a locked one) still let its release open the title or divider menu; the release is now
+eaten too (`rdrag_eat`). It also found two test slips (a Ctrl let go with no frame before the release;
+an Enter with no zone offered, which the mode eats and stays on), fixed in the tests.
+`speed_raw_reads` and `speed_carry_fields` pass.
+
+One drop tried (`gy__drop_sim`, Log onto Picker's top at 1400 x 900, 200 in a row): 2.4-2.5 us (t1_dirty's
+log line; two 19 kB tree copies, two line saves, two layouts of a 4-tile tree). Entering a tile tries
+5 (full: once per key, 4 more for the strips): far below a frame.
+
+### Deviations from the spec
+
+- Q25 (W2 3.4a): `move` is Alt+Shift+M and `equal` Alt+Shift+E, not Alt+M / Alt+E.
+- MID is also refused onto a leaf holding a MOVE or SIZE tile (today's rule, the old drop block's
+  "never onto a MOVE or SIZE tile: a tab joining its stack could hide it"). The spec's step 1 left it
+  out and test 10 allowed it; G2's g2_lock_fuzz (`--long`, event 7009) caught Log stacked over a locked
+  Side, so today's rule stays and g2_lock_fuzz is unchanged.
+- The zone tests (3, 5, 13, 14, 18, 18a's later parts) run `t1_scene` (t_scene's four tiles with click
+  and key counters) at 1400 x 900, `t1_preview_exact` at 1100 x 700: at 720 x 460 a 173 px tile has no
+  room for a side split (each half under the 160 px minimum), so LEFT / RIGHT on Picker are closed
+  there. Test 18a's "same as today" part and test 15 stay at 720 x 460 against the pre-T1 references.
+- The two reference files (`tests/golden/t1-rest-instances.txt`, `t1-ctrl-swap.txt`) are written by
+  `tools/t1_oldref.c` built against 9b45b4d's guicy.h (the post-G2, pre-T1 build), the default and the
+  full build giving the same 92 instances and line.
+- GUICy has no log: "one log line" for a commit that finds the layout changed is a test counter
+  (`gy__test_drop_stale`); the preselection's quiet refusal counts there too.
+- Under `gy_layout_lock(1)` the start gate's note is `gy__may`'s own ("Locked: <the tile>"); the drop
+  gate's is "Locked: the layout".
+- Guide squares are hit targets wherever a leaf shows guides (>= 5 titles), also for a zone that is
+  closed (not drawn): the pointer there gives that closed zone, so nothing is offered.
+- `gy__may_insert_q` takes the lock bits of what goes in (owner -2: the dragged tile). The drop gate
+  uses it for the hider rule only; a MOVE-locked sibling's index shift is left to the result check (a
+  pre-check on the live tree would refuse drops whose removal shifts the index back). The strips are
+  result-checked only. `gy__swap_gate_q` has no `reg` out value yet (no region refusal before T5).
+- Esc ends a drag with or without Alt held (an Alt+drag or Alt+right-drag holds Alt).
+- The divider menu is a context menu: mouse and Esc (GUICy's context menus have no arrow keys yet);
+  every row has its own key (swap: Alt+Shift+arrows, turn: the flip key, join: Alt+Shift+M onto MID,
+  equal: Alt+Shift+E). Turn is greyed by the flip key's gate (SIZE or MOVE under the container).
+- `gy_tile_presel` with the side already set sets it again (only the keys toggle). A tile placed by a
+  preselection does not take the focus (`gy_tile_open`'s "focus stays").
+- Test 1: the release after 4 DIPs over the pressed tab may land a drop on the tile's own stack (its
+  TOP zone is open there), so the check is "no tab click": while both tabs stay, the active one is
+  unchanged.
+- Test 7 (b) (a V container inside a TABBED branch) and test 17's pending-zoom frame are not scripted;
+  (a), the fuzz's 68 hider refusals and the fresh release check cover them. Test 17 adds the locked
+  root dock case (the fit edge at 665 px with a 120-DIP locked dock, 539 px without).
+- Test 23: Side is 260 DIPs at 1400 x 800 (a strip scales the root's children by 0.75 and a 200-DIP
+  Side would go under 160 px, so EDGE_L / EDGE_R were always NOROOM in l1_scene). A guide reaching
+  into a strip cannot happen (a guided tile is >= 5 titles wide, its RIGHT guide ends 2 titles in from
+  its edge, the strip is 2 splits deep); the test logs it. Its picture is `t1f_edges` (spec:
+  `t1f_edge_right`).
+- Test 26 (`t1f_fuzz`): Side is SIZE | CLOSE without MOVE, so every strip can land (with MOVE, EDGE_L,
+  EDGE_T and EDGE_B never can, by design); 6,000 events (`--long`), 600 quick.
+- w_t1_drag checks no menu loop only through the drop and keys landing (the menu-loop hooks live in
+  the full tests' window proc); it rests no time (no idle row).
+- Section 8: Q1 decided (Ctrl keeps the swap), Q2 (the swap obeys the sibling gates) built as the hook
+  comment; nothing else undecided.
+
+### Open follow-ups
+
+- Size: +11.5 kB default and +19.0 kB full against about 3.9 and 7.5.
+- Test 7 (b), test 17's pending-zoom frame and arrow keys in the divider menu (GUICy's context menus
+  have none yet).
+- `--windowed` takes 195 s default and 225 s full of the 300 s relaunch limit; the next groups' windowed
+  rows should rest 5 s or split the run.
+- T2, T4, T5 and T3 put their gates into `gy__drop_sim` and `gy__swap_gate_q` (the hook comment) and
+  take `gy__tn_check` numbers from their own ranges.

@@ -318,6 +318,12 @@ static void sd_fault_ui(void) {                /* the planted fault: the caret p
     gy_end();
 }
 static int sd_set_fault(void) { if (!open_at(420, 250)) return 0; gy_input_mouse(-100, -100); frames(sd_fault_ui, 2); return 1; }
+/* T1: a title drag held over Picker's middle guide; the move mode on; (full) a preselection shown */
+static int sd_set_t1drag(void) { if (!t1_open_at(720, 460)) return 0; t1_drag_to("Log", 90, 115); return gy__c.td.on; }
+static int sd_set_t1move(void) { if (!t1_open_at(720, 460)) return 0; gy_tile_focus("Log"); t1_scene(); key(t1_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'M'); return gy__c.td.keys; }
+#ifdef GUICY_TILING_FULL
+static int sd_set_t1presel(void) { if (!t1_open_at(720, 460)) return 0; return gy_tile_presel("Preview", GY_SIDE_RIGHT); }
+#endif
 static const sd_scene SD_SCENES[] = {
     { "widgets", sd_set_widgets, scene, &s_check_a, sizeof s_check_a, 420, 250 },
     { "v1", sd_set_v1, v_scene, &V, sizeof V, 640, 520 },
@@ -342,6 +348,11 @@ static const sd_scene SD_SCENES[] = {
     { "full_menu", sd_set_full_menu, fu_scene, NULL, 0, 900, 500 },       /* the title menu open, a greyed row's hint */
 #endif
     { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
+    { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
+    { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
+#ifdef GUICY_TILING_FULL
+    { "t1_presel", sd_set_t1presel, t1_scene, &T1, sizeof T1, 720, 460 },   /* a preselection's preview */
+#endif
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
 #define SD_NSCENES ((int)(sizeof SD_SCENES / sizeof SD_SCENES[0]))
@@ -375,6 +386,7 @@ static void sd_prewarm(void) {
 
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
+static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
 /* the openers of a scene's popups and menus (the p1 », W3's split list and edit menus): the walk clicks
    one now and then, so the quick walks see a popup opening and closing too (Master Control, 2026-11-30) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
@@ -388,6 +400,7 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         unsigned r = sd_rand() % 100, dt = r < 50 ? sd_rand() % 50 : r < 90 ? 50 + sd_rand() % 550 : 600 + sd_rand() % 2401;
         sd_ev e;
         now += dt;
+        if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 4 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked */
@@ -476,9 +489,11 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
         for (f = 0; f < 3; f++)
             for (l = 0; l < 2; l++) {
                 sd_res r;
+                if (!strncmp(SD_SCENES[s].name, "t1_", 3)) { sd_ty0 = 18; sd_ty1 = 245; }   /* T1: the walk presses t_scene's two title rows */
                 sd_openers(&SD_SCENES[s], factors[f]);
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
                 if (!strncmp(SD_SCENES[s].name, "w1_", 3)) sd_w1_extra(factors[f], SD_SCENES[s].w);
+                sd_ty0 = sd_ty1 = 0;
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }
@@ -956,8 +971,10 @@ static int t_speed_carry_fields(void) {
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+    sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
+    sum += 4 * sizeof(int) + sizeof(gy__ir);   /* T1 full: presel_leaf, presel_side, rdrag_c, dmenu; presel_r */
 #endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
@@ -980,6 +997,11 @@ static int t_speed_carry_fields(void) {
     v = gy__c.tloaded; CF("tloaded", gy__c.tloaded = !v, gy__c.tloaded = v);
     v = (int)gy__c.last_id; CF("last_id", gy__c.last_id = (uint32_t)v + 1, gy__c.last_id = (uint32_t)v);
     r0 = gy__c.last; CF("last", gy__c.last.w++, gy__c.last = r0);
+    v = gy__c.td.tile; CF("td.tile", gy__c.td.tile = v + 1, gy__c.td.tile = v);   /* T1: the drag the chrome draws */
+    v = gy__c.td.zone; CF("td.zone", gy__c.td.zone = v + 1, gy__c.td.zone = v);
+    v = gy__c.td.open; CF("td.open", gy__c.td.open = v ^ 4, gy__c.td.open = v);
+    v = (int)gy__c.tgen; CF("tgen", gy__c.tgen = (unsigned)v + 1, gy__c.tgen = (unsigned)v);
+    r0 = gy__c.td.prev; CF("td.prev", gy__c.td.prev.w++, gy__c.td.prev = r0);
     t0 = gy__c.tl[0];
     CF("a tile's name", gy__c.tl[0].name[3] ^= 1, gy__c.tl[0] = t0);
     CF("a tile's tab_of", gy__c.tl[0].tab_of[0] = 'x', gy__c.tl[0] = t0);
@@ -994,6 +1016,9 @@ static int t_speed_carry_fields(void) {
     v = gy__c.umenu; CF("umenu", gy__c.umenu = v + 1, gy__c.umenu = v);
     v = gy__c.umact; CF("umact", gy__c.umact = v + 1, gy__c.umact = v);
     r0 = gy__c.umenu_r; CF("umenu_r", gy__c.umenu_r.w++, gy__c.umenu_r = r0);
+    v = gy__c.presel_leaf; CF("presel_leaf", gy__c.presel_leaf = v + 1, gy__c.presel_leaf = v);
+    r0 = gy__c.presel_r; CF("presel_r", gy__c.presel_r.w++, gy__c.presel_r = r0);
+    v = gy__c.dmenu; CF("dmenu", gy__c.dmenu = v + 1, gy__c.dmenu = v);
 #endif
     CF("a tile's seen from -1 to a frame", (gy__c.carry_tl[0].seen = -1, gy__c.tl[0].seen = 7), (gy__c.carry_tl[0].seen = t0.seen, gy__c.tl[0] = t0));
     gy__c.carry_tl[0].seen = 5; gy__c.tl[0].seen = 6;

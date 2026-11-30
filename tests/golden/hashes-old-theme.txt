@@ -120,3 +120,14 @@ w1_table_shrunk 6251820c784fd372
 w1_table_more c4da336b2836ba0c
 w1_table_125 1b4a9ae366333918
 w1_list 447e08ceff2512cb
+t1_zone_left a433257cd8e724e9
+t1_zone_right 9a9095af7a5bf17d
+t1_zone_top 9a66698520f1767f
+t1_zone_bottom 2da0944b7cd9fdc5
+t1_zone_mid 050315c3f223f4c6
+t1_zone_mid_150 29cfb5c0fe2d0070
+t1_fit_edge c3820f9ede7cade2
+t1_ctrl_swap 8882457ab4ab7d1a
+t1f_edges ca89344559591d0b
+t1f_presel d59a40b0400a9dce
+t1f_divider_menu bc014f55a36e76ba
