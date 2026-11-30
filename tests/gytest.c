@@ -414,6 +414,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_w3_password_ime", t_w_w3_password_ime, 1 },
     { "w_w3_clipboard", t_w_w3_clipboard, 1 },
     { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "w_w5_idle", t_w_w5_idle, 1 },
+    { "w_w5_capture", t_w_w5_capture, 1 },
+#endif
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif

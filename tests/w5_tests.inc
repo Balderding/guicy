@@ -71,7 +71,7 @@ static struct {
     uint32_t under_id[2];
     gy__ir under_r[2];
     w5_win w[4];
-    int modal_on, mopen_now, mflags, mret, mok, mcancel, ok_closes, msearch, mnum, mtext, mkeys, mcombo, msel, mbg;
+    int mnoedit, modal_on, mopen_now, mflags, mret, mok, mcancel, ok_closes, msearch, mnum, mtext, mkeys, mcombo, msel, mbg;
     char medit[64];
     int medit_ret, mtb_ret;
     float mnumv;
@@ -107,7 +107,7 @@ static void w5_modal_ui(void) {
     if (X5.mopen_now) { X5.mopen_now = 0; gy_modal_open("del"); X5.kgate_after_open = gy__c.kgate; }
     X5.mret = gy_modal_begin("del", "Delete?", 0, X5.mflags);
     if (!X5.mret) return;
-    X5.medit_ret |= gy_field("Name", X5.medit, sizeof X5.medit, X5.msearch ? GY_FIELD_SEARCH : 0, NULL);
+    if (!X5.mnoedit) X5.medit_ret |= gy_field("Name", X5.medit, sizeof X5.medit, X5.msearch ? GY_FIELD_SEARCH : 0, NULL);
     X5.rme = gy__c.last; X5.id_me = gy__c.last_id;
     if (X5.mnum) gy_number("Count", &X5.mnumv, 1, 0, 100);
     if (X5.mtext) { X5.mtb_ret |= gy_textbox("Notes##m", &X5.mdoc, 60, 0); X5.rmx = gy__c.last; }
@@ -1260,6 +1260,81 @@ static int t_w5_lock_fuzz(void) {
     LOG("%d events: the unlocked window moved %d, sized %d, closed %d times; ", n, moved, sized, closed);
     CHECK(!bad, "%d bad events", bad);
     CHECK(moved && sized && closed, "the walk never moved (%d), sized (%d) or closed (%d) the unlocked window", moved, sized, closed);
+    return 1;
+}
+
+
+/* --- the windowed rows: idle with windows and a modal, real capture and focus messages ------------ */
+static void ww_ui(void) { w5_scene(); }
+static int ww_pump(void) {                     /* the messages, then every frame they asked for (50 at most) */
+    MSG m;
+    int n = 0;
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+    while (gy_wants_frame() && n < 50) { gy_frame(); ww_ui(); gy_end(); n++; }
+    return n;
+}
+static int ww_open(const char *title) {
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = title, .w = 1100, .h = 700 })) { LOG("gy_open: %s; ", gy_last_error()); return 0; }
+    gy_isa_set(g_isa);
+    ww_pump();
+    return 1;
+}
+static void ww_send(UINT msg, WPARAM wp, int x, int y) { SendMessageW(gy__c.hwnd, msg, wp, MAKELPARAM(x, y)); ww_pump(); }
+static int t_w_w5_idle(void) {
+    gy_stats a, b;
+    ULONGLONG t0;
+    int ran = 0, n;
+    w5_reset(); X5.w[1].on = 1; X5.modal_on = 1; X5.mopen_now = 1; X5.mnoedit = 1;   /* no field: a caret would blink */
+    if (!ww_open("gytest w_w5_idle")) return 0;
+    n = ww_pump(); n = ww_pump();
+    CHECK(gy__c.nmodal == 1 && w5_o("Find") >= 0 && w5_o("Note") >= 0, "the scene: %d modals, Find %d, Note %d", gy__c.nmodal, w5_o("Find"), w5_o("Note"));
+    a = gy_get_stats();
+    t0 = GetTickCount64();
+    while (GetTickCount64() - t0 < 5000) {     /* 5 s, no input: nothing runs */
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        if (gy_wants_frame()) { gy_frame(); ww_ui(); gy_end(); ran++; }
+        else MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+    }
+    b = gy_get_stats();
+    CHECK(ran == 0 && a.frames == b.frames && a.presents == b.presents, "5 s of rest with two windows and a modal: %d loop frames, %d frames, %d presents", ran, b.frames - a.frames, b.presents - a.presents);
+    LOG("two windows and a modal, 5 s: 0 frames, 0 presents (%d passes to settle); ", n);
+    return 1;
+}
+static int t_w_w5_capture(void) {
+    gy__ir R;
+    gy_rect r0;
+    LRESULT res;
+    int x, y;
+    w5_reset();
+    if (!ww_open("gytest w_w5_capture")) return 0;
+    R = w5_R("Find"); r0 = X5.w[0].r; x = W5_TX(R); y = W5_TY(R);
+    CHECK(R.w > 0, "the Find window is not shown");
+    ww_send(WM_MOUSEMOVE, 0, x, y); ww_send(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+    ww_send(WM_MOUSEMOVE, MK_LBUTTON, x + 40, y + 20); ww_send(WM_MOUSEMOVE, MK_LBUTTON, x + 60, y + 30);
+    CHECK(X5.w[0].r.x == r0.x + 60 && GetCapture() == gy__c.hwnd, "the posted drag: %.1f (want %.1f), capture %d", (double)X5.w[0].r.x, (double)(r0.x + 60), GetCapture() == gy__c.hwnd);
+    ReleaseCapture(); ww_pump();               /* a real WM_CAPTURECHANGED */
+    CHECK(w5_rect_eq(X5.w[0].r, r0) && gy__c.odrag == -1, "capture lost: the rect %.1f, %.1f (want %.1f, %.1f), drag %d", (double)X5.w[0].r.x, (double)X5.w[0].r.y, (double)r0.x, (double)r0.y, gy__c.odrag);
+    ww_send(WM_LBUTTONUP, 0, x + 60, y + 30);
+    ww_send(WM_MOUSEMOVE, 0, x, y); ww_send(WM_LBUTTONDOWN, MK_LBUTTON, x, y);   /* WM_KILLFOCUS cancels, WM_SETFOCUS does not */
+    ww_send(WM_MOUSEMOVE, MK_LBUTTON, x + 30, y + 10);
+    SendMessageW(gy__c.hwnd, WM_SETFOCUS, 0, 0); ww_pump();
+    CHECK(X5.w[0].r.x == r0.x + 30 && gy__c.odrag >= 0, "WM_SETFOCUS ended the drag");
+    SendMessageW(gy__c.hwnd, WM_KILLFOCUS, 0, 0); ww_pump();
+    CHECK(w5_rect_eq(X5.w[0].r, r0) && gy__c.odrag == -1, "WM_KILLFOCUS: the rect %.1f (want %.1f), drag %d", (double)X5.w[0].r.x, (double)r0.x, gy__c.odrag);
+    ww_send(WM_LBUTTONUP, 0, x + 30, y + 10);
+    ww_send(WM_MOUSEMOVE, 0, x, y); ww_send(WM_LBUTTONDOWN, MK_LBUTTON, x, y);   /* our own button-up: the drag ends where it is */
+    ww_send(WM_MOUSEMOVE, MK_LBUTTON, x + 50, y + 25);
+    ww_send(WM_LBUTTONUP, 0, x + 50, y + 25);
+    CHECK(X5.w[0].r.x == r0.x + 50 && X5.w[0].r.y == r0.y + 25 && GetCapture() != gy__c.hwnd, "our own release: %.1f, %.1f (want +50, +25)", (double)X5.w[0].r.x, (double)X5.w[0].r.y);
+    gy__c.ofocus = -1; gy__c.ocycle = 0;      /* the layout has the focus: Alt+F3 reaches the window */
+    gy__handle(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 0, &res);   /* Alt+F3: taken, no system menu */
+    CHECK(gy__handle(gy__c.hwnd, WM_SYSKEYDOWN, VK_F3, 0, &res) == 1, "WM_SYSKEYDOWN F3 was not taken");
+    ww_pump();
+    gy__handle(gy__c.hwnd, WM_SYSKEYUP, VK_F3, 0, &res); gy__handle(gy__c.hwnd, WM_SYSKEYUP, VK_MENU, 0, &res); ww_pump();
+    CHECK(gy__c.ofocus == w5_o("Find"), "Alt+F3 by WM_SYSKEYDOWN: ofocus %d", gy__c.ofocus);
+    LOG("a posted title drag; ReleaseCapture and WM_KILLFOCUS put it back, WM_SETFOCUS and our own button-up do not; Alt+F3 by WM_SYSKEYDOWN; ");
     return 1;
 }
 
