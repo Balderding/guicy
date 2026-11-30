@@ -3202,7 +3202,7 @@ GY__SMALL static void gy__refuse_name(const char *idl) {
    double-click, the cursor, and the arrow keys while it has the focus. *d: the px the mouse moved it
    since the last frame; *kd: DIPs the keys moved it (8, Shift 1); *reset: a double-click or Home.
    Locked: a press says "Locked: <name>", nothing moves, no cursor, not in the Tab walk. 1: hot or held */
-static int gy__handle_drag(uint32_t id, gy__ir h, int dir, int locked, const char *idl, int *d, float *kd, int *reset) {
+GY__SMALL static int gy__handle_drag(uint32_t id, gy__ir h, int dir, int locked, const char *idl, int *d, float *kd, int *reset) {
     int hot, held, m;
     *d = 0; *kd = 0; *reset = 0;
     (void)gy__button_logic(id, h, &hot, &held);
@@ -3460,6 +3460,7 @@ GY__SMALL static void gy__fold_leave(gy__irow *r) {
 }
 static void gy__fold_close(gy__irow *r) {
     uint32_t mid = r->id ^ 0x4D0Eu;
+    if (r->fold_open) gy__ask(2);              /* the menu's block rect goes: the widgets under it see it a pass later */
     r->fold_open = 0;
     if (gy__c.fold_row == r->id) gy__c.fold_row = 0;
     if (gy__c.fold_kf) { gy__c.kfocus = mid; gy__c.kvis = 1; gy__c.fold_kf = 0; }
@@ -3500,6 +3501,7 @@ GY__SMALL static void gy__items_finish(void) {
             if (r->fold_open) gy__fold_close(r);
             else {
                 r->fold_open = 1; gy__c.fold_row = r->id;
+                gy__ask(2);                    /* drawn from the next pass on: its block rect one pass after that */
                 if (!gy__c.layer) gy__c.popup_id = 0;   /* a row inside a popup keeps that popup open */
                 gy__c.fold_popup = gy__c.popup_id;
                 gy__c.fold_kf = gy__c.fold_first = kb;
@@ -3533,7 +3535,7 @@ static void gy__items_end_check(const char *caller) {
     if (gy__c.ir_lay >= c) gy__items_close(caller);
 }
 /* the next widget's cell (p1.md 2.6) */
-static gy__ir gy__item_next(void) {
+GY__SMALL __attribute__((noinline)) static gy__ir gy__item_next(void) {
     gy__irow *r = gy__c.ir_row;
     gy__ir c;
     int k;
@@ -3589,7 +3591,7 @@ GY__SMALL static void gy__irow_reset(gy__irow *r, uint32_t id, int n) {
     r->id = id; r->n = n; r->scale = gy__c.scale; r->settle_gen = gy__c.input_gen; r->over_w = -1;
     for (k = 0; k < GY__ICELLS; k++) r->nat[k] = -1;
 }
-void gy_items_begin(const char *idl, int n, const gy_item *items, int flags) {
+GY__SMALL void gy_items_begin(const char *idl, int n, const gy_item *items, int flags) {
     gy__irow *r = NULL;
     gy__lay *l;
     uint32_t id;
@@ -3635,7 +3637,7 @@ void gy_items_begin(const char *idl, int n, const gy_item *items, int flags) {
     if (r->over) {
         if (r->over_w != W) { r->over_w = W; gy__fmt(msg, sizeof msg, "%s: too narrow, nothing left to fold", gy__c.ir_name); gy__set_error("gy_items", msg); }
     } else r->over_w = -1;
-    if (r->fold_open && (gy__c.fold_row != id || gy__c.popup_id != gy__c.fold_popup)) { r->fold_open = 0; if (gy__c.fold_row == id) { gy__c.fold_row = 0; gy__c.fold_kf = 0; } }
+    if (r->fold_open && (gy__c.fold_row != id || gy__c.popup_id != gy__c.fold_popup)) { r->fold_open = 0; gy__ask(2); if (gy__c.fold_row == id) { gy__c.fold_row = 0; gy__c.fold_kf = 0; } }
     if (r->fold_open) {                        /* the menu: right-aligned under the », as tall as its listed rows */
         int nf = 0, mw = 0, h;
         for (i = 0; i < n; i++) if ((r->folded & r->used) >> i & 1) { nf++; mw = gy__maxi(mw, r->nat[i] >= 0 ? r->nat[i] : gy__px(8.0f)); }
@@ -3668,7 +3670,7 @@ GY__SMALL static void gy__fold_refuse(const char *what) {
 }
 
 /* --- docks (p1.md 2.7) ------------------------------------------------------------------------------- */
-void gy_dock_begin(const char *idl, int side, float *size, float def) {
+GY__SMALL void gy_dock_begin(const char *idl, int side, float *size, float def) {
     gy__lay *p, *l;
     gy__ir r, strip = { 0, 0, 0, 0 }, h = { 0, 0, 0, 0 }, rest = { 0, 0, 0, 0 };
     uint32_t id;
@@ -3870,7 +3872,7 @@ GY__SMALL static void gy__sn_drag(gy__snz *z, int k, int d, float *sizes, const 
         sizes[st] = (float)best / 65536.0f;
     }
 }
-void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy_item *panes) {
+GY__SMALL void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy_item *panes) {
     gy__snz z;
     gy__splitn *e;
     gy__ir r, dv[15];
@@ -3917,7 +3919,7 @@ void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy_item *pan
     gy__lay_push(GY__L_PANE_N, e->pane[0], gy__clip_push(e->pane[0]))->id = id;
     e->lay_at = gy__c.nlay - 1;
 }
-void gy_pane_next(void) {
+GY__SMALL void gy_pane_next(void) {
     gy__splitn *e;
     gy__items_end_check("gy_pane_next");
     while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;
@@ -6980,7 +6982,7 @@ void gy_end(void) {
         for (i = 0; i < GY__IROWS; i++) if (gy__c.irows[i].seen && gy__c.irows[i].id == gy__c.fold_row) { r = &gy__c.irows[i]; break; }
         if (!r || r->seen != gy__c.frames + 1 || !r->fold_open
             || ((gy__c.pressed[0] | gy__c.pressed[1]) && !gy__at(r->menu) && !gy__at(r->more))) {
-            if (r) r->fold_open = 0;
+            if (r && r->fold_open) { r->fold_open = 0; gy__ask(2); }
             gy__c.fold_row = 0; gy__c.fold_kf = 0; gy__c.fold_first = 0;
         }
     }
