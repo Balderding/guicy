@@ -732,3 +732,86 @@ skipped by speed's move filter, so they cost near nothing on both. Scratch progr
 - A one-tab child of a tabbed container still shows its own title bar under the strip (risk 5).
 - The full-build worst-line case of g2_load_bounds (with full's `;u=` tail) is for full's round, as
   g2.md 4.3 says when G2 lands first.
+
+## full: user locks, layout undo, the title menu (plans/full.md rev. 13, wave A, 2026-11-29)
+
+### What was built (branch wave-a/full)
+
+Under `#define GUICY_TILING_FULL` (off by default): `gy_allow_user_lock`, Alt+L pins the focused tile
+for the user (`GY_LOCK_USER`: move, size, close, float, tabs; only the bits the code lock leaves free;
+SIZE captured in DIPs in the nearest H/V container with no other locked size), the `;u=` tail on the
+gy2 line, a 16-step undo ring with the user-closed set (Alt+Backspace, `gy_layout_undo`), and a
+right-click menu on a tile's title (Lock or Unlock, Close, Undo layout; rows a code lock forbids greyed
+with "Locked by the app"). Code sizes rank first in every container; user sizes drop out of the need
+(`udrop`) before any code size gives way; a code-locked tile is placed by its rule as if no user lock
+existed (`GY__PLOCK`). The demo is built with the switch (a Guide section; `--shot ... +lock`).
+Section 9 question 1 (a global user lock key): QUESTIONS.md question 9 says per-tile Alt+L only (confirmed by Master Control), so it is not built.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| c47599f (before) and wave-a/full, default build | 155,189 | 13,696 | **168.9** | 277,304 |
+| wave-a/full with GUICY_TILING_FULL | 167,941 | 14,530 | **182.5** | 905,864 |
+
++13.6 kB of code and data against the spec's estimate of about +2.9 kB (report only, no cap). The ranked
+layout (`gy__kfix` over every child at each layout site) and the gate macros are on the -O2 layout
+path and inline into `gy__tlayout`, the divider loop, `gy__tn_unlink` and `gy__tneed`; the helpers,
+the tail reader and the menu are `GY__SMALL`. BSS +628,560 bytes: the ring (16 x 36,864), `ubefore`
+(36,864), and the 12-byte tile growth in `tl[]` and speed's `carry_tl[]`. The worst line (test 9):
+tree 16,830 + tail 17,666 = 34,496 bytes.
+
+### The 2.6 proof (the default build is the same program)
+
+`build\guicy.o` of wave-a/full is byte-equal to c47599f's except the 4-byte COFF time stamp in the
+file header (bytes 4-7), which differs between any two builds of the same source
+(`work/full/objeq.py` masks it). So the byte-equal form passed; the fallback gate was not needed.
+The default gytest's rows and goldens are unchanged.
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 100, 0 failed | 126 (100 + 26), 0 failed |
+| `--old-theme` | 100, 0 failed | 126, 0 failed |
+| `--speed-off` | 100, 0 failed | 126, 0 failed |
+| `--no-more` | 79, 0 failed, fix_tile_many SKIP | 105, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 11, 0 failed | 12 (+ `w_full_idle`), 0 failed |
+| `--long` | | 126, 0 failed |
+
+Every run exits 0 and has no FAIL line. gytest now runs the slow rows (the four fuzzes,
+speed_off_equal's l1 walk, both speed audits) with a tenth of their events by default ("quick", the
+same seeds, the same goldens); `--long` runs the whole counts. Each line names the mode and its time,
+and is flushed as the test ends. `--no-more` skips fix_tile_many (its golden is its » picture since G2).
+clang and gcc build both objects with -Werror; `build.cmd examples` builds hello_full.exe with both.
+
+New rows (gytest_full only): full_neutral, full_allow_off, full_user_lock, full_user_padlock (golden),
+full_code_final, full_layout_lock, full_size_dips, full_size_conflict, full_line_roundtrip,
+full_hostile_tail, full_allow_off_load, full_undo_steps, full_undo_ring16, full_undo_quiet,
+full_undo_gate, full_undo_lock, full_undo_load_clears, full_app_place, full_fuzz (10,000 events),
+full_dirty_exact, full_nary, full_nary_pinned (golden), full_hiders, full_menu_rows,
+full_menu_actions, full_menu (golden); windowed w_full_idle. The three goldens have old-theme lines
+too. `speed_carry_fields` checks the full fields; the speed audits got five full scenes (the pill,
+the lock message, a held divider drag, a pinned tab in a stack, the title menu with a hint): 0
+mismatches, moves skipped 95 %, settles skipped in all five.
+
+### Deviations from the spec
+
+- Undo puts the focus back on the remembered tile's leaf only (when it is shown), without switching
+  that stack's tab: `gy_tile_focus` would change the stack's active tab and the undone line would not
+  save back byte for byte (test 12).
+- Test 4's flip case at 900 x 800: Log splits Main top to bottom there, so the tree is
+  H(Side, V(Main, Log)) and Main captures a height; the l1-tree assert is skipped for that case and
+  m_swap goes toward Log (down).
+- The fuzz (test 19) checks Side's x against the tile area's x while zoomed (the pad scales), and
+  skips the pinned-size check on events where `udrop` is or becomes set.
+- w_full_idle rests 5 s, not 60 s (the windowed run's 300 s relaunch limit).
+- The three full goldens got old-theme lines (the brief asks for them; spec section 3 said none).
+- `gy__carry` gains a spare int so it has no tail pad.
+
+### Open follow-ups
+
+- Size: +13.6 kB against +2.9 kB; computing "any code size in p" once per container in
+  `gy__tlayout` and moving the ranked reads out of line would cut it.
+- A default build refuses a gy2 line with a `;u=` tail (spec section 7 note for g2).
+- T1/T4: `tgen` bumps and the Float row, when those groups land.
