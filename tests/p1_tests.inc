@@ -1587,3 +1587,340 @@ static int t_p1_dock_tiles(void) {
     LOG("tiles fill exactly what the docks leave; the line and the minimum window as the spec says; late root docks refused; ");
     return 1;
 }
+
+/* --- p1_splitn: N panes fill exactly; a drag moves what 2.5 says and nothing else ------------------------ */
+static struct { int n, lockall, ilock; float sizes[16]; gy_item pn[16]; gy__ir pane[16], area; } P1X;
+static void sx_scene(void) {
+    gy_begin();
+    gy_splitn("sx", GY_H | (P1X.lockall ? GY_SPLIT_LOCK : 0), P1X.n, P1X.sizes, P1X.pn);
+    memcpy(P1X.pane, gy__c.sn[gy__c.nsn - 1].pane, sizeof(gy__ir) * (size_t)P1X.n);
+    gy_text("pane 0");
+    {   int k; for (k = 1; k < P1X.n; k++) { gy_pane_next(); gy_text("pane %d", k); } }
+    gy_split_end();
+    gy_end();
+}
+static void sx_seven(void) {
+    P1X.n = 7;
+    P1X.pn[0] = GY_ITEM_MM(GY_PX, 200, 120, 0); P1X.pn[1] = GY_ITEM_MM(GY_STRETCH, 1, 60, 0); P1X.pn[2] = GY_ITEM(GY_STRETCH, 2);
+    P1X.pn[3] = GY_ITEM(GY_PCT, 15); P1X.pn[4] = GY_ITEM(GY_PX, 120); P1X.pn[5] = GY_ITEM(GY_STRETCH, 1); P1X.pn[6] = GY_ITEM(GY_PX, 160);
+}
+static int sx_mid(int k) { return P1X.pane[k].x + P1X.pane[k].w + gy__c.rs.split / 2; }
+static void sx_drag(int k, int d) {
+    int x = sx_mid(k), y = P1X.pane[0].y + 20;
+    tick(1000);
+    gy_input_mouse(x, y); sx_scene();
+    gy_input_button(0, 1); sx_scene();
+    gy_input_mouse(x + d, y); sx_scene(); sx_scene();
+    gy_input_button(0, 0); sx_scene();
+    gy_input_mouse(-100, -100); sx_scene();
+}
+static int sx_cover(const char *what) {
+    int k, GG = gy__c.rs.split;
+    for (k = 1; k < P1X.n; k++) CHECK(P1X.pane[k].x == P1X.pane[k - 1].x + P1X.pane[k - 1].w + GG, "%s: panes %d and %d are not one divider apart", what, k - 1, k);
+    CHECK(P1X.pane[0].x == gy__c.rs.pad && P1X.pane[P1X.n - 1].x + P1X.pane[P1X.n - 1].w == gy__c.w - gy__c.rs.pad, "%s: the panes do not cover the area", what);
+    return 1;
+}
+static long long sx_q(int k) { return P1X.sizes[k] != 0 ? (long long)gy__wq(P1X.sizes[k]) : (long long)gy__wq(P1X.pn[k].v); }
+static int sx_case(int k, int d, int kind, const char *what) {   /* kind: 'A', 'B' or 'C'; one drag, then the rules */
+    gy__ir before[16];
+    float sz[16];
+    long long pair = sx_q(k) + sx_q(k + 1);
+    int j, moved = 0;
+    memcpy(before, P1X.pane, sizeof before); memcpy(sz, P1X.sizes, sizeof sz);
+    sx_drag(k, d);
+    if (!sx_cover(what)) return 0;
+    for (j = 0; j < P1X.n; j++) if (j != k && j != k + 1) CHECK(!memcmp(&sz[j], &P1X.sizes[j], sizeof sz[j]), "%s: sizes[%d] was written", what, j);
+    if (kind == 'A' || kind == 'B') {
+        CHECK(P1X.pane[k].w == before[k].w + d && P1X.pane[k + 1].w == before[k + 1].w - d, "%s: the pair is %d/%d, want %d/%d", what, P1X.pane[k].w, P1X.pane[k + 1].w, before[k].w + d, before[k + 1].w - d);
+        for (j = 0; j < P1X.n; j++) if (j != k && j != k + 1) CHECK(P1X.pane[j].w == before[j].w, "%s: pane %d moved (%d -> %d)", what, j, before[j].w, P1X.pane[j].w);
+        if (kind == 'B') {
+            CHECK((double)P1X.sizes[k] * 65536.0 == (double)(long long)((double)P1X.sizes[k] * 65536.0) && sx_q(k) + sx_q(k + 1) == pair, "%s: the weights are not whole 1/65536 steps or their sum moved (%lld, was %lld)", what, sx_q(k) + sx_q(k + 1), pair);
+        }
+    } else {
+        int st = P1X.pn[k].unit == GY_STRETCH ? k : k + 1, fx = st == k ? k + 1 : k, tfx = fx == k ? before[k].w + d : before[k + 1].w - d, tst = st == k ? before[k].w + d : before[k + 1].w - d;
+        CHECK(P1X.pane[fx].w == tfx, "%s: the PX / PCT pane is %d, want %d", what, P1X.pane[fx].w, tfx);
+        CHECK(abs(P1X.pane[st].w - tst) <= 1, "%s: the stretch pane is %d, want %d within 1", what, P1X.pane[st].w, tst);
+        for (j = 0; j < P1X.n; j++) {
+            if (j == k || j == k + 1) continue;
+            if (P1X.pn[j].unit == GY_STRETCH) { CHECK(abs(P1X.pane[j].w - before[j].w) <= 1, "%s: stretch pane %d moved %d px", what, j, P1X.pane[j].w - before[j].w); moved += P1X.pane[j].w != before[j].w; }
+            else CHECK(P1X.pane[j].w == before[j].w, "%s: PX / PCT pane %d moved", what, j);
+        }
+        LOG("%s: %d other stretch panes moved by 1 px; ", what, moved);
+    }
+    return 1;
+}
+static int t_p1_splitn(void) {
+    int i, sc;
+    unsigned rng = 0x5117u;
+    if (!p1_open(1216, 200, 1)) return 0;
+    memset(&P1X, 0, sizeof P1X); sx_seven();
+    for (i = 0; i < 30; i++) {                 /* 30 widths: cover exactly, mins kept, stretch = min + share */
+        int W = 900 + i * 31, k, F, avail, sum = 0, sh = 0, em = gy__px(40.0f / 15);
+        gy_offscreen(W + 16, 200); frames(sx_scene, 2);
+        if (!sx_cover("a width")) return 0;
+        avail = W - 6 * gy__c.rs.split;
+        for (k = 0; k < 7; k++) {
+            int mn = P1X.pn[k].min > 0 ? gy__rnd(P1X.pn[k].min) : em, b;
+            CHECK(P1X.pane[k].w >= mn, "at %d pane %d is %d px, under its min %d", W, k, P1X.pane[k].w, mn);
+            b = P1X.pn[k].unit == GY_PX ? gy__maxi(gy__rnd(P1X.pn[k].v), mn) : P1X.pn[k].unit == GY_PCT ? gy__maxi(gy__rndd(15.0 * avail / 100.0), mn) : mn;
+            sum += b;
+            if (P1X.pn[k].unit == GY_STRETCH) sh += P1X.pane[k].w - mn; else CHECK(P1X.pane[k].w == b, "at %d pane %d is %d, want %d", W, k, P1X.pane[k].w, b);
+        }
+        F = avail - sum;
+        CHECK(sh == F, "at %d the stretch shares add to %d, F is %d", W, sh, F);
+    }
+    for (sc = 0; sc < 2; sc++) {
+        float s = sc ? 1.25f : 1;
+        gy_shutdown();
+        if (!p1_open(sc ? 1520 : 1216, 200, s)) return 0;
+        memset(&P1X, 0, sizeof P1X); sx_seven();
+        frames(sx_scene, 3);
+        if (!sx_case(1, 50, 'B', "B +50") || !sx_case(1, -37, 'B', "B -37") || !sx_case(1, 1, 'B', "B +1") || !sx_case(1, -1, 'B', "B -1")) return 0;
+        if (!sx_case(3, 40, 'A', "A +40") || !sx_case(3, -25, 'A', "A -25")) return 0;
+        if (!sx_case(4, -30, 'C', "C -30")) return 0;
+    }
+    {   gy__ir keep[16]; float ks[16]; int k;   /* a resize moves stretch panes by weight, PX panes not at all; back: byte-equal */
+        memcpy(keep, P1X.pane, sizeof keep); memcpy(ks, P1X.sizes, sizeof ks);
+        gy_offscreen(1520 * 3 / 2, 200); frames(sx_scene, 2);
+        for (k = 0; k < 7; k++) if (P1X.pn[k].unit == GY_PX) CHECK(P1X.pane[k].w == keep[k].w, "a resize moved PX pane %d", k);
+        gy_offscreen(1520, 200); frames(sx_scene, 2);
+        CHECK(!memcmp(keep, P1X.pane, sizeof(gy__ir) * 7) && !memcmp(ks, P1X.sizes, sizeof ks), "resized away and back: the panes or sizes[] differ");
+    }
+    for (i = 0; i < 200; i++) {                /* the fuzz: dividers 1 and 3, the byte-equal rule after every drag */
+        gy__ir before[16]; int k, d, j;
+        rng = rng * 1103515245u + 12345u; k = (rng >> 16) & 1 ? 3 : 1;
+        rng = rng * 1103515245u + 12345u; d = (int)((rng >> 16) % 81) - 40;
+        memcpy(before, P1X.pane, sizeof before);
+        sx_drag(k, d);
+        for (j = 0; j < 7; j++) if (j != k && j != k + 1) CHECK(P1X.pane[j].w == before[j].w, "fuzz drag %d (divider %d by %d): pane %d moved", i, k, d, j);
+        CHECK(P1X.pane[k].w + P1X.pane[k + 1].w == before[k].w + before[k + 1].w, "fuzz drag %d: the pair's sum changed", i);
+    }
+    tick(1000); click_at(sx_scene, sx_mid(2), P1X.pane[0].y + 20); click_at(sx_scene, sx_mid(2), P1X.pane[0].y + 20);
+    for (i = 0; i < 7; i++) CHECK(P1X.sizes[i] == 0, "a double-click left sizes[%d] = %.3f", i, (double)P1X.sizes[i]);
+    {   /* the weight cap: 1, 100, 120; an app weight of 200 is 127 */
+        float pre;
+        gy_shutdown();
+        if (!p1_open(1216, 200, 1)) return 0;
+        memset(&P1X, 0, sizeof P1X); P1X.n = 3;
+        P1X.pn[0] = GY_ITEM(GY_STRETCH, 1); P1X.pn[1] = GY_ITEM(GY_STRETCH, 1); P1X.pn[2] = GY_ITEM(GY_STRETCH, 1);
+        P1X.sizes[0] = 1; P1X.sizes[1] = 200; P1X.sizes[2] = 120;
+        frames(sx_scene, 2);
+        CHECK(sx_q(1) == 127 * 65536, "a weight of 200 gives q %lld, want the cap", sx_q(1));
+        P1X.sizes[1] = 100; frames(sx_scene, 2);
+        {   gy__ir p0 = P1X.pane[0]; long long pair = sx_q(1) + sx_q(2);
+            sx_drag(1, 900);
+            CHECK(sx_q(1) == 127 * 65536 && sx_q(1) + sx_q(2) == pair && p1_req(p0, P1X.pane[0]), "a drag far right: q1 %lld (want the cap), the pair %lld (was %lld)", sx_q(1), sx_q(1) + sx_q(2), pair);
+            for (i = 0; i < 3; i++) { pre = P1X.sizes[i]; CHECK((long long)gy__wq(pre) == (long long)((double)pre * 65536.0 + 0.5), "weight %d read back gives another q", i); }
+        }
+    }
+    LOG("30 widths covered exactly; cases A and B exact, C within 1 px; resize and back byte-equal; 200 fuzz drags; the cap holds; ");
+    return 1;
+}
+
+static int t_p1_splitn_lock(void) {
+    float keep[16], k1;
+    const gy_test_text *tx;
+    int i, n, said = 0;
+    if (!p1_open(1016, 200, 1)) return 0;
+    memset(&P1X, 0, sizeof P1X); P1X.n = 3; P1X.lockall = 1;
+    for (i = 0; i < 3; i++) P1X.pn[i] = GY_ITEM(GY_STRETCH, 1);
+    frames(sx_scene, 2);
+    memcpy(keep, P1X.sizes, sizeof keep);
+    sx_drag(0, 40); sx_drag(1, -40);
+    CHECK(!memcmp(keep, P1X.sizes, sizeof keep), "a GY_SPLIT_LOCK split moved");
+    n = gy_test_texts(&tx);
+    for (i = 0; i < n; i++) if (strstr(tx[i].s, "Locked: sx")) said = 1;
+    CHECK(said, "no refusal text");
+    gy_shutdown();
+    if (!p1_open(1016, 200, 1)) return 0;
+    memset(&P1X, 0, sizeof P1X); P1X.n = 4;
+    P1X.pn[0] = GY_ITEM(GY_STRETCH, 1); P1X.pn[1] = GY_ITEM_ALL(GY_PX, 300, 0, 0, 0, GY_ITEM_LOCK, 0); P1X.pn[2] = GY_ITEM(GY_STRETCH, 1); P1X.pn[3] = GY_ITEM(GY_STRETCH, 1);
+    frames(sx_scene, 2);
+    memcpy(keep, P1X.sizes, sizeof keep);
+    sx_drag(0, 30); sx_drag(1, -30);
+    CHECK(!memcmp(keep, P1X.sizes, sizeof keep), "a divider beside the locked pane moved");
+    sx_drag(2, 30);
+    CHECK(P1X.sizes[2] != 0 && P1X.sizes[3] != 0 && P1X.sizes[1] == 0, "divider 2 did not move (or the locked entry was written)");
+    k1 = P1X.sizes[1];
+    gy_offscreen(316, 200); frames(sx_scene, 2);
+    CHECK(P1X.pane[1].w < 300 && gy__c.sn_give, "the window is too small, but the locked pane is %d px (give %d)", P1X.pane[1].w, gy__c.sn_give);
+    sx_drag(2, 10); sx_drag(2, -10);
+    tick(1000); click_at(sx_scene, sx_mid(0), P1X.pane[0].y + 20); click_at(sx_scene, sx_mid(0), P1X.pane[0].y + 20);
+    tick(1000); click_at(sx_scene, sx_mid(2), P1X.pane[0].y + 20); click_at(sx_scene, sx_mid(2), P1X.pane[0].y + 20);
+    CHECK(!memcmp(&k1, &P1X.sizes[1], sizeof k1), "the locked pane's entry was written");
+    gy_offscreen(1016, 200); frames(sx_scene, 2);
+    CHECK(P1X.pane[1].w == 300, "grown back, the locked pane is %d px", P1X.pane[1].w);
+    LOG("locks hold: the whole split, the two dividers beside a locked pane, its entry under give-way; ");
+    return 1;
+}
+
+/* --- p1_scales: everything scales (D1) -------------------------------------------------------------------- */
+static struct { float tb, side, sizes[3]; gy__ir cell[6], strip[2], pane[3]; uint32_t folded; } P1Y;
+static void sy_scene(void) {
+    gy_item it[6] = { GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 1), GY_ITEM_FOLD(GY_AUTO, 0, 2), GY_ITEM(GY_STRETCH, 1), GY_ITEM_FOLD(GY_AUTO, 0, 3), GY_ITEM(GY_PX, 60) };
+    gy_item pn[3] = { GY_ITEM_MM(GY_PX, 120, 80, 0), GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_PCT, 25) };
+    static const char *const lab[6] = { "New", "Open", "Save", NULL, "Export", "Quit" };
+    int k;
+    gy_begin();
+    gy_dock_begin("tb", GY_SIDE_TOP | GY_DOCK_FIXED, &P1Y.tb, 0); P1Y.strip[0] = gy__c.clips[GY__L.clip];
+    gy_items_begin("sy", 6, it, 0);
+    P1Y.folded = 0;
+    for (k = 0; k < 6; k++) { if (lab[k]) gy_button(lab[k]); else gy_spacer(); P1Y.cell[k] = gy__c.last; P1Y.folded |= (uint32_t)gy_item_folded() << k; }
+    gy_items_end();
+    gy_dock_end();
+    gy_dock_begin("side", GY_SIDE_LEFT, &P1Y.side, 100); P1Y.strip[1] = gy__c.clips[GY__L.clip]; gy_text("Files"); gy_dock_end();
+    gy_splitn("sy3", GY_H, 3, P1Y.sizes, pn);
+    for (k = 0; k < 3; k++) P1Y.pane[k] = gy__c.sn[gy__c.nsn - 1].pane[k];
+    gy_text("one"); gy_pane_next(); gy_text("two"); gy_pane_next(); gy_text("three");
+    gy_split_end();
+    gy_end();
+}
+static int sy_run(float s, gy_rect *out, uint32_t *folded) {
+    gy_theme t;
+    int k;
+    gy_shutdown();
+    if (!open_at((int)(460 * s), (int)(300 * s))) return 0;
+    t = even_theme();                          /* every size a multiple of 4 px at 16 px: whole px at 1.25, 1.5 and 2 */
+    t.gap = 8.0f / 16; t.split = 8.0f / 16; t.button_w = 24.0f / 16; t.track = 8.0f / 16; t.scroll = 12.0f / 16; t.inset = 8.0f / 16;
+    gy_theme_set(&t);
+    gy_scale_set(s);
+    gy_input_mouse(-100, -100);
+    memset(&P1Y, 0, sizeof P1Y);
+    frames(sy_scene, 3);
+    for (k = 0; k < 6; k++) out[k] = gy__to_dip(P1Y.cell[k]);
+    for (k = 0; k < 2; k++) out[6 + k] = gy__to_dip(P1Y.strip[k]);
+    for (k = 0; k < 3; k++) out[8 + k] = gy__to_dip(P1Y.pane[k]);
+    *folded = P1Y.folded;
+    return 1;
+}
+static int t_p1_scales(void) {
+    static const float sc[4] = { 1, 1.5f, 2, 1.25f };
+    gy_rect base[11], r[11];
+    uint32_t f0, f;
+    int i, k, ok = 1;
+    tf_on();
+    if (!sy_run(1, base, &f0)) { tf_off(); return 0; }
+    for (i = 1; i < 4 && ok; i++) {
+        if (!sy_run(sc[i], r, &f)) { tf_off(); return 0; }
+        if (f != f0) { LOG("at %.2f the folded set is %x, at 1 %x; ", (double)sc[i], f, f0); ok = 0; }
+        for (k = 0; k < 11 && ok; k++)
+            if (gy__absf(r[k].x - base[k].x) > 1 || gy__absf(r[k].y - base[k].y) > 1 || gy__absf(r[k].w - base[k].w) > 1 || gy__absf(r[k].h - base[k].h) > 1) {
+                LOG("at %.2f rect %d is %.2f,%.2f %.2fx%.2f DIPs, at 1 %.2f,%.2f %.2fx%.2f; ", (double)sc[i], k, (double)r[k].x, (double)r[k].y, (double)r[k].w, (double)r[k].h, (double)base[k].x, (double)base[k].y, (double)base[k].w, (double)base[k].h);
+                ok = 0;
+            }
+    }
+    tf_off();
+    if (ok) LOG("toolbar cells, dock strips and splitn panes within 1 DIP at 1.25, 1.5 and 2; the fold set (%x) the same; ", f0);
+    return ok;
+}
+
+/* --- p1_dirty_exact: dirty tiles stay exact in every P1 scene ---------------------------------------------- */
+static struct { float side, sizes[3]; int narrow, grid; float size; gy__irow *r; gy__ir side_strip; } P1E;
+static void de_body(void) {
+    gy_item it[5] = { GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 1), GY_ITEM_FOLD(GY_AUTO, 0, 2), GY_ITEM_FOLD(GY_AUTO, 0, 3), GY_ITEM(GY_STRETCH, 1) };
+    gy_item pn[3] = { GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_PX, 120), GY_ITEM(GY_STRETCH, 2) };
+    gy_dock_begin("side", GY_SIDE_LEFT, &P1E.side, 140); P1E.side_strip = gy__c.clips[GY__L.clip]; gy_text("Files"); gy_dock_end();
+    gy_items_begin("de", 5, it, 0); P1E.r = gy__c.ir_row;
+    gy_button("Home"); gy_button("Open file"); gy_check("Grid", &P1E.grid); gy_slider("Size", &P1E.size, 0, 1); gy_spacer();
+    gy_items_end();
+    gy_splitn("de3", GY_H, 3, P1E.sizes, pn);
+    gy_text("one"); gy_pane_next(); gy_text("two"); gy_pane_next(); gy_text("three");
+    gy_split_end();
+}
+static void de_scene(void) { gy_begin(); de_body(); gy_end(); }
+static int de_same(const char *what) {         /* this frame, drawn again whole, gives the same pixels */
+    size_t n = (size_t)gy__c.w * (size_t)gy__c.h;
+    uint32_t *keep = (uint32_t *)malloc(n * 4);
+    int same;
+    if (!keep) return 0;
+    memcpy(keep, gy__c.px, n * 4);
+    gy_tiles(0); de_scene();
+    same = !memcmp(keep, gy__c.px, n * 4);
+    free(keep);
+    gy_tiles(1); de_scene(); de_scene();       /* the tables again, so the next step draws by tiles */
+    CHECK(same, "%s: the dirty-tile frame differs from a full redraw", what);
+    return 1;
+}
+static int t_p1_dirty_exact(void) {
+    int y;
+    if (!p1_open(700, 300, 1)) return 0;
+    memset(&P1E, 0, sizeof P1E);
+    frames(de_scene, 3);
+    gy_offscreen(420, 300); frames(de_scene, 3);           /* narrow: cells fold */
+    if (!de_same("fold")) return 0;
+    gy_input_mouse(P1E.r->more.x + 4, P1E.r->more.y + 4); de_scene(); de_scene();
+    if (!de_same("hover on the more button")) return 0;
+    click_at(de_scene, P1E.r->more.x + 4, P1E.r->more.y + 4); de_scene();
+    if (!de_same("the menu open")) return 0;
+    click_at(de_scene, P1E.r->more.x + 4, P1E.r->more.y + 4); de_scene();
+    if (!de_same("the menu closed")) return 0;
+    gy_offscreen(700, 300); frames(de_scene, 2);
+    if (!de_same("unfold")) return 0;
+    y = P1E.side_strip.y + 40;
+    tick(1000);
+    gy_input_mouse(P1E.side_strip.x + P1E.side_strip.w + 3, y); de_scene();
+    gy_input_button(0, 1); de_scene(); gy_input_mouse(P1E.side_strip.x + P1E.side_strip.w + 33, y); de_scene(); de_scene();
+    if (!de_same("a dock drag")) return 0;
+    gy_input_button(0, 0); de_scene();
+    if (!de_same("the drop")) return 0;
+    LOG("fold, hover, menu open and shut, unfold, a dock drag: every dirty-tile frame equals a full redraw; ");
+    return 1;
+}
+
+/* --- p1_contrast: the new text is readable ------------------------------------------------------------------ */
+static int t_p1_contrast(void) {
+    const gy_test_text *t;
+    int n, i, checked = 0;
+    double worst = 99;
+    if (!p1_open(420, 300, 1)) return 0;
+    memset(&P1E, 0, sizeof P1E);
+    frames(de_scene, 3);
+    click_at(de_scene, P1E.r->more.x + 4, P1E.r->more.y + 4); de_scene();
+    CHECK(P1E.r->fold_open, "the menu did not open");
+    n = gy_test_texts(&t);
+    for (i = 0; i < n; i++) {
+        gy_color fg = t[i].fg, bg = gy_test_text_bg(i);
+        int r = (int)(fg >> 16 & 255), g = (int)(fg >> 8 & 255), b = (int)(fg & 255);
+        CHECK(!(r > 150 && g < 100 && b < 100), "\"%s\" is drawn red", t[i].s);
+        if (fg == gy_theme_get()->text_dim) continue;   /* a slider's own label (its usual look) */
+        {   double c = contrast(fg, bg); if (c < worst) worst = c; checked++;
+            CHECK(c >= 4.5, "\"%s\": %.2f:1 against its background", t[i].s, c); }
+    }
+    LOG("%d texts (the open menu, the dock, the panes): worst %.2f:1; ", checked, worst);
+    return 1;
+}
+
+/* --- w_p1_idle: a real window with docks, a folding toolbar and a 3-way split rests after 30 resizes ------ */
+static int t_w_p1_idle(void) {
+    gy_stats a, b;
+    ULONGLONG t0;
+    int i, ran = 0, n;
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = "gytest w_p1_idle", .w = 700, .h = 400 })) { LOG("gy_open: %s; ", gy_last_error()); return 0; }
+    gy_isa_set(g_isa);
+    memset(&P1E, 0, sizeof P1E);
+    while (gy_wants_frame()) { gy_frame(); de_body(); gy_end(); }
+    for (i = 0; i < 30; i++) {                 /* 30 resizes of the real window, each pumped */
+        MSG m;
+        SetWindowPos(gy__c.hwnd, NULL, 0, 0, 420 + (i * 37) % 500, 300 + (i * 23) % 200, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        n = 0;
+        while (gy_wants_frame() && n < 50) { gy_frame(); de_body(); gy_end(); n++; }
+    }
+    n = 0;
+    {   MSG m; while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+    while (gy_wants_frame() && n < 50) { gy_frame(); de_body(); gy_end(); n++; }
+    CHECK(n <= 2, "after the last resize: %d passes", n);
+    a = gy_get_stats();
+    t0 = GetTickCount64();
+    while (GetTickCount64() - t0 < 5000) {     /* 5 s, no input: nothing runs */
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+        if (gy_wants_frame()) { gy_frame(); de_body(); gy_end(); ran++; }
+        else MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+    }
+    b = gy_get_stats();
+    CHECK(ran == 0 && a.frames == b.frames && a.presents == b.presents, "5 s of rest: %d loop frames, %d frames, %d presents", ran, b.frames - a.frames, b.presents - a.presents);
+    LOG("30 resizes, then 5 s: 0 frames, 0 presents; ");
+    return 1;
+}

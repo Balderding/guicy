@@ -283,6 +283,11 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_dock_small", t_p1_dock_small, 1 },
     { "p1_dock_too_small", t_p1_dock_too_small, 1 },
     { "p1_dock_tiles", t_p1_dock_tiles, 1 },
+    { "p1_splitn", t_p1_splitn, 1 },
+    { "p1_splitn_lock", t_p1_splitn_lock, 1 },
+    { "p1_scales", t_p1_scales, 0 },
+    { "p1_dirty_exact", t_p1_dirty_exact, 1 },
+    { "p1_contrast", t_p1_contrast, 1 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
@@ -333,6 +338,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_cursor", t_w_speed_cursor, 1 },
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
+    { "w_p1_idle", t_w_p1_idle, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif

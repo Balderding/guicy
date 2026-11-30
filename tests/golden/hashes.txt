@@ -105,3 +105,4 @@ p1_toolbar_wide c265dc9d3c893c0f
 p1_fold_menu cc957ae4502197bf
 p1_chips_cells 076c28166b39df19
 p1_dock_layout f941c84774b52eec
+p1_scales c5e1fa8110081cb4
