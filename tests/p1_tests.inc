@@ -1229,3 +1229,361 @@ static int t_p1_overflow_none(void) {
     }
     return 1;
 }
+
+/* --- docks ------------------------------------------------------------------------------------------------ */
+/* the test's model of one cut (p1.md 2.7): the strip on its side of r, the gap, the rest */
+static void dk_cut(gy__ir r, int side, float size, gy__ir *strip, gy__ir *rest) {
+    int horiz = side == GY_SIDE_LEFT || side == GY_SIDE_RIGHT, axis = horiz ? r.w : r.h, g = gy__c.rs.split;
+    int lo = gy__c.rs.row_h + 2 * gy__c.rs.pad, hi = gy__maxi(0, axis - gy__c.rs.row_h - g), px = gy__mini(gy__maxi(gy__rnd(size * gy__c.scale), lo), hi);
+    if (px <= 0) { px = 0; g = 0; }
+    if (side == GY_SIDE_LEFT) { *strip = (gy__ir){ r.x, r.y, px, r.h }; *rest = (gy__ir){ r.x + px + g, r.y, r.w - px - g, r.h }; }
+    else if (side == GY_SIDE_RIGHT) { *strip = (gy__ir){ r.x + r.w - px, r.y, px, r.h }; *rest = (gy__ir){ r.x, r.y, r.w - px - g, r.h }; }
+    else if (side == GY_SIDE_TOP) { *strip = (gy__ir){ r.x, r.y, r.w, px }; *rest = (gy__ir){ r.x, r.y + px + g, r.w, r.h - px - g }; }
+    else { *strip = (gy__ir){ r.x, r.y + r.h - px, r.w, px }; *rest = (gy__ir){ r.x, r.y, r.w, r.h - px - g }; }
+}
+static gy__ir dk_in(gy__ir s, int p) { return (gy__ir){ s.x + p, s.y + p, gy__maxi(0, s.w - 2 * p), gy__maxi(0, s.h - 2 * p) }; }
+static struct { int order; float size[4]; gy__ir area, strip[4], inner[4], rest, btn[4]; } P1D;
+static const int dk_sides[2][4] = { { GY_SIDE_TOP, GY_SIDE_BOTTOM, GY_SIDE_LEFT, GY_SIDE_RIGHT }, { GY_SIDE_LEFT, GY_SIDE_RIGHT, GY_SIDE_TOP, GY_SIDE_BOTTOM } };
+static void dl_scene(void) {
+    static const char *const nm[4] = { "d0", "d1", "d2", "d3" }, *const lab[4] = { "Tools", "Status", "Files", "Props" };
+    int k;
+    gy_begin();
+    if (gy_tile("Main")) {
+        P1D.area = GY__L.area;
+        for (k = 0; k < 4; k++) {
+            gy_dock_begin(nm[k], dk_sides[P1D.order][k] | GY_DOCK_FIXED, &P1D.size[k], 0);
+            P1D.strip[k] = gy__c.clips[GY__L.clip]; P1D.inner[k] = GY__L.area;
+            gy_button(lab[k]); P1D.btn[k] = gy__c.last;
+            gy_dock_end();
+        }
+        P1D.rest = GY__L.area;
+        gy_text("the rest");
+    }
+    gy_end();
+}
+static int t_p1_dock_layout(void) {
+    static const float sets[3][4] = { { 50, 40, 120, 100 }, { 70, 60, 150, 90 }, { 300, 300, 300, 300 } };
+    int o, s, k, sc;
+    for (sc = 0; sc < 2; sc++) {               /* a TOP dock with def 0 and *size 0: one row plus the pad, at 1 and 1.25 */
+        float sz = 0;
+        gy_shutdown();
+        if (!p1_open(600, 400, sc ? 1.25f : 1)) return 0;
+        memset(&P1D, 0, sizeof P1D);
+        frames(dl_scene, 2);
+        CHECK(P1D.strip[0].h == gy__c.rs.row_h + 2 * gy__c.rs.pad, "at %.2f the default TOP strip is %d px, want %d", sc ? 1.25 : 1.0, P1D.strip[0].h, gy__c.rs.row_h + 2 * gy__c.rs.pad);
+        CHECK(p1_req(P1D.btn[0], (gy__ir){ P1D.strip[0].x + gy__c.rs.pad, P1D.strip[0].y + gy__c.rs.pad, P1D.strip[0].w - 2 * gy__c.rs.pad, gy__c.rs.row_h }), "at %.2f the button in the default strip is misplaced", sc ? 1.25 : 1.0);
+        (void)sz;
+    }
+    for (o = 0; o < 2; o++)
+        for (s = 0; s < 3; s++) {
+            gy__ir r, st, rest;
+            long long sum = 0;
+            gy_shutdown();
+            if (!p1_open(600, 400, 1)) return 0;
+            memset(&P1D, 0, sizeof P1D); P1D.order = o;
+            for (k = 0; k < 4; k++) P1D.size[k] = sets[s][k];
+            frames(dl_scene, 2);
+            r = P1D.area;
+            for (k = 0; k < 4; k++) {
+                int g;
+                dk_cut(r, dk_sides[o][k], sets[s][k], &st, &rest);
+                CHECK(p1_req(P1D.strip[k], st), "order %d set %d: strip %d is %d,%d %dx%d, want %d,%d %dx%d", o, s, k, P1D.strip[k].x, P1D.strip[k].y, P1D.strip[k].w, P1D.strip[k].h, st.x, st.y, st.w, st.h);
+                CHECK(p1_req(P1D.inner[k], dk_in(st, gy__c.rs.pad)), "order %d set %d: strip %d's lay is not the strip inset by pad", o, s, k);
+                g = st.w && st.h ? gy__c.rs.split : 0;
+                sum += (long long)st.w * st.h + (long long)g * ((dk_sides[o][k] == GY_SIDE_LEFT || dk_sides[o][k] == GY_SIDE_RIGHT) ? r.h : r.w);
+                r = rest;
+            }
+            CHECK(p1_req(P1D.rest, r), "order %d set %d: the rest is %d,%d %dx%d, want %d,%d %dx%d", o, s, P1D.rest.x, P1D.rest.y, P1D.rest.w, P1D.rest.h, r.x, r.y, r.w, r.h);
+            sum += (long long)r.w * r.h;
+            CHECK(sum == (long long)P1D.area.w * P1D.area.h, "order %d set %d: strips, gaps and rest cover %lld px of %d", o, s, sum, P1D.area.w * P1D.area.h);
+            for (k = 0; k < 4; k++) { int j; CHECK(p1_inside(P1D.strip[k], P1D.area) && !p1_overlap(P1D.strip[k], P1D.rest), "order %d set %d: strip %d leaves the area or meets the rest", o, s, k); for (j = k + 1; j < 4; j++) CHECK(!p1_overlap(P1D.strip[k], P1D.strip[j]), "strips %d and %d overlap", k, j); }
+            if (o == 0) CHECK(P1D.strip[0].w == P1D.area.w, "top first: the toolbar is not full width");
+            else CHECK(P1D.strip[0].h == P1D.area.h, "sides first: the side list is not full height");
+        }
+    gy_shutdown();
+    if (!p1_open(600, 400, 1)) return 0;
+    memset(&P1D, 0, sizeof P1D);
+    for (k = 0; k < 4; k++) P1D.size[k] = sets[1][k];
+    frames(dl_scene, 3);
+    LOG("both orders at 3 sizes: strips, gaps and rest tile the area exactly; the default strip is one row plus the pad; ");
+    return 1;
+}
+
+static struct { int place, dock; float s; gy__ir in_r; int ok_kind[4]; char err[256]; } P1F;
+static void df_scene(void) {
+    gy_item pn[2] = { GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_STRETCH, 1) };
+    float sz[2] = { 0, 0 }, pos = 0, s2 = 0;
+    gy_begin();
+    gy__c.error[0] = 0;
+    switch (P1F.place) {
+    case 0: gy_panel_begin(); break;
+    case 1: gy_tree("tr"); break;
+    case 2: gy_scroll_begin("sc", 200); break;
+    default: gy_popup_begin("pp", (gy_rect){ 20, 20, 300, 200 }); break;
+    }
+    if (P1F.dock) { gy_dock_begin("rd", GY_SIDE_LEFT, &P1F.s, 0); memcpy(P1F.err, gy_last_error(), sizeof P1F.err - 1); }
+    gy_button("In"); P1F.in_r = gy__c.last;
+    if (P1F.dock) gy_dock_end();
+    switch (P1F.place) {
+    case 0: gy_panel_end(); break;
+    case 1: gy_tree_end(); break;
+    case 2: gy_scroll_end(); break;
+    default: gy_popup_end(); break;
+    }
+    gy_row(0, NULL);
+    gy_split("sp", GY_V, &pos, 200);           /* the places a dock is taken: a split pane, a splitn pane, another dock (and a tile, below) */
+    gy_dock_begin("a1", GY_SIDE_LEFT, &s2, 0); P1F.ok_kind[0] = GY__L.kind; gy_dock_end();
+    gy_pane();
+    gy_splitn("sn", GY_H, 2, sz, pn);
+    gy_dock_begin("a2", GY_SIDE_TOP, &s2, 0); P1F.ok_kind[1] = GY__L.kind;
+    gy_dock_begin("a3", GY_SIDE_LEFT, &s2, 0); P1F.ok_kind[2] = GY__L.kind; gy_dock_end();
+    gy_dock_end();
+    gy_split_end();
+    gy_split_end();
+    if (gy_tile("T")) { gy_dock_begin("a4", GY_SIDE_TOP, &s2, 0); P1F.ok_kind[3] = GY__L.kind; gy_dock_end(); }
+    gy_end();
+}
+static int t_p1_dock_refuse(void) {
+    static const char *const where[4] = { "a panel", "a tree", "a scroll region", "a popup" };
+    static gy__inst a[4096];
+    int p, na, k;
+    gy__ir ra;
+    for (p = 0; p < 4; p++) {
+        gy_shutdown();
+        if (!p1_open(600, 600, 1)) return 0;
+        memset(&P1F, 0, sizeof P1F); P1F.place = p;
+        gy__state(gy__hash("tr", 0))->i0 = 1; gy_popup_open("pp");
+        frames(df_scene, 2);
+        na = gy__mini(gy__c.ninst, 4096); memcpy(a, gy__c.inst, sizeof(gy__inst) * (size_t)na); ra = P1F.in_r;
+        P1F.dock = 1; df_scene();
+        CHECK(strstr(P1F.err, "rd: not inside a scroll region, panel, tree or popup") != NULL, "a dock in %s: error [%s]", where[p], P1F.err);
+        CHECK(gy__c.ninst == na && !memcmp(a, gy__c.inst, sizeof(gy__inst) * (size_t)na), "a refused dock in %s changed the draw list (%d instances, %d without)", where[p], gy__c.ninst, na);
+        CHECK(p1_req(ra, P1F.in_r), "a refused dock in %s moved its widget", where[p]);
+        for (k = 0; k < 4; k++) CHECK(P1F.ok_kind[k] == GY__L_DOCK, "a dock in %s was refused", k == 0 ? "a split pane" : k == 1 ? "a splitn pane" : k == 2 ? "another dock" : "a tile");
+    }
+    LOG("refused in a panel, a tree, a scroll region and a popup (no instance, same layout); taken in a pane, a splitn pane, a dock, a tile; ");
+    return 1;
+}
+
+static struct { float size, size2; int side, lock2; gy__ir strip, strip2; } P1G;
+static void dg_scene(void) {
+    gy_begin();
+    gy_dock_begin("side", GY_SIDE_LEFT | P1G.side, &P1G.size, 120);
+    P1G.strip = gy__c.clips[GY__L.clip];
+    gy_text("files");
+    gy_dock_end();
+    if (P1G.lock2) { gy_dock_begin("other", GY_SIDE_RIGHT | GY_DOCK_LOCK, &P1G.size2, 120); P1G.strip2 = gy__c.clips[GY__L.clip]; gy_dock_end(); }
+    gy_text("the rest");
+    gy_end();
+}
+static void dg_drag(int x0, int y, int x1) {
+    tick(1000);                                /* never a double-click with the press before */
+    gy_input_mouse(x0, y); dg_scene(); dg_scene();
+    gy_input_button(0, 1); dg_scene();
+    gy_input_mouse(x1, y); dg_scene(); dg_scene();
+    gy_input_button(0, 0); dg_scene();
+    gy_input_mouse(-100, -100); dg_scene();
+}
+static int dg_handle_x(void) { return P1G.strip.x + P1G.strip.w + gy__c.rs.split / 2; }
+static int t_p1_dock_drag(void) {
+    int i;
+    if (!p1_open(800, 500, 1.25f)) return 0;
+    memset(&P1G, 0, sizeof P1G); P1G.size = 200;
+    frames(dg_scene, 2);
+    CHECK(P1G.strip.w == 250, "200 DIPs at 1.25 is %d px", P1G.strip.w);
+    dg_drag(dg_handle_x(), 200, dg_handle_x() + 60);
+    CHECK(P1G.size == 248 && P1G.strip.w == 310, "a drag of +60 px at 1.25: *size %.3f (want 248), strip %d", (double)P1G.size, P1G.strip.w);
+    tick(1000);
+    click_at(dg_scene, dg_handle_x(), 200); click_at(dg_scene, dg_handle_x(), 200);
+    CHECK(P1G.size == 120, "a double-click left *size at %.3f (want def 120)", (double)P1G.size);
+    gy_input_mouse(-100, -100); dg_scene();
+    key(dg_scene, 0, GY_KEY_TAB);
+    CHECK(gy__c.kfocus == (gy__hash("side", 0) ^ 0xD0C4u), "Tab did not reach the handle");
+    for (i = 0; i < 3; i++) { key(dg_scene, 0, GY_KEY_RIGHT); CHECK(P1G.strip.w == gy__rnd(P1G.size * 1.25f), "after Right %d the strip is %d, *size %.3f", i + 1, P1G.strip.w, (double)P1G.size); }
+    CHECK(P1G.size == 144, "Right x3: *size %.3f (want 144)", (double)P1G.size);
+    key(dg_scene, GY_MOD_SHIFT, GY_KEY_RIGHT);
+    CHECK(P1G.size == 145 && P1G.strip.w == gy__rnd(145 * 1.25f), "Shift+Right: *size %.3f (want 145), strip %d", (double)P1G.size, P1G.strip.w);
+    LOG("drag +60 px = +48 DIPs, double-click back to def, keys +8 and +1 DIPs; ");
+    return 1;
+}
+static int t_p1_dock_lock(void) {
+    float keep;
+    const gy_test_text *tx;
+    int i, n, said = 0;
+    if (!p1_open(800, 500, 1)) return 0;
+    memset(&P1G, 0, sizeof P1G); P1G.size = 200; P1G.side = GY_DOCK_LOCK;
+    frames(dg_scene, 2);
+    keep = P1G.size;
+    dg_drag(dg_handle_x(), 200, dg_handle_x() + 60);
+    n = gy_test_texts(&tx);
+    for (i = 0; i < n; i++) if (strstr(tx[i].s, "Locked: side")) said = 1;
+    CHECK(said, "no \"Locked: side\" after a press on the locked handle");
+    tick(1000); click_at(dg_scene, dg_handle_x(), 200); click_at(dg_scene, dg_handle_x(), 200);
+    key(dg_scene, 0, GY_KEY_TAB); key(dg_scene, 0, GY_KEY_RIGHT);
+    CHECK(!memcmp(&keep, &P1G.size, sizeof keep), "the locked dock moved: %.3f -> %.3f", (double)keep, (double)P1G.size);
+    CHECK(gy__c.nkf == 0, "the locked handle is in the Tab walk (%d)", gy__c.nkf);
+    P1G.side = 0; P1G.lock2 = 1; P1G.size2 = 100;
+    gy_layout_lock(1); frames(dg_scene, 2);
+    keep = P1G.size;
+    dg_drag(dg_handle_x(), 200, dg_handle_x() + 60);
+    CHECK(!memcmp(&keep, &P1G.size, sizeof keep), "gy_layout_lock(1) did not lock the dock");
+    gy_layout_lock(0); frames(dg_scene, 2);
+    dg_drag(dg_handle_x(), 200, dg_handle_x() + 60);
+    CHECK(P1G.size == keep + 60, "gy_layout_lock(0) did not free the dock (%.3f)", (double)P1G.size);
+    keep = P1G.size2;
+    {   int hx = P1G.strip2.x - gy__c.rs.split / 2; dg_drag(hx, 200, hx - 50); }
+    CHECK(!memcmp(&keep, &P1G.size2, sizeof keep), "gy_layout_lock(0) freed a GY_DOCK_LOCK dock");
+    LOG("the locked dock refuses drag, keys and double-click, and says so; the layout lock locks the others; ");
+    return 1;
+}
+
+static struct { float size; gy__ir strip, area, root; } P1Q;
+static void dq_scene(void) {
+    gy_begin();
+    gy_dock_begin("top", GY_SIDE_TOP, &P1Q.size, 0);
+    P1Q.strip = gy__c.clips[GY__L.clip];
+    gy_text("toolbar");
+    gy_dock_end();
+    P1Q.area = gy__c.dock_area; P1Q.root = GY__L.area;
+    gy_text("the rest");
+    gy_end();
+}
+static int t_p1_dock_small(void) {
+    gy__ir s0, a0, r0;
+    float keep;
+    int h;
+    if (!p1_open(400, 400, 1)) return 0;
+    memset(&P1Q, 0, sizeof P1Q); P1Q.size = 3 * 28;
+    frames(dq_scene, 2);
+    s0 = P1Q.strip; a0 = P1Q.area; r0 = P1Q.root; keep = P1Q.size;
+    h = 2 * gy__c.rs.row_h + gy__c.rs.split - 5;
+    gy_offscreen(400, h + gy__c.rs.pad); frames(dq_scene, 2);
+    CHECK(P1Q.area.h == gy__c.rs.row_h && P1Q.strip.h == h - gy__c.rs.row_h - gy__c.rs.split, "an area of 2 rows + gap - 5: rest %d (want %d), strip %d (want %d)", P1Q.area.h, gy__c.rs.row_h, P1Q.strip.h, h - gy__c.rs.row_h - gy__c.rs.split);
+    CHECK(!memcmp(&keep, &P1Q.size, sizeof keep), "*size changed because the area is small");
+    gy_offscreen(400, 20 + gy__c.rs.pad); frames(dq_scene, 2);
+    CHECK(P1Q.strip.h == 0 && P1Q.area.h == 20, "an area under one row: strip %d, rest %d (want 0, 20)", P1Q.strip.h, P1Q.area.h);
+    gy_offscreen(400, 400); frames(dq_scene, 2);
+    CHECK(p1_req(s0, P1Q.strip) && p1_req(a0, P1Q.area) && p1_req(r0, P1Q.root) && !memcmp(&keep, &P1Q.size, sizeof keep), "grown back: the rects differ from before");
+    LOG("the rest keeps one row, the strip gives way and comes back; ");
+    return 1;
+}
+
+static struct { float size; int lock, tiles; gy__ir strip, rest, side_tile; } P1Z;
+static void dz_scene(void) {
+    gy_begin();
+    gy_dock_begin("left", GY_SIDE_LEFT | (P1Z.lock ? GY_DOCK_LOCK : 0), &P1Z.size, 0);
+    P1Z.strip = gy__c.clips[GY__L.clip];
+    gy_text("dock");
+    gy_dock_end();
+    P1Z.rest = gy__c.dock_area;
+    if (P1Z.tiles) {
+        if (gy_tile("Side")) gy_text("side");
+        if (gy_tile("Main")) gy_text("main");
+        if (gy_tile("Log")) gy_text("log");
+        { int l = l1_leaf("Side"); if (l >= 0) P1Z.side_tile = gy__c.tn[l].r; }
+    } else gy_text("rest");
+    gy_end();
+}
+static int dz_has_note(void) { const gy_test_text *t; int n = gy_test_texts(&t), i; for (i = 0; i < n; i++) if (strstr(t[i].s, "too small")) return 1; return 0; }
+static int dz_run(int tiles) {
+    gy__ir s0, r0;
+    float keep;
+    int w_mid, w_small, hi;
+    float s_mid;
+    gy_shutdown();
+    if (!p1_open(1000, 500, 1)) return 0;
+    memset(&P1Z, 0, sizeof P1Z); P1Z.size = 400; P1Z.lock = 1; P1Z.tiles = tiles;
+    if (tiles) gy_tile_rule("Side", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_SIZE });
+    frames(dz_scene, 4);
+    CHECK(gy_scale() == 1 && P1Z.strip.w == 400, "at 1000: scale %.2f, strip %d", (double)gy_scale(), P1Z.strip.w);
+    s0 = P1Z.strip; r0 = P1Z.rest; keep = P1Z.size;
+    {   int need = gy__c.dock_lock_w + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_H) : gy__c.rs.row_h);
+        w_mid = need * 9 / 10 + gy__c.rs.pad; w_small = need * 6 / 10; }
+    gy_offscreen(w_mid, 500); frames(dz_scene, 4);
+    CHECK(gy_scale() < 1 && gy_scale() >= 0.75f && P1Z.strip.w == gy__rnd(400 * gy_scale()) && gy__c.giveway == 1 && !dz_has_note(),
+          "at %d: scale %.3f, strip %d (want %d), giveway %.3f, note %d", w_mid, (double)gy_scale(), P1Z.strip.w, gy__rnd(400 * gy_scale()), (double)gy__c.giveway, dz_has_note());
+    s_mid = gy_scale();
+    gy_offscreen(w_small, 500); frames(dz_scene, 4);
+    hi = (gy__c.w - gy__c.rs.pad) - gy__c.rs.row_h - gy__c.rs.split;
+    CHECK(gy_scale() == 0.75f && gy__c.giveway < 1 && dz_has_note(), "at %d: scale %.3f, giveway %.3f, note %d", w_small, (double)gy_scale(), (double)gy__c.giveway, dz_has_note());
+    CHECK(P1Z.strip.w == gy__mini(gy__rnd(400 * 0.75f * gy__c.giveway), hi) && P1Z.rest.w >= (tiles ? 0 : gy__c.rs.row_h), "at %d: strip %d (want min(%d, %d)), rest %d", w_small, P1Z.strip.w, gy__rnd(400 * 0.75f * gy__c.giveway), hi, P1Z.rest.w);
+    if (tiles) CHECK(P1Z.side_tile.w == (int)(200 * gy__c.scale * gy__c.giveway + 0.5f), "the locked tile is %d px, want %d (the same give-way)", P1Z.side_tile.w, (int)(200 * gy__c.scale * gy__c.giveway + 0.5f));
+    LOG("%s: %d -> scale %.2f; %d -> scale 0.75, giveway %.3f, strip %d; ", tiles ? "with tiles" : "alone", w_mid, (double)s_mid, w_small, (double)gy__c.giveway, P1Z.strip.w);
+    gy_offscreen(1000, 500); frames(dz_scene, 6);
+    CHECK(gy_scale() == 1 && p1_req(s0, P1Z.strip) && p1_req(r0, P1Z.rest) && !memcmp(&keep, &P1Z.size, sizeof keep), "grown back: scale %.3f, strip %d", (double)gy_scale(), P1Z.strip.w);
+    return 1;
+}
+static int t_p1_dock_too_small(void) {
+    int hi;
+    if (!dz_run(0) || !dz_run(1)) return 0;
+    gy_shutdown();                             /* unlocked: no zoom, the rest wins */
+    if (!p1_open(1000, 500, 1)) return 0;
+    memset(&P1Z, 0, sizeof P1Z); P1Z.size = 400;
+    frames(dz_scene, 2);
+    gy_offscreen(250, 500); frames(dz_scene, 4);
+    hi = (gy__c.w - gy__c.rs.pad) - gy__c.rs.row_h - gy__c.rs.split;
+    CHECK(gy_scale() == 1 && P1Z.strip.w == hi, "an unlocked dock at 250: scale %.3f, strip %d (want 1, %d)", (double)gy_scale(), P1Z.strip.w, hi);
+    return 1;
+}
+
+static struct { int docks, lockside, after; float tb, sb, x; gy__ir tool, status; char err[256]; int n0, n1; } P1J;
+static void dj_scene(void) {
+    static const float w1[1] = { -1 };
+    gy_begin();
+    gy__c.error[0] = 0;
+    if (P1J.after == 2) gy_text("root text");
+    if (P1J.after == 3) { gy_row(1, w1); gy_button("root button"); }
+    if (P1J.after == 1) gy_tile("a tile name that is far too long to be a tile, longer than the sixty-three bytes allowed");
+    if (P1J.after) {
+        P1J.n0 = gy__c.ninst; gy_dock_begin("late", GY_SIDE_TOP, &P1J.x, 0); P1J.n1 = gy__c.ninst;
+        memcpy(P1J.err, gy_last_error(), sizeof P1J.err - 1); gy_dock_end();
+    }
+    if (P1J.docks) {
+        gy_dock_begin("tool", GY_SIDE_TOP | GY_DOCK_FIXED, &P1J.tb, 0); P1J.tool = gy__c.clips[GY__L.clip]; gy_button("Open"); gy_dock_end();
+        if (P1J.docks == 2) { gy_dock_begin("lside", GY_SIDE_LEFT, &P1J.x, 0); gy_dock_end(); }
+        gy_dock_begin("status", GY_SIDE_BOTTOM | GY_DOCK_FIXED, &P1J.sb, 0); P1J.status = gy__c.clips[GY__L.clip]; gy_text("Ready"); gy_dock_end();
+    }
+    if (gy_tile("Side")) gy_text("side");
+    if (gy_tile("Main")) gy_text("main");
+    if (gy_tile("Log")) gy_text("log");
+    gy_end();
+}
+static int dj_open(int docks, int lock) {
+    gy_shutdown();
+    if (!p1_open(900, 600, 1)) return 0;
+    memset(&P1J, 0, sizeof P1J); P1J.docks = docks;
+    gy_tile_rule("Side", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = lock });
+    frames(dj_scene, 3);
+    return 1;
+}
+static int t_p1_dock_tiles(void) {
+    char with[1024], without[1024];
+    int n, top = 1 << 30, bottom = 0, left = 1 << 30, right = 0, lmin_w, lmin_h, k;
+    if (!dj_open(1, 0)) return 0;
+    for (n = 0; n < GY__TNODES; n++) {
+        gy__tnode *t = &gy__c.tn[n];
+        if (!t->used || !t->leaf) continue;
+        top = gy__mini(top, t->r.y); bottom = gy__maxi(bottom, t->r.y + t->r.h);
+        left = gy__mini(left, t->r.x); right = gy__maxi(right, t->r.x + t->r.w);
+    }
+    CHECK(top == P1J.tool.y + P1J.tool.h + gy__c.rs.split, "the top tile starts at %d, the toolbar ends at %d", top, P1J.tool.y + P1J.tool.h);
+    CHECK(bottom == P1J.status.y - gy__c.rs.split, "the bottom tile ends at %d, the status bar starts at %d", bottom, P1J.status.y);
+    CHECK(left == gy__c.rs.pad / 2 && right == gy__c.w - gy__c.rs.pad / 2, "the tiles' sides are %d and %d, want %d and %d", left, right, gy__c.rs.pad / 2, gy__c.w - gy__c.rs.pad / 2);
+    gy_tiles_save(with, sizeof with);
+    if (!dj_open(0, 0)) return 0;
+    gy_tiles_save(without, sizeof without);
+    CHECK(!strcmp(with, without), "the saved layout differs with docks: [%s] [%s]", with, without);
+    if (!dj_open(0, GY_LOCK_SIZE)) return 0;
+    lmin_w = gy__c.lmin_w; lmin_h = gy__c.lmin_h;
+    if (!dj_open(1, GY_LOCK_SIZE)) return 0;
+    CHECK(gy__c.lmin_w == lmin_w && gy__c.lmin_h == lmin_h + 2 * (P1J.tool.h + gy__c.rs.split), "the smallest window: %dx%d with docks, %dx%d without (want +%d high)", gy__c.lmin_w, gy__c.lmin_h, lmin_w, lmin_h, 2 * (P1J.tool.h + gy__c.rs.split));
+    for (k = 1; k <= 3; k++) {                 /* refused after a tile, a root text, a root row */
+        if (!dj_open(1, 0)) return 0;
+        P1J.after = k; dj_scene();
+        CHECK(strstr(P1J.err, "late: a root dock must come before") && P1J.n0 == P1J.n1, "a root dock after %s: error [%s], %d instances", k == 1 ? "gy_tile" : k == 2 ? "a root text" : "a root row", P1J.err, P1J.n1 - P1J.n0);
+    }
+    if (!dj_open(2, 0)) return 0;
+    CHECK(gy_last_error()[0] == 0 || !strstr(gy_last_error(), "root dock"), "TOP, LEFT, BOTTOM in a row were refused: %s", gy_last_error());
+    LOG("tiles fill exactly what the docks leave; the line and the minimum window as the spec says; late root docks refused; ");
+    return 1;
+}

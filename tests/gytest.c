@@ -276,6 +276,13 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_auto_settle", t_p1_auto_settle, 1 },
     { "p1_many_rows", t_p1_many_rows, 1 },
     { "p1_overflow_none", t_p1_overflow_none, 1 },
+    { "p1_dock_layout", t_p1_dock_layout, 0 },
+    { "p1_dock_refuse", t_p1_dock_refuse, 1 },
+    { "p1_dock_drag", t_p1_dock_drag, 1 },
+    { "p1_dock_lock", t_p1_dock_lock, 1 },
+    { "p1_dock_small", t_p1_dock_small, 1 },
+    { "p1_dock_too_small", t_p1_dock_too_small, 1 },
+    { "p1_dock_tiles", t_p1_dock_tiles, 1 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
