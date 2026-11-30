@@ -385,6 +385,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_g1_start", t_w_g1_start, 1 },
     { "w_g1_attach", t_w_g1_attach, 1 },
     { "w_g1_mode_race", t_w_g1_mode_race, 1 },
+    { "w_g1_remote", t_w_g1_remote, 1 },
 #endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))

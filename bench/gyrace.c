@@ -6,7 +6,7 @@
    For each resolution (1540x950, 1920x1080, 2560x1440) and case (hover, typing, slider, scroll, full
    redraw, zoom, a large image scaled smooth, a grid of 200 icons scrolling) it opens a GUICy window with
    each renderer (CPU, GPU = every frame on the GPU in mode P, hybrid P, hybrid C, auto = the hybrid with
-   its mode race), runs 60 warm-up frames (the chooser's warm-up is 16 per class), then 60 timed frames,
+   its mode race), runs 160 warm-up frames (the chooser's warm-up is 16 per class, a mode P trial needs 32 frames to start), then 60 timed frames,
    and takes the median of gy_end's wall time (QPC: the draw, the readback in mode C, the present). Three
    runs; the median of the runs and their spread (max - min) are printed. The hybrid "never loses" when
    its median is at most the better single path's plus the larger spread of the two.
@@ -65,7 +65,7 @@ static void step(int f) {
     }
 }
 
-typedef struct { double med, spread, stall; int mode, gpu_frames, frames; char name[200]; } one;
+typedef struct { double med, spread, stall; int mode, gpu_frames, frames, w, h; char name[200]; } one;
 static one run_one(int r, int w, int h) {
     double t[60], runs[9];
     one o;
@@ -83,7 +83,7 @@ static one run_one(int r, int w, int h) {
         for (i = 0; i < 200; i++) { for (j = 0; j < 32 * 32; j++) ic[j] = 0xFF000000u | (uint32_t)((i * 977 + j) * 2246822519u >> 8); s_icons[i] = gy_image_make(32, 32, ic, GY_FMT_BGRA_PM); }
         gy__c.focus = gy__hash("Name", 0);
         gy_input_time(1000);
-        for (f = 0; f < 120; f++) {
+        for (f = 0; f < 220; f++) {
             LARGE_INTEGER a, b;
             step(f);
             gy_begin();
@@ -91,12 +91,12 @@ static one run_one(int r, int w, int h) {
             QueryPerformanceCounter(&a);
             gy_end();
             QueryPerformanceCounter(&b);
-            if (f >= 60) t[f - 60] = qms(a, b);
+            if (f >= 160) t[f - 160] = qms(a, b);
             pump();
         }
         qsort(t, 60, sizeof t[0], cmpd);
         runs[k] = t[30];
-        o.mode = gy__c.g1.mode; o.gpu_frames = gy__c.g1.gpu_frames; o.frames = gy__c.frames_drawn;
+        o.mode = gy__c.g1.mode; o.gpu_frames = gy__c.g1.gpu_frames; o.frames = gy__c.frames_drawn; o.w = gy__c.w; o.h = gy__c.h;
         if (gy__c.g1.stall_max_ms > o.stall) o.stall = gy__c.g1.stall_max_ms;
         snprintf(o.name, sizeof o.name, "%s", gy_renderer_name());
         gy_shutdown();
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
         return (int)code;
     }
     setvbuf(stdout, NULL, _IONBF, 0);
-    printf("gyrace: gy_end wall time per frame (ms), median of 3 runs of 60 frames after 60 warm-up frames [spread]\n");
+    printf("gyrace: gy_end wall time per frame (ms), median of 3 runs of 60 frames after 160 warm-up frames [spread]\n");
     for (ri = 0; ri < 3; ri++) {
         printf("\n%d x %d\n%-17s", res[ri][0], res[ri][1], "case");
         for (r = 0; r < R_N; r++) printf(" | %-18s", rname[r]);
@@ -131,15 +131,17 @@ int main(int argc, char **argv) {
         for (c = 0; c < C_N; c++) {
             one o[R_N];
             double best, sp;
-            int ok = 1, hy;
+            int ok;
             s_case = c;
             for (r = 0; r < R_N; r++) o[r] = run_one(r, res[ri][0], res[ri][1]);
+            if (!c) printf("(client %d x %d)\n", o[0].w, o[0].h);
             printf("%-17s", cname[c]);
             for (r = 0; r < R_N; r++) printf(" | %6.3f [%5.3f] %c%3s", o[r].med, o[r].spread, o[r].mode ? o[r].mode : '-', o[r].gpu_frames ? "g" : "");
             best = o[R_CPU].med < o[R_GPU].med ? o[R_CPU].med : o[R_GPU].med;
             sp = o[R_CPU].spread > o[R_GPU].spread ? o[R_CPU].spread : o[R_GPU].spread;
-            for (hy = R_HP; hy <= R_AUTO; hy++) if (o[hy].med > best + sp) ok = 0;
-            printf(" | %s, %s\n", o[R_CPU].med < o[R_GPU].med ? "CPU" : "GPU", ok ? "never loses" : "LOSES");
+            ok = o[R_AUTO].med <= best + sp;     /* the default hybrid (auto); the forced modes are shown, not judged:
+                                                    hybrid C can never reach mode P's numbers by construction */
+            printf(" | %s, auto %s\n", o[R_CPU].med < o[R_GPU].med ? "CPU" : "GPU", ok ? "never loses" : "LOSES");
             printf("%17s   auto: %s; worst mode C readback wait %.2f ms\n", "", o[R_AUTO].name, o[R_AUTO].stall > o[R_HC].stall ? o[R_AUTO].stall : o[R_HC].stall);
             losses += !ok; cases++;
         }

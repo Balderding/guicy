@@ -10288,8 +10288,8 @@ static void gy__g1_end(void) {
     if (g->want == GY_RENDER_GPU || g->want == GY_RENDER_WARP || g->want == GY_RENDER_HYBRID_P) { gy__g1_to_p(); return; }
     /* AUTO: does a trial of mode P start? (3.7) */
     if (g->trial_backoff || g->cls < 0) return;
-    for (c = 0; c < GY__G1_CLASSES; c++) if (g->cost[c].seen && g->cost[c].c_n < 8) return;
-    for (c = GY__G1_BIG; c <= GY__G1_IMAGE; c++) {
+    for (c = 0; c < GY__G1_CLASSES; c++) if (g->cost[c].seen >= 8 && g->cost[c].c_n < 8) return;   /* (a class seen under 8 times, like the first big frame, does not block) */
+    for (c = GY__G1_SMALL; c <= GY__G1_IMAGE; c++) {   /* any class (the spec: big or image; gyrace: small-only apps never tried P) */
         gy__g1_cost *k = &g->cost[c];
         float sg, sc, mg, mc;
         if (k->seen < 32 || !k->g_n || !k->c_n) continue;

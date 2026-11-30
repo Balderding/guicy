@@ -1413,3 +1413,39 @@ static int t_w_g1_mode_race(void) {
     gy_on_log(NULL, NULL);
     return g1_done(ok);
 }
+
+/* --- w_g1_remote: a remote session mid-run drops the device (not a loss), and coming back makes one again
+   (plans/g1.md 3.12; the mid-run part of g1_names) ------------------------------------------------------ */
+static int g1_remote_on;
+static int g1_remote_flip(void) { return g1_remote_on; }
+static int t_w_g1_remote(void) {
+    int ok = 1, pages = 0, gf;
+    G1_W_START();
+    g1_lines[0] = 0; gy_on_log(g1_log_cb, NULL);
+    g1_remote_on = 0; gy__os.remote = g1_remote_flip;
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_remote")) { gy__os.remote = gy__remote_session; gy_on_log(NULL, NULL); return g1_done(0); }
+    g1_remote_on = 1;
+    SendMessageW(gy__c.hwnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(1920, 1080));
+    g1_next();
+    LOG("remote: state %d, mode %c, lost %d, children %d, %s; ", gy__c.g1.state, gy__c.g1.mode ? gy__c.g1.mode : '-', gy__c.g1.lost, g1_children(gy__c.hwnd),
+        strstr(g1_lines, "a remote desktop session started; the CPU draws until it ends") ? "logged" : "NOT LOGGED");
+    if (gy__c.g1.state == GY__G1_READY || gy__c.g1.lost || g1_children(gy__c.hwnd) || !strstr(g1_lines, "a remote desktop session started")) ok = 0;
+    {   uint32_t *ref = g1_cpu_ref();          /* the frame is the CPU's */
+        if (!ref || memcmp(ref, gy__c.px, (size_t)gy__c.w * gy__c.h * 4)) { LOG("the frame differs from the CPU's; "); ok = 0; }
+        free(ref);
+    }
+    g1_remote_on = 0;
+    SendMessageW(gy__c.hwnd, WM_DISPLAYCHANGE, 32, MAKELPARAM(1920, 1080));
+    if (!g1_wait_ready()) { LOG("no device after the session ended: %s; ", gy_renderer_name()); ok = 0; }
+    else {
+        gf = gy__c.g1.gpu_frames;
+        gy__c.g1.force_path = 1;
+        g1_next();
+        if (!g1_frame_rule(NULL) || !g1_atlas_equal(&pages) || gy__c.g1.gpu_frames == gf) { LOG("back: the GPU frame or its atlas differs; "); ok = 0; }
+        else LOG("back on the local screen: %s, GPU frame and atlas equal (%d pages); ", strstr(g1_lines, "back on the local screen") ? "logged" : "NOT LOGGED", pages);
+        if (!strstr(g1_lines, "back on the local screen; the GPU is being set up again")) ok = 0;
+    }
+    gy__os.remote = gy__remote_session;
+    gy_on_log(NULL, NULL);
+    return g1_done(ok);
+}
