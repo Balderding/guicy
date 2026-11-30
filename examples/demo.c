@@ -5,13 +5,15 @@
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
             (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
             Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
-            toolbar's » menu open)
+            toolbar's » menu open; "+w1": the Table page with its column list open)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
    containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
    tabs do not all fit (the » lists them). The Layout page shows docks, a toolbar whose buttons fold
-   into a » menu when it is narrow, and a three-way split. The user may pin tiles of their own (Alt+L, or a right-click
+   into a » menu when it is narrow, and a three-way split. The Table page (W1) shows a sortable, scrolling
+   table of 100,000 rows whose columns shrink and then hide behind a » that lists them, and a list.
+   The user may pin tiles of their own (Alt+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md) */
@@ -26,7 +28,7 @@
 static int clicks, middle_clicks, opt_a = 1, grey_out, choice = 1, chip, pick = -1, style;
 static int detail = 3, count = 12, animate, rings = 5, isa_sel, theme_sel, font_sel = 1, scale_sel;
 static int tiles_on = 1, layout_locked, shot_mode;
-static float size = 48, amount = 0.62f, split_pos = 300, split_pos_v = 260;
+static float size = 48, amount = 0.62f, split_pos = 300, split_pos_v = 260, split_pos_t = 500;
 static char name[64] = "Lantern", note[128] = "", typed[128] = "Type here: ABC, 日本語, 한국어", layout_line[512] = "";
 static char entered[64] = "";
 static int popup_open;
@@ -165,9 +167,9 @@ static void guide_tile(void) {
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
     gy_section("Pages");
-    {   static const char *const pages[3] = { "Showcase", "Containers", "Layout" };
-        gy_row(3, three);
-        if (gy_chips(pages, 3, &page_sel) && page_sel != page) page_set(page_sel);
+    {   static const char *const pages[4] = { "Showcase", "Containers", "Layout", "Table" };
+        gy_row(2, two);
+        if (gy_chips(pages, 4, &page_sel) && page_sel != page) page_set(page_sel);
         gy_row(0, NULL); }
 
     gy_section("Tiles");
@@ -233,7 +235,13 @@ static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabb
 static void page_set(int p) {
     int i;
     page = page_sel = p;
-    if (p == 2) {                              /* the Layout page: docks, a folding toolbar, a three-way split */
+    gy_tile_close("Table");
+    if (p == 3) {                              /* the Table page (W1): a big sortable table and a list */
+        gy_tile_close("Containers"); gy_tile_close("Layout");
+        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
+        gy_tile_open("Table");
+        gy_tiles_load("gy2:v1:H0.200([Guide],H0.720([Table],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+    } else if (p == 2) {                              /* the Layout page: docks, a folding toolbar, a three-way split */
         gy_tile_close("Containers");
         for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
         gy_tile_open("Layout");
@@ -254,6 +262,74 @@ static void page_set(int p) {
         for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
         gy_tiles_reset();
     }
+}
+
+/* --- the Table page (W1): 100,000 generated rows, a frozen name column, sorting, multi-select, a
+   column » when the tile is narrow, and a list of the selected rows' names beside it ------------------ */
+#define TB_N 100000
+static gy_column tb_cols[6] = { { "Name", 150, 110, 150, GY_COLUMN_SORT }, { "Size", 90, 80, 90, GY_COLUMN_SORT | GY_COLUMN_RIGHT | GY_COLUMN_LOCK },
+                                { "Kind", 110, 70, 110, GY_COLUMN_SORT }, { "Changed", 120, 90, 120, GY_COLUMN_SORT },
+                                { "Owner", 110, 70, 110, 0 }, { "Notes", 220, 120, 220, GY_COLUMN_STRETCH } };
+static gy_table tb_t, tb_l;
+static gy_rect tb_more;
+static unsigned char tb_sel[TB_N];
+static int tb_order[TB_N], tb_ready, tb_lorder[TB_N];
+static const char *const tb_kinds[6] = { "Picture", "Sound", "Text", "Level", "Script", "Font" };
+static const char *const tb_owners[5] = { "Ana", "Bo", "Chen", "Dee", "Eli" };
+static int tb_size(int r) { return (int)((r * 2654435761u) >> 12) % 90000 + 1; }
+static int tb_key(int r, int c) { return c == 0 ? r : c == 1 ? tb_size(r) : c == 2 ? (r * 7) % 6 : (int)((r * 40503u) % 366); }
+static int tb_col;
+static int tb_cmp(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b, kx = tb_key(x, tb_col), ky = tb_key(y, tb_col);
+    return kx != ky ? (kx < ky ? -1 : 1) : (x < y ? -1 : x > y);
+}
+static void tb_sort(void) {
+    int i;
+    for (i = 0; i < TB_N; i++) tb_order[i] = i;
+    if (tb_t.sort_col >= 0) { tb_col = tb_t.sort_col; qsort(tb_order, TB_N, sizeof(int), tb_cmp); }
+    if (tb_t.sort_desc) for (i = 0; i < TB_N / 2; i++) { int s = tb_order[i]; tb_order[i] = tb_order[TB_N - 1 - i]; tb_order[TB_N - 1 - i] = s; }
+}
+static char tb_buf[64];
+static const char *tb_name(void *u, int r) { (void)u; snprintf(tb_buf, sizeof tb_buf, "file_%06d.dat", r); return tb_buf; }
+static void table_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    int i, n = 0, f;
+    if (!tb_ready) {
+        gy_table_init(&tb_t, tb_cols, 6, TB_N, GY_TABLE_MULTI | GY_TABLE_STRIPES);
+        tb_t.frozen = 1; tb_t.sel = tb_sel; tb_t.order = tb_order;
+        gy_table_init(&tb_l, NULL, 0, 0, 0);
+        tb_l.order = tb_lorder;
+        tb_sort(); tb_ready = 1;
+        tb_t.sort_col = 1; tb_t.sort_desc = 1; tb_sort();
+        for (i = 2; i < 5; i++) tb_sel[tb_order[i]] = 1;
+        tb_sel[tb_order[7]] = 1; tb_t.cursor = tb_t.anchor = 7;
+    }
+    gy_section("A table of 100,000 rows");
+    gy_text_wrap("Click a header to sort, drag its edge to resize (Size is locked by the code). Ctrl or Shift click to pick many. "
+                 "Narrow columns cut their text; columns that still don't fit go behind », which lists them. Left and Right page the columns.");
+    (void)t;
+    gy_split("tablesplit", GY_H, &split_pos_t, 0);
+    if (gy_table_begin("files", &tb_t, 0) & GY_TABLE_SORT) tb_sort();
+    {   gy_rect r = gy_last_rect();            /* the table's box: the » sits at its header's right end (for --shot +w1) */
+        tb_more = (gy_rect){ r.x + r.w - 35, r.y + 5, 25, 25 }; }
+    for (i = tb_t.first; i <= tb_t.last; i++) {
+        int k = tb_order[i];
+        gy_table_row(i);
+        gy_table_text("file_%d.dat", k);
+        gy_table_text("%d KB", tb_size(k));
+        gy_table_text("%s", tb_kinds[(k * 7) % 6]);
+        gy_table_text("2026-%d-%d", (int)((k * 40503u) % 366) / 31 + 1, (int)((k * 40503u) % 366) % 28 + 1);
+        gy_table_text("%s", tb_owners[k % 5]);
+        gy_table_text("Generated row %d, a longer note that is cut when the column is narrow", k);
+    }
+    f = gy_table_end();
+    (void)f;
+    gy_pane();
+    for (i = 0; i < TB_N && n < TB_N; i++) if (tb_sel[i]) tb_lorder[n++] = i;
+    tb_l.nrows = n;
+    gy_text_col(t->heading, "Picked: %d (a gy_list)", n);
+    gy_list("picked", &tb_l, 0, tb_name, NULL);
+    gy_split_end();
 }
 
 /* --- the Layout page (P1): docks cut off the tile's sides, a toolbar row whose buttons fold into a »
@@ -624,6 +700,7 @@ static void ui(void) {
     if (gy_tile("Canvas")) canvas_tile();
     if (gy_tile("Pictures")) pictures_tile();
     if (page == 2 && gy_tile("Layout")) layout_tile();
+    if (page == 3 && gy_tile("Table")) table_tile();
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -728,7 +805,13 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(!strcmp(argv[5], "+w1") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w1": Table */
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w1")) {   /* the table's column list open: a click on its » */
+                gy_input_mouse((int)(tb_more.x + tb_more.w / 2), (int)(tb_more.y + tb_more.h / 2)); gy_begin(); ui(); gy_end();
+                gy_input_button(0, 1); gy_begin(); ui(); gy_end();
+                gy_input_button(0, 0); gy_begin(); ui(); gy_end();
+                gy_input_mouse(-100, -100);
+            }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */
                 gy_input_mouse((int)(lay_more.x + 14), (int)(lay_more.y + 14)); gy_begin(); ui(); gy_end();
                 gy_input_button(0, 1); gy_begin(); ui(); gy_end();
