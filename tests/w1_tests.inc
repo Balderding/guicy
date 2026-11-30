@@ -1220,3 +1220,43 @@ static int t_w_w1_idle(void) {
     LOG("100,000 rows: hovers, a cut cell's tip, a click, a key, a refused drag, a sideways wheel; then 5 s: 0 frames, 0 presents; ");
     return 1;
 }
+
+/* --- speed's audits get a W1 scene (w1.md 3.8, wave B review 8): a 100,000-row MULTI table, a frozen
+   column and a hidden one behind the »; the walk also scrolls, sort-clicks and opens the » ----------- */
+static int sdw_rev[100000];
+static struct { gy_table t; gy_column cols[6]; int sorts, opens, scrolled; unsigned char sel[100000]; } SDW;
+static void sdw_ui(void) {
+    int i;
+    char b[32];
+    gy_begin();
+    gy_text("files");
+    if (gy_table_begin("sdw", &SDW.t, 0) & GY_TABLE_SORT) { SDW.t.order = SDW.t.sort_desc ? sdw_rev : NULL; SDW.sorts++; }
+    if (gy__more_is_open() && gy__c.popup_id == gy__c.tb.mid) SDW.opens++;
+    if (SDW.t.first > 0) SDW.scrolled++;
+    for (i = SDW.t.first; i <= SDW.t.last; i++) {
+        int d = SDW.t.order ? SDW.t.order[i] : i;
+        gy_table_row(i);
+        snprintf(b, sizeof b, "row %06d", d); gy_table_text("%s", b);
+        gy_table_text("%d", d * 7 % 1000);
+        gy_table_text("t%02d", d % 100);
+        gy_table_text("2026-%02d", d % 12 + 1);
+        gy_table_text("note %d, cut when narrow", d);
+        gy_table_text("x");
+    }
+    gy_table_end();
+    gy_end();
+}
+static int sdw_set(void) {
+    static const gy_column c[6] = { { "Name", 110, 0, 110, GY_COLUMN_SORT }, { "Size", 70, 0, 70, GY_COLUMN_SORT | GY_COLUMN_RIGHT },
+                                    { "Type", 70, 0, 70, GY_COLUMN_SORT | GY_COLUMN_LOCK }, { "Date", 80, 0, 80, 0 }, { "Notes", 120, 0, 120, GY_COLUMN_STRETCH }, { "X", 60, 0, 60, 0 } };
+    int i, s0 = SDW.sorts, o0 = SDW.opens, c0 = SDW.scrolled;   /* the counts add up over every walk of an audit */
+    memset(&SDW, 0, sizeof SDW);
+    SDW.sorts = s0; SDW.opens = o0; SDW.scrolled = c0;
+    memcpy(SDW.cols, c, sizeof c);
+    for (i = 0; i < 100000; i++) sdw_rev[i] = 99999 - i;
+    gy_table_init(&SDW.t, SDW.cols, 6, 100000, GY_TABLE_MULTI | GY_TABLE_STRIPES);
+    SDW.t.frozen = 1; SDW.t.sel = SDW.sel;
+    if (!open_at(420, 300)) return 0;
+    gy_input_mouse(-100, -100); frames(sdw_ui, 3);
+    return 1;
+}

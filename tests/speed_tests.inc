@@ -333,6 +333,7 @@ static const sd_scene SD_SCENES[] = {
     { "full_stack", sd_set_full_stack, fu_scene, NULL, 0, 900, 500 },     /* a two-tab stack with one tab pinned */
     { "full_menu", sd_set_full_menu, fu_scene, NULL, 0, 900, 500 },       /* the title menu open, a greyed row's hint */
 #endif
+    { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
 #define SD_NSCENES ((int)(sizeof SD_SCENES / sizeof SD_SCENES[0]))
@@ -368,6 +369,26 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         e.now = now; e.kind = SD_MOVE; e.x = x; e.y = y; e.a = 0;
         sd_evs[sd_nev++] = e;
     }
+}
+
+/* W1: the table scene's walk also scrolls (the wheel over the rows), clicks the Size header (a sort) and
+   the » (its list opens; the next click closes it) now and then: the places in DIPs times the factor */
+static void sd_w1_extra(float f, int w) {
+    static sd_ev out[SD_MAXEV];
+    int i, n = 0;
+    for (i = 0; i < sd_nev && n < SD_MAXEV - 4; i++) {
+        sd_ev e = sd_evs[i];
+        out[n++] = e;
+        if (e.kind != SD_MOVE || i % 5) continue;
+        {   unsigned r = sd_rand() % 3;
+            int x = r == 0 ? (int)(150 * f) : r == 1 ? (int)(130 * f) : w - (int)(31 * f), y = r == 0 ? (int)(130 * f) : (int)(60 * f);
+            sd_ev m = { e.now + 1, SD_MOVE, x, y, 0 }, a = m;
+            out[n++] = m;
+            if (r == 0) { a.kind = SD_WHEEL; a.a = sd_rand() % 3 ? -1 : 1; a.now += 1; out[n++] = a; }
+            else { a.kind = SD_DOWN; a.now += 1; out[n++] = a; a.kind = SD_UP; a.now += 1; out[n++] = a; }
+        }
+    }
+    memcpy(sd_evs, out, sizeof(sd_ev) * (size_t)n); sd_nev = n;
 }
 
 /* one scene, one factor, one leave mode: the walk with the audit on, then the same steps under
@@ -420,6 +441,7 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
             for (l = 0; l < 2; l++) {
                 sd_res r;
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
+                if (!strncmp(SD_SCENES[s].name, "w1_", 3)) sd_w1_extra(factors[f], SD_SCENES[s].w);
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }
@@ -484,7 +506,9 @@ static int sd_tip_walk(int *tip_ids_bad, int *first_after_skipped, int *before_s
 static int t_speed_move_audit(void) {
     int ok, tb = 0, fa = 0, bs = 0, mm = 0;
     sd_res r;
+    SDW.sorts = SDW.opens = SDW.scrolled = 0;
     ok = sd_audit_all(GY_SPEED_ALL, 1, 0, SD_QN(2000));
+    LOG("w1_table's walks: %d sorts, %d frames with the column list open, %d frames scrolled; ", SDW.sorts, SDW.opens, SDW.scrolled);   /* W1 */
     if (!sd_tip_walk(&tb, &fa, &bs, &mm)) return 0;
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
