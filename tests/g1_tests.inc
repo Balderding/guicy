@@ -388,6 +388,7 @@ static int t_g1_exact_kit(void) {
     for (dev = 0; dev < 2; dev++) {
         gy_shutdown();
         if (!frame_open(16, 16)) return 0;
+        gy__c.g1.selftest_bad = 9;             /* the kit itself: no start-up check (WARP's blending is refused by it) */
         if (gy_render_set(dev ? GY_RENDER_WARP : GY_RENDER_GPU) != (dev ? GY_RENDER_WARP : GY_RENDER_GPU)) {
             LOG("%s: SKIP (%s); ", dev ? "WARP" : "hardware", gy_renderer_name()); continue;
         }
@@ -407,7 +408,7 @@ static int t_g1_exact_kit(void) {
 static char g1_lines[4096];
 static void g1_log_cb(const char *line, void *u) { (void)u; strncat(g1_lines, line, sizeof g1_lines - strlen(g1_lines) - 2); strcat(g1_lines, "\n"); }
 static int t_g1_selftest(void) {
-    int ok = 1, r, bad, dev;
+    int ok = 1, r, bad, dev, warp_blend = 0;
     G1_AVX2_ONLY();
     for (dev = 0; dev < 2; dev++) {
         int want = dev ? GY_RENDER_WARP : GY_RENDER_GPU;
@@ -422,9 +423,14 @@ static int t_g1_selftest(void) {
             gy_on_log(NULL, NULL);
             if (!bad) {
                 LOG("%s: %s, kit %.1f ms + setup %.1f ms; ", dev ? "WARP" : "hardware", r == want ? "accepted" : "REFUSED", (double)gy__c.g1.d.selftest_ms, (double)gy__c.g1.d.setup_ms);
-                if (r != want) { LOG("(%s) ", gy_renderer_name()); ok = 0; }
+                if (dev && r != want && strstr(gy_renderer_name(), "blending does not round like GUICy's")) {
+                    /* a finding, not a failure: WARP's blend unit is not round-to-nearest (e.g. 191 * 253 / 255 + 2 =
+                       191.502 comes back 191); the start-up check refuses it, as the spec's rule says */
+                    LOG("WARP refused by part 2 (%s): its blending is not GUICy's, so WARP is never used; ", gy_renderer_name());
+                    warp_blend = 1;
+                } else if (r != want) { LOG("(%s) ", gy_renderer_name()); ok = 0; }
             } else {
-                const char *want_line = bad == 1 ? "outside what GUICy can correct" : "blending does not round like GUICy's (1 of";
+                const char *want_line = bad == 1 ? "outside what GUICy can correct" : warp_blend ? "blending does not round like GUICy's (" : "blending does not round like GUICy's (1 of";
                 int said = strstr(g1_lines, want_line) != NULL;
                 LOG("%s bad=%d: %s, line %s; ", dev ? "WARP" : "hardware", bad, r == GY_RENDER_CPU ? "refused" : "ACCEPTED", said ? "right" : "MISSING");
                 if (r != GY_RENDER_CPU || !said) ok = 0;
@@ -795,8 +801,8 @@ static int t_g1_names(void) {
     }
     gy_shutdown(); if (!frame_open(32, 32)) return 0;
     r = gy_render_set(GY_RENDER_WARP);
-    LOG("warp: \"%s\"; ", gy_renderer_name());
-    if (r != GY_RENDER_WARP) ok = 0;
+    LOG("warp: \"%s\"; ", gy_renderer_name());   /* asked for: not refused as a software adapter (its blending is another matter) */
+    if (r != GY_RENDER_WARP && !strstr(gy_renderer_name(), "blending does not round like GUICy's")) ok = 0;
     /* a remote session at start */
     gy__os.remote = g1_remote_stub;
     gy_shutdown(); if (!frame_open(32, 32)) return 0;
@@ -909,4 +915,501 @@ static int g1_goldens_one(int (*fn)(void), int render, g1_hist *hs) {
     if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
     free(cpu); free(mask);
     return ok;
+}
+
+/* ==================================================================================================
+   Windowed (gytest_gpu --windowed, on gytest's own desktop; plans/g1.md 4.2)
+   ================================================================================================== */
+/* the current list drawn whole by the CPU into a new buffer: the reference for a windowed frame */
+static uint32_t *g1_cpu_ref(void) {
+    int w = gy__c.w, h = gy__c.h, n = gy__c.ninst, i, k, L, cnt[GY__LAYERS + 1];
+    uint32_t *out = (uint32_t *)malloc((size_t)w * h * 4), *save = gy__c.px;
+    int *ord = (int *)malloc(sizeof(int) * (size_t)(n + 1));
+    if (!out || !ord) { free(out); free(ord); return NULL; }
+    for (L = 0; L <= GY__LAYERS; L++) cnt[L] = 0;
+    for (i = 0; i < n; i++) cnt[gy__mini((int)(gy__c.inst[i].c >> 24), GY__LAYERS - 1) + 1]++;
+    for (L = 1; L <= GY__LAYERS; L++) cnt[L] += cnt[L - 1];
+    for (i = 0; i < n; i++) ord[cnt[gy__mini((int)(gy__c.inst[i].c >> 24), GY__LAYERS - 1)]++] = i;
+    gy__c.px = out; gy_clear();
+    for (k = 0; k < n; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
+    gy__c.px = save;
+    free(ord);
+    return out;
+}
+/* this window's frame (F read back in mode P) against the CPU's drawing of its list */
+static int g1_frame_rule(g1_hist *tot) {
+    uint32_t *ref = g1_cpu_ref();
+    unsigned char *mask = g1_mask();
+    g1_hist hs;
+    int ok;
+    if (!ref || !mask) { free(ref); free(mask); return 0; }
+    ok = g1_rule(gy_pixels(), ref, mask, gy__c.w, gy__c.h, &hs);
+    if (tot) g1_hist_add(tot, &hs);
+    free(ref); free(mask);
+    return ok;
+}
+static int g1_step;
+static void g1_wbody(void) { w_body(); gy_text("step %d", g1_step); }
+static void g1_next(void) { g1_step++; gy_wake(); w_pump_frames(g1_wbody); }   /* one changed frame (and its settle pass) */
+static void g1_pump(void) { MSG m; while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+/* the worker's device: messages pumped until it is taken over (5 s at most) */
+static int g1_wait_ready(void) {
+    ULONGLONG t0 = GetTickCount64();
+    while (gy__c.g1.state == GY__G1_STARTING && GetTickCount64() - t0 < 5000) { g1_pump(); Sleep(5); }
+    return gy__c.g1.state == GY__G1_READY;
+}
+static BOOL CALLBACK g1_child_cb(HWND c, LPARAM lp) { (void)c; (*(int *)lp)++; return TRUE; }
+static int g1_children(HWND h) { int n = 0; EnumChildWindows(h, g1_child_cb, (LPARAM)&n); return n; }
+static int g1_wopen(int render, int w, int h, const char *title) {
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = title, .w = w, .h = h, .render = render })) { LOG("gy_open: %s; ", gy_last_error()); return 0; }
+    gy_isa_set(g_isa);
+    if (render == GY_RENDER_AUTO) gy_render_set(GY_RENDER_AUTO);   /* over the test build's CPU default */
+    if (!g1_wait_ready()) { LOG("no device in the window: %s; ", gy_renderer_name()); return 0; }
+    w_chk = 0;
+    w_pump_frames(g1_wbody);                   /* the first frames: the switch to mode P runs in their gy_end */
+    return 1;
+}
+static int g1_ev_ends(const char *tail) { size_t n = strlen(gy__c.g1.ev), t = strlen(tail); return n >= t && !strcmp(gy__c.g1.ev + n - t, tail); }
+#define G1_W_START() do { if (g_isa != GY_ISA_AVX2) return g1_done(1); if (!g1_hw()) { LOG("SKIP (no hardware GPU); "); return g1_done(1); } } while (0)
+
+/* --- w_g1_mode_p --------------------------------------------------------------------------------- */
+static int t_w_g1_mode_p(void) {
+    int ok = 1, i, d0, p0, style_before;
+    RECT pr, cr;
+    g1_hist tot;
+    G1_W_START();
+    memset(&tot, 0, sizeof tot);
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = "gytest w_g1_mode_p", .w = 640, .h = 400, .render = GY_RENDER_HYBRID_P })) { LOG("gy_open: %s; ", gy_last_error()); return g1_done(0); }
+    gy_isa_set(g_isa);
+    style_before = (GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) & WS_CLIPCHILDREN) != 0;
+    if (!g1_wait_ready()) { LOG("no device: %s; ", gy_renderer_name()); return g1_done(0); }
+    w_chk = 0;
+    w_pump_frames(w_body);
+    LOG("mode %c, ev %s, presents %s; ", gy__c.g1.mode ? gy__c.g1.mode : '-', gy__c.g1.ev, gy__c.g1.occl ? "occluded" : "shown");
+    if (gy__c.g1.mode != 'P' || !gy__c.g1.child) { LOG("not in mode P (%s); ", gy_renderer_name()); return g1_done(0); }
+    if (style_before || !(GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) & WS_CLIPCHILDREN)) { LOG("WS_CLIPCHILDREN before %d, not set after the first present; ", style_before); ok = 0; }
+    GetClientRect(gy__c.hwnd, &pr); GetClientRect(gy__c.g1.child, &cr);
+    if (pr.right != cr.right || pr.bottom != cr.bottom) { LOG("the child's client %ldx%ld, the parent's %ldx%ld; ", cr.right, cr.bottom, pr.right, pr.bottom); ok = 0; }
+    d0 = gy__c.frames_drawn; p0 = gy__c.presents;
+    for (i = 0; i < 20; i++) {                 /* 20 scripted frames, every one against the CPU */
+        if (i == 8) PostMessageW(gy__c.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 90));
+        if (i == 9) PostMessageW(gy__c.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(40, 90));
+        if (i == 12) gy__c.g1.force_path = 1;
+        if (i == 16) gy__c.g1.force_path = -1;
+        g1_next();
+        if (!g1_frame_rule(&tot)) { LOG("frame %d breaks the rule; ", i); ok = 0; }
+    }
+    LOG("drawn %d, presents %d, GPU frames %d; ", gy__c.frames_drawn - d0, gy__c.presents - p0, gy__c.g1.gpu_frames);
+    if (gy__c.frames_drawn - d0 != gy__c.presents - p0) { LOG("presents != frames drawn; "); ok = 0; }
+    g1_hist_log("20 frames", &tot);
+    {   /* WM_PAINT to the parent is validated and draws no frame */
+        RECT u;
+        int f0 = gy__c.frames;
+        gy__c.g1.occl = 0;                     /* every Present is occluded here; occlusion's own repaint is w_g1_occluded's */
+        InvalidateRect(gy__c.hwnd, NULL, FALSE);
+        SendMessageW(gy__c.hwnd, WM_PAINT, 0, 0);
+        g1_pump();
+        if (GetUpdateRect(gy__c.hwnd, &u, FALSE) || gy_wants_frame() || gy__c.frames != f0) { LOG("WM_PAINT left an update rect or a frame; "); ok = 0; }
+    }
+    {   /* the cursor: WM_SETCURSOR for the child is not GUICy's; the child has no class cursor */
+        LRESULT r = SendMessageW(gy__c.hwnd, WM_SETCURSOR, (WPARAM)gy__c.g1.child, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        if (r || GetClassLongPtrW(gy__c.g1.child, GCLP_HCURSOR)) { LOG("cursor: send for the child %d, class cursor set; ", (int)r); ok = 0; }
+    }
+    return g1_done(ok);
+}
+
+/* --- w_g1_mode_c ---------------------------------------------------------------------------------- */
+static int t_w_g1_mode_c(void) {
+    int ok = 1, i, d0, p0, kids = 0;
+    g1_hist tot;
+    G1_W_START();
+    memset(&tot, 0, sizeof tot);
+    if (!g1_wopen(GY_RENDER_HYBRID_C, 640, 400, "gytest w_g1_mode_c")) return g1_done(0);
+    d0 = gy__c.frames_drawn; p0 = gy__c.presents;
+    for (i = 0; i < 20; i++) {
+        gy__c.g1.force_path = i & 1;           /* GPU-drawn frames among them */
+        g1_next();
+        kids += g1_children(gy__c.hwnd);
+        if (!g1_frame_rule(&tot)) { LOG("frame %d breaks the rule; ", i); ok = 0; }
+    }
+    LOG("mode %c, child windows seen %d, drawn %d, presents %d, GPU frames %d; ", gy__c.g1.mode, kids, gy__c.frames_drawn - d0, gy__c.presents - p0, gy__c.g1.gpu_frames);
+    if (kids || gy__c.g1.mode != 'C' || gy__c.frames_drawn - d0 != gy__c.presents - p0 || !gy__c.g1.gpu_frames) ok = 0;
+    g1_hist_log("20 frames", &tot);
+    return g1_done(ok);
+}
+
+/* --- w_g1_no_black, part A: the order of events ---------------------------------------------------- */
+static int g1_parent_dc_rule(void) {   /* the parent's window DC holds the CPU frame at its size */
+    HDC wdc = GetDC(gy__c.hwnd), mdc = CreateCompatibleDC(wdc);
+    BITMAPINFO bi; void *bits = NULL; HBITMAP b;
+    int ok, n = gy__c.w * gy__c.h, i, diff = 0;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = gy__c.w; bi.bmiHeader.biHeight = -gy__c.h; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    b = CreateDIBSection(mdc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
+    SelectObject(mdc, b);
+    BitBlt(mdc, 0, 0, gy__c.w, gy__c.h, wdc, 0, 0, SRCCOPY);
+    GdiFlush();
+    for (i = 0; i < n; i++) diff += (((const uint32_t *)bits)[i] & 0xFFFFFF) != (gy__c.px[i] & 0xFFFFFF);
+    ok = diff == 0;
+    if (!ok) LOG("the parent's DC differs in %d of %d pixels; ", diff, n);
+    DeleteDC(mdc); DeleteObject(b); ReleaseDC(gy__c.hwnd, wdc);
+    return ok;
+}
+static int t_w_g1_no_black(void) {
+    int ok = 1, k;
+    G1_W_START();
+    for (k = 0; k < 3; k++) {                  /* P to C: between frames; after a resize in mode P; a lost trial */
+        size_t n0;
+        if (!g1_wopen(k == 2 ? GY_RENDER_AUTO : GY_RENDER_HYBRID_P, 520, 320, "gytest w_g1_no_black")) return g1_done(0);
+        if (k == 2) {                          /* a trial forced by the clock, then lost at its verdict */
+            int f;
+            gy__c.g1.fake_ms = g1_fake; g1_cost[0] = 9; g1_cost[1] = 0.01f; gy__c.g1.fake_present = 50;
+            gy_tiles(0);
+            for (f = 0; f < 400 && gy__c.g1.mode != 'P'; f++) { gy_begin(); w_body(); gy_end(); g1_pump(); }
+            if (gy__c.g1.mode != 'P') { LOG("no trial started (%s); ", gy_renderer_name()); ok = 0; gy__c.g1.fake_ms = NULL; gy_shutdown(); continue; }
+            LOG("trial started after %d big frames; ", f);
+            for (f = 0; f < 300 && gy__c.g1.mode == 'P'; f++) { gy__c.g1.nev = 0; gy__c.g1.ev[0] = 0; gy_begin(); w_body(); gy_end(); g1_pump(); }
+            LOG("back to C after %d trial frames, backoff %d; ", f, gy__c.g1.trial_backoff);
+            if (gy__c.g1.trial_backoff != 4096) ok = 0;
+        } else {
+            const char *ev = gy__c.g1.ev, *c = strchr(ev, 'c'), *s = strchr(ev, 's'), *p = strpbrk(ev, "pof"), *S = strchr(ev, 'S');
+            if (!c || !s || !p || p < s || s < c || !S || S < p) { LOG("C to P order wrong: %s; ", ev); ok = 0; }
+            if (k == 1) {                      /* a resize made in mode P */
+                SetWindowPos(gy__c.hwnd, NULL, 0, 0, 700, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                w_pump_frames(w_body);
+            }
+            n0 = strlen(gy__c.g1.ev);
+            gy_render_set(GY_RENDER_CPU);      /* between frames: nothing happens here */
+            if (strlen(gy__c.g1.ev) != n0) { LOG("the switch did something in the call; "); ok = 0; }
+            w_pump_frames(w_body);
+        }
+        LOG("case %d ev %s; ", k, gy__c.g1.ev);
+        if (!g1_ev_ends("EFuBrD")) { LOG("P to C does not end E F u B r D; "); ok = 0; }
+        if (g1_children(gy__c.hwnd)) { LOG("a child window is left; "); ok = 0; }
+        if (GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) & WS_CLIPCHILDREN) { LOG("WS_CLIPCHILDREN left; "); ok = 0; }
+        if (!g1_parent_dc_rule()) ok = 0;
+        gy__c.g1.fake_ms = NULL;
+        gy_shutdown();
+    }
+    {   /* a failed first Present: the parent's style is never touched, no child is left */
+        LONG_PTR st;
+        gy_scale_set(1);
+        if (!gy_open(&(gy_desc){ .title = "gytest w_g1_no_black 2", .w = 400, .h = 300, .render = GY_RENDER_HYBRID_P })) return g1_done(0);
+        st = GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE);
+        if (!g1_wait_ready()) return g1_done(0);
+        gy__c.g1.fail_name = "Present"; gy__c.g1.fail_after = 1; gy__c.g1.fail_hr = DXGI_ERROR_DEVICE_REMOVED;
+        w_chk = 0; w_pump_frames(w_body);
+        LOG("failed first Present: ev %s, children %d, style %s; ", gy__c.g1.ev, g1_children(gy__c.hwnd), GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) == st ? "same" : "CHANGED");
+        if (g1_children(gy__c.hwnd) || GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) != st) ok = 0;
+    }
+    LOG("part B (a DWM picture of the switch) is not checked here: listed as not seen; ");
+    return g1_done(ok);
+}
+
+/* --- w_g1_lost: device loss in mode P --------------------------------------------------------------- */
+static int t_w_g1_lost(void) {
+    static const char *calls[] = { "Present", "ResizeBuffers", "Map" };
+    int ok = 1, c;
+    G1_W_START();
+    for (c = 0; c < 3; c++) {
+        int fd, pr, pages = 0;
+        size_t n0;
+        LONG_PTR st;
+        gy_scale_set(1);
+        if (!gy_open(&(gy_desc){ .title = "gytest w_g1_lost", .w = 600, .h = 380, .render = GY_RENDER_HYBRID_P })) return g1_done(0);
+        st = GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE);
+        if (!g1_wait_ready()) return g1_done(0);
+        w_chk = 0; w_pump_frames(w_body);
+        if (gy__c.g1.mode != 'P') { LOG("not in mode P; "); ok = 0; gy_shutdown(); continue; }
+        gy__c.g1.force_path = 1;
+        gy__c.g1.fail_name = calls[c]; gy__c.g1.fail_after = 1; gy__c.g1.fail_hr = DXGI_ERROR_DEVICE_REMOVED;
+        fd = gy__c.frames_drawn; pr = gy__c.presents; n0 = strlen(gy__c.g1.ev);
+        if (c == 1) SetWindowPos(gy__c.hwnd, NULL, 0, 0, 300, 190, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);   /* smaller: the loss in gy_begin */
+        if (c == 1) w_pump_frames(g1_wbody); else g1_next();
+        LOG("%s: ev %s, drawn +%d, presents +%d, lost %d; ", calls[c], gy__c.g1.ev + n0, gy__c.frames_drawn - fd, gy__c.presents - pr, gy__c.g1.lost);
+        if (!strstr(gy__c.g1.ev + n0, "FuBrD") || gy__c.g1.lost != 1) { LOG("no F u B r D; "); ok = 0; }
+        if (gy__c.frames_drawn - fd != gy__c.presents - pr) { LOG("frames drawn and presents differ; "); ok = 0; }
+        if (c == 1 && strncmp(gy__c.g1.ev + n0, "EFuBrD", 6)) { LOG("something of the sequence came before E; "); ok = 0; }
+        {   const char *t = gy__c.g1.ev + n0; int F = 0, B = 0; for (; *t; t++) { F += *t == 'F'; B += *t == 'B'; }
+            if (F != 1 || B != 1) { LOG("%d F and %d B for the frame; ", F, B); ok = 0; }
+        }
+        if (g1_children(gy__c.hwnd) || GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE) != st) { LOG("a child or the style is left; "); ok = 0; }
+        if (!g1_parent_dc_rule()) ok = 0;
+        {   uint32_t *ref = g1_cpu_ref();   /* the frame finished by the CPU in that gy_end, at the current size */
+            if (!ref || memcmp(ref, gy__c.px, (size_t)gy__c.w * gy__c.h * 4)) { LOG("the CPU frame differs from the list's; "); ok = 0; }
+            free(ref);
+        }
+        /* recovery: the worker's new device, the next GPU frame by the rule, its atlas equal */
+        gy__c.g1.force_path = -1;
+        if (!g1_wait_ready()) { LOG("no new device; "); ok = 0; }
+        else {
+            gy__c.g1.force_path = 1;
+            g1_next();
+            if (!g1_frame_rule(NULL) || !g1_atlas_equal(&pages)) { LOG("after recovery the frame or the atlas differs; "); ok = 0; }
+            else LOG("recovered: mode %c, frame and atlas equal; ", gy__c.g1.mode);
+        }
+        gy_shutdown();
+    }
+    return g1_done(ok);
+}
+
+/* --- w_g1_occluded, w_g1_wait, w_g1_idle, w_g1_minimize ---------------------------------------------- */
+static int t_w_g1_occluded(void) {
+    int ok = 1, f0, p0;
+    WINDOWPOS wp;
+    G1_W_START();
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_occluded")) return g1_done(0);
+    gy__c.g1.force_occl = 1;
+    g1_next();
+    if (!gy__c.g1.occl) { LOG("occl not set by an occluded Present; "); return g1_done(0); }
+    f0 = gy__c.frames_drawn; p0 = gy__c.presents;
+    SendMessageW(gy__c.hwnd, WM_ACTIVATE, WA_ACTIVE, 0); w_pump_frames(w_body);
+    LOG("WM_ACTIVATE while occluded: +%d frames, +%d presents; ", gy__c.frames_drawn - f0, gy__c.presents - p0);
+    if (gy__c.frames_drawn - f0 != 1 || gy__c.presents - p0 != 1) ok = 0;
+    memset(&wp, 0, sizeof wp); wp.hwnd = gy__c.hwnd; wp.flags = SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE;
+    f0 = gy__c.frames_drawn; p0 = gy__c.presents;
+    SendMessageW(gy__c.hwnd, WM_WINDOWPOSCHANGED, 0, (LPARAM)&wp); w_pump_frames(w_body);
+    LOG("WM_WINDOWPOSCHANGED: +%d frames, +%d presents; ", gy__c.frames_drawn - f0, gy__c.presents - p0);
+    if (gy__c.frames_drawn - f0 != 1 || gy__c.presents - p0 != 1) ok = 0;
+    gy__c.g1.force_occl = 0;
+    SendMessageW(gy__c.hwnd, WM_ACTIVATE, WA_ACTIVE, 0); w_pump_frames(w_body);
+    LOG("real Present now: occl %d; ", gy__c.g1.occl);
+    if (!gy__c.g1.occl) {                      /* shown: the same messages give no frame */
+        f0 = gy__c.frames_drawn;
+        SendMessageW(gy__c.hwnd, WM_ACTIVATE, WA_ACTIVE, 0); SendMessageW(gy__c.hwnd, WM_WINDOWPOSCHANGED, 0, (LPARAM)&wp); w_pump_frames(w_body);
+        if (gy__c.frames_drawn != f0) { LOG("frames while shown; "); ok = 0; }
+    } else LOG("(every Present is occluded on this desktop: the S_OK path is not seen); ");
+    {   ULONGLONG t0 = GetTickCount64();
+        f0 = gy__c.frames; p0 = gy__c.presents;
+        while (GetTickCount64() - t0 < 3000) { g1_pump(); if (gy_wants_frame()) { gy_frame(); w_body(); gy_end(); } Sleep(20); }
+        LOG("3 s idle: %d frames, %d presents; ", gy__c.frames - f0, gy__c.presents - p0);
+        if (gy__c.frames != f0 || gy__c.presents != p0) ok = 0;
+    }
+    return g1_done(ok);
+}
+static int t_w_g1_wait(void) {
+    int ok = 1, i, p0, w0;
+    double per;
+    G1_W_START();
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_wait")) return g1_done(0);
+    p0 = gy__c.presents; w0 = gy__c.g1.waits;
+    for (i = 0; i < 10; i++) {
+        g1_next();                             /* a changed frame and its settle pass */
+        PostMessageW(gy__c.hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(300 + i, 150)); w_pump_frames(g1_wbody);   /* a move that changes nothing */
+    }
+    per = gy__c.g1.waits ? (double)gy__c.g1.wait_qpc * 1000.0 / (double)gy__c.g1.qpf / gy__c.g1.waits : 0.0;
+    LOG("presents %d, waits %d (%.3f ms each), timeouts %d, waits on unchanged frames %d, occluded %d; ", gy__c.presents - p0, gy__c.g1.waits - w0,
+        per, gy__c.g1.wait_timeouts, gy__c.g1.waits_idle, gy__c.g1.occl);
+    if (gy__c.g1.waits - w0 > gy__c.presents - p0 || gy__c.g1.wait_timeouts || gy__c.g1.waits_idle || per >= 1.0) ok = 0;
+    return g1_done(ok);
+}
+static int g1_idle_case(int render) {
+    gy_stats a, b;
+    ULONGLONG t0;
+    int paints = 0;
+    if (!g1_wopen(render, 500, 300, "gytest w_g1_idle")) return 0;
+    w_pump_frames(w_body);
+    a = gy_get_stats();
+    t0 = GetTickCount64();
+    while (GetTickCount64() - t0 < 3000) {
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { paints += m.message == WM_PAINT; TranslateMessage(&m); DispatchMessageW(&m); }
+        if (gy_wants_frame()) { gy_frame(); w_body(); gy_end(); }
+        Sleep(20);
+    }
+    b = gy_get_stats();
+    LOG("%s: 3 s idle, frames +%d, presents +%d, waits %d, paints %d; ", render == GY_RENDER_HYBRID_P ? "mode P" : "mode C", b.frames - a.frames, b.presents - a.presents,
+        gy__c.g1.waits, paints);
+    gy_shutdown();
+    return a.frames == b.frames && a.presents == b.presents && !paints;
+}
+static int t_w_g1_idle(void) {
+    int ok;
+    G1_W_START();
+    ok = g1_idle_case(GY_RENDER_HYBRID_P);
+    ok = g1_idle_case(GY_RENDER_HYBRID_C) && ok;
+    return g1_done(ok);
+}
+static int t_w_g1_minimize(void) {
+    int ok = 1, f0, p0;
+    G1_W_START();
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_minimize")) return g1_done(0);
+    ShowWindow(gy__c.hwnd, SW_MINIMIZE); w_pump_frames(w_body);
+    p0 = gy__c.presents;
+    g1_next();
+    LOG("minimized: presents +%d; ", gy__c.presents - p0);
+    if (gy__c.presents != p0) ok = 0;
+    f0 = gy__c.frames_drawn; p0 = gy__c.presents;
+    ShowWindow(gy__c.hwnd, SW_RESTORE); w_pump_frames(w_body);
+    LOG("restored: frames +%d, presents +%d, last frame %d of %d tiles; ", gy__c.frames_drawn - f0, gy__c.presents - p0, gy__c.dirty_tiles, gy__c.tiles_x * gy__c.tiles_y);
+    if (gy__c.frames_drawn - f0 < 1 || gy__c.presents - p0 < 1) ok = 0;
+    f0 = gy__c.frames_drawn; w_pump_frames(w_body);
+    if (gy__c.frames_drawn != f0) ok = 0;
+    return g1_done(ok);
+}
+
+/* --- w_g1_focus (with the hit test), w_g1_resize_dpi, w_g1_start, w_g1_attach ------------------------ */
+static int t_w_g1_focus(void) {
+    int ok = 1, c0;
+    LRESULT ht;
+    G1_W_START();
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_focus")) return g1_done(0);
+    if (!gy__c.g1.child) { LOG("no child; "); return g1_done(0); }
+    SetFocus(gy__c.g1.child);
+    LOG("SetFocus(child): focus on the %s; ", GetFocus() == gy__c.hwnd ? "parent" : GetFocus() == gy__c.g1.child ? "CHILD" : "nothing (a hidden desktop)");
+    if (GetFocus() == gy__c.g1.child) ok = 0;
+    ht = SendMessageW(gy__c.g1.child, WM_NCHITTEST, 0, MAKELPARAM(10, 10));
+    LOG("WM_NCHITTEST on the child: %d; ", (int)ht);
+    if (ht != HTTRANSPARENT) ok = 0;
+    c0 = w_chk;                                /* a click by posted messages still reaches the parent's check box */
+    PostMessageW(gy__c.hwnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(40, 90)); w_pump_frames(w_body);
+    PostMessageW(gy__c.hwnd, WM_LBUTTONUP, 0, MAKELPARAM(40, 90)); w_pump_frames(w_body);
+    LOG("click: check %d -> %d; ", c0, w_chk);
+    if (w_chk == c0) ok = 0;
+    return g1_done(ok);
+}
+static int t_w_g1_resize_dpi(void) {
+    static const int sz[5][2] = { { 700, 420 }, { 300, 200 }, { 900, 600 }, { 640, 401 }, { 513, 333 } };
+    int ok = 1, i;
+    g1_hist tot;
+    G1_W_START();
+    memset(&tot, 0, sizeof tot);
+    if (!g1_wopen(GY_RENDER_HYBRID_P, 500, 300, "gytest w_g1_resize")) return g1_done(0);
+    for (i = 0; i < 5; i++) {
+        RECT r = { 0, 0, sz[i][0], sz[i][1] };
+        D3D11_TEXTURE2D_DESC td;
+        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        SetWindowPos(gy__c.hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        gy__c.g1.force_path = i & 1;
+        w_pump_frames(w_body);
+        if (!gy__c.g1.bb) { LOG("no back buffer after resize %d; ", i); ok = 0; continue; }
+        gy__c.g1.bb->lpVtbl->GetDesc(gy__c.g1.bb, &td);
+        if ((int)td.Width != gy__c.w || (int)td.Height != gy__c.h || gy__c.g1.fw != gy__c.w || gy__c.g1.fh != gy__c.h) {
+            LOG("size %d: buffers %ux%u, F %dx%d, client %dx%d; ", i, td.Width, td.Height, gy__c.g1.fw, gy__c.g1.fh, gy__c.w, gy__c.h); ok = 0;
+        }
+        if (!g1_frame_rule(&tot)) { LOG("size %d breaks the rule; ", i); ok = 0; }
+    }
+    LOG("5 sizes in mode %c; ", gy__c.g1.mode);
+    g1_hist_log("frames after each resize", &tot);
+    LOG("(WM_DPICHANGED in mode P is not run here: listed); ");
+    return g1_done(ok);
+}
+static int t_w_g1_start(void) {
+    int ok = 1, i, pages = 0, threads;
+    G1_W_START();
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = "gytest w_g1_start", .w = 500, .h = 300, .render = GY_RENDER_CPU })) return g1_done(0);
+    gy__c.g1.worker_hold_ms = 200;
+    gy_render_set(GY_RENDER_GPU);
+    gy_render_set(GY_RENDER_GPU);              /* asked again before the worker ends: no second worker */
+    for (i = 0; i < 50 && gy__c.g1.state == GY__G1_STARTING; i++) {   /* the UI thread draws on the CPU meanwhile */
+        if (i == 10) gy_font_add("Segoe UI", 60, 1);
+        gy_begin(); gy_text("frame %d %c%c", i, 'A' + i % 26, 'a' + (i * 7) % 26); gy_font(i > 10 ? 1 : 0); gy_text("Big %d", i); gy_font(0); gy_end();
+    }
+    threads = gy__c.g1.threads;
+    LOG("%d CPU frames while the worker was held, %d worker thread(s); ", i, threads);
+    if (threads != 1) ok = 0;
+    if (!g1_wait_ready()) { LOG("no device: %s; ", gy_renderer_name()); return g1_done(0); }
+    gy_begin(); gy_text("after"); gy_end();
+    if (!g1_frame_rule(NULL) || !g1_atlas_equal(&pages)) { LOG("the first GPU frame or its atlas differs; "); ok = 0; }
+    else LOG("first GPU frame by the rule, atlas equal (%d pages); ", pages);
+    gy_shutdown();
+    /* the CPU wanted while the worker is held: its device is released on arrival */
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = "gytest w_g1_start 2", .w = 400, .h = 200, .render = GY_RENDER_CPU })) return g1_done(0);
+    gy__c.g1.worker_hold_ms = 200;
+    gy_render_set(GY_RENDER_GPU);
+    gy_render_set(GY_RENDER_CPU);
+    Sleep(400); g1_pump();
+    LOG("CPU asked meanwhile: state %d, device %s, GPU frames %d; ", gy__c.g1.state, gy__c.g1.d.dev ? "KEPT" : "released", gy__c.g1.gpu_frames);
+    if (gy__c.g1.state == GY__G1_READY || gy__c.g1.d.dev) ok = 0;
+    return g1_done(ok);
+}
+static int t_w_g1_attach(void) {
+    int ok = 1, i;
+    HWND h, ctl;
+    LONG_PTR st;
+    G1_W_START();
+    h = w_app_window(500, 300);
+    if (!h) { LOG("no app window; "); return g1_done(0); }
+    ctl = CreateWindowExW(0, L"STATIC", L"app control", WS_CHILD | WS_VISIBLE, 10, 250, 120, 20, h, NULL, GetModuleHandleW(NULL), NULL);
+    st = GetWindowLongPtrW(h, GWL_STYLE);
+    gy_scale_set(1);
+    gy_render_set(GY_RENDER_HYBRID_P);
+    if (!gy_attach(h)) { DestroyWindow(h); return g1_done(0); }
+    gy_isa_set(g_isa);
+    if (!g1_wait_ready()) { DestroyWindow(h); return g1_done(0); }
+    for (i = 0; i < 4; i++) { w_send(h, i); g1_step++; gy_begin(); g1_wbody(); gy_end(); g1_pump(); }
+    LOG("attached: mode %c; ", gy__c.g1.mode ? gy__c.g1.mode : '-');
+    if (gy__c.g1.mode != 'P') ok = 0;
+    else {
+        HWND below = GetWindow(ctl, GW_HWNDNEXT);   /* down the Z order from the app's control */
+        int found = 0;
+        for (; below; below = GetWindow(below, GW_HWNDNEXT)) if (below == gy__c.g1.child) found = 1;
+        LOG("GUICy's child %s the app's control; ", found ? "below" : "NOT below");
+        if (!found) ok = 0;
+        if (!g1_frame_rule(NULL)) { LOG("frame breaks the rule; "); ok = 0; }
+    }
+    gy_shutdown();
+    LOG("after shutdown: style %s, children %d (the app's control); ", GetWindowLongPtrW(h, GWL_STYLE) == st ? "same" : "CHANGED", g1_children(h));
+    if (GetWindowLongPtrW(h, GWL_STYLE) != st || g1_children(h) != 1) ok = 0;
+    DestroyWindow(h);
+    return g1_done(ok);
+}
+
+/* --- w_g1_mode_race: the mode race's rule, with a scripted clock (plans/g1.md 3.7; g1_mode_race) ---- */
+static int g1_race_img, g1_race_image_frames;
+static void g1_race_body(void) {
+    w_body();
+    gy_text("step %d", g1_step);
+    if (g1_race_image_frames) gy_canvas_image(g1_race_img, (gy_rect){ 10, 120, 560, 520 }, 1);   /* the image class */
+}
+static int g1_race_frames(int n, int stop_mode) {   /* changed frames until the mode is stop_mode (or n) */
+    int f;
+    for (f = 0; f < n && gy__c.g1.mode != stop_mode; f++) { gy__c.g1.nev = 0; gy__c.g1.ev[0] = 0; g1_step++; gy_begin(); g1_race_body(); gy_end(); g1_pump(); }
+    return f;
+}
+static int t_w_g1_mode_race(void) {
+    int ok = 1, f;
+    static uint32_t px[64 * 64];
+    G1_W_START();
+    /* P cheaper: the trial keeps mode P */
+    g1_lines[0] = 0; gy_on_log(g1_log_cb, NULL);
+    if (!g1_wopen(GY_RENDER_AUTO, 600, 660, "gytest w_g1_mode_race")) { gy_on_log(NULL, NULL); return g1_done(0); }
+    gy__c.g1.fake_ms = g1_fake; g1_cost[0] = 9; g1_cost[1] = 0.01f; gy__c.g1.fake_present = 0.01f;
+    gy_tiles(0);
+    f = g1_race_frames(400, 'P');
+    LOG("trial after %d frames (no trial while a seen class has under 8 samples: c_n %d %d %d); ", f, gy__c.g1.cost[0].c_n, gy__c.g1.cost[1].c_n, gy__c.g1.cost[2].c_n);
+    f = g1_race_frames(300, 'C');
+    LOG("after 300 more frames: mode %c, trial %s; ", gy__c.g1.mode, gy__c.g1.trial.on ? "running" : "decided");
+    if (gy__c.g1.mode != 'P' || gy__c.g1.trial.on || !strstr(g1_lines, "GUICy renderer: mode P (the GPU presents): over 256 frames it cost")) { LOG("P did not stay; "); ok = 0; }
+    gy__c.g1.fake_ms = NULL;
+    gy_shutdown();
+    /* a void trial: most of its frames are of a class mode C never measured */
+    g1_lines[0] = 0;
+    if (!g1_wopen(GY_RENDER_AUTO, 600, 660, "gytest w_g1_mode_race 2")) { gy_on_log(NULL, NULL); return g1_done(0); }
+    {   int j; for (j = 0; j < 64 * 64; j++) px[j] = 0xFF000000u | (uint32_t)(j * 2654435761u >> 8); }
+    g1_race_img = gy_image_make(64, 64, px, GY_FMT_BGRA_PM);
+    gy__c.g1.fake_ms = g1_fake; g1_cost[0] = 9; g1_cost[1] = 0.01f; gy__c.g1.fake_present = 0.01f;
+    gy_tiles(0);
+    g1_race_image_frames = 0;
+    f = g1_race_frames(400, 'P');
+    g1_race_image_frames = 1;                  /* the trial's frames: image jobs, never seen in mode C */
+    f = g1_race_frames(300, 'C');
+    g1_race_image_frames = 0;
+    LOG("void trial: mode %c, backoff %d, %s; ", gy__c.g1.mode, gy__c.g1.trial_backoff, strstr(g1_lines, "mode P trial void: ") ? "logged" : "NOT LOGGED");
+    if (gy__c.g1.mode != 'C' || gy__c.g1.trial_backoff != 1024 || !strstr(g1_lines, "of 256 frames were of a kind not yet measured in mode C")) ok = 0;
+    /* a resize to twice the pixels clears the backoff and the rings */
+    {   RECT r = { 0, 0, 600, 1320 };
+        AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        SetWindowPos(gy__c.hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        g1_next();
+        LOG("after a resize to %dx%d: backoff %d, c_n %d; ", gy__c.w, gy__c.h, gy__c.g1.trial_backoff, gy__c.g1.cost[1].c_n);
+        if (gy__c.g1.trial_backoff != 0) ok = 0;
+    }
+    gy__c.g1.fake_ms = NULL;
+    gy_on_log(NULL, NULL);
+    return g1_done(ok);
 }

@@ -5,7 +5,7 @@
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
             (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
             Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
-            toolbar's » menu open)
+            toolbar's » menu open; "+g1": every frame drawn by the GPU, when built with GUICY_GPU)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
@@ -25,7 +25,7 @@
 /* --- the app's state ---------------------------------------------------------------------------- */
 static int clicks, middle_clicks, opt_a = 1, grey_out, choice = 1, chip, pick = -1, style;
 static int detail = 3, count = 12, animate, rings = 5, isa_sel, theme_sel, font_sel = 1, scale_sel;
-static int tiles_on = 1, layout_locked, shot_mode;
+static int tiles_on = 1, layout_locked, shot_mode, render_sel;
 static float size = 48, amount = 0.62f, split_pos = 300, split_pos_v = 260;
 static char name[64] = "Lantern", note[128] = "", typed[128] = "Type here: ABC, 日本語, 한국어", layout_line[512] = "";
 static char entered[64] = "";
@@ -161,6 +161,17 @@ static void guide_tile(void) {
     gy_row(3, three);
     if (gy_chips(isas, 3, &isa_sel)) isa_sel = gy_isa_set(isa_sel);
     gy_row(0, NULL);
+    gy_text("Renderer (G1, with GUICY_GPU):");
+    {   static const char *const rends[3] = { "Auto", "CPU", "GPU" };
+        gy_row(3, three);
+        if (gy_chips(rends, 3, &render_sel)) {
+            int r = gy_render_set(render_sel == 0 ? GY_RENDER_AUTO : render_sel == 1 ? GY_RENDER_CPU : GY_RENDER_GPU);
+            if (r == GY_RENDER_CPU) render_sel = 1;
+        }
+        gy_row(0, NULL);
+    }
+    gy_text_wrap(gy_renderer_name());          /* which path draws, and why */
+    gy_text("GPU frames: %d, mode %c, devices lost: %d", s.gpu_frames, s.gpu_mode ? s.gpu_mode : '-', s.gpu_lost);
     if (gy_check("Redraw only the tiles that changed", &tiles_on)) gy_tiles(tiles_on);
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
@@ -702,6 +713,8 @@ int main(int argc, char **argv) {
         shot_mode = 1;
         if (!gy_offscreen(w, h)) { fprintf(stderr, "demo: %s\n", gy_last_error()); return 1; }
         gy_scale_set(1);
+        if (argc >= 6 && !strcmp(argv[5], "+g1"))   /* the GPU draws every frame (G1); the Guide panel says so */
+            render_sel = gy_render_set(GY_RENDER_GPU) == GY_RENDER_GPU ? 2 : 1;
         setup();
         gy_input_mouse(-100, -100);
         if (argc >= 6 && !strcmp(argv[5], "+lock")) {   /* Widgets pinned by the user, its title menu open */
@@ -728,7 +741,7 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */
                 gy_input_mouse((int)(lay_more.x + 14), (int)(lay_more.y + 14)); gy_begin(); ui(); gy_end();
                 gy_input_button(0, 1); gy_begin(); ui(); gy_end();

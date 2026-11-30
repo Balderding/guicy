@@ -975,7 +975,7 @@ typedef struct gy__g1_img { uint32_t gen; int state, off, words; } gy__g1_img;  
 typedef struct gy__g1_t {
     int want;                        /* GY_RENDER_* asked for (desc, gy_render_set, environment) */
     int state, mode;                 /* GY__G1_*; 0, 'P' or 'C' */
-    int lost, no_flip, remote_off, dev_dead, to_c, px_stale, oom_logged, bg_logged, kind_logged, iconic;
+    int lost, no_flip, remote_off, dev_dead, to_c, px_stale, oom_logged, bg_logged, kind_logged, iconic, rel_noted;
     char why[160], name[256], lost_why[96];
     gy__g1_dev d;                    /* the live device, moved from made on the UI thread */
     gy__g1_dev made;                 /* the worker's own result */
@@ -992,7 +992,7 @@ typedef struct gy__g1_t {
     int need_wait, presented, occl, sc_flags;
     LONG_PTR parent_style;
     const int *ord; int nord, ord_w, ord_h; int ord_frame;   /* this frame's draw order, for gy__g1_cpu_full */
-    int64_t img_px, qpf;
+    int64_t img_px, qpf, race_px;        /* race_px: the frame's pixels when mode C's costs were taken */
     int cls, timed, path, draws;     /* this frame: class (-1 none), timed, path in use; draw calls */
     float draw_ms, present_ms, issue_ms;
     gy__g1_cost cost[GY__G1_CLASSES];
@@ -1276,6 +1276,7 @@ static int gy__test_flat_select;                /* and with choices drawn flat, 
 static int gy__test_speed_off;                  /* gytest --speed-off: each context starts with gy_speed(0) */
 #ifdef GUICY_GPU
 static int gy__test_render = -1;                /* gytest_gpu: each context starts with this renderer (-1: the default) */
+static int gy__test_g1_skip_check;               /* gytest_gpu --warp: devices made without the start-up check */
 static void (*gy__test_blend_bad)(int x, int y, uint32_t d, uint32_t s, uint32_t want, uint32_t got);   /* debugging */
 #endif
 static int gy__test_no_more;                    /* gytest --no-more: no », no tab_menu key, no list (g2.md 2.6) */
@@ -1560,6 +1561,7 @@ GY__SMALL static int gy__init(void) {
 #ifdef GUICY_TESTS
     if (gy__test_render >= 0) gy__c.g1.want = gy__test_render;
     gy__c.g1.force_path = -1;
+    if (gy__test_g1_skip_check) gy__c.g1.selftest_bad = 9;
 #endif
     gy__c.g1.want = gy__g1_env(gy__c.g1.want);
     gy__c.g1.cls = -1;
@@ -9539,7 +9541,7 @@ GY__SMALL static int gy__g1_make(gy__g1_dev *m) {
     }
     m->setup_ms = gy__qpc_ms(t0);
 #ifdef GUICY_TESTS
-    if (m->selftest_bad == 9) { m->ok = 1; return 1; }   /* the kit's own debugging: no start-up check */
+    if (m->selftest_bad == 9) { m->ok = 1; return 1; }   /* tests only: no start-up check (the kit's own test, --warp) */
 #endif
     if (!gy__g1_selftest(m)) goto fail;
     m->ok = 1;
@@ -9586,7 +9588,8 @@ GY__SMALL static void gy__g1_release(void) {
     GY__G1_REL(g->ib_srv); GY__G1_REL(g->ib); GY__G1_REL(g->clip_srv); GY__G1_REL(g->clipb);
     GY__G1_REL(g->fd_srv); GY__G1_REL(g->fdb); GY__G1_REL(g->img_srv); GY__G1_REL(g->imgb);
     g->ib_cap = g->clip_cap = g->fd_cap = g->img_cap = 0; g->fw = g->fh = 0; g->cbw = g->cbh = 0;
-    if (g->d.dev || g->d.d3d11) GY__G1_EV('r');
+    if ((g->d.dev || g->d.d3d11) && !g->rel_noted) GY__G1_EV('r');   /* 'r' once per switch: the swap chain's, else the device's */
+    g->rel_noted = 0;
     gy__g1_dev_release(&g->d);
     g->state = GY__G1_OFF; g->mode = 0; g->dev_dead = 0; g->px_stale = 0;
     gy__g1_reset_uploads();
@@ -10185,7 +10188,7 @@ GY__SMALL static void gy__g1_to_c(void) {
         if (g->presented) { SetWindowLongPtrW(gy__c.hwnd, GWL_STYLE, g->parent_style); GY__G1_EV('u'); }
         if (gy__c.hwnd) { gy__present(); GdiFlush(); GY__G1_EV('B'); }
         GY__G1_REL(g->bb);
-        if (g->sc) { GY__G1_REL(g->sc); GY__G1_EV('r'); }
+        if (g->sc) { GY__G1_REL(g->sc); GY__G1_EV('r'); g->rel_noted = 1; }
         DestroyWindow(g->child); g->child = NULL; GY__G1_EV('D');
         g->presented = 0; g->occl = 0; g->waitable = NULL; g->need_wait = 0;
     } else if (gy__c.hwnd) { gy__present(); GdiFlush(); GY__G1_EV('B'); }
@@ -10347,6 +10350,13 @@ GY__SMALL static int gy__g1_handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRES
 GY__SMALL static void gy__g1_resize(int w, int h) {
     gy__g1_t *g = &gy__c.g1;
     HRESULT hr;
+    int64_t px = (int64_t)w * h;
+    if (g->race_px && (px >= 2 * g->race_px || 2 * px <= g->race_px)) {   /* twice or half the pixels: mode C's costs were for another size (3.7) */
+        int c;
+        g->trial_backoff = 0;
+        for (c = 0; c < GY__G1_CLASSES; c++) g->cost[c].c_n = g->cost[c].c_at = 0;
+    }
+    if (!g->race_px || px >= 2 * g->race_px || 2 * px <= g->race_px) g->race_px = px;
     if (!g->child) return;
     MoveWindow(g->child, 0, 0, w, h, FALSE);
     if (!g->sc || g->dev_dead) return;
