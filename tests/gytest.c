@@ -158,6 +158,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #endif
 #include "p1_tests.inc"
 #include "w3_tests.inc"
+#include "w1_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -299,6 +300,35 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "p1_scales", t_p1_scales, 0 },
     { "p1_dirty_exact", t_p1_dirty_exact, 1 },
     { "p1_contrast", t_p1_contrast, 1 },
+    { "w1_counts", t_w1_counts, 1 },               /* W1 (plans/w1.md 4): tables and lists */
+    { "w1_text", t_w1_text, 1 },
+    { "w1_clipper_exact", t_w1_clipper_exact, 1 },
+    { "w1_scroll_bottom", t_w1_scroll_bottom, 1 },
+    { "w1_big", t_w1_big, 1 },
+    { "w1_select_keys", t_w1_select_keys, 1 },
+    { "w1_select_mouse", t_w1_select_mouse, 1 },
+    { "w1_single", t_w1_single, 1 },
+    { "w1_sort", t_w1_sort, 1 },
+    { "w1_resize", t_w1_resize, 1 },
+    { "w1_fit", t_w1_fit, 1 },
+    { "w1_more", t_w1_more, 1 },
+    { "w1_page_cols", t_w1_page_cols, 1 },
+    { "w1_wheel_outer", t_w1_wheel_outer, 1 },
+    { "w1_frozen", t_w1_frozen, 1 },
+    { "w1_lock", t_w1_lock, 1 },
+    { "w1_save_load", t_w1_save_load, 1 },
+    { "w1_scale", t_w1_scale, 1 },
+    { "w1_small", t_w1_small, 1 },
+    { "w1_dirty", t_w1_dirty, 1 },
+    { "w1_focus_walk", t_w1_focus_walk, 1 },
+    { "w1_contrast", t_w1_contrast, 1 },
+    { "w1_tip", t_w1_tip, 1 },
+    { "w1_misuse", t_w1_misuse, 1 },
+    { "w1_table", t_w1_table, 0 },
+    { "w1_table_shrunk", t_w1_table_shrunk, 0 },
+    { "w1_table_more", t_w1_table_more, 0 },
+    { "w1_table_125", t_w1_table_125, 0 },
+    { "w1_list", t_w1_list, 0 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
@@ -416,6 +446,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_w3_password_ime", t_w_w3_password_ime, 1 },
     { "w_w3_clipboard", t_w_w3_clipboard, 1 },
     { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
+    { "w_w1_idle", t_w_w1_idle, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif
@@ -621,6 +652,9 @@ int main(int argc, char **argv) {
         ran++;
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
             printf("SKIP %s: needs the tab list button (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
+        }
+        if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more"))) {   /* W1: they open the column list */
+            printf("SKIP %s: opens the table's column list (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
         gy__test_more_count = 0;

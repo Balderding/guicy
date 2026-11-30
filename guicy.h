@@ -171,6 +171,8 @@ void gy_shutdown(void);
 void gy_input_mouse(int x, int y);
 void gy_input_button(int button, int down);   /* 0 left, 1 right, 2 middle */
 void gy_input_wheel(float notches);           /* + is away from the user (scroll up) */
+void gy_input_wheel_x(float notches);         /* a sideways wheel or touchpad swipe, + to the right (W1: only
+                                                 tables read it; Windows' WM_MOUSEHWHEEL calls it) */
 void gy_input_key(int key, int down);         /* GY_KEY_* or 'A'..'Z', '0'..'9' (Windows key codes) */
 void gy_input_char(uint32_t codepoint);       /* typed text */
 void gy_input_time(unsigned ms);              /* the clock, for tests; a window uses GetTickCount */
@@ -438,6 +440,88 @@ void gy_pane_next(void);
    uses gy_scroll_rows (it draws as a plain gy_section there and gy_last_error says why). */
 void gy_section_sticky(const char *title);
 #endif
+
+/* --- lists and tables ------------------------------------------------------------------------- */
+/* A table on the clipper: the app keeps one gy_table, gy_table_begin draws the header and takes the
+   keys, the app draws only the rows on screen (t.first..t.last: one gy_table_row and one cell call per
+   column), gy_table_end takes the clicks and the wheel. 100 rows and 100,000 cost the same per frame.
+   Columns that do not fit shrink from the right (their text gets an ellipsis), each down to its min,
+   then hide behind a » button that lists them; never a sideways scroll bar. Left / Right, Shift+wheel
+   and a sideways wheel page the non-frozen columns. Every scroll position is exact up to about
+   600,000 rows (at 28 px a row); above that a wheel or key scroll rounds to the float step of the
+   position, while Home, End and the bar's ends stay exact. The hard limit is 50,000,000 rows. */
+enum { GY_COLUMN_SORT = 1,      /* a click on the header (or Enter on it) sorts by this column */
+       GY_COLUMN_LOCK = 2,      /* the developer's lock: the user can never resize it, and no other column's
+                                   resize can squeeze it (final, as every lock) */
+       GY_COLUMN_RIGHT = 4,     /* cells and header right-aligned (numbers) */
+       GY_COLUMN_STRETCH = 8 }; /* spare width is shared by the stretch columns (none: it stays empty);
+                                   once the user resizes one it stops stretching (gy_table.sized) */
+typedef struct gy_column {
+    const char *label;          /* the header text; "##" ids as for widgets; unique in its table */
+    float w;                    /* DIPs: the width the user wants; resizing writes it */
+    float min;                  /* DIPs: never shown narrower (0: 4 em of the theme font) */
+    float def;                  /* DIPs: Shift+Home on its header puts w back to this (0: no reset);
+                                   Ctrl+Shift+Home fits it to its text, as a grip double-click */
+    int flags;                  /* GY_COLUMN_* */
+} gy_column;
+enum { GY_TABLE_MULTI = 1,      /* many rows may be selected (needs sel); else the cursor is the selection */
+       GY_TABLE_STRIPES = 2,    /* every other row on the field colour */
+       GY_TABLE_LOCK = 4,       /* the developer's lock on every column's width */
+       GY_TABLE_NOHEADER = 8 }; /* no header row (a list): no sorting, no resizing, no »; hidden columns
+                                   are paged by Left / Right and the wheels only */
+typedef struct gy_table {       /* the app keeps it between frames; gy_table_init, then set the rest */
+    gy_column *cols;            /* ncols columns, 1..64 (NULL with ncols 0: one stretch column, a list) */
+    int ncols;
+    int nrows;                  /* 0..50,000,000 */
+    int frozen;                 /* the first `frozen` columns always show at the left (0..ncols) */
+    int flags;                  /* GY_TABLE_* */
+    unsigned char *sel;         /* GY_TABLE_MULTI: nrows bytes, one per DATA row, 1 = selected */
+    const int *order;           /* display row -> data row, nrows ints (NULL: the same). The app sorts by
+                                   rebuilding it; sel follows the data, not the place */
+    /* written by GUICy (the app may write them too) */
+    int sort_col, sort_desc;    /* the column sorted by (-1: none), 1 = descending */
+    int cursor, anchor;         /* display rows, -1 = none: the keyboard row, the start of a range */
+    int coloff;                 /* the first non-frozen column shown (clamped every frame) */
+    unsigned long long sized;   /* bit k: stretch column k was resized by the user and takes no share of
+                                   the spare any more; Shift+Home on it clears the bit; saved in the line */
+    /* out, each gy_table_begin */
+    int first, last;            /* the display rows on screen: draw first..last (last < first: none) */
+} gy_table;
+enum { GY_TABLE_SORT = 1,       /* sort_col / sort_desc changed: rebuild order now, before the rows */
+       GY_TABLE_SEL = 2,        /* the selection or the cursor changed */
+       GY_TABLE_ACTIVATE = 4,   /* Enter, or a double-click on a row: the cursor row (from gy_table_end) */
+       GY_TABLE_COLS = 8 };     /* a width or coloff changed (save it if you keep it) */
+/* every field 0 except: sort_col, cursor and anchor -1. Set frozen, sel and order after it */
+void gy_table_init(gy_table *t, gy_column *cols, int ncols, int nrows, int flags);
+/* a table h DIPs high (h <= 0: the rest of the area), full width, never shorter than its header plus
+   one row. Draws the header, takes its keys, fills t->first..t->last; returns GY_TABLE_SORT / SEL /
+   COLS for this frame's keys and header clicks. A bad table (t NULL, ncols outside 0..64, nrows
+   outside 0..50,000,000, a table already open, too few clips, layout or id slots left) draws nothing,
+   sets first 0 and last -1, returns 0 and says why in gy_last_error; gy_table_end is then a no-op */
+int  gy_table_begin(const char *id, gy_table *t, float h);
+/* starts display row i (rows outside first..last draw nothing); 1 when the row is selected. Pushes the
+   data row as an id until the next row, so "##on" in every row is a different widget per row */
+int  gy_table_row(int i);
+/* the next column's cell: 1 when it shows (the next widget fills it, clipped), 0 when the column is
+   hidden or the row is off screen. One widget per cell */
+int  gy_table_cell(void);
+/* gy_table_cell plus one line of text, cut with an ellipsis when it does not fit (the hovered cell's
+   whole text is then its tooltip); right-aligned in a GY_COLUMN_RIGHT column. Formats as gy_text (no
+   width or zero-padding: use your own snprintf and "%s"); a hidden cell formats nothing */
+void gy_table_text(const char *fmt, ...);
+/* ends the table: row clicks, double-clicks, the wheels, the scroll bar. Returns GY_TABLE_SEL /
+   ACTIVATE / COLS for what happened since gy_table_begin (a click shows from the next pass) */
+int  gy_table_end(void);
+/* a list in one call: one stretch column, no header, row text from text(u, data row), called only for
+   the rows on screen. t->cols NULL and ncols 0. Returns gy_table_end's flags */
+int  gy_list(const char *id, gy_table *t, float h, const char *(*text)(void *u, int row), void *u);
+/* the user's part as one ini line: "gyt1:<sort_col>,<desc>,<coloff>,<sized hex>:<w0>,<w1>,..." (DIPs,
+   one decimal). 1 on success, 0 when cap is too small (buf then empty) */
+int  gy_table_save(const gy_table *t, char *buf, int cap);
+/* 1: loaded. 0: refused and t exactly as before (wrong prefix or column count, a bad or out-of-range
+   number, a sized bit on a column that does not stretch). A locked column keeps its width and its
+   sized bit; a width under its column's min loads as the min */
+int  gy_table_load(gy_table *t, const char *line);
 
 /* --- popups and menus (they sit on a layer above everything) ------------------------------------ */
 int  gy_context_begin(void);                  /* after a widget: 1 while its right-click menu is open */
@@ -893,7 +977,8 @@ typedef struct gy__lay {
 #endif
 } gy__lay;
 enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PANE_B, GY__L_TILE, GY__L_POPUP,
-       GY__L_DOCK, GY__L_PANE_N };            /* P1: a dock's strip, a pane of gy_splitn */
+       GY__L_DOCK, GY__L_PANE_N,              /* P1: a dock's strip, a pane of gy_splitn */
+       GY__L_TCELL };                         /* W1: a table's cell (one widget, clipped to its column) */
 
 /* --- P1: items rows, N-way splits, sticky headings -------------------------------------------- */
 #define GY__IROWS 128                          /* item rows remembered between frames */
@@ -1029,6 +1114,7 @@ typedef struct gy__os_t {
     /* the clipboard (W3): every clipboard call goes through these, so a test never touches the real one */
     BOOL (WINAPI *clip_open)(HWND); BOOL (WINAPI *clip_close)(void); BOOL (WINAPI *clip_empty)(void);
     HANDLE (WINAPI *clip_get)(UINT); HANDLE (WINAPI *clip_set)(UINT, HANDLE);
+    DWORD (WINAPI *sys_color)(int);            /* W1: GetSysColor (a test gives High Contrast Black's) */
 #ifdef GUICY_GPU
     int (*remote)(void);                       /* G1: a remote desktop session (tests flip it) */
     HRESULT (*adapter_desc)(IDXGIAdapter1 *, DXGI_ADAPTER_DESC1 *);   /* G1: the adapter's name and ids */
@@ -1040,7 +1126,7 @@ static int gy__remote_session(void) { return GetSystemMetrics(SM_REMOTESESSION) 
 static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { return a->lpVtbl->GetDesc1(a, d); }
 #endif
 static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, GetTickCount, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
-                          OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData
+                          OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData, GetSysColor
 #ifdef GUICY_GPU
     , gy__remote_session, gy__adapter_desc1
 #endif
@@ -1139,6 +1225,33 @@ typedef struct gy__g1_t {
 } gy__g1_t;
 #endif
 
+/* --- W1: the open table's frame scratch (one table open at a time; a member of the context) --------- */
+#define GY__TCOLS 64
+typedef struct gy__tb {
+    gy_table *t;                               /* the open table, NULL when none */
+    gy_column *cols;                           /* t->cols, or `one` for a list */
+    gy_column one;                             /* a list's one stretch column */
+    int nc, fz, header;                        /* columns, frozen (clamped), a header row is drawn */
+    uint32_t id, hid, bid, mid, sid;           /* the table (slot), header stop, body stop (scroll slot), the » and
+                                                  its list's popup id, the » list's slot */
+    gy__ir T, H, B, in, view, mr;              /* table, header, body box, body content, the body's clip, the » */
+    int64_t top, content;                      /* display row 0's top (px, exact), nrows * pitch */
+    int pitch;                                 /* the row step, px */
+    int x[GY__TCOLS], w[GY__TCOLS];            /* each column's shown x and width, px; w 0: hidden */
+    int w0[GY__TCOLS];                         /* the width before the spare was shared (what a resize's room counts) */
+    int clip[GY__TCOLS];                       /* one clip per shown column (its x span inside view) */
+    int R, mw, mwv, lastshown, cmax;           /* the scrolling room, the » with its gap (now; when shown),
+                                                  the last scrolling column shown, the largest useful coloff */
+    int row, cell, row_y, row_sel, row_hot;    /* the row started by gy_table_row (-1: none or off screen) */
+    int cell_lay, flags, bflags, hover;        /* the TCELL lay; gy_table_end's flags, begin's; the row under the mouse */
+    int fitk, fitmax;                          /* a fit asked this frame (column, -1), the widest text seen */
+    int hclip, nlay0, id0, rowid, list_on;     /* the header's clip; nlay / id_depth before begin; a row id pushed;
+                                                  the » list was drawn (list_r its rect) */
+    int nested, kshow, fzerr;                  /* refused tables opened inside this one; the cursor outline shows; the frozen note was set */
+    gy__ir list_r;
+    gy_color rowtext;                          /* text and cursor outline on select / button_hot rows */
+} gy__tb;
+
 /* --- the context: one, implicit ---------------------------------------------------------------- */
 typedef struct gy__ctx {
     int ready;
@@ -1175,7 +1288,7 @@ typedef struct gy__ctx {
     unsigned now, last_press_t[3];
     int last_press_x[3], last_press_y[3];
     int test_clock;
-    float wheel;
+    float wheel, wheel_x;                      /* W1: wheel_x, the sideways wheel */
     int keys_down[256];
     struct { int key, mods, used; } kev[64];
     int nkev;
@@ -1359,6 +1472,12 @@ typedef struct gy__ctx {
     int moves_pending;                         /* moves since the last gy_begin that asked for a frame (S2 cancel) */
     int test_norender;                         /* test only (like test_clock): gy_end skips gy__render and
                                                   the present; the audit driver's forced frames set it */
+
+    /* tables (W1) */
+    gy__tb tb;
+#ifdef GUICY_TESTS
+    int nfmt;                                  /* test only: gy__vfmt calls this frame */
+#endif
 
     /* the window */
     HWND hwnd;
@@ -1798,6 +1917,7 @@ gy_stats gy_get_stats(void) {
 void gy_input_time(unsigned ms) { gy__c.now = ms; gy__c.test_clock = 1; }
 void gy_input_mouse(int x, int y) { gy__c.mx = x; gy__c.my = y; gy__c.input_gen++; }
 void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; gy__c.input_gen++; }
+void gy_input_wheel_x(float notches) { gy__c.wheel_x += notches; gy__c.edge = 1; gy__c.input_gen++; }
 void gy_input_button(int b, int down) {
     if (b < 0 || b > 2) return;
     gy__c.edge = 1; gy__c.input_gen++;
@@ -2020,7 +2140,7 @@ GY__SMALL static void gy__monitor_update(void) {
 
 /* high contrast: with Windows' high contrast on, the colours come from the system's, and they switch
    live (WM_SETTINGCHANGE); the app's own colours come back when it goes off */
-static gy_color gy__sys(int i) { COLORREF c = GetSysColor(i); return GY_RGB(GetRValue(c), GetGValue(c), GetBValue(c)); }
+static gy_color gy__sys(int i) { COLORREF c = gy__os.sys_color(i); return GY_RGB(GetRValue(c), GetGValue(c), GetBValue(c)); }
 GY__SMALL static void gy__contrast_check(void) {
     HIGHCONTRASTW hc;
     int on;
@@ -2409,6 +2529,9 @@ static void gy__draw_icon(int kind, int x, int y, int size, gy_color col) {
 /* --- a tiny printf: %d %i %u %x %c %s %f %.Nf %% ------------------------------------------------- */
 static int gy__vfmt(char *out, int cap, const char *f, va_list ap) {
     int n = 0;
+#ifdef GUICY_TESTS
+    gy__c.nfmt++;                              /* W1: the format count */
+#endif
 #define GY__PUT(ch) do { if (n < cap - 1) out[n] = (char)(ch); n++; } while (0)
     for (; *f; f++) {
         int prec = -1;
@@ -5073,12 +5196,10 @@ void gy_scroll_rows(int n, int *first, int *last) {
     *first = f; *last = e;
 }
 
+static void gy__scroll_close(gy__lay *l, float content, int any_wheel);
 void gy_scroll_end(void) {
     gy__lay *l;
-    gy__st *st;
-    gy__ir view, bar, thumb;
-    uint32_t id;
-    int hot, held, content;
+    int content;
     gy__items_end_check("gy_scroll_end");
     l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_SCROLL) return;
@@ -5086,13 +5207,24 @@ void gy_scroll_end(void) {
     if (l->stk) gy__stk_end(l);                /* P1 full: the pinned heading; the clip back */
 #endif
     gy_id_pop();
+    content = gy__lay_bottom(l) - l->area.y + l->tail;
+    gy__scroll_close(l, (float)content, 1);
+}
+/* the end of a scroll region from its content height on (W1's table shares it): the lay goes, the wheel,
+   the bar. l must be the top lay. any_wheel 0 (a table): the wheel is taken only when the region can
+   scroll, else it stays for an outer region */
+static void gy__scroll_close(gy__lay *l, float content, int any_wheel) {
+    gy__st *st;
+    gy__ir view, bar, thumb;
+    uint32_t id;
+    int hot, held;
+    if (gy__c.nlay < 2 || l != &GY__L || l->kind != GY__L_SCROLL) return;
     id = l->id;
     st = gy__state(id);
-    content = gy__lay_bottom(l) - l->area.y + l->tail;
-    st->f1 = (float)content;
+    st->f1 = content;
     view = gy__c.clips[l->clip];
     gy__c.nlay--;
-    if (gy__mouse_in(view) && gy__c.wheel != 0) {   /* the innermost region under the mouse takes the wheel */
+    if (gy__mouse_in(view) && gy__c.wheel != 0 && (any_wheel || st->f1 > st->f2 + 0.5f)) {   /* the innermost region under the mouse takes the wheel */
         st->f0 -= gy__c.wheel * (float)(GY__S.row_h * 3);
         gy__c.wheel = 0;
         st->f0 = gy__clampf(st->f0, 0, gy__maxf(0, st->f1 - st->f2));
@@ -8497,8 +8629,9 @@ void gy_begin(void) {
 #ifdef GUICY_TILING_FULL
     gy__c.stk_full_err = 0;
 #endif
+    gy__c.tb.t = NULL;                         /* W1: a table an app left open does not reach this frame */
 #ifdef GUICY_TESTS
-    gy__c.ntexts = 0;
+    gy__c.ntexts = 0; gy__c.nfmt = 0;
 #endif
 }
 
@@ -9007,6 +9140,10 @@ void gy_end(void) {
 #if defined(GUICY_GPU) && defined(GUICY_TESTS)
     gy__g1_ev('E');
 #endif
+    if (gy__c.tb.t) {                          /* W1: a table left open: its lays and ids go */
+        gy__set_error("gy_table", "gy_table_end missing");
+        gy__c.nlay = gy__c.tb.nlay0; gy__c.id_depth = gy__c.tb.id0; gy__c.tb.t = NULL;
+    }
     if (gy__c.ir_open) gy__items_close("gy_end");   /* P1: a row, then docks and panes the app left open */
     while (gy__c.nlay > 1 && (GY__L.kind == GY__L_DOCK || GY__L.kind == GY__L_PANE_N)) {
         if (GY__L.kind == GY__L_DOCK) { gy_dock_end(); gy__set_error("gy_dock", "left open, no gy_dock_end"); }
@@ -9104,7 +9241,7 @@ void gy_end(void) {
 #ifdef GUICY_TESTS
     gy__memcpy(gy__c.kev_last, gy__c.kev, sizeof gy__c.kev); gy__c.nkev_last = gy__c.nkev;
 #endif
-    gy__c.nkev = 0; gy__c.nchars = 0; gy__c.wheel = 0; gy__c.edge = 0;
+    gy__c.nkev = 0; gy__c.nchars = 0; gy__c.wheel = 0; gy__c.wheel_x = 0; gy__c.edge = 0;
     gy__c.more_nkeys = 0;                      /* a key typed after the list closed reaches the app next frame */
 }
 
@@ -12379,6 +12516,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp));
         gy_input_button(msg == WM_LBUTTONUP ? 0 : msg == WM_RBUTTONUP ? 1 : 2, 0); gy__ask(2); return 1;
     case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;
+    case WM_MOUSEHWHEEL: gy_input_wheel_x((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;   /* W1: tables page */
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (msg == WM_SYSKEYDOWN && wp == VK_F4) return 0;   /* Alt+F4 still closes */
         gy_input_key((int)wp, 1); gy__ask(2); return 1;
@@ -12894,6 +13032,680 @@ void gy_split(const char *id, int dir, float *pos, float def) {   /* *pos and de
     float p = *pos * gy__c.scale;
     gy__split_px(id, dir, &p, def * gy__c.scale);
     *pos = p / gy__c.scale;
+}
+
+/* --- tables (W1, plans/w1.md): one table open at a time; its frame scratch is gy__c.tb ----------------
+   Built for size: the per-table work (begin with the header and keys, end with the clicks, the room and
+   resize sums). Built for speed: the fit and everything per row or cell (row, cell, text, the selection).
+   Slots: the table's id (i0 the column being dragged + 1, i1 the header cursor, i2 bit 1 the body used
+   by keys, bit 2 the Locked note shown for this drag or key run; f0 / f1 the drag's start x and width),
+   id ^ 0x4D0E (i0 the » list's highlighted row, f0 the paging wheel's remainder), the body's id (the
+   scroll slot: f0 the position, f1 the content, f2 the view). Nothing else lives between frames. */
+#define GY__TB (gy__c.tb)
+static int gy__tb_locked(int k) { return (GY__TB.cols[k].flags & GY_COLUMN_LOCK) || (GY__TB.t->flags & GY_TABLE_LOCK); }
+static int gy__tb_minpx(int k) { const gy_column *c = &GY__TB.cols[k]; return c->min > 0 ? gy__rnd(c->min * gy__c.scale) : gy__px(4.0f); }
+static int gy__tb_wantpx(int k) { return gy__maxi(gy__tb_minpx(k), gy__rnd(GY__TB.cols[k].w * gy__c.scale)); }
+static int gy__tb_floor(int k) { return gy__tb_locked(k) ? gy__tb_wantpx(k) : gy__tb_minpx(k); }
+static int gy__tb_stretchy(int k) {            /* takes a share of the spare */
+    return (GY__TB.cols[k].flags & GY_COLUMN_STRETCH) && !gy__tb_locked(k) && !(k < 64 && (GY__TB.t->sized >> k & 1));
+}
+static uint32_t gy__hash2(uint32_t seed, uint32_t a, uint32_t b) {   /* FNV-1a over a and b from seed, never 0 */
+    uint32_t h = seed ^ 2166136261u;
+    int i;
+    for (i = 0; i < 4; i++) { h ^= (a >> (8 * i)) & 0xFF; h *= 16777619u; }
+    for (i = 0; i < 4; i++) { h ^= (b >> (8 * i)) & 0xFF; h *= 16777619u; }
+    return h | 1;
+}
+
+/* the column fit (w1.md 2.4): frozen columns, then the longest run from coloff whose floors fit, widths
+   left first (the rightmost gives way first, each down to its floor), the spare to the stretch columns */
+static void gy__tb_fit(int W) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    int nc = b->nc, fz = b->fz, k, used = 0, sf = 0, need, R, A, sum, spare, ns, x, all;
+    for (k = 0; k < nc; k++) b->w[k] = b->w0[k] = 0;
+    for (k = 0; k < fz; k++) sf += gy__tb_floor(k);
+    need = fz < nc ? gy__tb_floor(t->coloff) + b->mwv : 0;
+    for (k = 0; k < fz; k++) {                 /* 1. the frozen columns */
+        int f = gy__tb_floor(k);
+        sf -= f;
+        b->w[k] = gy__maxi(f, gy__mini(gy__tb_wantpx(k), W - used - sf - need));
+        used += b->w[k];
+    }
+    R = b->R = W - used;
+    b->mw = 0; b->lastshown = t->coloff - 1;
+    for (sum = 0, k = 0; k < fz; k++) sum += gy__tb_floor(k);
+    if (sum > W) {                             /* the frozen floors alone pass W: nothing scrolls */
+        if (fz < nc) b->mw = b->mwv;
+        if (!b->fzerr) { char m[64]; gy__fmt(m, (int)sizeof m, "the frozen columns need %d DIPs", gy__rnd((float)sum / gy__c.scale)); gy__set_error("gy_table", m); b->fzerr = 1; }
+    } else if (fz < nc) {                      /* 2. which scrolling columns show */
+        for (all = 0, k = t->coloff; k < nc; k++) all += gy__tb_floor(k);
+        if (t->coloff == fz && all <= R) b->lastshown = nc - 1;
+        else {
+            b->mw = b->mwv; A = R - b->mw;
+            sum = gy__tb_floor(t->coloff); b->lastshown = t->coloff;
+            while (b->lastshown + 1 < nc && sum + gy__tb_floor(b->lastshown + 1) <= A) sum += gy__tb_floor(++b->lastshown);
+        }
+        A = R - b->mw;                         /* 3. their widths, left first */
+        for (sum = 0, k = t->coloff; k <= b->lastshown; k++) sum += gy__tb_floor(k);
+        for (used = 0, k = t->coloff; k <= b->lastshown; k++) {
+            int f = gy__tb_floor(k);
+            sum -= f;
+            b->w[k] = gy__maxi(f, gy__mini(gy__tb_wantpx(k), A - used - sum));
+            used += b->w[k];
+        }
+    }
+    for (k = 0; k < nc; k++) b->w0[k] = b->w[k];
+    for (spare = W - b->mw, k = 0; k < nc; k++) spare -= b->w[k];
+    for (ns = 0, k = 0; k < nc; k++) if (b->w[k] && gy__tb_stretchy(k)) ns++;
+    if (spare > 0 && ns) {                     /* 4. the spare, in whole px, the leftover to the last */
+        int each = spare / ns, last = -1;
+        for (k = 0; k < nc; k++) if (b->w[k] && gy__tb_stretchy(k)) { b->w[k] += each; last = k; }
+        b->w[last] += spare - each * ns;
+    }
+    for (x = b->in.x, k = 0; k < nc; k++) { b->x[k] = x; x += b->w[k]; }   /* 5. abutting */
+}
+/* the largest useful coloff: the smallest c whose floors c..nc-1 fit (c == frozen: without the ») */
+static int gy__tb_coloff_max(void) {
+    gy__tb *b = &GY__TB;
+    int c, k, s;
+    if (b->fz >= b->nc) return b->fz;
+    for (c = b->fz; c < b->nc; c++) {
+        for (s = 0, k = c; k < b->nc; k++) s += gy__tb_floor(k);
+        if (s <= (c == b->fz ? b->R : b->R - b->mwv)) return c;
+    }
+    return b->nc - 1;
+}
+/* coloff clamped (the window may have grown), then the fit */
+GY__SMALL static void gy__tb_layout(void) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    t->coloff = b->fz >= b->nc ? b->fz : gy__clampi(t->coloff, b->fz, b->nc - 1);
+    gy__tb_fit(b->in.w);
+    b->cmax = gy__tb_coloff_max();
+    if (t->coloff > b->cmax) { t->coloff = b->cmax; gy__tb_fit(b->in.w); }
+}
+/* the widest column k can be shown at with every other shown column at least at its floor and the
+   shown set unchanged; never under its shown width */
+GY__SMALL static int gy__tb_room(int k) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    int j, r;
+    if (k < b->fz) {
+        r = b->in.w - b->mw;
+        for (j = 0; j < k; j++) r -= b->w0[j];
+        for (j = k + 1; j < b->fz; j++) r -= gy__tb_floor(j);
+        for (j = t->coloff; j <= b->lastshown; j++) r -= gy__tb_floor(j);
+    } else {
+        r = b->R - b->mw;
+        for (j = t->coloff; j < k; j++) r -= b->w0[j];
+        for (j = k + 1; j <= b->lastshown; j++) r -= gy__tb_floor(j);
+    }
+    return gy__maxi(r, b->w[k]);
+}
+/* "Locked: <label>" for 2 s, the label up to "##" */
+GY__SMALL static void gy__tb_note(int k) {
+    char nm[64];
+    const char *s = GY__TB.cols[k].label ? GY__TB.cols[k].label : "";
+    int n = (int)(gy__label_end(s) - s);
+    if (n > 63) n = 63;
+    gy__memcpy(nm, s, (size_t)n); nm[n] = 0;
+    gy__refuse_name(n ? nm : "this column");
+}
+/* the gate: 1 when column k may be resized; a refusal (on a press or a key) says so */
+static int gy__tb_may_size(int k, int say) {
+    if (!gy__tb_locked(k)) return 1;
+    if (say) gy__tb_note(k);
+    return 0;
+}
+/* a user resize of column k to px (shown px), through the gate, the min and the room. A stretch column
+   with spare hands its share into w (its sized bit); a stop at a locked column says so once a run */
+GY__SMALL static int gy__tb_resize(int k, int px, int force) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__st *st = gy__state(b->id);
+    int room = gy__tb_room(k), j;
+    if (!gy__tb_may_size(k, 1)) return 0;
+    px = gy__maxi(px, gy__tb_minpx(k));
+    if (px > room) {
+        int lk = -1;
+        for (j = k + 1; j < b->nc && lk < 0; j++) if (b->w[j] && gy__tb_locked(j)) lk = j;
+        if (lk >= 0 && !(st->i2 & 4)) { gy__tb_note(lk); st->i2 |= 4; }
+        px = room;
+    }
+    if (px == b->w[k] && (!force || !(b->cols[k].flags & GY_COLUMN_STRETCH) || (t->sized >> k & 1))) return 0;   /* a press that never moved: nothing */
+    if (b->cols[k].flags & GY_COLUMN_STRETCH) t->sized |= 1ull << k;
+    b->cols[k].w = (float)px / gy__c.scale;
+    b->w[k] = px;
+    b->flags |= GY_TABLE_COLS; gy__ask(1);
+    return 1;
+}
+/* coloff to show column k (a hidden one left of coloff, or right of the shown set) */
+GY__SMALL static void gy__tb_show(int k) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    int c0 = t->coloff;
+    if (k < b->fz || k >= b->nc) return;
+    if (k < t->coloff) { t->coloff = k; gy__tb_fit(b->in.w); }
+    while (k > b->lastshown && t->coloff < b->cmax) { t->coloff++; gy__tb_fit(b->in.w); }
+    if (t->coloff != c0) { b->flags |= GY_TABLE_COLS; gy__ask(1); }
+}
+GY__SMALL static void gy__tb_page(int d) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    int c = gy__clampi(t->coloff + d, b->fz, gy__maxi(b->fz, b->cmax));
+    if (b->fz >= b->nc || c == t->coloff) return;
+    t->coloff = c; gy__tb_fit(b->in.w);
+    b->flags |= GY_TABLE_COLS; gy__ask(1);
+}
+
+/* the selection, in display rows (a..b any order); single mode keeps no bytes */
+enum { GY__SEL_ONE, GY__SEL_TOGGLE, GY__SEL_RANGE, GY__SEL_ADD, GY__SEL_ALL };
+static int gy__tb_data(const gy_table *t, int i) { int d = t->order ? t->order[i] : i; return d >= 0 && d < t->nrows ? d : -1; }
+static int gy__tb_multi(const gy_table *t) { return (t->flags & GY_TABLE_MULTI) && t->sel; }
+static void gy__tb_sel(gy_table *t, int op, int a, int b) {
+    int lo = gy__mini(a, b), hi = gy__maxi(a, b), i, d;
+    if (!gy__tb_multi(t) || t->nrows <= 0) return;
+    if (op == GY__SEL_ALL) { gy__memset(t->sel, 1, (size_t)t->nrows); return; }
+    lo = gy__clampi(lo, 0, t->nrows - 1); hi = gy__clampi(hi, 0, t->nrows - 1);
+    if (op == GY__SEL_ONE || op == GY__SEL_RANGE) gy__memset(t->sel, 0, (size_t)t->nrows);
+    if (op == GY__SEL_TOGGLE) { if ((d = gy__tb_data(t, lo)) >= 0) t->sel[d] ^= 1; return; }
+    if (op == GY__SEL_ONE) hi = lo;
+    if (!t->order) { gy__memset(t->sel + lo, 1, (size_t)(hi - lo + 1)); return; }
+    for (i = lo; i <= hi; i++) if ((d = gy__tb_data(t, i)) >= 0) t->sel[d] = 1;
+}
+static int gy__tb_owned(int mods, int key) {
+    int i, code = GY_KEYCODE(mods, key);
+    for (i = 0; i < gy__c.nowned; i++) if (gy__c.owned[i] == code) return 1;
+    return 0;
+}
+static int gy__tb_key(int key, int mods) { return !gy__tb_owned(mods, key) && gy__take_key(key, mods); }
+
+/* the header stop's keys (w1.md 3.4) */
+GY__SMALL static void gy__tb_header_keys(void) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__st *st = gy__state(b->id);
+    int k = gy__clampi(st->i1, 0, b->nc - 1), any = 0, d;
+    if (gy__c.kfocus != b->hid || gy__c.focus) return;
+    if (gy__tb_key(GY_KEY_LEFT, 0)) { k = gy__maxi(0, k - 1); any = 1; }
+    if (gy__tb_key(GY_KEY_RIGHT, 0)) { k = gy__mini(b->nc - 1, k + 1); any = 1; }
+    if (any) { st->i1 = k; gy__tb_show(k); gy__ask(1); }
+    if ((gy__tb_key(GY_KEY_ENTER, 0) || gy__tb_key(GY_KEY_SPACE, 0)) && (b->cols[k].flags & GY_COLUMN_SORT)) {
+        if (t->sort_col == k) t->sort_desc = !t->sort_desc; else { t->sort_col = k; t->sort_desc = 0; }
+        b->flags |= GY_TABLE_SORT; gy__ask(1);
+    }
+    d = 0;
+    if (gy__tb_key(GY_KEY_RIGHT, GY_MOD_SHIFT)) d += gy__rnd(8 * gy__c.scale);
+    if (gy__tb_key(GY_KEY_LEFT, GY_MOD_SHIFT)) d -= gy__rnd(8 * gy__c.scale);
+    if (gy__tb_key(GY_KEY_RIGHT, GY_MOD_SHIFT | GY_MOD_CTRL)) d += gy__rnd(gy__c.scale);
+    if (gy__tb_key(GY_KEY_LEFT, GY_MOD_SHIFT | GY_MOD_CTRL)) d -= gy__rnd(gy__c.scale);
+    if (d && b->w[k]) { if (gy__tb_resize(k, b->w[k] + d, 1)) gy__tb_fit(b->in.w); }
+    else if (d) (void)gy__tb_may_size(k, 1);
+    if (gy__tb_key(GY_KEY_HOME, GY_MOD_SHIFT) && gy__tb_may_size(k, 1)) {   /* back to def; it stretches again */
+        if (b->cols[k].def > 0) b->cols[k].w = (float)gy__mini(gy__rnd(b->cols[k].def * gy__c.scale), gy__tb_room(k)) / gy__c.scale;
+        t->sized &= ~(1ull << k);
+        b->flags |= GY_TABLE_COLS; gy__ask(1); gy__tb_fit(b->in.w);
+    }
+    if (gy__tb_key(GY_KEY_HOME, GY_MOD_SHIFT | GY_MOD_CTRL) && gy__tb_may_size(k, 1) && b->w[k]) b->fitk = k;
+    if (gy__c.nkev && !d) st->i2 &= ~4;        /* a key that is not a resize ends the run of the Locked note */
+}
+/* the body stop's keys (w1.md 3.4): the cursor, the selection, Enter, Left / Right paging; the scroll
+   position follows the cursor before the scroll lay opens */
+GY__SMALL static void gy__tb_body_keys(gy__st *sb) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__st *st = gy__state(b->id);
+    int n = t->nrows, page = gy__maxi(1, b->B.h / b->pitch - 1), multi = gy__tb_multi(t), c = t->cursor, m, mv = 0, md = 0;
+    static const int mods3[3] = { 0, GY_MOD_SHIFT, GY_MOD_CTRL };
+    if (gy__c.kfocus != b->bid || gy__c.focus) return;
+    for (m = 0; m < 3; m++) {
+        int a = mods3[m], c0 = c < 0 ? 0 : c;
+        if (n <= 0) break;
+        if (gy__tb_key(GY_KEY_DOWN, a)) { c = c < 0 ? 0 : gy__mini(n - 1, c + 1); mv = 1; md = a; }
+        if (gy__tb_key(GY_KEY_UP, a)) { c = c < 0 ? 0 : gy__maxi(0, c - 1); mv = 1; md = a; }
+        if (gy__tb_key(GY_KEY_PGDN, a)) { c = c < 0 ? 0 : gy__mini(n - 1, c0 + page); mv = 1; md = a; }
+        if (gy__tb_key(GY_KEY_PGUP, a)) { c = c < 0 ? 0 : gy__maxi(0, c0 - page); mv = 1; md = a; }
+        if (gy__tb_key(GY_KEY_HOME, a)) { c = 0; mv = 1; md = a; }
+        if (gy__tb_key(GY_KEY_END, a)) { c = n - 1; mv = 1; md = a; }
+    }
+    if (mv) {
+        int a0 = t->anchor >= 0 ? t->anchor : t->cursor >= 0 ? t->cursor : c;
+        t->cursor = c;
+        if (!multi) t->anchor = c;
+        else if (md == GY_MOD_SHIFT) { t->anchor = a0; gy__tb_sel(t, GY__SEL_RANGE, a0, c); }
+        else if (md == 0) { t->anchor = c; gy__tb_sel(t, GY__SEL_ONE, c, c); }
+        if (c == n - 1) sb->f0 = sb->f1 - sb->f2;   /* the exact end (2.7) */
+        else if (c == 0) sb->f0 = 0;
+        else {
+            sb->f0 = gy__minf(sb->f0, (float)((int64_t)c * b->pitch));
+            sb->f0 = gy__maxf(sb->f0, (float)((int64_t)(c + 1) * b->pitch - b->B.h));
+        }
+        b->flags |= GY_TABLE_SEL;
+    }
+    if (multi && t->cursor >= 0 && gy__tb_key(GY_KEY_SPACE, 0)) { t->anchor = t->cursor; gy__tb_sel(t, GY__SEL_ONE, t->cursor, t->cursor); b->flags |= GY_TABLE_SEL; mv = 1; }
+    if (multi && t->cursor >= 0 && gy__tb_key(GY_KEY_SPACE, GY_MOD_CTRL)) { t->anchor = t->cursor; gy__tb_sel(t, GY__SEL_TOGGLE, t->cursor, t->cursor); b->flags |= GY_TABLE_SEL; mv = 1; }
+    if (multi && n > 0 && gy__tb_key('A', GY_MOD_CTRL)) { gy__tb_sel(t, GY__SEL_ALL, 0, 0); b->flags |= GY_TABLE_SEL; mv = 1; }
+    if (t->cursor >= 0 && gy__tb_key(GY_KEY_ENTER, 0)) { b->bflags |= GY_TABLE_ACTIVATE; mv = 1; }
+    if (gy__tb_key(GY_KEY_LEFT, 0)) { gy__tb_page(-1); mv = 1; }
+    if (gy__tb_key(GY_KEY_RIGHT, 0)) { gy__tb_page(1); mv = 1; }
+    if (mv) { st->i2 |= 1; gy__ask(1); }
+}
+
+/* the » list's rows: the non-frozen columns, the shown ones marked (gy__more stops a label at "##") */
+static const char *gy__tb_more_label(void *u, int i, int *flags) {
+    gy__tb *b = (gy__tb *)u;
+    int k = b->fz + i;
+    *flags = k >= b->t->coloff && k <= b->lastshown ? GY__MORE_SHOWN : 0;
+    return b->cols[k].label ? b->cols[k].label : "";
+}
+
+/* the header row (w1.md 2.9 steps 4 and 5): under its own clip the cells, labels, sort marks, grips;
+   under the parent's the line, the frozen divider, the focus stops, the » and its list */
+GY__SMALL static void gy__tb_header(void) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__st *st = gy__state(b->id), *ss = gy__state(b->sid);
+    int k, p = GY__L.clip, hh = GY__S.row_h / 3, mark = hh + GY__S.gap, stop = 0, hit;
+    gy__ir H = b->H;
+    gy__more_t m;
+    b->hclip = gy__clip_push(H);
+    GY__L.clip = b->hclip;
+    gy__box(H, GY__T.card, 0, (float)GY__S.radius, 0);
+    if (st->i0 && !gy__c.down[0]) st->i0 = 0;   /* a drag ended */
+    for (k = 0; k < b->nc; k++) {
+        const gy_column *c = &b->cols[k];
+        const char *lab = c->label ? c->label : "", *end = gy__label_end(lab);
+        gy__ir C = { b->x[k], H.y, b->w[k], H.h }, G, L;
+        uint32_t hc = gy__hash(lab, b->id), gid = hc ^ 0x6219u;
+        int ghot, gheld, hot, held, lw, maxw, sorted = t->sort_col == k, x, dw;
+        if (!b->w[k]) continue;
+        if ((c->flags & GY_COLUMN_SORT) || !gy__tb_locked(k)) stop = 1;
+        G = (gy__ir){ C.x + C.w - GY__S.split / 2, H.y, GY__S.split, H.h };
+        L = C; L.w = gy__maxi(0, C.w - GY__S.split / 2);
+        (void)gy__button_logic(gid, G, &ghot, &gheld);
+        if (ghot && gy__c.pressed[0]) {        /* a press on the grip: a drag or a fit, never a sort */
+            if (!gy__tb_may_size(k, 1)) gy__c.active = 0;
+            else if (gy__c.dbl[0]) { b->fitk = k; gy__c.active = 0; }
+            else { st->i0 = k + 1; st->f0 = (float)gy__mxr(); st->f1 = (float)b->w[k]; st->i2 &= ~4; }
+        }
+        if (gheld && st->i0 == k + 1) (void)gy__tb_resize(k, (int)st->f1 + gy__mxr() - (int)st->f0, 0);
+        if ((ghot || gheld) && !gy__tb_locked(k)) gy__cursor((LPCWSTR)IDC_SIZEWE);
+        hit = (c->flags & GY_COLUMN_SORT) ? gy__button_logic(hc, L, &hot, &held) : (hot = gy__mouse_in(L) && !gy__c.active, 0);
+        if (hit) {
+            if (t->sort_col == k) t->sort_desc = !t->sort_desc; else { t->sort_col = k; t->sort_desc = 0; }
+            sorted = 1; b->flags |= GY_TABLE_SORT; gy__ask(1);
+        }
+        lw = gy__text_w(lab, end);
+        maxw = C.w - 2 * GY__S.inset - (sorted ? mark : 0);
+        x = (c->flags & GY_COLUMN_RIGHT) && lw <= maxw ? C.x + C.w - GY__S.inset - (sorted ? mark : 0) - lw : C.x + GY__S.inset;
+        dw = gy__label_cut(x, gy__text_y(H), maxw, lab, end, hot || sorted ? GY__T.text : GY__T.text_dim, C, hc);
+        if (b->fitk == k) b->fitmax = gy__maxi(b->fitmax, lw + (sorted ? mark : 0));
+        if (sorted) {                          /* the sort mark: a chevron, up ascending, down descending */
+            float x0 = (float)(x + dw + GY__S.gap), cy = (float)H.y + (float)H.h / 2, q = (float)hh / 2, s = t->sort_desc ? -1.0f : 1.0f;
+            gy__line(x0, cy + s * q / 2, x0 + q, cy - s * q / 2, (float)GY__S.line, GY__T.accent);
+            gy__line(x0 + q, cy - s * q / 2, x0 + 2 * q, cy + s * q / 2, (float)GY__S.line, GY__T.accent);
+        }
+        gy__rectf((gy__ir){ C.x + C.w - GY__S.line, H.y + (ghot || gheld ? 0 : 3 * GY__S.line), GY__S.line, ghot || gheld ? H.h : H.h - 6 * GY__S.line },
+                  ghot || gheld ? GY__T.divider_hot : GY__T.border, 0);
+        if (gy__c.kfocus == b->hid && gy__c.kvis && st->i1 == k)
+            gy__box((gy__ir){ C.x + GY__S.line, H.y + GY__S.line, C.w - 2 * GY__S.line, H.h - 2 * GY__S.line }, 0, GY__T.accent, 0, (float)GY__S.line);
+    }
+    GY__L.clip = p;
+    gy__rectf((gy__ir){ H.x, H.y + H.h, H.w, GY__S.line }, GY__T.border, 0);
+    if (b->fz > 0 && b->fz < b->nc) gy__rectf((gy__ir){ b->x[b->fz - 1] + b->w[b->fz - 1] - GY__S.line, H.y, GY__S.line, b->B.y + b->B.h - H.y }, GY__T.border, 0);
+    if (stop) (void)gy__kfocus(b->hid, H);
+    if (b->mw) {                               /* the »: P1's button, G2's list */
+        int open = gy__more_is_open() && gy__c.popup_id == b->mid, first = t->coloff > b->fz ? 0 : b->lastshown + 1 - b->fz;
+        b->mr = (gy__ir){ H.x + H.w - GY__S.inset - (GY__S.row_h - 3 * GY__S.line), H.y + 3 * GY__S.line / 2, GY__S.row_h - 3 * GY__S.line, GY__S.row_h - 3 * GY__S.line };
+        if (gy__more_button(b->mid, b->mr, open)) { gy__more_toggle(b->mid, &ss->i0, first); gy__ask(2); }
+    } else if (gy__more_is_open() && gy__c.popup_id == b->mid) gy__c.popup_id = 0;
+    (void)gy__kfocus(b->bid, b->B);            /* the body stop, outside B's clip (its outline lies outside B) */
+    m.id = b->mid; m.n = b->nc - b->fz; m.label = gy__tb_more_label; m.u = b; m.sel = &ss->i0; m.anchor = b->mr;
+    {   int nb = gy__c.nblock_cur, j = gy__more(&m);
+        if (gy__c.nblock_cur > nb) { b->list_on = 1; b->list_r = gy__c.block_cur[nb]; }
+        if (j >= 0) { gy__tb_show(b->fz + j); gy__ask(2); }
+    }
+}
+
+void gy_table_init(gy_table *t, gy_column *cols, int ncols, int nrows, int flags) {
+    if (!t) return;
+    gy__memset(t, 0, sizeof *t);
+    t->cols = cols; t->ncols = ncols; t->nrows = nrows; t->flags = flags;
+    t->sort_col = t->cursor = t->anchor = -1;
+}
+
+/* the refusals of gy_table_begin (section 1) and this frame's clamps */
+GY__SMALL static int gy__tb_check(gy_table *t) {
+    const char *why = NULL;
+    if (!gy__init() || !gy__c.px) return 0;
+    if (!t) why = "no table";
+    else if (gy__c.tb.t) why = "a table is already open (not inside another table's cell)";
+    else if (t->ncols < 0 || t->ncols > GY__TCOLS) why = "ncols must be 0..64";
+    else if ((t->ncols == 0) != (t->cols == NULL)) why = "cols and ncols disagree (a list: cols NULL, ncols 0)";
+    else if (t->nrows < 0 || t->nrows > 50000000) why = "nrows must be 0..50,000,000";
+    else if (256 - gy__c.nclips < (t->ncols ? t->ncols : 1) + 3) why = "too few clips left";
+    else if (24 - gy__c.nlay < 2) why = "too few layout slots left";
+    else if (gy__c.id_depth > 30) why = "id stack full";
+    if (why) { gy__set_error("gy_table", why); if (t) { t->first = 0; t->last = -1; } return 0; }
+    if ((t->flags & GY_TABLE_MULTI) && !t->sel) gy__set_error("gy_table", "MULTI needs sel");
+    return 1;
+}
+
+GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
+    gy__tb *b = &GY__TB;
+    gy__lay *l;
+    gy__st *sb, *st;
+    int hpx, room, hmin, k, nrows;
+    if (gy__c.ir_open) gy__items_close("gy_table_begin");
+    if (!gy__tb_check(t)) { if (b->t) b->nested++; return 0; }
+    gy__memset(b, 0, sizeof *b);
+    b->t = t; b->nlay0 = gy__c.nlay; b->id0 = gy__c.id_depth;
+    b->one.flags = GY_COLUMN_STRETCH;
+    b->cols = t->cols ? t->cols : &b->one; b->nc = t->ncols ? t->ncols : 1;
+    b->header = t->cols && !(t->flags & GY_TABLE_NOHEADER);
+    nrows = t->nrows;
+    b->fz = gy__clampi(t->frozen, 0, b->nc);
+    t->sort_col = gy__clampi(t->sort_col, -1, b->nc - 1);
+    t->cursor = gy__clampi(t->cursor, -1, nrows - 1); t->anchor = gy__clampi(t->anchor, -1, nrows - 1);
+    b->fitk = -1; b->row = -1; b->hover = -1;
+    b->id = gy__id(idl); b->hid = b->id ^ 0x4EADu; b->bid = b->id ^ 0xB0D1u; b->mid = b->id ^ 0x3C1Du; b->sid = b->id ^ 0x4D0Eu;
+    b->pitch = GY__S.row_h;
+    b->mwv = b->header ? GY__S.row_h - 3 * GY__S.line + GY__S.gap : 0;
+    b->rowtext = gy__c.high_contrast ? GY__T.accent_text : GY__T.text;
+    /* the rects (2.7) */
+    l = &GY__L;
+    if (l->col) gy__newline(l);
+    room = l->area.y + l->area.h - l->cur_y;
+    hmin = 2 * GY__S.radius + (b->header ? GY__S.row_h + GY__S.line : 0) + b->pitch;
+    hpx = gy__maxi(h > 0 ? gy__rnd(h * gy__c.scale) : room, hmin);
+    b->T = gy__take_rows(hpx);
+    gy__box(b->T, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    b->H = (gy__ir){ b->T.x + GY__S.radius, b->T.y + GY__S.radius, b->T.w - 2 * GY__S.radius, b->header ? GY__S.row_h : 0 };
+    b->B.x = b->H.x; b->B.w = b->H.w;
+    b->B.y = b->header ? b->H.y + b->H.h + GY__S.line : b->T.y + GY__S.radius;
+    b->B.h = b->T.y + b->T.h - GY__S.radius - b->B.y;
+    b->in = (gy__ir){ b->B.x, b->B.y, b->B.w - GY__S.scroll - 2 * GY__S.line, b->B.h };
+    b->content = (int64_t)nrows * b->pitch;
+    sb = gy__state(b->bid); st = gy__state(b->id);
+    sb->f1 = (float)b->content; sb->f2 = (float)b->in.h;
+    if (gy__c.kfocus != b->bid) st->i2 &= ~1;
+    gy__tb_layout();
+    /* the keys, before any gy__kfocus (3.4) */
+    if (b->header) gy__tb_header_keys();
+    gy__tb_body_keys(sb);
+    gy__tb_layout();
+    b->kshow = gy__c.kfocus == b->bid && (gy__c.kvis || (st->i2 & 1));
+    if (b->header) gy__tb_header();
+    else {
+        (void)gy__kfocus(b->bid, b->B);
+        if (gy__more_is_open() && gy__c.popup_id == b->mid) gy__c.popup_id = 0;
+    }
+    /* the scroll lay (as gy_scroll_begin's, with an exact end and no int cast of a large position) */
+    k = gy__clip_push(b->B);
+    l = gy__lay_push(GY__L_SCROLL, b->in, k);
+    l->id = b->bid; l->top = b->in.y;
+    sb->f0 = gy__clampf(sb->f0, 0, gy__maxf(0, sb->f1 - (float)b->in.h));
+    sb->f2 = (float)b->in.h;
+    gy_id_push((int)b->bid);
+    b->view = gy__c.clips[l->clip];
+    t->first = 0; t->last = -1;
+    if (b->view.w > 0 && b->view.h > 0 && nrows > 0) {
+        int64_t pos = b->content > b->B.h && sb->f0 >= sb->f1 - sb->f2 ? b->content - b->B.h : (int64_t)sb->f0, d, f, e;
+        b->top = b->in.y - pos;
+        d = b->view.y - b->top;
+        f = d / b->pitch; if (f < 0) f = 0; if (f > nrows - 1) f = nrows - 1;
+        e = (d + b->view.h) / b->pitch + 1; if (e > nrows - 1) e = nrows - 1; if (e < f) e = f;
+        t->first = (int)f; t->last = (int)e;
+        if (gy__mouse_in(gy__isect(b->in, b->view))) {   /* the hover: the row whose rect holds the mouse (gy__at) */
+            int i;
+            for (i = t->first; i <= t->last && b->hover < 0; i++)
+                if (gy__at((gy__ir){ b->in.x, (int)(b->top + (int64_t)i * b->pitch), b->in.w, b->pitch })) b->hover = i;
+        }
+    }
+    for (k = 0; k < b->nc; k++) b->clip[k] = b->w[k] ? gy__clip_push((gy__ir){ b->x[k], b->view.y, b->w[k], b->view.h }) : l->clip;
+    b->cell_lay = gy__c.nlay;
+    (void)gy__lay_push(GY__L_TCELL, b->in, l->clip);
+    k = b->flags | b->bflags;
+    b->flags = 0;
+    b->bflags &= GY_TABLE_ACTIVATE;
+    return k & ~GY_TABLE_ACTIVATE;
+}
+
+/* a container left open in a cell goes, back to the cell lay */
+static void gy__tb_unwind(void) {
+    int bad = 0;
+    while (gy__c.nlay - 1 > GY__TB.cell_lay) {
+        if (GY__L.kind == GY__L_POPUP) gy__popup_lay_end(); else gy__c.nlay--;
+        bad = 1;
+    }
+    if (bad) gy__set_error("gy_table", "a container in a cell");
+}
+
+int gy_table_row(int i) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__lay *l;
+    gy__ir r;
+    int d, sel;
+    if (!t) { gy__set_error("gy_table_row", "without gy_table_begin"); return 0; }
+    gy__tb_unwind();
+    if (b->rowid) { gy_id_pop(); b->rowid = 0; }
+    b->row = -1;
+    if (i < 0 || i >= t->nrows) return 0;
+    d = gy__tb_data(t, i);
+    sel = gy__tb_multi(t) ? d >= 0 && t->sel[d] : i == t->cursor;
+    if (i < t->first || i > t->last) return sel;
+    gy_id_push(d >= 0 ? d : i); b->rowid = 1;
+    b->row = i; b->cell = 0; b->row_sel = sel; b->row_hot = !sel && b->hover == i;
+    b->row_y = (int)(b->top + (int64_t)i * b->pitch);
+    r = (gy__ir){ b->in.x, b->row_y, b->in.w, b->pitch };
+    l = &GY__L;                                /* the cell lay back to the whole row, under the view's clip */
+    l->clip = gy__c.lay[b->cell_lay - 1].clip; l->area = r;
+    if ((t->flags & GY_TABLE_STRIPES) && (i & 1)) gy__rectf(r, GY__T.field, 0);
+    if (sel) gy__rectf(r, GY__T.select, 0);
+    else if (b->row_hot) gy__rectf(r, GY__T.button_hot, 0);
+    if (i == t->cursor && b->kshow)
+        gy__box(r, 0, sel || b->row_hot ? b->rowtext : GY__T.accent, 0, (float)GY__S.line);
+    return sel;
+}
+
+int gy_table_cell(void) {
+    gy__tb *b = &GY__TB;
+    gy__lay *l;
+    int k;
+    if (!b->t || b->row < 0) return 0;
+    gy__tb_unwind();
+    k = b->cell++;
+    if (k >= b->nc || !b->w[k]) return 0;
+    l = &GY__L;                                /* the cell lay at column k of this row (one growing column) */
+    l->area = (gy__ir){ b->x[k] + GY__S.inset, b->row_y, b->w[k] - 2 * GY__S.inset, b->pitch };
+    l->cur_y = b->row_y; l->row_h = b->pitch; l->ncols = 1; l->widths[0] = -1; l->col = 0; l->row_extra = 0;
+    l->clip = b->clip[k];
+    gy__row_layout(l);
+    return 1;
+}
+
+/* one line of text in the open cell: drawn directly when it fits, else cut with its own tip id */
+static void gy__tb_text(const char *s, int n) {
+    gy__tb *b = &GY__TB;
+    int k = b->cell - 1, tw = gy__text_w(s, s + n);
+    gy__ir r = gy__next();
+    gy_color col = b->row_sel || b->row_hot ? b->rowtext : GY__T.text;
+    if (b->fitk == k) b->fitmax = gy__maxi(b->fitmax, tw);
+    if (tw <= r.w) gy__draw_text_n((b->cols[k].flags & GY_COLUMN_RIGHT) ? r.x + r.w - tw : r.x, gy__text_y(r), s, s + n, col);
+    else (void)gy__label_cut(r.x, gy__text_y(r), r.w, s, s + n, col,
+                             (gy__ir){ b->x[k], b->row_y, b->w[k], b->pitch }, gy__hash2(b->id, (uint32_t)b->row, (uint32_t)k));
+}
+void gy_table_text(const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    if (!gy_table_cell()) return;
+    va_start(ap, fmt);
+    gy__vfmt(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    gy__tb_text(buf, gy__strlen(buf));
+}
+
+GY__SMALL int gy_table_end(void) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    gy__st *st, *ss;
+    int hot, held, f;
+    if (!t) return 0;
+    if (b->nested) { b->nested--; return 0; }   /* the end of a refused table inside a cell */
+    gy__tb_unwind();
+    if (b->rowid) { gy_id_pop(); b->rowid = 0; }
+    gy__c.nlay = b->cell_lay;                  /* the cell lay goes: the scroll lay is on top */
+    st = gy__state(b->id); ss = gy__state(b->sid);
+    if (b->fitk >= 0) {                        /* the fit: the widest text seen in the column this frame */
+        int k = b->fitk;
+        (void)gy__tb_resize(k, b->fitmax + 2 * GY__S.inset, 1);
+        gy__ask(1);
+    }
+    /* the row clicks, after the cells (a widget in a cell that took the press keeps it) */
+    if (gy__button_logic(b->bid, gy__isect(b->in, b->view), &hot, &held) || (hot && gy__c.pressed[0] && gy__c.dbl[0])) {
+        int r = b->hover, mods = gy__c.mods, multi = gy__tb_multi(t);
+        if (gy__c.pressed[0]) {                /* a double-click: one row, then activate */
+            if (r >= 0) { t->cursor = t->anchor = r; gy__tb_sel(t, GY__SEL_ONE, r, r); b->flags |= GY_TABLE_SEL | GY_TABLE_ACTIVATE; }
+            gy__c.active = 0;
+        } else if (r >= 0) {
+            int a = t->anchor >= 0 ? t->anchor : r;
+            if (!multi || mods == 0) gy__tb_sel(t, GY__SEL_ONE, r, r);
+            else if (mods == GY_MOD_CTRL) gy__tb_sel(t, GY__SEL_TOGGLE, r, r);
+            else if (mods == GY_MOD_SHIFT) gy__tb_sel(t, GY__SEL_RANGE, a, r);
+            else if (mods == (GY_MOD_SHIFT | GY_MOD_CTRL)) gy__tb_sel(t, GY__SEL_ADD, a, r);
+            t->cursor = r;
+            t->anchor = multi && (mods & GY_MOD_SHIFT) ? a : r;
+            b->flags |= GY_TABLE_SEL;
+        } else if (multi && mods == 0 && t->nrows > 0) { gy__memset(t->sel, 0, (size_t)t->nrows); b->flags |= GY_TABLE_SEL; }
+        gy__ask(1);
+    }
+    /* Shift+wheel and the sideways wheel page the columns, a remainder kept (3.3) */
+    if (gy__mouse_in(b->view) && b->cmax > b->fz && !(gy__c.mods & GY_MOD_CTRL)) {
+        float n = 0, acc;
+        int mv;
+        if (gy__c.wheel != 0 && gy__c.mods == GY_MOD_SHIFT && !gy__tb_owned(GY_MOD_SHIFT, GY_KEY_WHEEL)) { n -= gy__c.wheel; gy__c.wheel = 0; }
+        if (gy__c.wheel_x != 0) { n += gy__c.wheel_x; gy__c.wheel_x = 0; }
+        if (n != 0) {
+            acc = (ss->f0 > 0) == (n > 0) ? ss->f0 + n : n;
+            mv = (int)acc;
+            ss->f0 = acc - (float)mv;
+            if (mv) {
+                int c = t->coloff + mv;
+                if (c <= b->fz || c >= b->cmax) ss->f0 = 0;   /* at a clamp end no notches are banked */
+                gy__tb_page(mv);
+            } else if ((t->coloff == b->fz && acc < 0) || (t->coloff == b->cmax && acc > 0)) ss->f0 = 0;
+        }
+    } else if (ss->f0 != 0 && !gy__mouse_in(b->view)) ss->f0 = 0;
+    gy_id_pop();                               /* the body's id */
+    gy__scroll_close(&GY__L, (float)b->content, 0);
+    /* a press outside the table (and outside its own open » list) ends its keyboard focus */
+    if ((gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]) && !gy__mouse_in(b->T) && !(b->list_on && gy__at(b->list_r))
+        && (gy__c.kfocus == b->hid || gy__c.kfocus == b->mid || gy__c.kfocus == b->bid)) { gy__c.kfocus = 0; st->i2 &= ~1; }
+    if (gy__c.nlay != b->nlay0 || gy__c.id_depth != b->id0) {
+        gy__c.nlay = b->nlay0; gy__c.id_depth = b->id0;
+        gy__set_error("gy_table", "unbalanced ids in a cell");
+    }
+    f = b->flags | b->bflags;
+    b->t = NULL;
+    return f;
+}
+
+int gy_list(const char *idl, gy_table *t, float h, const char *(*text)(void *u, int row), void *u) {
+    int f, i;
+    if (t && (t->cols || t->ncols)) { gy__set_error("gy_list", "cols must be NULL and ncols 0"); return 0; }
+    f = gy_table_begin(idl, t, h);
+    if (!GY__TB.t) return 0;
+    for (i = t->first; i <= t->last; i++) {
+        gy_table_row(i);
+        if (gy_table_cell()) { const char *s = text(u, t->order ? t->order[i] : i); s = s ? s : ""; gy__tb_text(s, gy__strlen(s)); }
+    }
+    return f | gy_table_end();
+}
+
+/* the saved line: "gyt1:<sort_col>,<desc>,<coloff>,<sized hex>:<w0>,<w1>,..." */
+GY__SMALL int gy_table_save(const gy_table *t, char *buf, int cap) {
+    char tmp[64 * 16 + 96];
+    int n, k, nc;
+    unsigned long long sz = 0;
+    if (!buf || cap <= 0) return 0;
+    buf[0] = 0;
+    if (!t || t->ncols < 0 || t->ncols > GY__TCOLS || (t->ncols && !t->cols)) return 0;
+    nc = t->ncols;
+    for (k = 0; k < nc; k++) if (t->cols[k].flags & GY_COLUMN_STRETCH) sz |= t->sized & 1ull << k;
+    n = 0;
+    gy__fmt(tmp, (int)sizeof tmp, "gyt1:%d,%d,%d,", t->sort_col, t->sort_desc ? 1 : 0, t->coloff);
+    n = gy__strlen(tmp);
+    {   char hx[17]; int i = 16;               /* the sized bits in hex, 1..16 digits */
+        hx[16] = 0;
+        do { hx[--i] = "0123456789abcdef"[sz & 15]; sz >>= 4; } while (sz && i > 0);
+        gy__strcpy(tmp + n, hx + i, (int)sizeof tmp - n); n = gy__strlen(tmp);
+    }
+    tmp[n++] = ':'; tmp[n] = 0;
+    for (k = 0; k < nc; k++) {
+        gy__fmt(tmp + n, (int)sizeof tmp - n, k ? ",%.1f" : "%.1f", (double)t->cols[k].w);
+        n += gy__strlen(tmp + n);
+    }
+    if (n + 1 > cap) return 0;
+    gy__memcpy(buf, tmp, (size_t)n + 1);
+    return 1;
+}
+GY__SMALL static int gy__tb_int(const char **ps, char stop, long long *v) {   /* a decimal int up to stop */
+    const char *s = *ps;
+    int neg = 0, dig = 0;
+    *v = 0;
+    if (*s == '-') { neg = 1; s++; }
+    while (*s >= '0' && *s <= '9') { if (++dig > 9) return 0; *v = *v * 10 + (*s++ - '0'); }
+    if (!dig || *s != stop) return 0;
+    if (neg) *v = -*v;
+    *ps = s + 1;
+    return 1;
+}
+GY__SMALL int gy_table_load(gy_table *t, const char *line) {
+    const char *s = line;
+    long long sc, de, co;
+    unsigned long long sz = 0;
+    float w[GY__TCOLS];
+    int k, nd = 0, nc;
+    if (!t || !line || t->ncols < 0 || t->ncols > GY__TCOLS || (t->ncols && !t->cols)) return 0;
+    nc = t->ncols;
+    if (s[0] != 'g' || s[1] != 'y' || s[2] != 't' || s[3] != '1' || s[4] != ':') return 0;
+    s += 5;
+    if (!gy__tb_int(&s, ',', &sc) || !gy__tb_int(&s, ',', &de) || !gy__tb_int(&s, ',', &co)) return 0;
+    if (sc < -1 || sc >= nc || (de != 0 && de != 1) || co < 0 || co > gy__maxi(0, nc - 1)) return 0;
+    while (*s && *s != ':') {
+        int h = *s >= '0' && *s <= '9' ? *s - '0' : *s >= 'a' && *s <= 'f' ? *s - 'a' + 10 : *s >= 'A' && *s <= 'F' ? *s - 'A' + 10 : -1;
+        if (h < 0 || ++nd > 16) return 0;
+        sz = sz << 4 | (unsigned)h; s++;
+    }
+    if (!nd || *s != ':') return 0;
+    s++;
+    for (k = 0; k < nc; k++) {                 /* the widths, each a plain decimal */
+        char f[32];
+        int n = 0, ok;
+        double v;
+        while (s[n] && s[n] != ',' && n < 31) { f[n] = s[n]; n++; }
+        if (s[n] && s[n] != ',') return 0;
+        f[n] = 0;
+        if (!n) return 0;
+        v = gy__atof(f, &ok);
+        if (!ok || !(v >= 0) || v > 100000) return 0;
+        w[k] = (float)v;
+        s += n;
+        if (k + 1 < nc) { if (*s != ',') return 0; s++; }
+    }
+    if (*s) return 0;
+    for (k = 0; k < 64; k++) if (sz >> k & 1 && (k >= nc || !(t->cols[k].flags & GY_COLUMN_STRETCH))) return 0;
+    for (k = 0; k < nc; k++) {
+        gy_column *c = &t->cols[k];
+        int lk = (c->flags & GY_COLUMN_LOCK) || (t->flags & GY_TABLE_LOCK);
+        float mn = c->min > 0 ? c->min : 4.0f * (float)gy__c.theme.font_px;
+        if (lk) { sz = (sz & ~(1ull << k)) | (t->sized & 1ull << k); continue; }
+        c->w = w[k] < mn ? mn : w[k];
+    }
+    t->sort_col = (int)sc; t->sort_desc = (int)de; t->coloff = (int)co; t->sized = sz;
+    return 1;
 }
 
 #if defined(__clang__)
