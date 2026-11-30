@@ -1943,13 +1943,14 @@ static int t_w_w3_ime(void) {
     wi_key(VK_TAB); if (!wi_frames(2)) goto out;
     tb_doc.caret = tb_doc.anchor = 10; if (!wi_frames(2)) goto out;
     CHECK_G(gy__c.focus == gy__id("T##w") && tb_doc.line == 2, "the box does not have the keys on line 3");
+    {   int caret_x = gy__c.ime_x;               /* the caret's place before anything is composed */
     PostMessageW(gy__c.hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
     ime_comp = L"\x306b\x307b"; ime_cursor = 2;
     PostMessageW(gy__c.hwnd, WM_IME_COMPOSITION, 0, 0x0008 | 0x0080);
     if (!wi_frames(2)) goto out;
     {   int lh = gy__lineh(), y3 = gy__c.rs.pad + gy__c.rs.inset + 2 * lh;
-        CHECK_G(wi_comp_n > 0 && wi_comp_pt.y == y3 && wi_comp_pt.x == gy__c.ime_x, "the composition window is at %ld,%ld, want the caret on line 3 (y %d)", wi_comp_pt.x, wi_comp_pt.y, y3);
-        CHECK_G(ime_cand_n > 0 && ime_cand.y == y3 + lh, "the candidate list is not under line 3"); }
+        CHECK_G(wi_comp_n > 0 && wi_comp_pt.y == y3 && wi_comp_pt.x == caret_x, "the composition window is at %ld,%ld, want the caret %d,%d on line 3", wi_comp_pt.x, wi_comp_pt.y, caret_x, y3);
+        CHECK_G(ime_cand_n > 0 && ime_cand.y == y3 + lh, "the candidate list is not under line 3"); } }
     ime_result = L"\x65e5"; ime_comp = L"";
     PostMessageW(gy__c.hwnd, WM_IME_COMPOSITION, 0, 0x0800);
     PostMessageW(gy__c.hwnd, WM_IME_ENDCOMPOSITION, 0, 0);
@@ -1972,13 +1973,13 @@ static void wp_body(void) {
     gy_field("P##w", wp_pw, 64, GY_FIELD_PASSWORD, NULL);
     gy_button("Mid");
     gy_field("R##w", wp_ro, 64, GY_FIELD_READONLY, NULL);
+    gy_button("Mid2");
     gy_textbox("T##w", &tb_doc, 80, GY_TEXT_READONLY);
     gy_button("End");
 }
 static int t_w_w3_password_ime(void) {
     gy__os_t keep = gy__os;
     int ok = 0, j;
-    static const int tabs[3] = { 2, 2, 1 };
     strcpy(wp_pw, "pw"); strcpy(wp_ro, "ro");
     if (tb_cap < 1024) { free(tb_buf); tb_buf = (char *)malloc(1024); tb_cap = 1024; }
     memset(&tb_doc, 0, sizeof tb_doc); tb_doc.buf = tb_buf; tb_doc.cap = 1024; gy_textdoc_set(&tb_doc, "read only");
@@ -1993,8 +1994,10 @@ static int t_w_w3_password_ime(void) {
         char before_pw[64], before_ro[64];
         unsigned rev = tb_doc.rev;
         int k;
+        if (j) { wi_key(VK_TAB); if (!wi_frames(2)) goto out; }   /* a plain button between (the IME back on) */
         wi_assoc_n = 0;
-        for (k = 0; k < tabs[j]; k++) { wi_key(VK_TAB); if (!wi_frames(2)) goto out; }
+        wi_key(VK_TAB); if (!wi_frames(2)) goto out;
+        (void)k;
         CHECK_G(gy__c.focus_kind == 1 && wi_assoc_n == 1 && wi_assoc_last == 0, "%s: Tab in made %d ImmAssociateContextEx calls (last %lu)", what[j], wi_assoc_n, wi_assoc_last);
         strcpy(before_pw, wp_pw); strcpy(before_ro, wp_ro);
         wi_str_n = 0; ime_comp = L"xyz"; ime_result = L"xyz"; ime_cursor = 3;
@@ -2041,7 +2044,7 @@ static int t_w_w3_clipboard(void) {
     gy__os.clip_open = wc_open; gy__os.clip_close = wc_close; gy__os.clip_empty = wc_empty; gy__os.clip_get = wc_get; gy__os.clip_set = wc_setf;
     wc_set = wc_give = NULL; wi_body = wc_body;
     if (!wi_frames(2)) goto out;
-    wi_key(VK_TAB); wi_key(VK_TAB); if (!wi_frames(3)) goto out;
+    wi_key(VK_TAB); if (!wi_frames(2)) goto out; wi_key(VK_TAB); if (!wi_frames(2)) goto out;
     CHECK_G(gy__c.focus == gy__id("T##w"), "Tab did not reach the text box");
     wc_log[0] = 0;
     if (!wi_ctrl('A') || !wi_ctrl('C')) goto out;
@@ -2058,7 +2061,7 @@ static int t_w_w3_clipboard(void) {
         if (!wi_ctrl('A') || !wi_ctrl('V')) goto out;
         CHECK_G(tb_doc.len == 200000 - 4000 && !strchr(tb_buf, '\r'), "the 200 KB paste gave %d bytes", tb_doc.len);
         GlobalFree(wc_give); wc_give = NULL; }
-    wi_key(VK_TAB); wi_key(VK_TAB); if (!wi_frames(3)) goto out;
+    wi_key(VK_TAB); if (!wi_frames(2)) goto out; wi_key(VK_TAB); if (!wi_frames(2)) goto out;
     CHECK_G(gy__c.focus == gy__id("F##w"), "Tab did not reach the field");
     if (!wi_ctrl('A') || !wi_ctrl('C')) goto out;
     {   const WCHAR *w = (const WCHAR *)GlobalLock(wc_set);
