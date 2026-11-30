@@ -97,3 +97,14 @@ g2_more_idle 8912f72d0e2a9be6
 full_user_padlock 17c1c6b98b8eb930
 full_nary_pinned e8fed9f2a9e8677a
 full_menu f15f78c8c6d3bbc8
+p1_units 37790934538fe7db
+p1_minmax_align f471a0b207aaf5ff
+p1_toolbar_narrow 56f6d13228e859d3
+p1_toolbar_mid 36a899dbb72c0df5
+p1_toolbar_wide c265dc9d3c893c0f
+p1_fold_menu cc957ae4502197bf
+p1_chips_cells 076c28166b39df19
+p1_dock_layout f941c84774b52eec
+p1_scales c5e1fa8110081cb4
+p1f_wrap b5bc6076e0aa11a1
+p1f_sticky 856116b0770cb0c3

@@ -151,6 +151,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
 #endif
+#include "p1_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -256,6 +257,37 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "g2_more_locks", t_g2_more_locks, 0 },
     { "g2_more_dirty", t_g2_more_dirty, 0 },
     { "g2_more_idle", t_g2_more_idle, 0 },
+    { "p1_units", t_p1_units, 0 },
+    { "p1_minmax_align", t_p1_minmax_align, 0 },
+    { "p1_sweep", t_p1_sweep, 1 },
+    { "p1_toolbar_narrow", t_p1_toolbar_narrow, 0 },
+    { "p1_toolbar_mid", t_p1_toolbar_mid, 0 },
+    { "p1_toolbar_wide", t_p1_toolbar_wide, 0 },
+    { "p1_fold_hidden", t_p1_fold_hidden, 1 },
+    { "p1_fold_menu", t_p1_fold_menu, 0 },
+    { "p1_fold_refuse", t_p1_fold_refuse, 1 },
+    { "p1_fold_layers", t_p1_fold_layers, 1 },
+    { "p1_fold_keys", t_p1_fold_keys, 1 },
+    { "p1_items_containers", t_p1_items_containers, 1 },
+    { "p1_items_more", t_p1_items_more, 1 },
+    { "p1_chips_cells", t_p1_chips_cells, 0 },
+    { "p1_wrap_cell", t_p1_wrap_cell, 1 },
+    { "p1_split_nested", t_p1_split_nested, 1 },
+    { "p1_auto_settle", t_p1_auto_settle, 1 },
+    { "p1_many_rows", t_p1_many_rows, 1 },
+    { "p1_overflow_none", t_p1_overflow_none, 1 },
+    { "p1_dock_layout", t_p1_dock_layout, 0 },
+    { "p1_dock_refuse", t_p1_dock_refuse, 1 },
+    { "p1_dock_drag", t_p1_dock_drag, 1 },
+    { "p1_dock_lock", t_p1_dock_lock, 1 },
+    { "p1_dock_small", t_p1_dock_small, 1 },
+    { "p1_dock_too_small", t_p1_dock_too_small, 1 },
+    { "p1_dock_tiles", t_p1_dock_tiles, 1 },
+    { "p1_splitn", t_p1_splitn, 1 },
+    { "p1_splitn_lock", t_p1_splitn_lock, 1 },
+    { "p1_scales", t_p1_scales, 0 },
+    { "p1_dirty_exact", t_p1_dirty_exact, 1 },
+    { "p1_contrast", t_p1_contrast, 1 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
@@ -283,6 +315,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "full_menu_rows", t_full_menu_rows, 1 },
     { "full_menu_actions", t_full_menu_actions, 1 },
     { "full_menu", t_full_menu, 0 },
+    { "p1f_strict", t_p1f_strict, 1 },
+    { "p1f_wrap", t_p1f_wrap, 0 },
+    { "p1f_sticky", t_p1f_sticky, 0 },
+    { "p1f_sticky_many", t_p1f_sticky_many, 1 },
 #endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
@@ -306,6 +342,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_cursor", t_w_speed_cursor, 1 },
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
+    { "w_p1_idle", t_w_p1_idle, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif

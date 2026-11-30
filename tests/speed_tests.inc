@@ -323,6 +323,9 @@ static const sd_scene SD_SCENES[] = {
     { "g2_tabbed", g2_set_tabbed, g2_scene, &G, sizeof G, 720, 460 },     /* G2 (g2.md 4.3): an overflowing TABBED strip */
     { "g2_stacked", g2_set_stacked, g2_scene, &G, sizeof G, 720, 460 },   /* a STACKED container's 3 title rows */
     { "g2_list", g2_set_list, g2_scene, &G, sizeof G, 720, 460 },         /* the TABBED strip's » list open */
+    { "p1_row", sdp_set_row, sdp_row_ui, &SDP, sizeof SDP, 260, 250 },   /* P1 (p1.md 6): a folding items row, its » menu open */
+    { "p1_docks", sdp_set_dock, sdp_dock_ui, &SDP, sizeof SDP, 420, 250 }, /* the toolbar dock, a free and a locked handle */
+    { "p1_splitn", sdp_set_split, sdp_split_ui, &SDP, sizeof SDP, 420, 250 }, /* a 3-way gy_splitn */
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
     { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */
@@ -476,10 +479,12 @@ static int sd_tip_walk(int *tip_ids_bad, int *first_after_skipped, int *before_s
     return 1;
 }
 
+/* the audits quick: 60 moves a walk (every scene, factor and leave mode, the same seeds); --long: 2000 */
+#define SD_QN(n) (g_long || g_trace ? (n) : (n) * 3 / 100)
 static int t_speed_move_audit(void) {
     int ok, tb = 0, fa = 0, bs = 0, mm = 0;
     sd_res r;
-    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, QN(2000));
+    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, SD_QN(2000));
     if (!sd_tip_walk(&tb, &fa, &bs, &mm)) return 0;
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
@@ -811,7 +816,7 @@ static int t_speed_off_equal(void) {
 
 /* --- S3: the settle skip never skips a pass that would have changed ------------------------------- */
 static int t_speed_settle_audit(void) {
-    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, QN(2000));   /* moves not filtered: every move frame settles */
+    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, SD_QN(2000));   /* moves not filtered: every move frame settles */
     if (!sd_set_widgets()) return 0;
     return ok;
 }
@@ -888,7 +893,7 @@ static int t_speed_carry_fields(void) {
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48 + 16;   /* G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+        + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
 #endif

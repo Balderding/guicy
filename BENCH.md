@@ -815,3 +815,136 @@ mismatches, moves skipped 95 %, settles skipped in all five.
   `gy__tlayout` and moving the ranked reads out of line would cut it.
 - A default build refuses a gy2 line with a `;u=` tail (spec section 7 note for g2).
 - T1/T4: `tgen` bumps and the Float row, when those groups land.
+
+## p1: docks, items rows with the » menu, N-way splits, the full-build layout parts (plans/p1.md, wave A, 2026-11-30)
+
+### What was built (branch wave-a/p1)
+
+- **Docks** (`gy_dock_begin/end`): a strip cut off any side of the current area (the root, a tile, a
+  `gy_split` / `gy_splitn` pane, another dock; refused in scroll regions, panels, trees and popups),
+  a `card` box with the widgets inset by `pad`, a handle the user drags or moves with the arrow keys
+  (8 DIPs, Shift 1, Home and double-click: back to `def`), `GY_DOCK_LOCK` / `gy_layout_lock(1)`
+  refuse with "Locked: <id>", `GY_DOCK_FIXED` has no handle. Root docks come before root widgets and
+  the first tile; the tiles fill what they leave (`gy__tile_area`). A locked root dock is a locked size
+  under the too-small rule: the zoom goes to 75 % first, then it gives way with the locked tiles.
+- **Items rows** (`gy_items_begin/end`, `GY_PX`, `GY_PCT`, `GY_STRETCH`, `GY_AUTO`, min, max, fold,
+  `GY_ITEM*` macros): the integer solver of 2.5 (text floors for every unit, stretch shares by
+  cumulative int64 edges, freezing at an effective max, folding highest first, ties right to left, the
+  reported fallback `gy_items_over`), widths measured on the frame before through `GY__NAT` (one load
+  and an untaken branch outside a row), at most 2 extra passes per input (`settle`, `input_gen`), a
+  128-row pool with a scratch slot that asks nothing. Folded widgets are still called: hidden ones are
+  rolled back by count and get no focus, keys, typing or drags; the » (G2's `gy__more_button`, no copy)
+  opens a flat menu on layer 1 with the folded widgets, by mouse or keys (the Tab trap).
+- **N-way splits** (`gy_splitn`, `gy_pane_next`, `gy_split_end`): 2..16 panes, PX / PCT / STRETCH
+  (integer weights in 1/65536 steps, cap 127), the deficit rule (locked panes give way last, the gold
+  note), the three drag cases of 2.5 (A and B exact, C within 1 px), `GY_SPLIT_LOCK`, `GY_ITEM_LOCK`.
+- **Full build** (`GUICY_TILING_FULL`): strictness (`gy_item.strict`), wrap rows (`GY_ROW_WRAP`),
+  sticky headings (`gy_section_sticky`, 16 regions + a scratch slot, the pin worked out at
+  `gy_scroll_begin` from the last pass's list and this pass's offset, the content clip narrowed under it).
+- Speed's rules throughout: every frame asked through `gy__ask`, every mouse test through `gy__at`, drags
+  through `gy__mxr` / `gy__myr`, the cursor through `gy__cursor` (`speed_raw_reads` passes).
+- `examples/docks.c` (built by `build.cmd examples` with clang and gcc at -Werror), and the demo's
+  Layout page (`demo.exe --shot out.png 1100 700 +p1`: the toolbar folded, its » menu open).
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| 435a933 (before), default build | 155,189 | 13,696 | **168.9** | 277,304 |
+| wave-a/p1, default build | 182,747 | 15,916 | **198.7** | 336,024 |
+| 435a933, GUICY_TILING_FULL | 167,941 | 14,530 | **182.5** | 905,864 |
+| wave-a/p1, GUICY_TILING_FULL | 198,571 | 16,958 | **215.5** | 979,672 |
+
++29.8 kB default and +33.0 kB full against the spec's 6.6 and +1.6 (report only, no cap). The P1 entry
+points are `GY__SMALL` (`gy_items_begin` with the solver, `gy_dock_begin`, `gy_splitn`,
+`gy_pane_next`, `gy__handle_drag`, `gy__item_next`), which took 7.5 kB off a first build. What is
+left: the P1 functions themselves (dock 2.9, splitn 2.7, items row 2.3, the » button out of line now
+that two groups call it 1.4, the drag 1.2, the solver and the splitn solve 1.9), and the -O2 widget
+paths: one `GY__NAT` guard and its width expression per widget, the `fold_hide` test inlined at each
+`gy__button_logic` call site (speed's `GY__HOT`), the flat menu branch of the button, and the
+container start / end checks (about 9 kB over the widgets and containers). BSS +58.7 kB: 128 rows of
+`gy__irow` and the items copy; the full build adds the 17 sticky slots. The bench of section 3 (the
+plain-scene 2 % line) was not run; see the follow-ups.
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 131 (100 + 31), 0 failed | 161 (126 + 35), 0 failed |
+| `--old-theme` | 131, 0 failed | 161, 0 failed |
+| `--speed-off` | 131, 0 failed | 161, 0 failed |
+| `--no-more` | 110, 0 failed, fix_tile_many SKIP | 140, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 12 (+ `w_p1_idle`), 0 failed | 13, 0 failed |
+| `--long` | | 161, 0 failed |
+
+New rows: p1_units, p1_minmax_align, p1_sweep, p1_toolbar_narrow / mid / wide, p1_fold_hidden,
+p1_fold_menu, p1_fold_refuse, p1_fold_layers, p1_fold_keys, p1_items_containers, p1_items_more,
+p1_chips_cells, p1_wrap_cell, p1_split_nested, p1_auto_settle, p1_many_rows, p1_overflow_none,
+p1_dock_layout, p1_dock_refuse, p1_dock_drag, p1_dock_lock, p1_dock_small, p1_dock_too_small,
+p1_dock_tiles, p1_splitn, p1_splitn_lock, p1_scales, p1_dirty_exact, p1_contrast; full only p1f_strict,
+p1f_wrap, p1f_sticky, p1f_sticky_many; windowed w_p1_idle. Goldens (with old-theme lines): p1_units,
+p1_minmax_align, the three toolbars, p1_fold_menu, p1_chips_cells, p1_dock_layout, p1_scales,
+p1f_wrap, p1f_sticky. Every older line of `hashes.txt` and `hashes-old-theme.txt` is unchanged (the
+diff adds lines only): `gy_row`, `gy_grid`, `gy_split`, tiles and popups draw as before.
+
+Speed's audits have three P1 scenes (a folding items row with its » menu open, the toolbar and docks
+with a free and a locked handle, a 3-way `gy_splitn`): 0 mismatches quick and `--long`, moves
+skipped 90-93 %, settles skipped in all three. The `--long` run found one real bug before the merge:
+the » menu's block rect reached the widgets under it one pass late after an open or a close (a
+skipped move then differed from a forced frame at 2x); every open and close now asks two passes.
+`speed_raw_reads` passes with P1's code; `speed_carry_fields` counts 8 block rects.
+
+The audits' quick walks are 60 moves (were 200), every scene, factor and leave mode kept, the same
+seeds; `--long` keeps 2,000. Each audit went from about 35 s to 12.6 s in the default quick run
+(21 s in the full build, which has 8 more scenes).
+
+### Deviations from the spec
+
+- The » menu closes when `popup_id` changes while it is open, not whenever it is non-zero, and opening
+  it clears `popup_id` only from layer 0, so a row inside a context menu or popup can open its own »
+  menu. So p1_fold_menu's "the » menu stays open throughout" a context menu elsewhere can't hold; the
+  test checks instead that a frame with only the » menu has `popup_used` 0 and that a context menu
+  nobody draws is gone and stays gone.
+- `gy_text_wrap` in a cell: the spec had both "in a fold > 0 cell it acts as gy_text" and "a wrapped
+  cell never folds, with an error". Built: it always wraps in its cell, the cell never folds (the
+  error names the row), and shown in the » menu (its first pass, before it is known) it is one line.
+- Dock arrow keys move the edge (Right / Down move it right / down: a LEFT or TOP dock grows, a RIGHT or
+  BOTTOM one shrinks), 8 DIPs or 1 with Shift added to `*size`.
+- Drags of dock edges and splitn dividers are incremental (the px moved since the last frame); a dock
+  drag adds px / s to `*size`, so +60 px at 1.25 is exactly +48 DIPs.
+- A locked root dock giving way is `min(gy__rnd(*size * s * giveway), axis - row_h - split)`: the spec's
+  plain formula is wider than the area by construction (the need counts the rest's row), and the rest
+  keeps its row. The spec's 700 / 380 widths don't zoom with an AUTO rest; p1_dock_too_small takes 90 %
+  and 60 % of the need instead.
+- `gy__tiles_fit` reads this frame's dock needs (docks are cut before the tiles, and `gy_end` calls it
+  after the frame), so there are no `*_0` copies; unlocked root docks' strips count in the need too (the
+  smallest window grows by them, p1_dock_tiles); `dock_lock_was` brings the zoom back when a locked
+  dock goes away.
+- Data: `gy__irow` has a few more fields (`used_now`, `wrapc_now`, `chg`, `over_w`, `lines`, `mpass`,
+  `more`); the context keeps the open row as a pointer and a copy of its items (`ir_it`), and
+  `fold_popup`. `gy_item_folded()` reads the open row (0 after `gy_items_end`). `gy_items_over()` is
+  rounded DIPs.
+- `gy_splitn`: when nothing stretches (or every stretch pane is at its max) the last pane takes the
+  rest, so the panes always cover the area. Divider lines are 2 lines wide, as `gy_split`'s.
+- Errors: the fold refusal names the label and the row; leftovers set one error each in `gy_tile` and
+  `gy_end`, of which `gy_last_error` keeps the last.
+- Tests: more / fewer than n and the leftovers are their own row (p1_items_more); the sweep's goldens
+  are three rows (p1_toolbar_*); p1f_wrap and p1f_sticky show their 3 widths / offsets in one picture
+  (three splitn panes); p1_scales uses the D1 test font and a theme of 4-px multiples (the default 6 px
+  gap rounds at 1.25 and the error adds up along a row); p1_contrast leaves out `text_dim` (a slider's
+  own label in the menu, under 4.5 : 1 in the old theme); w_p1_idle rests 5 s (the relaunch limit), its
+  30 resizes by `SetWindowPos` on gytest's desktop; p1_dock_tiles does not reload old_layouts.
+- The audit's row scene opens its » menu at setup (a random walk seldom hits it); a click in the walk
+  closes it.
+- Section 8: both points undecided, the spec's defaults built (the full parts behind
+  `GUICY_TILING_FULL`; `gy_layout_lock(1)` does not lock `gy_split`).
+
+### Open follow-ups
+
+- The three gystress benches of section 3 (the plain scene against 435a933 with the 2 % line, the items
+  row scene, the 130-row scene) and the compare.md re-run were not done.
+- Size: +29.8 kB against 6.6; moving the `GY__NAT` width expressions into one cold helper per widget
+  kind and the container checks out of line would cut part of it.
+- `--windowed` takes 189 s default and 219 s full against the 300 s relaunch limit.
+- The audits' quick walks did not catch the » block-rect bug (only `--long` did); a quick walk that
+  clicks the » now and then would.

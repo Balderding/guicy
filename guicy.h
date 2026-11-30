@@ -211,6 +211,111 @@ void gy_split(const char *id, int dir, float *pos, float def);  /* two panes; *p
 void gy_pane(void);                           /* now the second pane */
 void gy_split_end(void);
 
+/* --- docks, row items, N-way splits --- */
+/* --- docks: strips cut off a side of the current area (a toolbar, a status bar, a side list) --- */
+/* side: GY_SIDE_LEFT, GY_SIDE_RIGHT, GY_SIDE_TOP or GY_SIDE_BOTTOM, or-ed with these: */
+#define GY_DOCK_LOCK  GY_SPLIT_LOCK   /* 0x100: the user can't resize it (mouse, keys, double-click) */
+#define GY_DOCK_FIXED 0x200           /* no handle at all (a status bar): not resizable, not in the Tab walk */
+/* Cuts a strip of *size DIPs off that side of what is left of the current area, and puts the
+   widgets until gy_dock_end into it. Docks cut in call order: call TOP first for a full-width
+   toolbar, LEFT first for a full-height side list. Inside a tile, pane or dock, rows already laid
+   out stay where they are and the dock and the rest share the space below them. In the window's
+   root, docks must come before any root widget and before the first gy_tile (refused otherwise,
+   gy_last_error says so). *size <= 0 takes def; def <= 0 takes one theme row plus the strip's
+   padding on both sides (TOP/BOTTOM: row_h + 2 * pad) or a quarter of the area (LEFT/RIGHT). The
+   widgets sit inside the strip inset by the theme pad on every side. The user drags the inner edge,
+   or Tabs to it and uses the arrow keys (8 DIPs a press, 1 with Shift, the way the edge moves; Home:
+   back to def). *size only changes by the user's hand, never because the area is small: a dock that
+   can't fit shows smaller and comes back to *size when the area grows. A GY_DOCK_LOCK dock in the
+   root is a locked size: a window too small for it zooms to 75 % first, then it gives way with the
+   locked tiles. Not inside a scroll region, a panel, a tree or a popup (refused, gy_last_error names
+   the place); in an open items row it closes the row first, as every container does. */
+void gy_dock_begin(const char *id, int side, float *size, float def);
+void gy_dock_end(void);
+
+/* --- row items: one row of cells sized by unit ------------------------------------------------- */
+enum { GY_PX = 1,       /* v DIPs */
+       GY_PCT = 2,      /* v percent of the row (after the gaps) */
+       GY_STRETCH = 3,  /* a share of what is left, weight v (0: 1) */
+       GY_AUTO = 4 };   /* the widget's own width (its text, check box, picture) */
+#define GY_ITEM_LOCK 1  /* gy_splitn only: the user can't resize this pane */
+typedef struct gy_item {
+    int unit;          /* GY_PX, GY_PCT, GY_STRETCH, GY_AUTO */
+    float v;           /* see the unit */
+    float min, max;    /* DIPs; 0 = none. Whatever the unit, a cell is never narrower than the text
+                          its widget reported, so no label gets an ellipsis */
+    int fold;          /* 0: never folds. 1..255: on overflow it goes into the » menu, highest first;
+                          equal numbers fold right to left */
+    int flags;         /* GY_ITEM_LOCK */
+    float strict;      /* GUICY_TILING_FULL only: the share of its size (0..1) a GY_PX / GY_PCT / GY_AUTO
+                          cell keeps before anything folds; 0 means 1 (keeps all). Ignored otherwise */
+} gy_item;
+/* Build items with these macros: each fills all seven fields, so -Wextra's missing-field check
+   (which build.cmd turns into an error under clang and gcc) stays quiet. A brace list that leaves
+   fields out, such as { GY_AUTO, 0, 0, 0, 2 }, does not build at -Werror. */
+#define GY_ITEM_ALL(unit, v, mn, mx, fold, flags, strict) \
+    ((gy_item){ (unit), (float)(v), (float)(mn), (float)(mx), (fold), (flags), (float)(strict) })
+#define GY_ITEM(unit, v)              GY_ITEM_ALL(unit, v, 0, 0, 0, 0, 0)
+#define GY_ITEM_MM(unit, v, mn, mx)   GY_ITEM_ALL(unit, v, mn, mx, 0, 0, 0)
+#define GY_ITEM_FOLD(unit, v, fold)   GY_ITEM_ALL(unit, v, 0, 0, fold, 0, 0)
+enum { GY_ALIGN_LEFT = 0, GY_ALIGN_CENTRE = 1, GY_ALIGN_RIGHT = 2,   /* where spare room goes when no cell stretches */
+       GY_ROW_WRAP = 0x10 };   /* GUICY_TILING_FULL: cells that don't fit go to a new line instead of folding */
+/* The next n widgets go into one row of n cells; one widget per cell (no containers, refused). Close
+   with gy_items_end; after it the area is one full-width column again (as gy_row(0, NULL)). id names
+   the row (its measured widths and its » menu live between frames). n is 1..32. A widget past the
+   n-th closes the row (as gy_items_end) and lays out as outside a row; gy_last_error says so. Cells
+   no widget was called for still take their space (an AUTO one 8 em), are never listed in the »
+   menu, and gy_last_error says so once. Container ends (gy_panel_end, gy_scroll_end, gy_scroll_rows,
+   gy_tree_end, gy_pane, gy_pane_next, gy_split_end, gy_dock_end, gy_context_end, gy_popup_end)
+   close an open row first when the row was opened inside the container they end; a row opened
+   outside a context menu or popup stays open through that menu's end. GY_AUTO widths and
+   text floors are measured on the frame before; a new or changed text costs one more pass, inside the
+   two passes every input already gets, then the row is still. Containers (gy_row, gy_grid, gy_tile,
+   gy_split, gy_splitn, gy_dock_begin, gy_scroll_begin, gy_tree, gy_panel_begin, and gy_section,
+   which starts its own row) inside an open row close the row first and set gy_last_error.
+   gy_chips takes one cell per chip (it is n gy_select calls). gy_text_wrap is allowed in a cell: it
+   wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one never
+   folds (whatever its fold number; gy_last_error says so); shown in the » menu it is one line. Up to
+   128 rows per frame are measured; rows past that still lay out (GY_AUTO cells 8 em wide, no text
+   floors) and gy_last_error says so once. A folded widget is still called every
+   frame; while the » menu is closed it draws nothing, is not in the Tab walk, takes no arrow keys,
+   typed characters or mouse drags (a drag or typing in progress when its cell folds ends there; a
+   number being typed into takes the typed value, as on a click elsewhere), but a gy_button_key
+   shortcut still fires (on purpose: a shortcut works whether its button shows or not). A gy_combo or
+   context menu in a cell with fold > 0 never opens its list (gy_last_error says so); in a cell with
+   fold 0 it works as anywhere (its gy_context_end or gy_popup_end leaves the row open, and the row's
+   next widgets get their cells). */
+void gy_items_begin(const char *id, int n, const gy_item *items, int flags);
+void gy_items_end(void);
+int  gy_item_folded(void);   /* 1 when the last widget's cell is folded (in the » menu or hidden) */
+int  gy_items_over(void);    /* after gy_items_end: DIPs the last row was too narrow by when nothing
+                                was left to fold (0: it fitted) */
+
+/* --- N-way splits ------------------------------------------------------------------------------ */
+/* n panes (2..16) side by side (GY_H) or stacked (GY_V), with n-1 dividers. sizes[n] are what the app
+   keeps and saves, each in its pane's own unit: GY_PX DIPs, GY_PCT percent, GY_STRETCH a weight
+   (GY_AUTO counts as GY_STRETCH; weights are kept in steps of 1/65536, from 1/65536 to 127); 0 means
+   panes[k].v. A window resize never writes sizes[]: GY_PX panes keep their DIPs, GY_PCT panes their
+   share, GY_STRETCH panes split what is left after every pane's minimum by weight, so a resize back
+   gives the same rects. Dragging divider k writes sizes[k] and sizes[k+1] only, in their own units.
+   Between two PX / PCT panes or two STRETCH panes every other pane's rect stays exactly where it
+   was; between a STRETCH and a PX / PCT pane the PX / PCT panes stay exactly and the other STRETCH
+   panes may move by 1 px (their shared space changed size). Double-click on a
+   divider: every unlocked pane's sizes[] back to 0. dir | GY_SPLIT_LOCK locks every divider;
+   GY_ITEM_LOCK on a pane locks the two dividers beside it, and a locked pane's sizes[] is never
+   written. The widgets until gy_pane_next go into pane 0; gy_pane_next moves on; gy_split_end
+   closes it. Pane min 0 means gy_split's 40/15 em (40 DIPs at the default font). */
+void gy_splitn(const char *id, int dir, int n, float *sizes, const gy_item *panes);
+void gy_pane_next(void);
+/* gy_split_end() (already public) also ends a gy_splitn */
+
+#ifdef GUICY_TILING_FULL
+/* a heading row (as gy_section) that, inside a scroll region, stays pinned at the region's top
+   while its part scrolls under it, until the next sticky heading pushes it up. Not in a region that
+   uses gy_scroll_rows (it draws as a plain gy_section there and gy_last_error says why). */
+void gy_section_sticky(const char *title);
+#endif
+
 /* --- popups and menus (they sit on a layer above everything) ------------------------------------ */
 int  gy_context_begin(void);                  /* after a widget: 1 while its right-click menu is open */
 int  gy_menu_item(const char *label);         /* 1 when clicked (the menu closes) */
@@ -472,6 +577,7 @@ static int gy__clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi 
 static float gy__minf(float a, float b) { return a < b ? a : b; }
 static float gy__maxf(float a, float b) { return a > b ? a : b; }
 static float gy__clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int gy__rnd(float v) { float t = v + 0.5f; int i = (int)t; return i - (t < (float)i); }   /* floor(v + 0.5) */
 static float gy__absf(float a) { return a < 0 ? -a : a; }
 static float gy__sqrtf(float a) { return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(a))); }
 GY__NO_BUILTIN("strlen") static int gy__strlen(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -582,7 +688,7 @@ typedef struct gy__carry {
     float drag_v, fitz, fit_want, giveway;
     gy__ir last;                               /* the last widget's rect: gy_hovered, gy_tip, gy_context_begin
                                                   read it before a widget of this frame sets it */
-    gy__ir block[4];
+    gy__ir block[8];                           /* P1: 8 (a » menu can be open with a combo and a context menu) */
 #ifdef GUICY_TILING_FULL
     gy__ir umenu_r;                            /* full: the title menu's rect */
     char lock_msg[96];
@@ -609,8 +715,62 @@ typedef struct gy__lay {
     int bg_inst;                               /* a background instance patched at the end (-1: none) */
     float split_pos;
     gy__ir pane_b;                            /* a split's second pane, waiting for gy_pane */
+    int prev_layer;                            /* P1, popups only: the layer to go back to */
+#ifdef GUICY_TILING_FULL
+    int stk, clip0;                            /* P1 full, scroll: its sticky slot + 1 (0: none); the clip before the pin */
+#endif
 } gy__lay;
-enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PANE_B, GY__L_TILE, GY__L_POPUP };
+enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PANE_B, GY__L_TILE, GY__L_POPUP,
+       GY__L_DOCK, GY__L_PANE_N };            /* P1: a dock's strip, a pane of gy_splitn */
+
+/* --- P1: items rows, N-way splits, sticky headings -------------------------------------------- */
+#define GY__IROWS 128                          /* item rows remembered between frames */
+#define GY__ICELLS 32
+typedef struct gy__irow {
+    uint32_t id;
+    int seen;                                  /* gy__c.frames + 1 when last used; the oldest is reused,
+                                                  never one already used this pass (p1.md 2.5 "Pool") */
+    int n, flags;
+    float scale;                               /* the scale nat[] was measured at */
+    int16_t nat[GY__ICELLS];                   /* natural widths, device px (-1: not reported yet) */
+    int16_t flo[GY__ICELLS];                   /* text floors, device px (0: none): the cell is never narrower */
+    int16_t x[GY__ICELLS], w[GY__ICELLS], line[GY__ICELLS];   /* this frame's solve (line: wrap rows) */
+    uint32_t folded;                           /* bit k: cell k is folded this frame (solved fresh) */
+    uint32_t wrapc, wrapc_now;                 /* bit k: cell k held a gy_text_wrap last pass / this pass */
+    uint32_t used, used_now;                   /* bit k: a widget was called for cell k last pass / this pass */
+    int over;                                  /* px too narrow with nothing left to fold */
+    int over_w;                                /* the row width the "too narrow" error was last set for */
+    int lines;                                 /* wrap rows: lines this frame */
+    int scratch;                               /* 1: the pool-full scratch slot (asks no passes) */
+    int settle, chg;                           /* extra passes asked in a row; a width changed this pass */
+    uint32_t settle_gen;                       /* gy__c.input_gen when settle was last reset */
+    int fold_open;                             /* the » menu is open (its own state, not popup_id) */
+    gy__ir menu, more;                         /* the menu's rect and the » button's, this frame */
+    int mclip, mcur_y, mpass;                  /* the menu's clip index and next-row y between visits; the pass it was drawn */
+} gy__irow;
+
+typedef struct gy__splitn {                    /* an open gy_splitn (4 deep at most) */
+    uint32_t id;
+    int n, k, dir;
+    int lay_at;                                /* the lay index of its pane lay: an entry whose lay_at >= nlay
+                                                  is stale and dropped */
+    gy__ir pane[16];
+} gy__splitn;
+
+#ifdef GUICY_TILING_FULL
+#define GY__STK_REGIONS 16
+#define GY__STK_HEADS 16
+typedef struct gy__sticky {                    /* per scroll region, kept between frames by scroll id */
+    uint32_t scroll_id;
+    int seen, nh, rows_used;                   /* rows_used: the region called gy_scroll_rows */
+    int nh_now;                                /* headings recorded this pass */
+    int16_t y[GY__STK_HEADS], y_now[GY__STK_HEADS];   /* content y of each sticky heading: last pass, this pass */
+    char title[GY__STK_HEADS][48];
+    int pin, pin_y, pin_h;                     /* this pass: the pinned heading (-1 none), its screen y and height */
+    int settle; uint32_t settle_gen;           /* as in gy__irow */
+    int scratch;                               /* 1: the table-full slot (asks no passes) */
+} gy__sticky;
+#endif
 
 /* --- tiling --------------------------------------------------------------------------------------- */
 #define GY__TILEMAX 64                         /* tiles at most */
@@ -777,7 +937,7 @@ typedef struct gy__ctx {
     /* layers: open popups and the rects that block the window under them */
     uint32_t popup_id, popup_owner;
     int popup_x, popup_y, popup_kind;          /* 1 combo, 2 context menu, 3 user popup */
-    gy__ir block_prev[4], block_cur[4];
+    gy__ir block_prev[8], block_cur[8];        /* P1: 8 (was 4) */
     int nblock_prev, nblock_cur;
     int popup_used;                            /* a popup was drawn this frame */
     uint32_t tip_id;
@@ -787,6 +947,30 @@ typedef struct gy__ctx {
     /* layout */
     gy__lay lay[24];
     int nlay;
+    /* P1: items rows, docks, N-way splits */
+    gy__irow irows[GY__IROWS], ir_scratch;
+    gy__irow *ir_row;                          /* the open row's slot (NULL: none) */
+    gy_item ir_it[GY__ICELLS];                 /* the open row's items (a copy) */
+    char ir_name[48];                          /* and its id, for the errors */
+    int ir_full_err, ir_open, ir_lay, ir_mlay, ir_cell, ir_nat_ok, ir_y;   /* ir_mlay: the » menu's lay index (0: not pushed) */
+    int fold_hide, fold_in, fold_kf, fold_first, fold_hit, popup_used_save;
+    uint32_t fold_row;                         /* the row whose » menu is open (0: none) */
+    uint32_t fold_popup;                       /* popup_id when it opened: another popup opening closes it */
+    struct { int ninst, nmasks, nclips, row_extra; uint32_t cut_tip_id;
+#ifdef GUICY_TESTS
+             int ntexts;
+#endif
+           } fold_mark;                        /* what a hidden folded cell rolls back to */
+    gy__splitn sn[4];
+    int nsn, sn_give, sn_give_was;             /* sn_give: a locked splitn pane gave way this frame */
+    gy__ir dock_area;                          /* what the root docks left (the tiles' area) */
+    int dock_cut, root_used, dock_lock_w, dock_lock_h, dock_free_w, dock_free_h, dock_lock_was;
+    uint32_t input_gen;                        /* bumped by every input message (the settle reset) */
+    int items_over;
+#ifdef GUICY_TILING_FULL
+    gy__sticky stk[GY__STK_REGIONS], stk_scratch;
+    int stk_full_err;
+#endif
     gy__ir last;
 
     /* text */
@@ -1279,11 +1463,11 @@ gy_stats gy_get_stats(void) {
 
 /* --- input ---------------------------------------------------------------------------------------- */
 void gy_input_time(unsigned ms) { gy__c.now = ms; gy__c.test_clock = 1; }
-void gy_input_mouse(int x, int y) { gy__c.mx = x; gy__c.my = y; }
-void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; }
+void gy_input_mouse(int x, int y) { gy__c.mx = x; gy__c.my = y; gy__c.input_gen++; }
+void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; gy__c.input_gen++; }
 void gy_input_button(int b, int down) {
     if (b < 0 || b > 2) return;
-    gy__c.edge = 1;
+    gy__c.edge = 1; gy__c.input_gen++;
     if (down && !gy__c.down[b]) {
         int dx = gy__c.mx - gy__c.last_press_x[b], dy = gy__c.my - gy__c.last_press_y[b];
         gy__c.pressed[b] = 1;
@@ -1299,14 +1483,14 @@ static void gy__mods_update(void) {
 }
 void gy_input_key(int key, int down) {
     if (key < 0 || key > 255) return;
-    gy__c.edge = 1;
+    gy__c.edge = 1; gy__c.input_gen++;
     gy__c.keys_down[key] = down;
     gy__mods_update();
     if (down && key != GY_KEY_SHIFT && key != GY_KEY_CTRL && key != GY_KEY_ALT && gy__c.nkev < 64) {
         gy__c.kev[gy__c.nkev].key = key; gy__c.kev[gy__c.nkev].mods = gy__c.mods; gy__c.kev[gy__c.nkev].used = 0; gy__c.nkev++;
     }
 }
-void gy_input_char(uint32_t cp) { gy__c.edge = 1; if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
+void gy_input_char(uint32_t cp) { gy__c.edge = 1; gy__c.input_gen++; if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
 int gy_mods(void) { return gy__c.mods; }
 
 /* take a key event (key with exactly these modifiers) if nobody used it yet */
@@ -1995,9 +2179,12 @@ static void gy__newline(gy__lay *l) {
     l->col = 0;
 }
 
+static void gy__items_close(const char *caller);
 void gy_row(int n, const float *widths) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     int i;
+    if (gy__c.ir_open) gy__items_close("gy_row");
+    l = &GY__L;
     if (n <= 0 || !widths) { n = 1; l->widths[0] = -1; }
     else for (i = 0; i < n && i < 16; i++) l->widths[i] = widths[i];
     if (l->col) gy__newline(l);                /* a row already started: go below it */
@@ -2007,19 +2194,25 @@ void gy_row(int n, const float *widths) {
 }
 
 void gy_row_h(int h) {                         /* the rows from here on; a row already started ends at its own height */
-    gy__lay *l = &GY__L;
+    gy__lay *l;
+    if (gy__c.ir_open) gy__items_close("gy_row_h");
+    l = &GY__L;
     if (l->col) gy__newline(l);
     l->row_h = h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : 0;
 }
 
 void gy_grid(int cell_w) {
     float w[16];
-    int n = gy__clampi((GY__L.area.w + GY__S.gap) / gy__maxi(1, gy__px((float)cell_w / (float)gy__c.theme.font_px) + GY__S.gap), 1, 16), i;
+    int n, i;
+    if (gy__c.ir_open) gy__items_close("gy_grid");
+    n = gy__clampi((GY__L.area.w + GY__S.gap) / gy__maxi(1, gy__px((float)cell_w / (float)gy__c.theme.font_px) + GY__S.gap), 1, 16);
     for (i = 0; i < n; i++) w[i] = -1;
     gy_row(n, w);
 }
 
-static gy__ir gy__next(void) {
+static gy__ir gy__item_next(void);
+/* the next cell of the current area (the body gy__next had before P1) */
+static gy__ir gy__next_plain(void) {
     gy__lay *l = &GY__L;
     gy__ir r;
     if (l->col >= l->ncols) gy__newline(l);
@@ -2030,8 +2223,20 @@ static gy__ir gy__next(void) {
     gy__c.last = r;
     return r;
 }
+/* P1: inside an open items row (its lay or its » menu's on top) the cell comes from the row */
+static gy__ir gy__next(void) {
+    if (gy__c.ir_open && (gy__c.nlay - 1 == gy__c.ir_lay || (gy__c.ir_mlay && gy__c.nlay - 1 == gy__c.ir_mlay))) return gy__item_next();
+    return gy__next_plain();
+}
+/* P1: a widget reports its natural width and its text floor; the expressions are worked out only in a
+   cell that may still report (outside an items row: one load and an untaken branch) */
+static void gy__nat(int nat, int flo);
+static int gy__in_fold_cell(void);
+static void gy__fold_refuse(const char *what);
+static void gy__items_end_check(const char *caller);
+#define GY__NAT(nexpr, fexpr) do { if (gy__c.ir_nat_ok) gy__nat((nexpr), (fexpr)); } while (0)
 
-void gy_spacer(void) { gy__next(); }
+void gy_spacer(void) { gy__next(); GY__NAT(0, 0); }
 
 static gy__ir gy__avail(void) {
     gy__lay *l = &GY__L;
@@ -2102,7 +2307,9 @@ GY__HOT int gy__mouse_in(gy__ir r) {
 
 /* the press-and-release behaviour every clickable widget shares */
 GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
-    int over = !gy__c.disabled && gy__mouse_in(r) && (!gy__c.active || gy__c.active == id);
+    int over;
+    if (gy__c.fold_hide) { if (gy__c.active == id) gy__c.active = 0; *hot = *held = 0; return 0; }   /* P1: a hidden folded cell */
+    over = !gy__c.disabled && gy__mouse_in(r) && (!gy__c.active || gy__c.active == id);
     if (over && gy__c.pressed[0]) gy__c.active = id;
     *hot = over;
     *held = gy__c.active == id && gy__c.down[0];
@@ -2116,8 +2323,10 @@ GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
    Enter or Space presses it. Disabled widgets and popups are not in the walk. */
 static int gy__kfocus(uint32_t id, gy__ir r) {
     int g;
-    if (gy__c.disabled || gy__c.layer) return 0;
+    if (gy__c.disabled || gy__c.fold_hide) return 0;
+    if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer != 0) return 0;   /* P1: a » menu opened by keys traps the walk */
     if (gy__c.nkf < 256) gy__c.kf[gy__c.nkf++] = id;
+    if (gy__c.fold_first && gy__c.fold_in) { gy__c.kfocus = id; gy__c.kvis = 1; gy__c.fold_first = 0; }
     if (gy__c.pressed[0] && gy__mouse_in(r)) { gy__c.kfocus = id; gy__c.kvis = 0; }
     if (id != gy__c.kfocus || !gy__c.kvis) return 0;
     g = 2 * GY__S.line;
@@ -2136,7 +2345,7 @@ static int gy__wheel_ok(uint32_t id) {
 }
 /* Left / Right on the focused slider or number: -1, 0 or +1 */
 static int gy__kfocus_step(uint32_t id) {
-    if (id != gy__c.kfocus || !gy__c.kvis || gy__c.focus || gy__c.disabled) return 0;
+    if (gy__c.fold_hide || id != gy__c.kfocus || !gy__c.kvis || gy__c.focus || gy__c.disabled) return 0;
     return gy__take_key(GY_KEY_RIGHT, 0) - gy__take_key(GY_KEY_LEFT, 0);
 }
 
@@ -2160,6 +2369,7 @@ static void gy__text_v(gy_color col, const char *fmt, va_list ap) {
     char buf[1024];
     gy__ir r = gy__next();
     gy__vfmt(buf, sizeof buf, fmt, ap);
+    GY__NAT(gy__text_w(buf, NULL) + 2 * GY__S.gap, gy__text_w(buf, NULL) + 2 * GY__S.gap);
     gy__draw_text_n(r.x, gy__text_y(r), buf, NULL, gy__c.disabled ? GY__T.text_off : col);
 }
 
@@ -2180,6 +2390,12 @@ void gy_text_wrap(const char *text) {
     int lh = gy__lineh(), y = r.y + (gy__rowh(l) - lh) / 2, lines = 0;
     const char *s = text;
     gy_color col = gy__c.disabled ? GY__T.text_off : GY__T.text;
+    if (gy__c.ir_nat_ok) {                     /* P1: in a cell it never folds; in the » menu it is one line */
+        int one = gy__text_w(text, NULL);
+        gy__c.ir_row->wrapc_now |= 1u << gy__c.ir_cell;
+        if (gy__c.fold_in) { gy__nat(one, one); gy__draw_text_n(r.x, gy__text_y(r), text, NULL, col); return; }
+        gy__nat(one, 0);
+    }
     while (*s) {                               /* each line: as many words as fit */
         const char *e = s, *brk = NULL;
         int w = 0;
@@ -2203,10 +2419,21 @@ static int gy__button_impl(const char *label, int accent, int key) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked = gy__button_logic(id, r, &hot, &held);
+    int hot, held, clicked;
     gy_color bg;
+    GY__NAT(gy__text_w(label, end) + 2 * GY__S.gap, gy__text_w(label, end) + 2 * GY__S.gap);
+    clicked = gy__button_logic(id, r, &hot, &held);
     if (gy__kfocus(id, r)) clicked = 1;
     if (key && !gy__c.disabled && !gy__c.focus && gy__take_key(key, 0)) clicked = 1;
+    if (clicked) gy__c.fold_hit |= gy__c.fold_in;   /* P1: a click in the » menu closes it */
+    if (gy__c.fold_in) {                       /* P1: in the » menu, the flat menu look (as a popup select) */
+        int tw = gy__text_w(label, end);
+        bg = held && hot ? (accent ? GY__T.accent : GY__T.button_down) : hot ? (accent ? GY__T.accent_hot : GY__T.button_hot) : 0;
+        if (bg && !gy__c.disabled) gy__rectf(r, bg, (float)GY__S.radius);
+        gy__label_cut(r.x + GY__S.gap, gy__text_y(r), gy__maxi(tw, r.w - 2 * GY__S.gap), label, end,
+                      gy__c.disabled ? GY__T.text_off : accent && hot ? GY__T.accent_text : GY__T.text, r, id);
+        return clicked;
+    }
     if (accent) bg = gy__c.disabled ? GY__T.button : held && hot ? GY__T.accent : hot ? GY__T.accent_hot : GY__T.accent;
     else bg = gy__c.disabled ? GY__T.button : held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button;
     gy__box(r, bg, hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
@@ -2224,7 +2451,9 @@ int gy_check(const char *label, int *on) {
     gy__ir r = gy__next(), box;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked = gy__button_logic(id, r, &hot, &held), size = GY__S.check;
+    int hot, held, clicked, size = GY__S.check;
+    GY__NAT(GY__S.check + GY__S.gap + gy__text_w(label, end), GY__S.check + GY__S.gap + gy__text_w(label, end));
+    clicked = gy__button_logic(id, r, &hot, &held);
     (void)held;
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) *on = !*on;
@@ -2241,10 +2470,13 @@ int gy_select(const char *label, int on) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked = gy__button_logic(id, r, &hot, &held);
+    int hot, held, clicked;
     gy_color bg;
     int flat = gy__c.layer > 0 GY__FLAT_TEST, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);   /* flat: a row of a popup list */
+    GY__NAT(tw + 2 * GY__S.gap, tw + 2 * GY__S.gap);
+    clicked = gy__button_logic(id, r, &hot, &held);
     if (gy__kfocus(id, r)) clicked = 1;
+    if (clicked) gy__c.fold_hit |= gy__c.fold_in;   /* P1: a pick in the » menu closes it */
     bg = on ? (gy__c.disabled ? GY__T.button : hot ? GY__T.accent_hot : GY__T.accent) : held && hot ? GY__T.button_down : hot ? GY__T.button_hot : flat ? 0 : GY__T.button;
     if (flat) { if (bg) gy__rectf(r, bg, (float)GY__S.radius); }
     else gy__box(r, bg, on ? (gy__c.disabled ? GY__T.text_off : GY__T.text) : hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)(on ? 2 * GY__S.line : GY__S.line));   /* chosen: more than a colour, a thick light edge */
@@ -2265,7 +2497,9 @@ int gy_chips(const char *const *items, int n, int *sel) {
 
 void gy_progress(float done) {
     gy__ir r = gy__next(), f;
-    int h = gy__mini(r.h, GY__S.scroll);
+    int h;
+    GY__NAT(gy__px(8.0f), 0);
+    h = gy__mini(r.h, GY__S.scroll);
     r.y += (r.h - h) / 2; r.h = h;
     gy__rectf(r, GY__T.field, (float)h / 2);
     f = r; f.w = (int)((float)r.w * gy__clampf(done, 0, 1) + 0.5f);
@@ -2279,6 +2513,7 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
     const char *end = gy__label_end(label);
     int hot, held, changed = 0, tw;
     float old = *v, t;
+    GY__NAT((gy__text_w(label, end) ? gy__text_w(label, end) + GY__S.gap : 0) + gy__px(8.0f), (gy__text_w(label, end) ? gy__text_w(label, end) + GY__S.gap : 0) + gy__px(4.0f));
     (void)gy__button_logic(id, r, &hot, &held);
     (void)gy__kfocus(id, r);
     { int k = gy__kfocus_step(id); if (k) *v += (float)k * (step > 0 ? step : (hi - lo) / 20); }
@@ -2342,6 +2577,7 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
     float old = *v;
     char s[64];
     if (lw) lw += GY__S.gap;
+    GY__NAT(lw + gy__px(8.0f), lw + gy__maxi(gy__px(4.0f), 2 * GY__S.button_w + gy__px(1.0f)));
     gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
     r.x += lw; r.w -= lw;
     bl = r; bl.w = GY__S.button_w; br = r; br.x = r.x + r.w - GY__S.button_w; br.w = GY__S.button_w;
@@ -2460,6 +2696,7 @@ static int gy__edit_core(uint32_t id, gy__ir r, char *buf, int cap, int numeric)
     gy__st *st = gy__state(id);               /* i0 caret, i1 mark (selection anchor), f0 scroll x */
     int hot, held, i, flags = 0, focused, len = gy__strlen(buf), x0, shift;
     gy__ir tr;
+    if (gy__c.fold_hide) { if (gy__c.focus == id) gy__c.focus = 0; return 0; }   /* P1: a hidden folded cell drops the keys */
     (void)gy__button_logic(id, r, &hot, &held);
     if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
     if (!numeric) {                            /* a number box's typing field walks as the number box */
@@ -2576,6 +2813,7 @@ int gy_edit(const char *label, char *buf, int cap) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     int lw = gy__text_w(label, end);
+    GY__NAT((lw ? lw + GY__S.gap : 0) + gy__px(8.0f), (lw ? lw + GY__S.gap : 0) + gy__px(4.0f));
     if (lw) {
         gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
@@ -2610,23 +2848,25 @@ void gy_tip(const char *text) {
 }
 
 /* --- popups: combo lists, context menus, the app's own layers ------------------------------------- */
-static void gy__block(gy__ir r) { if (gy__c.nblock_cur < 4) gy__c.block_cur[gy__c.nblock_cur++] = r; }
+static void gy__block(gy__ir r) { if (gy__c.nblock_cur < 8) gy__c.block_cur[gy__c.nblock_cur++] = r; }
 
 static gy__lay *gy__popup_lay(gy__ir r) {
     gy__lay *l;
+    int from = gy__c.layer;
     gy__c.layer = 1;
     gy__block(r);
     gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
     l = gy__lay_push(GY__L_POPUP, (gy__ir){ r.x + GY__S.radius, r.y + GY__S.radius, r.w - 2 * GY__S.radius, r.h - 2 * GY__S.radius }, 0);
     l->clip = gy__clip_push(r);
+    l->prev_layer = from;                      /* P1: popup_lay_end goes back to it */
     gy__box(r, GY__T.tip, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
     gy__c.popup_used = 1;
     return l;
 }
 
 static void gy__popup_lay_end(void) {
-    if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) gy__c.nlay--;
-    gy__c.layer = 0;
+    if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) { gy__c.layer = GY__L.prev_layer; gy__c.nlay--; }
+    else gy__c.layer = 0;
 }
 
 /* the one » button (G2's tab strips, P1's folded rows): a button box, the accent outline while its list is
@@ -2650,16 +2890,23 @@ int gy_combo(const char *label, int *sel, const char *items) {
     gy__ir r = gy__next(), list;
     uint32_t id = gy__id(label);
     const char *end = gy__label_end(label), *it;
-    int hot, held, n = 0, i, changed = 0, lw = gy__text_w(label, end), rowh = gy__rowh(&GY__L);
+    int hot, held, n = 0, i, changed = 0, lw = gy__text_w(label, end), rowh = gy__rowh(&GY__L), nofold = gy__in_fold_cell();
     for (it = items; *it; it += gy__strlen(it) + 1) n++;
+    if (gy__c.ir_nat_ok) {                     /* P1: its longest item, worked out only in a cell that may report */
+        int lg = lw ? lw + GY__S.gap : 0, wmax = 0;
+        for (it = items; *it; it += gy__strlen(it) + 1) wmax = gy__maxi(wmax, gy__text_w(it, NULL));
+        gy__nat(lg + GY__S.gap + wmax + GY__S.gap + GY__S.check + GY__S.radius, lg + GY__S.gap + wmax + GY__S.gap + GY__S.check + GY__S.radius);
+    }
     if (lw) {
         gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
     if (gy__button_logic(id, r, &hot, &held) | gy__kfocus(id, r)) {
         if (gy__c.popup_id == id) gy__c.popup_id = 0;
+        else if (nofold) gy__fold_refuse(label);
         else { gy__c.popup_id = id; gy__c.popup_kind = 1; }
     }
+    if (nofold && gy__c.popup_id == id) gy__c.popup_id = 0;
     gy__box(r, hot ? GY__T.button_hot : GY__T.button, hot || gy__c.popup_id == id ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
     for (it = items, i = 0; *it && i < *sel; it += gy__strlen(it) + 1) i++;
     if (*it) gy__draw_text_n(r.x + GY__S.gap, gy__text_y(r), it, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
@@ -2688,6 +2935,7 @@ int gy_context_begin(void) {
     uint32_t owner = gy__c.last_id ^ 0xC0E7u;
     gy__ir r;
     int n = 6, mw = gy__px(200.0f / 15);   /* six rows; 200 DIP wide */
+    if (gy__in_fold_cell()) { if (gy__c.released[1] && gy__mouse_in(gy__c.last)) gy__fold_refuse("gy_context_begin"); if (gy__c.popup_id == owner) gy__c.popup_id = 0; return 0; }
     if (gy__c.released[1] && gy__mouse_in(gy__c.last) && !gy__c.disabled) {
         gy__c.popup_id = owner; gy__c.popup_kind = 2; gy__c.popup_x = gy__mxr(); gy__c.popup_y = gy__myr();
     }
@@ -2703,6 +2951,7 @@ int gy_menu_item(const char *label) {
     return 0;
 }
 void gy_context_end(void) {
+    gy__items_end_check("gy_context_end");
     if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) {   /* remember the height the items needed, for the next frame */
         gy__state(gy__ctx_owner)->i0 = gy__lay_bottom(&GY__L) - GY__L.area.y + 2 * GY__S.radius;
     }
@@ -2714,10 +2963,11 @@ void gy_popup_open(const char *id) { gy__c.popup_id = gy__hash(id, 0x9090u); gy_
 void gy_popup_close(void) { gy__c.popup_id = 0; }
 static int gy__popup_begin_px(const char *id, gy__ir r) {
     if (gy__c.popup_id != gy__hash(id, 0x9090u)) return 0;
+    if (gy__in_fold_cell()) { gy__fold_refuse(id); return 0; }
     gy__popup_lay(r);
     return 1;
 }
-void gy_popup_end(void) { gy__popup_lay_end(); if (gy__take_key(GY_KEY_ESC, 0)) gy__c.popup_id = 0; }
+void gy_popup_end(void) { gy__items_end_check("gy_popup_end"); gy__popup_lay_end(); if (gy__take_key(GY_KEY_ESC, 0)) gy__c.popup_id = 0; }
 
 /* --- images --------------------------------------------------------------------------------------- */
 static void gy__image_convert(uint32_t *d, const void *src, int n, int fmt) {
@@ -2772,6 +3022,7 @@ void gy_image(int img, int w, int h) {
     if (w == GY_IMG_DEVICE_PX || h == GY_IMG_DEVICE_PX) { w = gy__c.img[img].w; h = gy__c.img[img].h; }   /* 1:1 */
     else { w = gy__px((float)w / (float)gy__c.theme.font_px); h = gy__px((float)h / (float)gy__c.theme.font_px); }   /* DIPs */
     r = gy__next();
+    GY__NAT(w, 0);
     if (h > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, h - gy__rowh(l));   /* the row grows to the picture */
     r.w = gy__mini(w, r.w); r.h = h;
     gy__imagexy(img, r, 0);                    /* nearest: pixel art stays sharp at any scale (gy_canvas_image can smooth) */
@@ -2779,9 +3030,14 @@ void gy_image(int img, int w, int h) {
 }
 
 /* --- containers ------------------------------------------------------------------------------------ */
+#ifdef GUICY_TILING_FULL
+static gy__sticky *gy__stk_of(const gy__lay *l);
+static void gy__stk_begin(gy__lay *l, uint32_t id);
+static void gy__stk_end(gy__lay *l);
+#endif
 void gy_scroll_begin(const char *idl, int h) {
     uint32_t id = gy__id(idl);
-    gy__ir r = gy__take_rows(h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : h), in;
+    gy__ir r = (gy__c.ir_open ? gy__items_close("gy_scroll_begin") : (void)0, gy__take_rows(h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : h)), in;
     gy__st *st = gy__state(id);                /* f0 scroll y, f1 content height, f2 view height */
     gy__lay *l;
     int clip = gy__clip_push(r);
@@ -2794,16 +3050,24 @@ void gy_scroll_begin(const char *idl, int h) {
     l->cur_y = in.y - (int)st->f0;
     l->area.y = l->cur_y;
     st->f2 = (float)in.h;
+#ifdef GUICY_TILING_FULL
+    gy__stk_begin(l, id);                      /* P1 full: the pinned heading, from last pass's list */
+#endif
     gy_id_push((int)id);
 }
 
 void gy_scroll_rows(int n, int *first, int *last) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     gy__ir view;
     int pitch, f, e;
+    gy__items_end_check("gy_scroll_rows");
+    l = &GY__L;
     *first = 0; *last = n - 1;
     if (n <= 0) { *last = -1; return; }
     if (gy__c.nlay < 2 || l->kind != GY__L_SCROLL) return;   /* outside a scroll region: every row */
+#ifdef GUICY_TILING_FULL
+    if (l->stk) gy__stk_of(l)->rows_used = 2;
+#endif
     if (l->col) gy__newline(l);
     view = gy__c.clips[l->clip];
     pitch = gy__rowh(l) + GY__S.gap;
@@ -2815,12 +3079,17 @@ void gy_scroll_rows(int n, int *first, int *last) {
 }
 
 void gy_scroll_end(void) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     gy__st *st;
     gy__ir view, bar, thumb;
     uint32_t id;
     int hot, held, content;
+    gy__items_end_check("gy_scroll_end");
+    l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_SCROLL) return;
+#ifdef GUICY_TILING_FULL
+    if (l->stk) gy__stk_end(l);                /* P1 full: the pinned heading; the clip back */
+#endif
     gy_id_pop();
     id = l->id;
     st = gy__state(id);
@@ -2848,7 +3117,7 @@ void gy_scroll_end(void) {
 }
 
 int gy_tree(const char *label) {
-    gy__ir r = gy__next();
+    gy__ir r = (gy__c.ir_open ? gy__items_close("gy_tree") : (void)0, gy__next());
     uint32_t id = gy__id(label);
     gy__st *st = gy__state(id);
     const char *end = gy__label_end(label);
@@ -2873,8 +3142,10 @@ int gy_tree(const char *label) {
 }
 
 void gy_tree_end(void) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     int bottom;
+    gy__items_end_check("gy_tree_end");
+    l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_TREE) return;
     gy_id_pop();
     bottom = gy__lay_bottom(l);
@@ -2883,8 +3154,10 @@ void gy_tree_end(void) {
 }
 
 void gy_panel_begin(void) {
-    gy__lay *p = &GY__L, *l;
+    gy__lay *p, *l;
     int y;
+    if (gy__c.ir_open) gy__items_close("gy_panel_begin");
+    p = &GY__L;
     if (p->col) gy__newline(p);
     y = p->cur_y;
     gy__c.no_cull = 1;                         /* the card grows at the end, so it must be kept even if this 1 px row is hidden */
@@ -2896,8 +3169,10 @@ void gy_panel_begin(void) {
 }
 
 void gy_panel_end(void) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     int bottom;
+    gy__items_end_check("gy_panel_end");
+    l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_PANEL) return;
     bottom = gy__lay_bottom(l) + GY__S.pad;
     if (l->bg_inst >= 0 && l->bg_inst < gy__c.ninst) gy__c.inst[l->bg_inst].y1 = (int16_t)bottom;
@@ -2918,10 +3193,45 @@ static void gy__cursor_back(void) {
     }
 }
 
+/* a refusal on a divider or a dock edge: "Locked: <label>" (or "this divider") for 2 s */
+GY__SMALL static void gy__refuse_name(const char *idl) {
+    gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", gy__label_end(idl) == idl ? "this divider" : idl);
+    gy__c.lock_t = gy__c.now; gy_animate(2000);
+}
+/* P1: one divider of gy_splitn or one dock edge (gy_split keeps its own code): hover, press, drag,
+   double-click, the cursor, and the arrow keys while it has the focus. *d: the px the mouse moved it
+   since the last frame; *kd: DIPs the keys moved it (8, Shift 1); *reset: a double-click or Home.
+   Locked: a press says "Locked: <name>", nothing moves, no cursor, not in the Tab walk. 1: hot or held */
+GY__SMALL static int gy__handle_drag(uint32_t id, gy__ir h, int dir, int locked, const char *idl, int *d, float *kd, int *reset) {
+    int hot, held, m;
+    *d = 0; *kd = 0; *reset = 0;
+    (void)gy__button_logic(id, h, &hot, &held);
+    if (locked) {
+        if (hot && gy__c.pressed[0]) gy__refuse_name(idl);
+        if (gy__c.active == id) gy__c.active = 0;
+        return 0;
+    }
+    (void)gy__kfocus(id, h);
+    if (hot && gy__c.pressed[0]) gy__c.drag_x = dir == GY_H ? gy__mxr() : gy__myr();
+    else if (held) { m = dir == GY_H ? gy__mxr() : gy__myr(); *d = m - gy__c.drag_x; gy__c.drag_x = m; }
+    if (hot && gy__c.dbl[0]) { *reset = 1; *d = 0; gy__c.active = 0; }
+    if (id == gy__c.kfocus && gy__c.kvis && !gy__c.focus) {
+        int pos = dir == GY_H ? GY_KEY_RIGHT : GY_KEY_DOWN, neg = dir == GY_H ? GY_KEY_LEFT : GY_KEY_UP;
+        while (gy__take_key(pos, 0)) *kd += 8;
+        while (gy__take_key(neg, 0)) *kd -= 8;
+        while (gy__take_key(pos, GY_MOD_SHIFT)) *kd += 1;
+        while (gy__take_key(neg, GY_MOD_SHIFT)) *kd -= 1;
+        if (gy__take_key(GY_KEY_HOME, 0)) *reset = 1;
+    }
+    if (hot || held) gy__cursor((LPCWSTR)(dir == GY_H ? IDC_SIZEWE : IDC_SIZENS));
+    if (*d || *kd != 0 || *reset) gy__ask(1);
+    return hot || held;
+}
+
 static void gy__split_px(const char *idl, int dir, float *pos, float def) {
     uint32_t id = gy__id(idl);
     int locked = dir & GY_SPLIT_LOCK;
-    gy__ir r = gy__take_rows(0), a, b, d;
+    gy__ir r = (gy__c.ir_open ? gy__items_close("gy_split") : (void)0, gy__take_rows(0)), a, b, d;
     gy__lay *l;
     int hot, held, size, dw = GY__S.split, mp = gy__px(40.0f / 15);
     float p;
@@ -2932,7 +3242,7 @@ static void gy__split_px(const char *idl, int dir, float *pos, float def) {
     if (dir == GY_H) { d.x = r.x + (int)*pos; d.w = dw; } else { d.y = r.y + (int)*pos; d.h = dw; }
     (void)gy__button_logic(id, d, &hot, &held);
     if (locked && (hot || held)) {             /* the developer's lock: no drag, no reset, no resize cursor */
-        if (gy__c.pressed[0]) { gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", gy__label_end(idl) == idl ? "this divider" : idl); gy__c.lock_t = gy__c.now; gy_animate(2000); }
+        if (gy__c.pressed[0]) gy__refuse_name(idl);
         hot = held = 0; if (gy__c.active == id) gy__c.active = 0;
     }
     if (held) *pos = (float)(dir == GY_H ? gy__mxr() - r.x : gy__myr() - r.y) - dw / 2;
@@ -2950,8 +3260,10 @@ static void gy__split_px(const char *idl, int dir, float *pos, float def) {
 }
 
 void gy_pane(void) {
-    gy__lay *l = &GY__L;
+    gy__lay *l;
     gy__ir b;
+    gy__items_end_check("gy_pane");
+    l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_PANE_A) return;
     b = l->pane_b;
     gy__c.nlay--;
@@ -2959,8 +3271,741 @@ void gy_pane(void) {
 }
 
 void gy_split_end(void) {
+    gy__items_end_check("gy_split_end");
+    while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;   /* P1: stale entries */
+    if (gy__c.nlay > 1 && GY__L.kind == GY__L_PANE_N) { gy__c.nlay--; if (gy__c.nsn) gy__c.nsn--; return; }   /* a gy_splitn */
     if (gy__c.nlay > 1 && (GY__L.kind == GY__L_PANE_A || GY__L.kind == GY__L_PANE_B)) gy__c.nlay--;
 }
+
+/* ================================================================================================
+   P1 (plans/p1.md): items rows (cells sized by unit, the » menu), docks, N-way splits, and under
+   GUICY_TILING_FULL strictness, wrap rows and sticky headings
+   ================================================================================================ */
+
+static int gy__rndd(double v) { double t = v + 0.5; int i = (int)t; return i - (t < (double)i); }   /* floor(v + 0.5) */
+/* a weight as an integer in 1/65536 steps, 1..127 (0 or less means 1), rounded in double */
+static int gy__wq(float w) {
+    double v = (double)(w > 0 ? w : 1.0f) * 65536.0 + 0.5;
+    return v >= 127.0 * 65536.0 ? 127 * 65536 : v < 1.0 ? 1 : (int)v;
+}
+#define GY__WCAP (127 * 65536)
+/* a cumulative edge: E(C) = (2 * free * C + Wt) / (2 * Wt), round half up, no float */
+static int gy__edge(long long free, long long c, long long wt) { return wt > 0 ? (int)((2 * free * c + wt) / (2 * wt)) : 0; }
+/* the shares of free among the m cells idx[] by weight q[], with cumulative edges; a cell whose px
+   (base + share) passes its effective max mx[] (0: none) takes the max and drops out, and the round
+   repeats. px[] = base + share. Returns what is left (every cell at its max); *fz the cells frozen
+   (bit i of idx), *fu the free of the last round */
+GY__SMALL static int gy__shares(int m, const int *idx, const int *q, const int *mx, const int *base, int *px, int free0, uint32_t *fz, int *fu) {
+    uint32_t z = 0;
+    int round, i, free = free0, left = 0;
+    for (round = 0; round <= m; round++) {
+        long long wt = 0, c = 0;
+        int prev = 0, again = 0, used = 0;
+        for (i = 0; i < m; i++) { if (!(z >> i & 1)) wt += q[idx[i]]; else used += px[idx[i]] - base[idx[i]]; }
+        free = gy__maxi(0, free0 - used);      /* free loses what the frozen cells took */
+        if (fu) *fu = free;
+        if (!wt) { left = free; break; }
+        for (i = 0; i < m; i++) {
+            int k = idx[i], e;
+            if (z >> i & 1) continue;
+            c += q[k]; e = gy__edge(free, c, wt); px[k] = base[k] + e - prev; prev = e;
+        }
+        for (i = 0; i < m; i++) {
+            int k = idx[i], top;
+            if (z >> i & 1 || !mx[k]) continue;
+            top = gy__maxi(mx[k], base[k]);   /* the effective max: never under the cell's floor */
+            if (px[k] > top) { z |= 1u << i; px[k] = top; again = 1; }
+        }
+        if (!again) break;
+    }
+    if (fz) *fz = z;
+    return left;
+}
+/* take need px from the m cells idx[] in proportion to cap[] (cumulative edges); returns what is left */
+GY__SMALL static int gy__take(int m, const int *idx, int *base, const int *cap, int need) {
+    long long tot = 0, c = 0;
+    int i, prev = 0;
+    for (i = 0; i < m; i++) tot += cap[idx[i]];
+    if (need <= 0 || tot <= 0) return gy__maxi(0, need);
+    if (tot <= need) { for (i = 0; i < m; i++) base[idx[i]] -= cap[idx[i]]; return need - (int)tot; }
+    for (i = 0; i < m; i++) { int k = idx[i], e; c += cap[k]; e = gy__edge(need, c, tot); base[k] -= e - prev; prev = e; }
+    return 0;
+}
+
+/* --- the row solver (p1.md 2.5): integers, every frame from nothing --------------------------------- */
+/* a cell's base px: PX and PCT their size, AUTO its natural width (8 em while not reported), STRETCH its
+   floor; min and max clamp PX / PCT / AUTO; then the text floor raises every unit. *mxe: a stretch
+   cell's max (0: none) */
+GY__SMALL static int gy__ibase(const gy__irow *r, const gy_item *t, int k, int avail, int *mxe) {
+    float s = gy__c.scale;
+    int mn = t->min > 0 ? gy__rnd(t->min * s) : 0, mx = t->max > 0 ? gy__rnd(t->max * s) : 0, f = r->nat[k] >= 0 ? r->flo[k] : 0, b;
+    *mxe = 0;
+    if (t->unit == GY_STRETCH) { b = gy__maxi(mn, f); *mxe = mx; return b; }
+    if (t->unit == GY_PX) b = gy__rnd(t->v * s);
+    else if (t->unit == GY_PCT) b = gy__rndd((double)t->v * (double)avail / 100.0);
+    else b = r->nat[k] >= 0 ? r->nat[k] : gy__px(8.0f);
+    if (mn && b < mn) b = mn;
+    if (mx && b > mx) b = mx;
+    return gy__maxi(b, f);
+}
+#ifdef GUICY_TILING_FULL
+/* strictness: PX / PCT / AUTO cells with 0 < strict < 1 give up to (1 - strict) of their size, in
+   proportion, never below the text floor. Returns the new free */
+GY__SMALL static int gy__strict_give(const gy__irow *r, const gy_item *it, int m, const int *idx, int *base, int free) {
+    int cap[GY__ICELLS], i;
+    for (i = 0; i < m; i++) {
+        int k = idx[i], keep;
+        float st = it[k].strict;
+        cap[k] = 0;
+        if (it[k].unit == GY_STRETCH || st <= 0 || st >= 1) continue;
+        keep = gy__maxi(r->nat[k] >= 0 ? r->flo[k] : 0, gy__rndd((double)st * (double)base[k]));
+        cap[k] = gy__maxi(0, base[k] - keep);
+    }
+    return -gy__take(m, idx, base, cap, -free);
+}
+#endif
+/* place the m cells idx[] from x0 at their bases plus the stretch shares of free (free < 0: no shares),
+   spare room by the row's alignment */
+GY__SMALL static void gy__items_place(gy__irow *r, const gy_item *it, int m, const int *idx, int *base, int free, int x0, int G, int align) {
+    int px[GY__ICELLS], q[GY__ICELLS], mx[GY__ICELLS], sidx[GY__ICELLS], ns = 0, i, x, left = gy__maxi(0, free);
+    for (i = 0; i < m; i++) {
+        int k = idx[i];
+        px[k] = base[k];
+        if (it[k].unit == GY_STRETCH) { int d; q[k] = gy__wq(it[k].v); (void)gy__ibase(r, &it[k], k, 0, &d); mx[k] = d; sidx[ns++] = k; }
+    }
+    if (ns && free > 0) left = gy__shares(ns, sidx, q, mx, base, px, free, NULL, NULL);
+    x = x0 + (align == GY_ALIGN_CENTRE ? left / 2 : align == GY_ALIGN_RIGHT ? left : 0);
+    for (i = 0; i < m; i++) { int k = idx[i]; r->x[k] = (int16_t)x; r->w[k] = (int16_t)px[k]; x += px[k] + G; }
+}
+GY__SMALL static void gy__items_solve(gy__irow *r, const gy_item *it, int W, int G, int M, int x0) {
+    int n = r->n, k, round, base[GY__ICELLS], idx[GY__ICELLS], mxe;
+    uint32_t folded = 0;
+    r->over = 0; r->lines = 1;
+    for (k = 0; k < n; k++) r->line[k] = 0;
+#ifdef GUICY_TILING_FULL
+    if (r->flags & GY_ROW_WRAP) {              /* wrap rows: cells that don't fit start a new line; each line solved alone */
+        int line = 0;
+        r->folded = 0;
+        k = 0;
+        while (k < n) {
+            int m = 0, sum = 0, avail, free, i;
+            while (k < n) {
+                int b = gy__ibase(r, &it[k], k, W, &mxe);
+                if (m > 0 && sum + G + b > W) break;
+                sum += (m ? G : 0) + b; idx[m++] = k++;
+            }
+            avail = W - G * (m - 1);
+            for (sum = 0, i = 0; i < m; i++) { base[idx[i]] = gy__ibase(r, &it[idx[i]], idx[i], avail, &mxe); sum += base[idx[i]]; r->line[idx[i]] = (int16_t)line; }
+            free = avail - sum;
+            if (free < 0) r->over = gy__maxi(r->over, -free);
+            gy__items_place(r, it, m, idx, base, free, x0, G, r->flags & 3);
+            line++;
+        }
+        r->lines = gy__maxi(1, line);
+        return;
+    }
+#endif
+    for (round = 0; round <= n; round++) {
+        int nv = 0, m = 0, avail, free, sum = 0, fk = -1, best = 0;
+        for (k = 0; k < n; k++) if (!(folded >> k & 1)) nv++;
+        avail = W - (nv ? G * (nv - 1) : 0) - (folded ? M + G : 0);
+        for (k = 0; k < n; k++) {
+            if (folded >> k & 1) continue;
+            base[k] = gy__ibase(r, &it[k], k, avail, &mxe);
+            sum += base[k]; idx[m++] = k;
+        }
+        free = avail - sum;
+#ifdef GUICY_TILING_FULL
+        if (free < 0) free = gy__strict_give(r, it, m, idx, base, free);
+#endif
+        if (free < 0)                          /* fold the highest priority (ties: the rightmost); a wrapped text never */
+            for (k = 0; k < n; k++)
+                if (!(folded >> k & 1) && it[k].fold > 0 && !(r->wrapc >> k & 1) && it[k].fold >= best) { best = it[k].fold; fk = k; }
+        if (free >= 0 || fk < 0) {
+            r->folded = folded;
+            if (free < 0) r->over = -free;     /* the accepted fallback: placed from the left, cut by the clip */
+            gy__items_place(r, it, m, idx, base, free, x0, G, r->flags & 3);
+            for (k = 0; k < n; k++) if (folded >> k & 1) { r->x[k] = (int16_t)(x0 + W - M); r->w[k] = 0; }
+            return;
+        }
+        folded |= 1u << fk;
+    }
+    r->folded = folded;
+}
+
+/* --- the open row ----------------------------------------------------------------------------------- */
+static gy__ir gy__next_plain(void);
+/* the menu's lay: the first visit of a pass draws its box (gy__popup_lay), later ones push the same area
+   and clip again. The » menu never counts as "a popup was drawn" (popup_used is put back) */
+GY__SMALL static void gy__fold_enter(gy__irow *r) {
+    int from = gy__c.layer, pu = gy__c.popup_used;
+    gy__lay *l;
+    if (r->mpass != gy__c.frames + 1) {
+        l = gy__popup_lay(r->menu);
+        r->mclip = l->clip; r->mpass = gy__c.frames + 1;
+    } else {
+        l = gy__lay_push(GY__L_POPUP, (gy__ir){ r->menu.x + GY__S.radius, r->menu.y + GY__S.radius, r->menu.w - 2 * GY__S.radius, r->menu.h - 2 * GY__S.radius }, r->mclip);
+        l->cur_y = r->mcur_y;
+        gy__c.layer = 1;
+    }
+    l->prev_layer = from;
+    gy__c.popup_used = pu;
+    gy__c.ir_mlay = gy__c.nlay - 1; gy__c.fold_in = 1;
+}
+GY__SMALL static void gy__fold_leave(gy__irow *r) {
+    if (GY__L.col) gy__newline(&GY__L);       /* the next visit starts below the rows drawn so far */
+    r->mcur_y = GY__L.cur_y;
+    gy__popup_lay_end();
+    gy__c.ir_mlay = 0; gy__c.fold_in = 0;
+}
+static void gy__fold_close(gy__irow *r) {
+    uint32_t mid = r->id ^ 0x4D0Eu;
+    if (r->fold_open) gy__ask(2);              /* the menu's block rect goes: the widgets under it see it a pass later */
+    r->fold_open = 0;
+    if (gy__c.fold_row == r->id) gy__c.fold_row = 0;
+    if (gy__c.fold_kf) { gy__c.kfocus = mid; gy__c.kvis = 1; gy__c.fold_kf = 0; }
+    gy__c.fold_first = 0;
+}
+/* the cell before is done: a hidden cell's output is rolled back; a click in the menu closes it */
+static void gy__fold_step(gy__irow *r) {
+    if (gy__c.fold_hide) {
+        gy__c.ninst = gy__c.fold_mark.ninst; gy__c.nmasks = gy__c.fold_mark.nmasks; gy__c.nclips = gy__c.fold_mark.nclips;
+        gy__c.cut_tip_id = gy__c.fold_mark.cut_tip_id; gy__c.lay[gy__c.ir_lay].row_extra = gy__c.fold_mark.row_extra;
+#ifdef GUICY_TESTS
+        gy__c.ntexts = gy__c.fold_mark.ntexts;
+#endif
+        gy__c.fold_hide = 0;
+    }
+    if (gy__c.fold_hit) { gy__c.fold_hit = 0; gy__fold_close(r); }
+}
+/* closes the open row: the last cell finished, the menu's lay popped, the » drawn, the row's newline */
+GY__SMALL static void gy__items_finish(void) {
+    gy__irow *r = gy__c.ir_row;
+    gy__lay *l = &gy__c.lay[gy__c.ir_lay];
+    uint32_t mid = r->id ^ 0x4D0Eu;
+    char msg[96];
+    gy__fold_step(r);
+    if (gy__c.ir_mlay) gy__fold_leave(r);
+    gy__c.ir_open = 0; gy__c.ir_nat_ok = 0;
+    if (gy__c.ir_cell + 1 < r->n) { gy__fmt(msg, sizeof msg, "%s: fewer than n widgets", gy__c.ir_name); gy__set_error("gy_items", msg); }
+    if (r->used_now != r->used || r->wrapc_now != r->wrapc) { r->chg = 1; if (!r->scratch && r->settle < 2) gy__ask(1); }
+    r->used = r->used_now; r->wrapc = r->wrapc_now;
+    if (r->chg) {                              /* settle: at most 2 extra passes in a row, reset by a still pass or an input */
+        if (r->settle == 1) { gy__fmt(msg, sizeof msg, "%s: its widths change on every pass", gy__c.ir_name); gy__set_error("gy_items", msg); }
+        r->settle = gy__mini(r->settle + 1, 2);
+    } else r->settle = 0;
+    r->chg = 0;
+    if (r->folded & r->used) {                 /* the » (G2's button) */
+        int kb = gy__c.kfocus == mid && gy__c.kvis && !gy__c.released[0];
+        if (gy__more_button(mid, r->more, r->fold_open)) {
+            if (r->fold_open) gy__fold_close(r);
+            else {
+                r->fold_open = 1; gy__c.fold_row = r->id;
+                gy__ask(2);                    /* drawn from the next pass on: its block rect one pass after that */
+                if (!gy__c.layer) gy__c.popup_id = 0;   /* a row inside a popup keeps that popup open */
+                gy__c.fold_popup = gy__c.popup_id;
+                gy__c.fold_kf = gy__c.fold_first = kb;
+            }
+        }
+        if (r->fold_open && gy__take_key(GY_KEY_ESC, 0)) gy__fold_close(r);
+    } else if (r->fold_open) gy__fold_close(r);
+    if (r->lines > 1) l->row_extra = gy__maxi(l->row_extra, (r->lines - 1) * (gy__rowh(l) + GY__S.gap));
+    l->col = 1;
+    gy__newline(l);
+    l->ncols = 1; l->widths[0] = -1;
+    gy__row_layout(l);
+    gy__c.items_over = r->over;
+    gy__c.ir_row = NULL;
+    gy__c.ir_cell = -1;
+}
+/* a container start or end met an open row: it is closed as gy_items_end would, with an error */
+GY__SMALL static void gy__items_close(const char *caller) {
+    char msg[96];
+    if (!gy__c.ir_open) return;
+    gy__items_finish();
+    gy__fmt(msg, sizeof msg, "%s: container in an items row, no gy_items_end", caller);
+    gy__set_error("gy_items", msg);
+}
+/* a container end: closes the row only when it was opened in the container being ended (or deeper) */
+static void gy__items_end_check(const char *caller) {
+    int c;
+    if (!gy__c.ir_open) return;
+    c = gy__c.nlay - 1;
+    if (gy__c.ir_mlay && gy__c.ir_mlay == gy__c.nlay - 1) c = gy__c.nlay - 2;
+    if (gy__c.ir_lay >= c) gy__items_close(caller);
+}
+/* the next widget's cell (p1.md 2.6) */
+GY__SMALL __attribute__((noinline)) static gy__ir gy__item_next(void) {
+    gy__irow *r = gy__c.ir_row;
+    gy__ir c;
+    int k;
+    if (gy__c.ir_cell + 1 >= r->n) {          /* past the last cell: the row closes, the widget lays out plain */
+        char msg[96];
+        gy__items_finish();
+        gy__fmt(msg, sizeof msg, "%s: more than n widgets, the row closed", gy__c.ir_name);
+        gy__set_error("gy_items", msg);
+        return gy__next_plain();
+    }
+    gy__fold_step(r);
+    k = ++gy__c.ir_cell;
+    r->used_now |= 1u << k;
+    if (r->fold_open && gy__c.popup_id != gy__c.fold_popup) gy__fold_close(r);   /* a combo or menu opened elsewhere */
+    gy__c.ir_nat_ok = !r->scratch;
+    if (!(r->folded >> k & 1)) {
+        if (gy__c.ir_mlay) gy__fold_leave(r);
+        c.h = gy__rowh(&gy__c.lay[gy__c.ir_lay]);
+        c.x = r->x[k]; c.w = r->w[k]; c.y = gy__c.ir_y + r->line[k] * (c.h + GY__S.gap);
+        gy__c.last = c;
+        return c;
+    }
+    if (!r->fold_open) {                       /* hidden: whatever it draws is rolled back at the next cell */
+        if (gy__c.ir_mlay) gy__fold_leave(r);
+        gy__c.fold_mark.ninst = gy__c.ninst; gy__c.fold_mark.nmasks = gy__c.nmasks; gy__c.fold_mark.nclips = gy__c.nclips;
+        gy__c.fold_mark.cut_tip_id = gy__c.cut_tip_id; gy__c.fold_mark.row_extra = gy__c.lay[gy__c.ir_lay].row_extra;
+#ifdef GUICY_TESTS
+        gy__c.fold_mark.ntexts = gy__c.ntexts;
+#endif
+        gy__c.fold_hide = 1;
+        c.x = r->more.x; c.y = r->more.y; c.w = c.h = 0;
+        gy__c.last = c;
+        return c;
+    }
+    if (!gy__c.ir_mlay) gy__fold_enter(r);
+    return gy__next_plain();
+}
+/* a widget reports its natural width and its text floor (through GY__NAT only) */
+static void gy__nat(int nat, int flo) {
+    gy__irow *r = gy__c.ir_row;
+    int k = gy__c.ir_cell;
+    gy__c.ir_nat_ok = 0;
+    if (!r || k < 0) return;
+    nat = gy__clampi(nat, 0, 32000); flo = gy__clampi(flo, 0, 32000);
+    if (r->nat[k] != nat || r->flo[k] != flo) {
+        r->nat[k] = (int16_t)nat; r->flo[k] = (int16_t)flo; r->chg = 1;
+        if (!r->scratch && r->settle < 2) gy__ask(1);
+    }
+}
+GY__SMALL static void gy__irow_reset(gy__irow *r, uint32_t id, int n) {
+    int k;
+    gy__memset(r, 0, sizeof *r);
+    r->id = id; r->n = n; r->scale = gy__c.scale; r->settle_gen = gy__c.input_gen; r->over_w = -1;
+    for (k = 0; k < GY__ICELLS; k++) r->nat[k] = -1;
+}
+GY__SMALL void gy_items_begin(const char *idl, int n, const gy_item *items, int flags) {
+    gy__irow *r = NULL;
+    gy__lay *l;
+    uint32_t id;
+    int i, oldest = -1, W, M, lw;
+    char msg[96];
+    if (!gy__init()) return;
+    if (gy__c.ir_open) gy__items_close("gy_items_begin");
+    if (n < 1 || !items) { gy__set_error("gy_items_begin", "n is 1..32 and items can't be NULL"); return; }
+    if (n > GY__ICELLS) { gy__set_error("gy_items_begin", "more than 32 cells: the row takes the first 32"); n = GY__ICELLS; }
+    id = gy__id(idl);
+    for (i = 0; i < GY__IROWS; i++) {          /* the row's slot; else the oldest not used in this pass */
+        gy__irow *c = &gy__c.irows[i];
+        if (c->seen && c->id == id) { r = c; break; }
+        if (c->seen != gy__c.frames + 1 && (oldest < 0 || c->seen < gy__c.irows[oldest].seen)) oldest = i;
+    }
+    if (r && r->n != n) gy__irow_reset(r, id, n);
+    if (!r && oldest >= 0) { r = &gy__c.irows[oldest]; gy__irow_reset(r, id, n); }
+    if (!r) {                                  /* every slot is used in this pass: the scratch slot, unmeasured */
+        r = &gy__c.ir_scratch; gy__irow_reset(r, id, n); r->scratch = 1;
+        if (!gy__c.ir_full_err) { gy__c.ir_full_err = 1; gy__set_error("gy_items", "more than 128 items rows in one frame: rows past 128 are not measured"); }
+    }
+    r->seen = gy__c.frames + 1; r->flags = flags;
+    if (r->scale != gy__c.scale) {             /* a new scale: the widths by the ratio for this pass, measured again on the next */
+        float q = gy__c.scale / r->scale;
+        for (i = 0; i < n; i++) if (r->nat[i] >= 0) { r->nat[i] = (int16_t)gy__rnd((float)r->nat[i] * q); r->flo[i] = (int16_t)gy__rnd((float)r->flo[i] * q); }
+        r->scale = gy__c.scale;
+    }
+    if (r->settle_gen != gy__c.input_gen) { r->settle = 0; r->settle_gen = gy__c.input_gen; }
+    r->chg = 0; r->used_now = r->wrapc_now = 0;
+    for (i = 0; i < n; i++) gy__c.ir_it[i] = items[i];
+    for (i = 0; i < 47 && idl[i]; i++) gy__c.ir_name[i] = idl[i];
+    gy__c.ir_name[i] = 0;
+    l = &GY__L;
+    if (l->col) gy__newline(l);
+    W = l->area.w; M = GY__S.row_h;
+    gy__c.ir_y = l->cur_y;
+    gy__items_solve(r, gy__c.ir_it, W, GY__S.gap, M, l->area.x);
+    r->more = (gy__ir){ l->area.x + W - M, gy__c.ir_y, M, M };
+    {   uint32_t fm = 0;
+        for (i = 0; i < n; i++) if (gy__c.ir_it[i].fold > 0) fm |= 1u << i;
+        if (r->wrapc & fm) { gy__fmt(msg, sizeof msg, "%s: a cell with gy_text_wrap never folds", gy__c.ir_name); gy__set_error("gy_items", msg); }
+    }
+    if (r->over) {
+        if (r->over_w != W) { r->over_w = W; gy__fmt(msg, sizeof msg, "%s: too narrow, nothing left to fold", gy__c.ir_name); gy__set_error("gy_items", msg); }
+    } else r->over_w = -1;
+    if (r->fold_open && (gy__c.fold_row != id || gy__c.popup_id != gy__c.fold_popup)) { r->fold_open = 0; gy__ask(2); if (gy__c.fold_row == id) { gy__c.fold_row = 0; gy__c.fold_kf = 0; } }
+    if (r->fold_open) {                        /* the menu: right-aligned under the », as tall as its listed rows */
+        int nf = 0, mw = 0, h;
+        for (i = 0; i < n; i++) if ((r->folded & r->used) >> i & 1) { nf++; mw = gy__maxi(mw, r->nat[i] >= 0 ? r->nat[i] : gy__px(8.0f)); }
+        if (!nf) gy__fold_close(r);
+        else {
+            h = nf * GY__S.row_h + (nf - 1) * GY__S.gap + 2 * GY__S.radius;
+            lw = mw + 2 * GY__S.radius;
+            r->menu.w = lw; r->menu.h = h;
+            r->menu.x = gy__maxi(0, r->more.x + M - lw);
+            r->menu.y = r->more.y + M + 2 * GY__S.line;
+            if (r->menu.y + h > gy__c.h) r->menu.y = gy__maxi(0, r->more.y - h - 2 * GY__S.line);
+        }
+    }
+    gy__c.ir_open = 1; gy__c.ir_row = r; gy__c.ir_lay = gy__c.nlay - 1; gy__c.ir_mlay = 0; gy__c.ir_cell = -1;
+    gy__c.ir_nat_ok = 0; gy__c.fold_hide = 0; gy__c.fold_in = 0;
+    l->col = 1;                                /* a row is in progress (gy__avail, gy__lay_bottom) */
+}
+void gy_items_end(void) { if (gy__c.ir_open) gy__items_finish(); }
+int gy_item_folded(void) { return gy__c.ir_open && gy__c.ir_cell >= 0 && (gy__c.ir_row->folded >> gy__c.ir_cell & 1); }
+int gy_items_over(void) { return gy__c.items_over > 0 ? gy__rnd((float)gy__c.items_over / gy__c.scale) : 0; }
+/* is the current widget in a cell of the open row that may fold? (combos and menus can't open there) */
+static int gy__in_fold_cell(void) {
+    return gy__c.ir_open && gy__c.ir_cell >= 0 && (gy__c.nlay - 1 == gy__c.ir_lay || (gy__c.ir_mlay && gy__c.nlay - 1 == gy__c.ir_mlay))
+           && gy__c.ir_it[gy__c.ir_cell].fold > 0;
+}
+GY__SMALL static void gy__fold_refuse(const char *what) {
+    char msg[96];
+    gy__fmt(msg, sizeof msg, "%s: a combo or menu can't be in a cell that folds (row %s)", what, gy__c.ir_name);
+    gy__set_error("gy_items", msg);
+}
+
+/* --- docks (p1.md 2.7) ------------------------------------------------------------------------------- */
+GY__SMALL void gy_dock_begin(const char *idl, int side, float *size, float def) {
+    gy__lay *p, *l;
+    gy__ir r, strip = { 0, 0, 0, 0 }, h = { 0, 0, 0, 0 }, rest = { 0, 0, 0, 0 };
+    uint32_t id;
+    int sd, root, horiz, axis, g, gg, lo, hi, want, px, defpx, fixed, locked, d = 0, reset = 0, hot = 0, pass, sign, lockd;
+    float s, kd = 0, gw;
+    char msg[128];
+    if (!gy__init() || !size) return;
+    if (gy__c.ir_open) gy__items_close("gy_dock_begin");
+    p = &GY__L;
+    if (p->kind == GY__L_SCROLL || p->kind == GY__L_PANEL || p->kind == GY__L_TREE || p->kind == GY__L_POPUP) {
+        gy__fmt(msg, sizeof msg, "%s: not inside a scroll region, panel, tree or popup", idl);
+        gy__set_error("gy_dock", msg);
+        return;
+    }
+    root = gy__c.nlay == 1;
+    if (root) {                                /* root docks come first: before any root widget and the first gy_tile */
+        int top = gy__c.dock_cut ? gy__c.dock_area.y + GY__S.pad / 2 : GY__S.pad;
+        gy__c.root_used |= p->cur_y != top || p->col != 0;
+        if (gy__c.root_used) {
+            gy__fmt(msg, sizeof msg, "%s: a root dock must come before root widgets and gy_tile", idl);
+            gy__set_error("gy_dock", msg);
+            return;
+        }
+        r = gy__c.dock_area;
+    } else r = gy__avail();
+    sd = side & 0xFF;
+    if (sd < GY_SIDE_LEFT || sd > GY_SIDE_BOTTOM) sd = GY_SIDE_LEFT;
+    id = gy__id(idl);
+    horiz = sd == GY_SIDE_LEFT || sd == GY_SIDE_RIGHT;
+    sign = sd == GY_SIDE_LEFT || sd == GY_SIDE_TOP ? 1 : -1;
+    axis = horiz ? r.w : r.h;
+    fixed = side & GY_DOCK_FIXED;
+    lockd = (side & GY_DOCK_LOCK) != 0;
+    locked = lockd || gy__c.layout_lock;
+    s = gy__c.scale; g = GY__S.split;
+    lo = GY__S.row_h + 2 * GY__S.pad; hi = gy__maxi(0, axis - GY__S.row_h - g);
+    defpx = def > 0 ? gy__rnd(def * s) : horiz ? axis / 4 : lo;
+    if (*size <= 0) *size = (float)defpx / s;
+    gw = gy__c.giveway > 0 && gy__c.giveway < 1 ? gy__c.giveway : 1;
+    for (pass = 0; pass < 2; pass++) {         /* pass 0: the place the handle is tested at; pass 1: after the user moved it */
+        want = gy__rnd(*size * s);
+        if (root && lockd && gw < 1) px = gy__mini(gy__rnd(*size * s * gw), hi);   /* a locked root dock gives way with the tiles */
+        else px = gy__mini(gy__maxi(want, lo), hi);
+        gg = px > 0 ? g : 0;
+        if (sd == GY_SIDE_LEFT) { strip = (gy__ir){ r.x, r.y, px, r.h }; h = (gy__ir){ r.x + px, r.y, gg, r.h }; rest = (gy__ir){ r.x + px + gg, r.y, r.w - px - gg, r.h }; }
+        else if (sd == GY_SIDE_RIGHT) { strip = (gy__ir){ r.x + r.w - px, r.y, px, r.h }; h = (gy__ir){ strip.x - gg, r.y, gg, r.h }; rest = (gy__ir){ r.x, r.y, r.w - px - gg, r.h }; }
+        else if (sd == GY_SIDE_TOP) { strip = (gy__ir){ r.x, r.y, r.w, px }; h = (gy__ir){ r.x, r.y + px, r.w, gg }; rest = (gy__ir){ r.x, r.y + px + gg, r.w, r.h - px - gg }; }
+        else { strip = (gy__ir){ r.x, r.y + r.h - px, r.w, px }; h = (gy__ir){ r.x, strip.y - gg, r.w, gg }; rest = (gy__ir){ r.x, r.y, r.w, r.h - px - gg }; }
+        if (pass || fixed || !gg) break;
+        hot = gy__handle_drag(id ^ 0xD0C4u, h, horiz ? GY_H : GY_V, locked, idl, &d, &kd, &reset);
+        if (!d && kd == 0 && !reset) break;
+        if (reset) *size = def > 0 ? def : (float)defpx / s;
+        else {
+            if (d) {                           /* a drag: the px it moved, in DIPs */
+                int np = gy__clampi(px + sign * d, gy__mini(lo, hi), hi);
+                *size = np == px + sign * d && px == want ? *size + (float)(sign * d) / s : (float)np / s;
+            }
+            if (kd != 0) {                     /* keys: DIPs */
+                *size += kd * (float)sign;
+                if (gy__rnd(*size * s) > hi) *size = (float)hi / s;
+                if (gy__rnd(*size * s) < gy__mini(lo, hi)) *size = (float)gy__mini(lo, hi) / s;
+            }
+        }
+    }
+    if (root) {
+        if (lockd) { if (horiz) gy__c.dock_lock_w += want + g; else gy__c.dock_lock_h += want + g; }
+        else { if (horiz) gy__c.dock_free_w += px + gg; else gy__c.dock_free_h += px + gg; }
+    }
+    if (px > 0) gy__box(strip, GY__T.card, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    if (!fixed && gg) {
+        int t = 2 * GY__S.line;
+        gy__rectf(horiz ? (gy__ir){ h.x + (h.w - t) / 2, h.y, t, h.h } : (gy__ir){ h.x, h.y + (h.h - t) / 2, h.w, t },
+                  hot ? GY__T.divider_hot : GY__T.divider, (float)GY__S.line);
+    }
+    if (root) {                                /* the root lay is what is left, inset as before */
+        gy__c.dock_area = rest; gy__c.dock_cut = 1;
+        p->area = (gy__ir){ rest.x + GY__S.pad / 2, rest.y + GY__S.pad / 2, gy__maxi(0, rest.w - 2 * (GY__S.pad / 2)), gy__maxi(0, rest.h - 2 * (GY__S.pad / 2)) };
+    } else p->area = rest;
+    p->cur_y = p->area.y; p->col = 0; p->row_extra = 0; p->ncols = 1; p->widths[0] = -1;
+    gy__row_layout(p);
+    l = gy__lay_push(GY__L_DOCK, (gy__ir){ strip.x + GY__S.pad, strip.y + GY__S.pad, gy__maxi(0, strip.w - 2 * GY__S.pad), gy__maxi(0, strip.h - 2 * GY__S.pad) }, gy__clip_push(strip));
+    l->id = id;
+}
+void gy_dock_end(void) {
+    gy__items_end_check("gy_dock_end");
+    if (gy__c.nlay > 1 && GY__L.kind == GY__L_DOCK) gy__c.nlay--;
+}
+
+/* --- N-way splits (p1.md 2.5 "gy_splitn") ------------------------------------------------------------ */
+typedef struct gy__snz {
+    int px[16], mn[16], mx[16], base[16], q[16], st[16], lk[16];
+    int n, avail, F, Fu, give;
+    uint32_t fz;                               /* stretch panes frozen at their max (bit of the stretch index) */
+    int sidx[16], ns;
+} gy__snz;
+GY__SMALL static void gy__sn_solve(gy__snz *z, int n, const float *sizes, const gy_item *pn, int axis, int G) {
+    float s = gy__c.scale;
+    int k, sum = 0, em = gy__px(40.0f / 15), left;
+    z->n = n; z->avail = axis - (n - 1) * G; z->ns = 0; z->fz = 0; z->give = 0;
+    for (k = 0; k < n; k++) {
+        float v = sizes && sizes[k] != 0 ? sizes[k] : pn[k].v;
+        int u = pn[k].unit, b;
+        z->st[k] = u != GY_PX && u != GY_PCT;
+        z->lk[k] = (pn[k].flags & GY_ITEM_LOCK) != 0;
+        z->mn[k] = pn[k].min > 0 ? gy__rnd(pn[k].min * s) : em;
+        z->mx[k] = pn[k].max > 0 ? gy__maxi(z->mn[k], gy__rnd(pn[k].max * s)) : 0;
+        z->q[k] = gy__wq(v);
+        if (z->st[k]) { b = z->mn[k]; z->sidx[z->ns++] = k; }
+        else {
+            b = u == GY_PX ? gy__rnd(v * s) : gy__rndd((double)v * (double)z->avail / 100.0);
+            if (b < z->mn[k]) b = z->mn[k];
+            if (z->mx[k] && b > z->mx[k]) b = z->mx[k];
+        }
+        z->base[k] = b; z->px[k] = b; sum += b;
+    }
+    z->F = z->Fu = z->avail - sum;
+    if (z->F >= 0) {
+        left = z->ns ? gy__shares(z->ns, z->sidx, z->q, z->mx, z->base, z->px, z->F, &z->fz, &z->Fu) : z->F;
+        if (left > 0) z->px[n - 1] += left;   /* nothing stretches (or all at their max): the last pane takes the rest */
+        return;
+    }
+    {   /* the deficit: PX / PCT panes in proportion down to their min, locked panes last, then everything */
+        int idx[16], cap[16], m = 0, need = -z->F;
+        for (k = 0; k < n; k++) if (!z->st[k] && !z->lk[k]) { idx[m++] = k; cap[k] = gy__maxi(0, z->px[k] - z->mn[k]); }
+        need = gy__take(m, idx, z->px, cap, need);
+        if (need > 0) {
+            int before = need;
+            for (m = 0, k = 0; k < n; k++) if (z->lk[k]) { idx[m++] = k; cap[k] = gy__maxi(0, z->px[k] - z->mn[k]); }
+            need = gy__take(m, idx, z->px, cap, need);
+            if (need != before) z->give = 1;
+        }
+        if (need > 0) {                        /* nothing left above a min: every pane, in proportion */
+            for (m = 0, k = 0; k < n; k++) { idx[m++] = k; cap[k] = gy__maxi(0, z->px[k]); if (z->lk[k]) z->give = 1; }
+            need = gy__take(m, idx, z->px, cap, need);
+        }
+    }
+}
+/* E(C) of the solve's last round, over its unfrozen stretch panes */
+static long long gy__sn_wt(const gy__snz *z, int upto, long long *c0) {
+    long long wt = 0, c = 0;
+    int i;
+    for (i = 0; i < z->ns; i++) {
+        int k = z->sidx[i];
+        if (z->fz >> i & 1) continue;
+        if (k < upto) c += z->q[k];
+        wt += z->q[k];
+    }
+    if (c0) *c0 = c;
+    return wt;
+}
+static void gy__sn_write(float *sizes, const gy_item *pn, const gy__snz *z, int k, int t) {
+    if (pn[k].unit == GY_PX) sizes[k] = (float)t / gy__c.scale;
+    else sizes[k] = (float)((double)t * 100.0 / (double)gy__maxi(1, z->avail));
+}
+/* divider k moved by d px: only sizes[k] and sizes[k + 1] are written, each in its own unit */
+GY__SMALL static void gy__sn_drag(gy__snz *z, int k, int d, float *sizes, const gy_item *pn) {
+    int a = z->px[k], b = z->px[k + 1], lo, hi, a2, b2, cap = GY__WCAP;
+    lo = z->mn[k] - a;
+    if (z->mx[k + 1]) lo = gy__maxi(lo, b - z->mx[k + 1]);
+    hi = b - z->mn[k + 1];
+    if (z->mx[k]) hi = gy__mini(hi, z->mx[k] - a);
+    lo = gy__mini(lo, 0); hi = gy__maxi(hi, 0);
+    d = gy__clampi(d, lo, hi);
+    if (!d) return;
+    a2 = a + d; b2 = b - d;
+    if (!z->st[k] && !z->st[k + 1]) { gy__sn_write(sizes, pn, z, k, a2); gy__sn_write(sizes, pn, z, k + 1, b2); return; }
+    if (z->st[k] && z->st[k + 1]) {            /* case B: the pair's weight sum stays exactly P */
+        long long c0, wt = gy__sn_wt(z, k, &c0), P = (long long)z->q[k] + z->q[k + 1], F = z->Fu, et, q;
+        long long qlo = P - cap > 1 ? P - cap : 1, qhi = P - 1 < cap ? P - 1 : cap;
+        et = gy__edge(F, c0, wt) + (a2 - z->base[k]);
+        if (F <= 0 || wt <= 0) q = z->q[k];
+        else {
+            long long num = 2 * wt * et - wt, den = 2 * F;
+            q = (num + den - 1) / den - c0;    /* the smallest q whose edge reaches the target */
+            if (q - 1 >= qlo && et - gy__edge(F, c0 + q - 1, wt) <= gy__edge(F, c0 + q, wt) - et) q--;
+        }
+        if (q < qlo) q = qlo;
+        if (q > qhi) q = qhi;
+        sizes[k] = (float)q / 65536.0f; sizes[k + 1] = (float)(P - q) / 65536.0f;
+        return;
+    }
+    {   /* case C: the PX / PCT pane takes its target exactly; the stretch pane the weight nearest to its own */
+        int st = z->st[k] ? k : k + 1, fx = st == k ? k + 1 : k, tf = fx == k ? a2 : b2, ts = st == k ? a2 : b2, i, others = 0;
+        long long c0, wt = gy__sn_wt(z, st, &c0), F2 = (long long)z->Fu - (tf - z->px[fx]), s2 = ts - z->base[st], q, best = z->q[st], bd = -1;
+        gy__sn_write(sizes, pn, z, fx, tf);
+        for (i = 0; i < z->ns; i++) if (!(z->fz >> i & 1) && z->sidx[i] != st) others = 1;
+        if (!others) return;                   /* the only stretch pane: it takes all of F' with any weight */
+        if (F2 - s2 <= 0) q = cap;
+        else q = s2 * (wt - z->q[st]) / (F2 - s2);
+        for (i = -1; i <= 1; i++) {
+            long long qq = q + i, w2, sh, dd;
+            if (qq < 1) qq = 1;
+            if (qq > cap) qq = cap;
+            w2 = wt - z->q[st] + qq;
+            sh = gy__edge(F2, c0 + qq, w2) - gy__edge(F2, c0, w2);
+            dd = sh > s2 ? sh - s2 : s2 - sh;
+            if (bd < 0 || dd < bd) { bd = dd; best = qq; }
+        }
+        sizes[st] = (float)best / 65536.0f;
+    }
+}
+GY__SMALL void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy_item *panes) {
+    gy__snz z;
+    gy__splitn *e;
+    gy__ir r, dv[15];
+    uint32_t id;
+    int lockall, k, G, axis, x, hot[15], i;
+    float s;
+    if (!gy__init()) return;
+    if (gy__c.ir_open) gy__items_close("gy_splitn");
+    while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;
+    if (n < 2 || n > 16 || !panes || gy__c.nsn >= 4) { gy__set_error("gy_splitn", n < 2 || n > 16 || !panes ? "n is 2..16 and panes can't be NULL" : "4 open at most"); return; }
+    id = gy__id(idl);
+    lockall = (dir & GY_SPLIT_LOCK) || gy__c.layout_lock;
+    dir &= 1;
+    s = gy__c.scale;
+    r = gy__take_rows(0);
+    G = GY__S.split; axis = dir == GY_H ? r.w : r.h;
+    gy__sn_solve(&z, n, sizes, panes, axis, G);
+    for (k = 0; k < n - 1; k++) {              /* the dividers, in order: each sees the panes the ones before left */
+        int d = 0, reset = 0, dl = lockall || z.lk[k] || z.lk[k + 1];
+        float kd = 0;
+        for (x = dir == GY_H ? r.x : r.y, i = 0; i <= k; i++) x += z.px[i] + (i < k ? G : 0);
+        dv[k] = dir == GY_H ? (gy__ir){ x, r.y, G, r.h } : (gy__ir){ r.x, x, r.w, G };
+        hot[k] = gy__handle_drag((id ^ 0xD1D1u) + (uint32_t)k * 0x9E3779B9u, dv[k], dir, dl, idl, &d, &kd, &reset);
+        if (reset && sizes) { for (i = 0; i < n; i++) if (!z.lk[i]) sizes[i] = 0; gy__sn_solve(&z, n, sizes, panes, axis, G); }
+        else if ((d || kd != 0) && sizes) {
+            if (kd != 0) d += gy__rnd(kd * s);
+            gy__sn_drag(&z, k, d, sizes, panes);
+            gy__sn_solve(&z, n, sizes, panes, axis, G);
+        }
+    }
+    if (z.give) gy__c.sn_give = 1;
+    e = &gy__c.sn[gy__c.nsn++];
+    e->id = id; e->n = n; e->k = 0; e->dir = dir;
+    for (x = dir == GY_H ? r.x : r.y, k = 0; k < n; k++) {
+        e->pane[k] = dir == GY_H ? (gy__ir){ x, r.y, z.px[k], r.h } : (gy__ir){ r.x, x, r.w, z.px[k] };
+        x += z.px[k];
+        if (k < n - 1) {
+            gy__ir d = dir == GY_H ? (gy__ir){ x, r.y, G, r.h } : (gy__ir){ r.x, x, r.w, G };
+            gy__rectf(dir == GY_H ? (gy__ir){ d.x + 2 * GY__S.line, d.y, 2 * GY__S.line, d.h } : (gy__ir){ d.x, d.y + 2 * GY__S.line, d.w, 2 * GY__S.line },
+                      hot[k] ? GY__T.divider_hot : GY__T.divider, (float)GY__S.line);
+            x += G;
+        }
+    }
+    gy__lay_push(GY__L_PANE_N, e->pane[0], gy__clip_push(e->pane[0]))->id = id;
+    e->lay_at = gy__c.nlay - 1;
+}
+GY__SMALL void gy_pane_next(void) {
+    gy__splitn *e;
+    gy__items_end_check("gy_pane_next");
+    while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;
+    if (!gy__c.nsn || gy__c.nlay < 2 || GY__L.kind != GY__L_PANE_N) return;
+    e = &gy__c.sn[gy__c.nsn - 1];
+    if (e->lay_at != gy__c.nlay - 1 || e->k + 1 >= e->n) { gy__set_error("gy_pane_next", "no pane left"); return; }
+    gy__c.nlay--; e->k++;
+    gy__lay_push(GY__L_PANE_N, e->pane[e->k], gy__clip_push(e->pane[e->k]))->id = e->id;
+    e->lay_at = gy__c.nlay - 1;
+}
+
+#ifdef GUICY_TILING_FULL
+/* --- sticky headings (p1.md 2.8) ---------------------------------------------------------------------- */
+static gy__sticky *gy__stk_of(const gy__lay *l) {
+    return !l->stk ? NULL : l->stk > GY__STK_REGIONS ? &gy__c.stk_scratch : &gy__c.stk[l->stk - 1];
+}
+GY__SMALL static void gy__stk_begin(gy__lay *l, uint32_t id) {
+    gy__sticky *t = NULL;
+    int i, oldest = -1, view;
+    for (i = 0; i < GY__STK_REGIONS; i++) {
+        gy__sticky *c = &gy__c.stk[i];
+        if (c->seen && c->scroll_id == id) { t = c; break; }
+        if (c->seen != gy__c.frames + 1 && (oldest < 0 || c->seen < gy__c.stk[oldest].seen)) oldest = i;
+    }
+    if (!t && oldest >= 0) { t = &gy__c.stk[oldest]; gy__memset(t, 0, sizeof *t); t->scroll_id = id; t->settle_gen = gy__c.input_gen; }
+    if (t) i = (int)(t - gy__c.stk);
+    else {
+        t = &gy__c.stk_scratch; gy__memset(t, 0, sizeof *t); t->scroll_id = id; t->scratch = 1; i = GY__STK_REGIONS;
+        if (!gy__c.stk_full_err) { gy__c.stk_full_err = 1; gy__set_error("gy_section_sticky", "more than 16 scroll regions with sticky headings in one frame"); }
+    }
+    t->seen = gy__c.frames + 1; t->nh_now = 0; t->pin = -1;
+    if (t->settle_gen != gy__c.input_gen) { t->settle = 0; t->settle_gen = gy__c.input_gen; }
+    l->stk = i + 1; l->clip0 = l->clip;
+    if (t->scratch || t->rows_used || !t->nh) return;   /* rows_used: the last pass called gy_scroll_rows */
+    view = l->top - l->area.y;                 /* the view's top in content y */
+    for (i = 0; i < t->nh; i++) if (t->y[i] <= view) t->pin = i;
+    if (t->pin < 0) return;
+    {   gy__ir c = gy__c.clips[l->clip];
+        int next = t->pin + 1 < t->nh ? l->area.y + t->y[t->pin + 1] : 0x3FFFFFFF, top;
+        t->pin_h = gy__rowh(l);
+        t->pin_y = gy__mini(l->top, next - t->pin_h);
+        top = gy__maxi(c.y, t->pin_y + t->pin_h);
+        l->clip = gy__clip_push((gy__ir){ c.x, top, c.w, gy__maxi(0, c.y + c.h - top) });   /* what scrolls under it is cut, and gets no mouse */
+    }
+}
+GY__SMALL static void gy__stk_end(gy__lay *l) {
+    gy__sticky *t = gy__stk_of(l);
+    int i, changed;
+    l->clip = l->clip0;
+    if (!t) return;
+    t->rows_used = t->rows_used == 2;          /* 2: gy_scroll_rows this pass */
+    if (t->pin >= 0 && t->pin < t->nh && !t->scratch) {   /* the pinned heading, opaque, over the region's top */
+        gy__ir b = { l->area.x, t->pin_y, l->area.w, t->pin_h };
+        gy__rectf(b, GY__T.panel, 0);
+        gy__draw_text_n(b.x, gy__text_y(b), t->title[t->pin], gy__label_end(t->title[t->pin]), GY__T.heading);
+        gy__rectf((gy__ir){ b.x, b.y + b.h - 2 * GY__S.line, b.w, GY__S.line }, GY__T.border, 0);
+    }
+    if (t->scratch) return;
+    changed = t->nh_now != t->nh;
+    for (i = 0; i < t->nh_now && !changed; i++) changed = t->y_now[i] != t->y[i];
+    if (changed) {                             /* the list moved: one more pass, so the pin is never a frame stale at rest */
+        t->nh = t->nh_now;
+        for (i = 0; i < t->nh; i++) t->y[i] = t->y_now[i];
+        if (t->settle < 2) gy__ask(1);
+        t->settle = gy__mini(t->settle + 1, 2);
+    } else t->settle = 0;
+}
+void gy_section_sticky(const char *title) {
+    gy__lay *l;
+    gy__sticky *t;
+    int k;
+    gy_section(title);
+    l = &GY__L;
+    if (gy__c.nlay < 2 || l->kind != GY__L_SCROLL || !(t = gy__stk_of(l)) || t->scratch) return;
+    if (t->rows_used == 2) {
+        char msg[96];
+        gy__fmt(msg, sizeof msg, "%s: not with gy_scroll_rows", title);
+        gy__set_error("gy_section_sticky", msg);
+        return;
+    }
+    if (t->nh_now >= GY__STK_HEADS) return;
+    k = t->nh_now++;
+    t->y_now[k] = (int16_t)gy__clampi(gy__c.last.y - l->area.y, -32000, 32000);
+    gy__strcpy(t->title[k], title, 48);
+}
+#endif
 
 /* ================================================================================================
    Tiling: a binary split tree of tiles that always fills the area; stacks of tabs at the leaves
@@ -3408,21 +4453,21 @@ static gy__ir gy__tile_area(void);
 /* too small for the locked sizes: GUICy's own zoom goes down, in 5 % steps, to 75 % (applied at the
    next gy_begin); below that the locked sizes give way in proportion. Growing undoes both. */
 GY__SMALL static void gy__tiles_fit(void) {
-    gy__ir A = gy__tile_area();
+    gy__ir A = { GY__S.pad / 2, GY__S.pad / 2, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad };   /* the window less the pad: the docks are in the need */
     float q, f, fz = gy__c.fitz > 0 ? gy__c.fitz : 1;
-    int nw, nh;
+    int nw, nh, dl = gy__c.dock_lock_w || gy__c.dock_lock_h, dw = gy__c.dock_lock_w + gy__c.dock_free_w, dh = gy__c.dock_lock_h + gy__c.dock_free_h;
     gy__c.giveway = 1;
 #ifdef GUICY_TILING_FULL
     gy__c.udrop = 0;                           /* round 1: with the user sizes */
 #endif
-    if (gy__c.troot < 0 || !(gy__sub_lock(gy__c.troot) & GY_LOCK_SIZE)) { gy__c.fit_want = 1; gy__c.lmin_w = gy__c.lmin_h = 0; return; }
-    nw = gy__tneed(gy__c.troot, GY_H); nh = gy__tneed(gy__c.troot, GY_V);
+    if ((gy__c.troot < 0 || !(gy__sub_lock(gy__c.troot) & GY_LOCK_SIZE)) && !dl) { gy__c.fit_want = 1; gy__c.lmin_w = gy__c.lmin_h = 0; return; }
+    nw = dw + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_H) : GY__S.row_h); nh = dh + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_V) : GY__S.row_h);
 #ifdef GUICY_TILING_FULL
     q = gy__minf((float)A.w / (float)nw, (float)A.h / (float)nh);
     if (q < 1 && (float)(int)(fz * q * 20.0f + 0.001f) / 20.0f < 0.75f) {   /* not even at 75 %: the user sizes give way first */
         int nw2, nh2;
         gy__c.udrop = 1;
-        nw2 = gy__tneed(gy__c.troot, GY_H); nh2 = gy__tneed(gy__c.troot, GY_V);
+        nw2 = dw + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_H) : GY__S.row_h); nh2 = dh + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_V) : GY__S.row_h);
         gy__c.udrop = nw2 != nw || nh2 != nh;  /* only when a user size was in the need */
         nw = nw2; nh = nh2;
     }
@@ -3493,7 +4538,9 @@ static void gy__tlayout(int n, gy__ir r) {
     }
 }
 
-static gy__ir gy__tile_area(void) { return (gy__ir){ GY__S.pad / 2, GY__S.pad / 2, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad }; }
+static gy__ir gy__tile_area(void) {           /* P1: what the root docks left, once one was cut */
+    return gy__c.dock_cut ? gy__c.dock_area : (gy__ir){ GY__S.pad / 2, GY__S.pad / 2, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad };
+}
 
 /* how far the worst shown tile is under the minimum size, in px (0: every tile fits), after a fresh
    layout. A key, a flip or a divider move is refused when it would make this bigger (a tile never goes
@@ -4589,7 +5636,17 @@ int gy_tile(const char *name) {
     gy__ir r;
     gy__lay *l;
     if (!gy__init()) return 0;
-    if (gy__c.in_tile && gy__c.nlay > 1 && GY__L.kind == GY__L_TILE) { while (gy__c.nlay > 1) gy__c.nlay--; }
+    if (gy__c.ir_open) gy__items_close("gy_tile");
+    gy__c.root_used = 1;                       /* P1: root docks come before the first tile */
+    if (gy__c.in_tile && gy__c.nlay > 1) {     /* the tile before, with P1 docks or panes the app left open above it */
+        int i = gy__c.nlay - 1;
+        while (i > 0 && (gy__c.lay[i].kind == GY__L_DOCK || gy__c.lay[i].kind == GY__L_PANE_N)) i--;
+        if (gy__c.lay[i].kind == GY__L_TILE) {
+            if (i != gy__c.nlay - 1) gy__set_error("gy_tile", "a dock or gy_splitn left open in the tile before");
+            while (gy__c.nlay > 1) gy__c.nlay--;
+            gy__c.nsn = 0;
+        }
+    }
     gy__c.in_tile = 0;
     t = gy__tile_add(name);
     if (t < 0) return 0;
@@ -5425,6 +6482,13 @@ void gy_begin(void) {
     gy__c.nblock_cur = 0; gy__c.popup_used = 0; gy__c.tip_shown = 0; gy__c.focus_claimed = 0;
     gy__c.in_tile = 0;
     gy__c.in_frame = 1;
+    gy__c.dock_cut = gy__c.root_used = gy__c.dock_lock_w = gy__c.dock_lock_h = gy__c.dock_free_w = gy__c.dock_free_h = 0;   /* P1 */
+    gy__c.dock_area = gy__tile_area();
+    gy__c.nsn = 0; gy__c.ir_open = 0; gy__c.ir_row = NULL; gy__c.ir_mlay = 0; gy__c.ir_nat_ok = 0; gy__c.ir_cell = -1;
+    gy__c.fold_hide = gy__c.fold_in = gy__c.fold_hit = 0; gy__c.ir_full_err = 0; gy__c.sn_give = 0;
+#ifdef GUICY_TILING_FULL
+    gy__c.stk_full_err = 0;
+#endif
 #ifdef GUICY_TESTS
     gy__c.ntexts = 0;
 #endif
@@ -5906,15 +6970,34 @@ void gy_again(void) { gy__c.again = 1; }
 void gy_end(void) {
     int i;
     if (!gy__c.ready || !gy__c.px) return;
+    if (gy__c.ir_open) gy__items_close("gy_end");   /* P1: a row, then docks and panes the app left open */
+    while (gy__c.nlay > 1 && (GY__L.kind == GY__L_DOCK || GY__L.kind == GY__L_PANE_N)) {
+        if (GY__L.kind == GY__L_DOCK) { gy_dock_end(); gy__set_error("gy_dock", "left open, no gy_dock_end"); }
+        else { gy_split_end(); gy__set_error("gy_splitn", "left open, no gy_split_end"); }
+    }
     while (gy__c.nlay > 1) gy__c.nlay--;       /* containers the app left open */
+    gy__c.nsn = 0;
+    if (gy__c.fold_row) {                      /* P1: the » menu closes on a click outside it, or when its row was not drawn */
+        gy__irow *r = NULL;
+        for (i = 0; i < GY__IROWS; i++) if (gy__c.irows[i].seen && gy__c.irows[i].id == gy__c.fold_row) { r = &gy__c.irows[i]; break; }
+        if (!r || r->seen != gy__c.frames + 1 || !r->fold_open
+            || ((gy__c.pressed[0] | gy__c.pressed[1]) && !gy__at(r->menu) && !gy__at(r->more))) {
+            if (r && r->fold_open) { r->fold_open = 0; gy__ask(2); }
+            gy__c.fold_row = 0; gy__c.fold_kf = 0; gy__c.fold_first = 0;
+        }
+    }
+    if ((gy__c.dock_lock_w || gy__c.dock_lock_h || gy__c.dock_lock_was) && gy__c.tlaid != gy__c.frames + 1) gy__tiles_fit();   /* locked root docks, no tile */
+    gy__c.dock_lock_was = gy__c.dock_lock_w || gy__c.dock_lock_h;
+    if (gy__c.sn_give && !gy__c.sn_give_was) gy__set_error("gy_splitn", "the window is too small: a locked pane gives way");
+    gy__c.sn_give_was = gy__c.sn_give;
     if (gy__c.cut_tip_id && !gy__c.down[0]) gy__tip_draw(gy__c.cut_tip_id, gy__c.cut_tip);   /* a cut label's whole text */
     if (gy__c.lock_msg[0] && gy__c.now - gy__c.lock_t >= 2000) gy__c.lock_msg[0] = 0;
     if (gy__c.lock_msg[0]) gy_animate((int)(2000 - (gy__c.now - gy__c.lock_t)));   /* its end, asked again every frame (an
                                                   earlier animation may have taken the one the refusal asked for) */
 #ifdef GUICY_TILING_FULL
-    if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1) || gy__c.udrop) {   /* full: the note while the user sizes give way too */
+    if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1) || gy__c.udrop || gy__c.sn_give) {   /* full: the note while the user sizes give way too */
 #else
-    if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1)) {   /* "Locked: <name>" for 2 s; the gold note while sizes give way */
+    if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1) || gy__c.sn_give) {   /* "Locked: <name>" for 2 s; the gold note while sizes give way */
 #endif
         const char *m = gy__c.lock_msg[0] ? gy__c.lock_msg : "The window is too small: the locked sizes give way until it grows";
         int w = gy__text_w(m, NULL) + 2 * GY__S.pad, h = gy__lineh() + 2 * GY__S.inset, x = (gy__c.w - w) / 2;
@@ -6140,7 +7223,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         gy__c.leaves++;
         gy__c.tracking = 0;
         if (gy__c.down[0] | gy__c.down[1] | gy__c.down[2] | gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]
-            | gy__c.released[0] | gy__c.released[1] | gy__c.released[2]) { gy__c.leave_pending = 1; gy__ask(2); }
+            | gy__c.released[0] | gy__c.released[1] | gy__c.released[2]) { gy__c.leave_pending = 1; gy__ask(2); gy__c.input_gen++; }
         else gy__input_move(-32768, -32768);   /* nothing held: a move to the outside, through the same filter */
         return 1;
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
@@ -6177,7 +7260,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS: gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update(); return 0;
     case WM_SIZE:                              /* noted; the frame is resized at the next gy_begin (not taken: the app may want it too) */
-        if (wp != SIZE_MINIMIZED) { gy__c.resize_w = LOWORD(lp); gy__c.resize_h = HIWORD(lp); gy__ask(2); }
+        if (wp != SIZE_MINIMIZED) { gy__c.resize_w = LOWORD(lp); gy__c.resize_h = HIWORD(lp); gy__ask(2); gy__c.input_gen++; }
         return 0;
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -6403,7 +7486,6 @@ GY__SMALL void gy_shutdown(void) {
    device pixels: each rect edge is rounded on its own, so neighbours share their pixel edge.
    ================================================================================================ */
 
-static int gy__rnd(float v) { float t = v + 0.5f; int i = (int)t; return i - (t < (float)i); }   /* floor(v + 0.5) */
 static gy__ir gy__from_dip(gy_rect r) {
     float k = gy__c.scale;
     gy__ir o;

@@ -2,7 +2,7 @@
 rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW target).
 rem   build.cmd          gytest.exe, gytest_full.exe and probe_dwrite.exe, plus build\guicy.o and guicy_full.o (the library alone)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
-rem   build.cmd examples examples\hello.c and fifteen.c from a bare folder, with clang and with MinGW gcc
+rem   build.cmd examples examples\hello.c, fifteen.c and docks.c from a bare folder, with clang and with MinGW gcc
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -41,13 +41,14 @@ for %%C in (clang gcc) do (
   copy /y guicy.h work\exbuild\%%C\ >nul
   copy /y examples\hello.c work\exbuild\%%C\ >nul
   copy /y examples\fifteen.c work\exbuild\%%C\ >nul
+  copy /y examples\docks.c work\exbuild\%%C\ >nul
 )
 pushd work\exbuild\clang
-for %%F in (hello fifteen) do clang %CLANG_FLAGS% %W% -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+for %%F in (hello fifteen docks) do clang %CLANG_FLAGS% %W% -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
 clang %CLANG_FLAGS% %W% -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
 pushd work\exbuild\gcc
-for %%F in (hello fifteen) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+for %%F in (hello fifteen docks) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
 "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
-echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe hello_full.exe
+echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe docks.exe hello_full.exe
