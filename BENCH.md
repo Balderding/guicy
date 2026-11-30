@@ -947,4 +947,5 @@ seeds; `--long` keeps 2,000. Each audit went from about 35 s to 12.6 s in the de
   kind and the container checks out of line would cut part of it.
 - `--windowed` takes 189 s default and 219 s full against the 300 s relaunch limit.
 - The audits' quick walks did not catch the » block-rect bug (only `--long` did); a quick walk that
-  clicks the » now and then would.
+  clicks the » now and then would. (Both done on wave-a/w3: the windowed run is two relaunched halves, and the quick
+  walks click the », see the w3 section.)

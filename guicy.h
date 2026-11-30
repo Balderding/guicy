@@ -26,8 +26,10 @@
    Status (0.6.0, 2026-11-29): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
    regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks,
    containers (side by side, top to bottom, tabbed, stacked) and the » tab list, scaling with DPI,
-   resolution, zoom and font size, fallback glyphs for any script, the IME, keyboard focus, and a
-   faster input path (a mouse move that changes nothing runs no frame). CPU renderer (scalar, SSE2,
+   resolution, zoom and font size, fallback glyphs for any script, the IME, keyboard focus, a
+   faster input path (a mouse move that changes nothing runs no frame), and every button, slider and
+   edit box (W3: switches, radios, split / repeat / icon buttons, log sliders, ranges, knobs,
+   spinners, password / search / number fields, a multi-line text box). CPU renderer (scalar, SSE2,
    AVX2, byte-equal); see BENCH.md.
 */
 #ifndef GUICY_H
@@ -1131,7 +1133,6 @@ typedef struct gy__ctx {
     int rclick_taken;                          /* a built-in edit menu opened on this frame's right-click */
     char numtype[2][64]; uint32_t numtype_id[2];   /* the typed text of gy_spin / gy_field_float / gy_field_int */
     struct gy__tx *tx; int ntx;                /* the text boxes' caches: ntx slots, HeapAlloc, grown */
-    char *big; int big_cap;                    /* a text box's paste / clipboard scratch (HeapAlloc, grown) */
 #ifdef GUICY_TESTS
     int tx_rewrapped;                          /* lines wrapped again by the last edit (w3_text_big) */
     int tx_fullwraps;                          /* full wraps since start (w3_text_many) */
@@ -4013,7 +4014,7 @@ static void gy__tx_free(gy__tx *t) {
 static void gy__tx_free_all(void) {
     int i;
     for (i = 0; i < gy__c.ntx; i++) gy__tx_free(&gy__c.tx[i]);
-    gy__heap_free(gy__c.tx); gy__heap_free(gy__c.clip_big); gy__heap_free(gy__c.big);
+    gy__heap_free(gy__c.tx); gy__heap_free(gy__c.clip_big);
 }
 /* the slot of box id: its own, a free one, the one not seen the longest (2 frames or more), or a new one */
 GY__SMALL static gy__tx *gy__tx_get(uint32_t id) {

@@ -1897,6 +1897,7 @@ static int t_w3_contrast(void) {
     double worst = 99;
     int ok;
     if (!open_at(760, 560)) return 0;
+    gy_theme_set(&gy__theme_dark);             /* the dark theme itself, also in an --old-theme run */
     ok = cr_scene("dark", &worst);
     if (ok) { gy_theme_set(&g_old_theme); cr_old = 1; ok = cr_scene("old theme", &worst); cr_old = 0; }
     if (ok) { gy__os.spi = stub_spi; stub_hc_on = 1; gy__contrast_check(); ok = cr_scene("high contrast", &worst); stub_hc_on = 0; gy__contrast_check(); }
