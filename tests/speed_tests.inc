@@ -336,6 +336,8 @@ static const sd_scene SD_SCENES[] = {
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
     { "t1_presel", sd_set_t1presel, t1_scene, &T1, sizeof T1, 720, 460 },   /* a preselection's preview */
+    { "t2_master", sd_set_t2master, t2_scene, &T2, sizeof T2, 720, 460 },   /* T2: MASTER with a pinned Side; the walk cycles it and presses titles */
+    { "t2_fallback", sd_set_t2fall, t2_scene, &T2, sizeof T2, 480, 300 },   /* a GRID drawn as the fallback strip */
 #endif
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
@@ -360,6 +362,7 @@ static void sd_prewarm(void) {
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
 static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
+static int sd_cyc;                             /* T2: when set, the walk presses Alt+Space now and then (the layout cycles) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
    for 3 moves (a drag), and the clock moved 0-3,000 ms between steps */
 static void sd_walk_make(unsigned seed, int w, int h, int n) {
@@ -373,6 +376,11 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
+        if (sd_cyc && i % 50 == 30 && sd_nev < SD_MAXEV - 8) {   /* T2: Alt+Space down and up */
+            static const int ks[4][2] = { { SD_KEY_DOWN, GY_KEY_ALT }, { SD_KEY_DOWN, GY_KEY_SPACE }, { SD_KEY_UP, GY_KEY_SPACE }, { SD_KEY_UP, GY_KEY_ALT } };
+            int q;
+            for (q = 0; q < 4; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
+        }
         r = sd_rand() % 100;
         if (r < 70) { x += (int)(sd_rand() % 17) - 8; y += (int)(sd_rand() % 17) - 8; }
         else if (r < 97) { x = (int)(sd_rand() % (unsigned)w); y = (int)(sd_rand() % (unsigned)h); }
@@ -433,8 +441,9 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
             for (l = 0; l < 2; l++) {
                 sd_res r;
                 if (!strncmp(SD_SCENES[s].name, "t1_", 3)) { sd_ty0 = 18; sd_ty1 = 245; }   /* T1: the walk presses t_scene's two title rows */
+                if (!strncmp(SD_SCENES[s].name, "t2_", 3)) { sd_ty0 = 18; sd_ty1 = 245; sd_cyc = 1; }   /* T2: titles and the cycle key */
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
-                sd_ty0 = sd_ty1 = 0;
+                sd_ty0 = sd_ty1 = sd_cyc = 0;
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }

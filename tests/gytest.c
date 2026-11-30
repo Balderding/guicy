@@ -149,6 +149,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "l1_tests.inc"
 #include "g2_tests.inc"
 #include "t1_tests.inc"
+#include "t2_tests.inc"
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
 #endif
@@ -313,6 +314,36 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "t1_fit_edge", t_t1_fit_edge, 0 },
     { "t1_stale", t_t1_stale, 1 },
     { "t1_ctrl_swap", t_t1_ctrl_swap, 0 },
+    { "t2_mask", t_t2_mask, 1 },               /* T2 (plans/t2.md 4): layout types */
+    { "t2_line", t_t2_line, 1 },
+    { "t2_keys_owned", t_t2_keys_owned, 1 },
+    { "t2_keys_line", t_t2_keys_line, 1 },
+    { "t2_old", t_t2_old, 1 },
+#ifndef GUICY_TILING_FULL
+    { "t2_cycle_default", t_t2_cycle_default, 1 },
+#else
+    { "t2_pure", t_t2_pure, 1 },
+    { "t2_master", t_t2_master, 0 },
+    { "t2_grid", t_t2_grid, 0 },
+    { "t2_spiral", t_t2_spiral, 0 },
+    { "t2_centred", t_t2_centred, 0 },
+    { "t2_monocle", t_t2_monocle, 0 },
+    { "t2_one", t_t2_one, 0 },
+    { "t2_cycle", t_t2_cycle, 0 },
+    { "t2_master_keys", t_t2_master_keys, 1 },
+    { "t2_master_drag", t_t2_master_drag, 1 },
+    { "t2_flip", t_t2_flip, 1 },
+    { "t2_locked", t_t2_locked, 0 },
+    { "t2_locked_fuzz", t_t2_locked_fuzz, 1 },
+    { "t2_fallback", t_t2_fallback, 0 },
+    { "t2_count_rules", t_t2_count_rules, 1 },
+    { "t2_insert", t_t2_insert, 1 },
+    { "t2_monocle_step", t_t2_monocle_step, 1 },
+    { "t2_scale", t_t2_scale, 1 },
+    { "t2_dirty", t_t2_dirty, 1 },
+    { "t2_bench", t_t2_bench, 1 },
+    { "t2_move_mode", t_t2_move_mode, 1 },
+#endif
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
@@ -378,6 +409,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_t1_drag", t_w_t1_drag, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
+    { "w_t2_idle", t_w_t2_idle, 1 },
 #endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))

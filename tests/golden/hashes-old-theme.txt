@@ -119,3 +119,12 @@ t1_ctrl_swap 8882457ab4ab7d1a
 t1f_edges ca89344559591d0b
 t1f_presel d59a40b0400a9dce
 t1f_divider_menu bc014f55a36e76ba
+t2_master e2365134dc052db5
+t2_grid 24b74bc105dc3819
+t2_spiral fb668987a203b531
+t2_centred 3cfb75ac78507524
+t2_monocle bf85644887aae526
+t2_one 472465f282166206
+t2_cycle 781821307dedf750
+t2_locked 10e965bbccfdc531
+t2_fallback f2a0989a398ed16e
