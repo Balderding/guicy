@@ -536,6 +536,13 @@ static int t_t1_dirty(void) {
     CHECK(db[n - 1] == 0, "the second frame at rest after the drop drew %d tiles", db[n - 1]);
     LOG("dirty tiles per frame:"); for (i = 0; i < n; i++) LOG(" %d", db[i]);
     LOG("; drops tried entering Picker: %d; ", sb[2] - sb[1]);
+    {   LARGE_INTEGER q0, q1, fq;              /* a time beside the counts (BENCH.md), never a pass or fail */
+        int k, o, t = t1_t("Log"), L = l1_leaf("Picker");
+        gy__ir r;
+        QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&q0);
+        for (k = 0; k < 200; k++) (void)gy__drop_sim(t, L, GY__Z_TOP, &r, &o);
+        QueryPerformanceCounter(&q1);
+        LOG("one drop tried (Log onto Picker's top, 1400 x 900): %.1f us; ", (double)(q1.QuadPart - q0.QuadPart) * 1e6 / (double)fq.QuadPart / 200.0); }
     CHECK(sb[2] - sb[1] == 5, "entering Picker tried %d drops, want 5", sb[2] - sb[1]);
     return 1;
 }

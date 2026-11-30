@@ -336,7 +336,11 @@ int  gy_tiles_save(char *buf, int cap);       /* the layout as one line "gy2:v<n
                                                   layout. 0 when cap is too small (buf then holds a cut, NUL-ended line) */
 int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the layout, focus and zoom stay as they were.
                                                   Reads gy2: lines and the older H/V/[ lines. Uses about 41 KB of stack */
-int  gy_tile_keys_save(char *buf, int cap);   /* the tile keys as one line, for the app's ini */
+/* the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
+   arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
+   preview and locks as dragging its title) and, with GUICY_TILING_FULL, "equal" (Alt+Shift+E) and
+   "presel_left/right/up/down" (Alt+Ctrl+arrows). A line without them keeps their defaults */
+int  gy_tile_keys_save(char *buf, int cap);
 int  gy_tile_keys_load(const char *line);
 void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
 
@@ -6060,10 +6064,10 @@ GY__SMALL static void gy__dmenu_run(void) {    /* a pick from last frame, where 
 /* the share child i of c needs so its edge lands exactly px from its start (the layout's rounding inverted) */
 GY__SMALL static float gy__share_for_px(int c, int i, int px) {
     gy__tnode *P = &gy__c.tn[c];
-    int H = P->arr == GY_H, ext = H ? P->r.w : P->r.h, m = P->nkids, k, j, fsum = 0, nf = 0, fr, a0;
+    int H = P->arr == GY_H, ext = H ? P->r.w : P->r.h, m = P->nkids, k, fsum = 0, nf = 0, fr, a0;
     float U, S;
     if (m == 2) return ((float)px + 0.5f) / (float)gy__maxi(1, ext - GY__S.split);
-    for (k = P->first, j = 0; k >= 0; k = gy__c.tn[k].next, j++) if (GY__KFIX(c, k, P->arr) > 0) { nf++; fsum += H ? gy__c.tn[k].r.w : gy__c.tn[k].r.h; }
+    for (k = P->first; k >= 0; k = gy__c.tn[k].next) if (GY__KFIX(c, k, P->arr) > 0) { nf++; fsum += H ? gy__c.tn[k].r.w : gy__c.tn[k].r.h; }
     fr = gy__maxi(1, ext - (m - 1) * GY__S.split - fsum);
     U = nf ? gy__unfixed_sum(c, -1) : 1; S = gy__unfixed_sum(c, i);
     a0 = nf ? (int)((float)fr * S / U) : (int)((float)fr * S);
