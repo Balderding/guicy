@@ -73,6 +73,35 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
 
   ![A stack of twelve tabs with its » list open](docs/img/tab-list.png)
 
+- **Tables and lists (W1):** `gy_table_begin` / `gy_table_row` / `gy_table_text` / `gy_table_end` draw
+  a table on the clipper: the app draws only the rows on screen, so 100 rows and 100,000 cost the
+  same per frame. Rows are picked with the mouse and keys (one, or many with `GY_TABLE_MULTI`: Ctrl,
+  Shift, Ctrl+A), headers sort (the app sorts its own data) and resize (drag the edge, Shift+arrows,
+  a double-click fits the text), and the first `frozen` columns always show. There is no sideways
+  scroll bar: columns that don't fit shrink from the right with "…", then hide behind a » that lists
+  them; Left / Right, Shift+wheel and a sideways wheel page them. `GY_COLUMN_LOCK` and
+  `GY_TABLE_LOCK` are final. `gy_list` is a one-column table in one call, and `gy_table_save` /
+  `gy_table_load` keep the user's widths and sort in one ini line. Every scroll position is exact up
+  to about 600,000 rows; above that a wheel or key scroll rounds to the float step, while Home, End
+  and the bar's ends stay exact (the limit is 50,000,000 rows). After a sort the cursor is a display
+  row: set `t.cursor` to the item's new place if it should follow the item.
+
+  ```c
+  static gy_column cols[] = { { "Name", 240, 0, 240, GY_COLUMN_SORT },
+                              { "Size", 90, 0, 90, GY_COLUMN_SORT | GY_COLUMN_RIGHT },
+                              { "Type", 120, 0, 120, GY_COLUMN_SORT | GY_COLUMN_STRETCH } };
+  gy_table_init(&t, cols, 3, nfiles, GY_TABLE_MULTI);  /* once */
+  t.frozen = 1; t.sel = sel; t.order = order;
+  if (gy_table_begin("files", &t, 0) & GY_TABLE_SORT) sort_files(t.sort_col, t.sort_desc, order);
+  for (i = t.first; i <= t.last; i++) {
+      gy_table_row(i);
+      gy_table_text("%s", file[order[i]].name);
+      gy_table_text("%d KB", file[order[i]].kb);
+      gy_table_text("%s", file[order[i]].type);
+  }
+  if (gy_table_end() & GY_TABLE_ACTIVATE) open_file(order[t.cursor]);
+  ```
+
 - **Scaling:** every size is in font units, so the whole UI follows the monitor's DPI, the screen's
   resolution, the font size and Ctrl+= / Ctrl+- / Ctrl+wheel zoom, the way VS Code does. It works per
   monitor, and follows Windows' high contrast mode.

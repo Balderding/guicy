@@ -1111,7 +1111,7 @@ static void w1_mis_scene(void) {
         int free = w1_mis_mode == 7 ? 5 + 2 : 5 + 3;
         while (256 - gy__c.nclips > free) (void)gy__clip_push((gy__ir){ 0, 0, 10, 10 });
     }
-    if (w1_mis_mode == 9 || w1_mis_mode == 10) for (i = 0; i < nlay; i++) gy_scroll_begin("n", 400);   /* lays: 23 / 22 of 24 in use */
+    if (w1_mis_mode == 9 || w1_mis_mode == 10) for (i = 0; i < nlay; i++) (void)gy__lay_push(GY__L_PANEL, GY__L.area, GY__L.clip);   /* lays: 23 / 22 of 24 in use */
     if (w1_mis_mode == 11 || w1_mis_mode == 12) while (gy__c.id_depth < (w1_mis_mode == 11 ? 31 : 30)) gy_id_push(gy__c.id_depth);
     nl = gy__c.nlay; nd = gy__c.id_depth;
     W1.fb = gy_table_begin("files", &W1.t, 200);
@@ -1123,7 +1123,7 @@ static void w1_mis_scene(void) {
     }
     if (w1_mis_mode != 4) gy_table_end();
     if (w1_mis_mode != 4 && (gy__c.nlay != nl || gy__c.id_depth != nd)) W1.fe = -1;   /* the levels after the table */
-    if (w1_mis_mode == 9 || w1_mis_mode == 10) for (i = 0; i < nlay; i++) gy_scroll_end();
+    if (w1_mis_mode == 9 || w1_mis_mode == 10) gy__c.nlay -= nlay;
     if (w1_mis_mode == 11 || w1_mis_mode == 12) while (gy__c.id_depth > 0) gy_id_pop();
     gy_end();
 }
