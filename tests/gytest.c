@@ -315,6 +315,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "full_menu_rows", t_full_menu_rows, 1 },
     { "full_menu_actions", t_full_menu_actions, 1 },
     { "full_menu", t_full_menu, 0 },
+    { "p1f_strict", t_p1f_strict, 1 },
+    { "p1f_wrap", t_p1f_wrap, 0 },
+    { "p1f_sticky", t_p1f_sticky, 0 },
+    { "p1f_sticky_many", t_p1f_sticky_many, 1 },
 #endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },

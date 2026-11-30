@@ -3946,6 +3946,7 @@ GY__SMALL static void gy__stk_begin(gy__lay *l, uint32_t id) {
     if (t) i = (int)(t - gy__c.stk);
     else {
         t = &gy__c.stk_scratch; gy__memset(t, 0, sizeof *t); t->scroll_id = id; t->scratch = 1; i = GY__STK_REGIONS;
+        if (!gy__c.stk_full_err) { gy__c.stk_full_err = 1; gy__set_error("gy_section_sticky", "more than 16 scroll regions with sticky headings in one frame"); }
     }
     t->seen = gy__c.frames + 1; t->nh_now = 0; t->pin = -1;
     if (t->settle_gen != gy__c.input_gen) { t->settle = 0; t->settle_gen = gy__c.input_gen; }

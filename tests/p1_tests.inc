@@ -1924,3 +1924,321 @@ static int t_w_p1_idle(void) {
     LOG("30 resizes, then 5 s: 0 frames, 0 presents; ");
     return 1;
 }
+
+/* --- speed's audits get three P1 scenes (p1.md 6): a folding items row with its » menu open (a click
+   in the walk closes it), the toolbar and docks (one free and one locked handle), a 3-way gy_splitn --- */
+static struct { int grid, clicks; float level, tb, side, side2, sizes[3]; } SDP;
+static void sdp_row_ui(void) {
+    gy_item it[6] = { GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 1), GY_ITEM_FOLD(GY_AUTO, 0, 2), GY_ITEM_FOLD(GY_AUTO, 0, 3),
+                      GY_ITEM(GY_STRETCH, 1), GY_ITEM_FOLD(GY_AUTO, 0, 4) };
+    gy_begin();
+    gy_items_begin("sdp_row", 6, it, 0);
+    if (gy_button("Home")) SDP.clicks++;
+    if (gy_button("Open file")) SDP.clicks++;
+    gy_check("Grid", &SDP.grid);
+    gy_slider("Level", &SDP.level, 0, 1);
+    gy_spacer();
+    if (gy_button("Settings")) SDP.clicks++;
+    gy_items_end();
+    gy_text("clicks: %d", SDP.clicks);
+    gy_button("Below");
+    gy_end();
+}
+static int sdp_set_row(void) {
+    memset(&SDP, 0, sizeof SDP);
+    if (!open_at(260, 250)) return 0;
+    gy_input_mouse(-100, -100); frames(sdp_row_ui, 3);
+    {   gy__irow *r = p1_row("sdp_row");
+        if (!r || !r->folded) return 0;
+        click_at(sdp_row_ui, r->more.x + 4, r->more.y + 4); gy_input_mouse(-100, -100); frames(sdp_row_ui, 2);
+        return r->fold_open; }
+}
+static void sdp_dock_ui(void) {
+    gy_item it[4] = { GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 1), GY_ITEM(GY_STRETCH, 1), GY_ITEM_FOLD(GY_AUTO, 0, 2) };
+    gy_begin();
+    gy_dock_begin("sdp_tb", GY_SIDE_TOP | GY_DOCK_FIXED, &SDP.tb, 0);
+    gy_items_begin("sdp_tools", 4, it, 0);
+    if (gy_button("New")) SDP.clicks++;
+    if (gy_button("Export")) SDP.clicks++;
+    gy_spacer();
+    if (gy_button("Help")) SDP.clicks++;
+    gy_items_end();
+    gy_dock_end();
+    gy_dock_begin("sdp_side", GY_SIDE_LEFT, &SDP.side, 110); gy_text("Files"); gy_dock_end();
+    gy_dock_begin("sdp_props", GY_SIDE_RIGHT | GY_DOCK_LOCK, &SDP.side2, 100); gy_text("Props"); gy_dock_end();
+    gy_text("clicks: %d", SDP.clicks);
+    gy_check("Grid", &SDP.grid);
+    gy_end();
+}
+static int sdp_set_dock(void) { memset(&SDP, 0, sizeof SDP); if (!open_at(420, 250)) return 0; gy_input_mouse(-100, -100); frames(sdp_dock_ui, 3); return 1; }
+static void sdp_split_ui(void) {
+    gy_item pn[3] = { GY_ITEM_MM(GY_PX, 110, 60, 0), GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_PCT, 30) };
+    gy_begin();
+    gy_splitn("sdp_split", GY_H, 3, SDP.sizes, pn);
+    if (gy_button("Left")) SDP.clicks++;
+    gy_pane_next(); gy_text("clicks: %d", SDP.clicks); gy_check("Grid", &SDP.grid);
+    gy_pane_next(); gy_slider("Level", &SDP.level, 0, 1);
+    gy_split_end();
+    gy_end();
+}
+static int sdp_set_split(void) { memset(&SDP, 0, sizeof SDP); if (!open_at(420, 250)) return 0; gy_input_mouse(-100, -100); frames(sdp_split_ui, 3); return 1; }
+
+
+#ifdef GUICY_TILING_FULL
+/* --- p1f_strict: strictness acts before folding ------------------------------------------------------------- */
+static struct { gy__ir c[4]; uint32_t folded; } P1FS;
+static void fs_scene(void) {
+    gy_item it[4] = { GY_ITEM_MM(GY_STRETCH, 1, 40, 0), GY_ITEM_ALL(GY_PX, 200, 0, 0, 0, 0, 0.5f), GY_ITEM_ALL(GY_PX, 160, 0, 0, 0, 0, 0.5f), GY_ITEM_FOLD(GY_AUTO, 0, 1) };
+    static const char *const lab[4] = { "A", "Wide", "Other", "Fold" };
+    int k;
+    gy_begin();
+    gy_items_begin("strict", 4, it, 0);
+    P1FS.folded = 0;
+    for (k = 0; k < 4; k++) { gy_button(lab[k]); P1FS.c[k] = gy__c.last; P1FS.folded |= (uint32_t)gy_item_folded() << k; }
+    gy_items_end();
+    gy_end();
+}
+static int t_p1f_strict(void) {
+    int W, prev_full = 1, w_stretch_min = 0, w_half = 0, w_fold = 0, base0;
+    if (!p1_open(816, 80, 1)) return 0;
+    frames(fs_scene, 3);
+    base0 = gy__maxi(40, p1_lw("A") + 2 * gy__c.rs.gap);
+    for (W = 800; W >= 200; W--) {
+        gy_offscreen(W + 16, 80); fs_scene();
+        if (P1FS.folded) { if (!w_fold) w_fold = W; continue; }
+        CHECK(P1FS.c[1].w >= 100 && P1FS.c[2].w >= 80, "at %d the strict cells are %d / %d, under half", W, P1FS.c[1].w, P1FS.c[2].w);
+        if (P1FS.c[1].w < 200 || P1FS.c[2].w < 160) {
+            CHECK(P1FS.c[0].w == base0, "at %d the strict cells give (%d / %d) while the stretch cell is %d, above its min %d", W, P1FS.c[1].w, P1FS.c[2].w, P1FS.c[0].w, base0);
+            if (prev_full) { w_stretch_min = W; prev_full = 0; }
+        }
+        if (P1FS.c[1].w == 100 && P1FS.c[2].w == 80 && !w_half) w_half = W;
+    }
+    CHECK(w_stretch_min && w_half && w_fold && w_stretch_min > w_half && w_half > w_fold, "the order: strict cells give at %d, reach half at %d, the first fold at %d", w_stretch_min, w_half, w_fold);
+    gy_offscreen(w_fold + 1 + 16, 80); fs_scene();
+    CHECK(!P1FS.folded && P1FS.c[1].w == 100 && P1FS.c[2].w == 80, "just before the fold the strict cells are %d / %d, want exactly half", P1FS.c[1].w, P1FS.c[2].w);
+    LOG("stretch at its min below %d, strict cells at half at %d, the first fold at %d; ", w_stretch_min + 1, w_half, w_fold);
+    return 1;
+}
+
+/* --- p1f_wrap: wrap rows never overlap and fill each line --------------------------------------------------- */
+static const char *const fw_lab[12] = { "New", "Open", "Save as", "Export", NULL, "Print preview", "Undo", "Redo", "Cut", "Copy", "Paste", "Settings" };
+static struct { gy__ir c[3][12], next[3]; int y0[3]; float sizes[3]; int pane_w[3]; } P1FW;
+static void fw_row(int p) {
+    gy_item it[12];
+    int k;
+    for (k = 0; k < 12; k++) it[k] = k == 4 ? GY_ITEM(GY_STRETCH, 1) : GY_ITEM(GY_AUTO, 0);
+    gy_id_push(p);
+    P1FW.y0[p] = GY__L.cur_y;
+    gy_items_begin("wrap", 12, it, GY_ROW_WRAP);
+    for (k = 0; k < 12; k++) { if (fw_lab[k]) gy_button(fw_lab[k]); else gy_spacer(); P1FW.c[p][k] = gy__c.last; }
+    gy_items_end();
+    gy_button("Next"); P1FW.next[p] = gy__c.last;
+    gy_id_pop();
+}
+static int fw_mode;                            /* 0: one row in the window; 1: three panes, three widths (the picture) */
+static void fw_scene(void) {
+    gy_item pn[3] = { GY_ITEM(GY_PX, 170), GY_ITEM(GY_PX, 300), GY_ITEM(GY_STRETCH, 1) };
+    int k;
+    gy_begin();
+    if (!fw_mode) fw_row(0);
+    else {
+        gy_splitn("fw3", GY_H, 3, P1FW.sizes, pn);
+        for (k = 0; k < 3; k++) { if (k) gy_pane_next(); P1FW.pane_w[k] = GY__L.area.w; fw_row(k); }
+        gy_split_end();
+    }
+    gy_end();
+}
+static int fw_check(int p, int W) {
+    int GG = gy__c.rs.gap, k, line = 0, sum = -1, lines = 1, x0 = gy__c.lay[0].area.x, start = 0, last = -1;
+    for (k = 0; k < 12; k++) {                 /* the test's own greedy count from the measured bases */
+        int b = fw_lab[k] ? p1_lw(fw_lab[k]) + 2 * GG : 0;
+        if (sum >= 0 && sum + GG + b > W) { lines++; sum = b; } else sum = sum < 0 ? b : sum + GG + b;
+    }
+    if (fw_mode) x0 = P1FW.c[p][0].x;
+    for (k = 0; k < 12; k++) {
+        gy__ir c = P1FW.c[p][k];
+        int ln = (c.y - P1FW.y0[p]) / (gy__c.rs.row_h + GG);
+        CHECK(c.x >= x0 && c.x + c.w <= x0 + W, "pane %d at %d: cell %d leaves the row", p, W, k);
+        if (ln != line) {
+            CHECK(ln == line + 1 && c.x == x0, "pane %d at %d: cell %d starts line %d at %d", p, W, k, ln, c.x);
+            start = k; line = ln;
+        } else if (k > start) CHECK(c.x == P1FW.c[p][k - 1].x + P1FW.c[p][k - 1].w + GG, "pane %d at %d: cells %d and %d", p, W, k - 1, k);
+        if (k == 4 && last < 0) last = ln;
+    }
+    CHECK(line + 1 == lines, "pane %d at %d: %d lines, the greedy count says %d", p, W, line + 1, lines);
+    {   int ln4 = (P1FW.c[p][4].y - P1FW.y0[p]) / (gy__c.rs.row_h + GG), e = -1;   /* the stretch cell's line ends at the row's right edge */
+        for (k = 0; k < 12; k++) if ((P1FW.c[p][k].y - P1FW.y0[p]) / (gy__c.rs.row_h + GG) == ln4) e = gy__maxi(e, P1FW.c[p][k].x + P1FW.c[p][k].w);
+        CHECK(e == x0 + W, "pane %d at %d: the stretch cell's line ends at %d, the row at %d", p, W, e, x0 + W);
+    }
+    CHECK(P1FW.next[p].y - P1FW.y0[p] - GG == lines * gy__c.rs.row_h + (lines - 1) * GG, "pane %d at %d: the row is %d px tall, want %d", p, W, P1FW.next[p].y - P1FW.y0[p] - GG, lines * gy__c.rs.row_h + (lines - 1) * GG);
+    return 1;
+}
+static int t_p1f_wrap(void) {
+    int i;
+    if (!p1_open(1016, 400, 1)) return 0;
+    memset(&P1FW, 0, sizeof P1FW); fw_mode = 0;
+    frames(fw_scene, 3);
+    for (i = 0; i < 30; i++) {
+        int W = 120 + i * 880 / 29;
+        gy_offscreen(W + 16, 400); frames(fw_scene, 2);
+        if (!fw_check(0, W)) return 0;
+    }
+    gy_shutdown();
+    if (!p1_open(816, 300, 1)) return 0;
+    fw_mode = 1; memset(&P1FW, 0, sizeof P1FW);
+    frames(fw_scene, 3);
+    for (i = 0; i < 3; i++) if (!fw_check(i, P1FW.pane_w[i])) return 0;
+    LOG("30 widths: lines as the greedy count, no overlap, the stretch cell's line full, the row as tall as its lines; ");
+    return 1;
+}
+
+/* --- p1f_sticky: headings stay pinned and stop clicks under them, in the same frame ------------------------ */
+static struct { int rows_mode, clicks[30], combo, many; gy__ir btn[30], head[5], area[3]; float sizes[3]; } P1FK;
+static void fq_region(const char *id, int k0) {
+    int h, k;
+    char t[32];
+    gy_scroll_begin(id, 200);
+    P1FK.area[k0] = GY__L.area;
+    for (h = 0; h < 5; h++) {
+        snprintf(t, sizeof t, "Part %d", h + 1);
+        gy_section_sticky(t); if (k0 == 0) P1FK.head[h] = gy__c.last;
+        for (k = 0; k < 6; k++) {
+            snprintf(t, sizeof t, "Item %d.%d", h + 1, k + 1);
+            if (gy_button(t) && k0 == 0) P1FK.clicks[h * 6 + k]++;
+            if (k0 == 0) P1FK.btn[h * 6 + k] = gy__c.last;
+        }
+    }
+    gy_scroll_end();
+}
+static void fq_scene(void) {
+    gy_item pn[3] = { GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_STRETCH, 1) };
+    static const float w2[2] = { 140, -1 };
+    gy_begin();
+    gy_row(2, w2);
+    gy_combo("Mode", &P1FK.combo, "One\0Two\0");
+    if (P1FK.rows_mode) {
+        int first, last, k;
+        gy_scroll_begin("rows", 200);
+        gy_scroll_rows(40, &first, &last);
+        gy_section_sticky("Never pinned");
+        for (k = first; k <= last && k < first + 5; k++) gy_text("row %d", k);
+        gy_scroll_end();
+    } else {
+        gy_splitn("fk3", GY_H, 3, P1FK.sizes, pn);
+        fq_region("s0", 0); gy_pane_next(); fq_region("s1", 1); gy_pane_next(); fq_region("s2", 2);
+        gy_split_end();
+    }
+    gy_end();
+}
+static int t_p1f_sticky(void) {
+    gy__sticky *t;
+    int i, j, pitch;
+    if (!p1_open(760, 300, 1)) return 0;
+    memset(&P1FK, 0, sizeof P1FK);
+    frames(fq_scene, 3);
+    pitch = gy__c.rs.row_h + gy__c.rs.gap;
+    for (i = 0; i < 20; i++) {                 /* 20 offsets: the pinned heading and its place */
+        int off = i * 47, view_top, pin = -1, want_y, next;
+        gy__state(gy__hash("s0", 0))->f0 = (float)off;
+        fq_scene();                            /* the first frame at the new offset */
+        t = NULL;
+        for (j = 0; j < GY__STK_REGIONS; j++) if (gy__c.stk[j].seen && gy__c.stk[j].scroll_id == gy__hash("s0", 0)) t = &gy__c.stk[j];
+        CHECK(t && t->nh == 5, "the region's sticky list has %d headings", t ? t->nh : -1);
+        off = (int)gy__state(gy__hash("s0", 0))->f0;
+        view_top = off;
+        for (j = 0; j < 5; j++) if (t->y[j] <= view_top) pin = j;
+        CHECK(t->pin == pin, "offset %d: pinned %d, want %d", off, t->pin, pin);
+        if (pin >= 0) {
+            next = pin + 1 < 5 ? P1FK.head[pin + 1].y : 1 << 29;
+            want_y = gy__mini(P1FK.head[0].y - t->y[0] + off, next - t->pin_h);
+            CHECK(t->pin_y == want_y, "offset %d: the pinned heading is at %d, want %d", off, t->pin_y, want_y);
+            for (j = 0; j < 30; j++) {         /* a button under the heading: no hover, no click, on this first frame */
+                gy__ir b = P1FK.btn[j];
+                if (b.y + b.h > t->pin_y + 2 && b.y < t->pin_y + t->pin_h - 2 && b.y + 4 < t->pin_y + t->pin_h) {
+                    int c0 = P1FK.clicks[j], y = gy__maxi(b.y, t->pin_y) + 2;
+                    gy_input_mouse(b.x + 4, y); fq_scene();
+                    gy_input_button(0, 1); fq_scene(); gy_input_button(0, 0); fq_scene();
+                    CHECK(P1FK.clicks[j] == c0, "offset %d: a click on the pinned heading reached the button under it", off);
+                    gy_input_mouse(-100, -100); fq_scene();
+                    break;
+                }
+            }
+            (void)pitch;
+        }
+    }
+    {   /* a combo list open elsewhere: a click on the pinned heading closes it */
+        gy__ir h;
+        gy__state(gy__hash("s2", 0))->f0 = 300; frames(fq_scene, 2);
+        for (j = 0; j < GY__STK_REGIONS; j++) if (gy__c.stk[j].seen && gy__c.stk[j].scroll_id == gy__hash("s2", 0)) t = &gy__c.stk[j];
+        CHECK(t->pin >= 0, "no heading pinned at 300");
+        h = (gy__ir){ P1FK.area[2].x, t->pin_y, P1FK.area[2].w, t->pin_h };
+        gy__c.popup_id = gy__hash("Mode", 0); gy__c.popup_kind = 1; fq_scene();
+        CHECK(gy__c.popup_id == gy__hash("Mode", 0), "the combo list is not open");
+        click_at(fq_scene, h.x + 10, h.y + 5); fq_scene();
+        CHECK(gy__c.popup_id == 0, "a click on the pinned heading left the combo list open");
+    }
+    {   /* the dirty-tile frame equals a full redraw */
+        size_t n = (size_t)gy__c.w * (size_t)gy__c.h;
+        uint32_t *keep = (uint32_t *)malloc(n * 4);
+        int same;
+        gy__state(gy__hash("s0", 0))->f0 = 120; gy__state(gy__hash("s1", 0))->f0 = 250; gy__state(gy__hash("s2", 0))->f0 = 470;
+        gy_input_mouse(-100, -100); frames(fq_scene, 3);
+        if (!keep) return 0;
+        memcpy(keep, gy__c.px, n * 4);
+        gy_tiles(0); fq_scene(); same = !memcmp(keep, gy__c.px, n * 4); gy_tiles(1);
+        free(keep);
+        CHECK(same, "the sticky frame by tiles differs from a full redraw");
+        fq_scene();
+    }
+    {   /* gy_scroll_rows: nothing pinned, and it says why */
+        gy__state(gy__hash("s0", 0))->f0 = 120; gy__state(gy__hash("s1", 0))->f0 = 250; gy__state(gy__hash("s2", 0))->f0 = 470;
+        P1FK.rows_mode = 1; gy__c.error[0] = 0;
+        gy__state(gy__hash("rows", 0))->f0 = 200;
+        frames(fq_scene, 3);
+        for (j = 0; j < GY__STK_REGIONS; j++) if (gy__c.stk[j].seen && gy__c.stk[j].scroll_id == gy__hash("rows", 0)) t = &gy__c.stk[j];
+        CHECK(t->pin < 0 && t->nh == 0, "a region with gy_scroll_rows pinned %d", t->pin);
+        CHECK(strstr(gy_last_error(), "Never pinned: not with gy_scroll_rows") != NULL, "no error for gy_scroll_rows: [%s]", gy_last_error());
+        P1FK.rows_mode = 0;
+        frames(fq_scene, 3);
+    }
+    LOG("20 offsets: the pinned heading and its place, clicks under it stopped on the first frame, a click on it closes a combo, tiles exact, not with gy_scroll_rows; ");
+    return 1;
+}
+
+/* --- p1f_sticky_many: more scroll regions than the table still come to rest ---------------------------------- */
+static int fm_regions;
+static void fmany_scene(void) {
+    int r;
+    char id[16];
+    gy_begin();
+    gy__c.error[0] = 0;
+    for (r = 0; r < fm_regions; r++) {
+        snprintf(id, sizeof id, "reg%d", r);
+        gy_scroll_begin(id, 60);
+        gy_section_sticky("Head A"); gy_text("a"); gy_text("b");
+        gy_section_sticky("Head B"); gy_text("c"); gy_text("d");
+        gy_scroll_end();
+    }
+    gy_end();
+}
+static int t_p1f_sticky_many(void) {
+    static const int counts[2] = { 17, 40 };
+    int c, i, j, n;
+    for (c = 0; c < 2; c++) {
+        gy_shutdown();
+        if (!p1_open(300, 40 * 66 + 20, 1)) return 0;
+        fm_regions = counts[c];
+        gy__c.passes = 0; fmany_scene(); n = p1_settle(fmany_scene);
+        CHECK(n <= 2 && gy__c.passes == 0, "%d regions: %d extra passes", counts[c], n);
+        CHECK(strstr(gy_last_error(), "more than 16 scroll regions with sticky headings") != NULL, "%d regions: no table error [%s]", counts[c], gy_last_error());
+        for (i = 0; i < GY__STK_REGIONS; i++) {
+            CHECK(gy__c.stk[i].seen == gy__c.frames, "%d regions: slot %d not used in the last pass", counts[c], i);
+            for (j = i + 1; j < GY__STK_REGIONS; j++) CHECK(gy__c.stk[i].scroll_id != gy__c.stk[j].scroll_id, "slots %d and %d hold one region", i, j);
+        }
+        CHECK(gy__c.stk_scratch.pin < 0, "a region past the table pinned a heading");
+        for (i = 0; i < 60; i++) { fmany_scene(); CHECK(gy__c.passes == 0, "%d regions asked a pass at rest", counts[c]); }
+    }
+    LOG("17 and 40 regions: 16 in the table, the rest plain, no pass asked, at rest; ");
+    return 1;
+}
+#endif

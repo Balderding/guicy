@@ -323,6 +323,9 @@ static const sd_scene SD_SCENES[] = {
     { "g2_tabbed", g2_set_tabbed, g2_scene, &G, sizeof G, 720, 460 },     /* G2 (g2.md 4.3): an overflowing TABBED strip */
     { "g2_stacked", g2_set_stacked, g2_scene, &G, sizeof G, 720, 460 },   /* a STACKED container's 3 title rows */
     { "g2_list", g2_set_list, g2_scene, &G, sizeof G, 720, 460 },         /* the TABBED strip's » list open */
+    { "p1_row", sdp_set_row, sdp_row_ui, &SDP, sizeof SDP, 260, 250 },   /* P1 (p1.md 6): a folding items row, its » menu open */
+    { "p1_docks", sdp_set_dock, sdp_dock_ui, &SDP, sizeof SDP, 420, 250 }, /* the toolbar dock, a free and a locked handle */
+    { "p1_splitn", sdp_set_split, sdp_split_ui, &SDP, sizeof SDP, 420, 250 }, /* a 3-way gy_splitn */
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
     { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */

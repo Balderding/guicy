@@ -106,3 +106,5 @@ p1_fold_menu cc957ae4502197bf
 p1_chips_cells 076c28166b39df19
 p1_dock_layout f941c84774b52eec
 p1_scales c5e1fa8110081cb4
+p1f_wrap b5bc6076e0aa11a1
+p1f_sticky 856116b0770cb0c3
