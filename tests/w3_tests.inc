@@ -1942,7 +1942,7 @@ static int t_w_w3_ime(void) {
     wi_stubs(); wi_comp_n = 0; ime_cand_n = 0; wi_body = wi_tb_body;
     if (!wi_frames(2)) goto out;
     wi_key(VK_TAB); if (!wi_frames(2)) goto out;
-    tb_doc.caret = tb_doc.anchor = 10; if (!wi_frames(2)) goto out;
+    tb_doc.caret = tb_doc.anchor = 8; if (!wi_frames(2)) goto out;   /* line 3's start */
     CHECK_G(gy__c.focus == gy__id("T##w") && tb_doc.line == 2, "the box does not have the keys on line 3");
     {   int caret_x = gy__c.ime_x;               /* the caret's place before anything is composed */
     PostMessageW(gy__c.hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
@@ -1956,9 +1956,10 @@ static int t_w_w3_ime(void) {
     PostMessageW(gy__c.hwnd, WM_IME_COMPOSITION, 0, 0x0800);
     PostMessageW(gy__c.hwnd, WM_IME_ENDCOMPOSITION, 0, 0);
     if (!wi_frames(2)) goto out;
-    CHECK_G(!strcmp(tb_buf, "one\ntwo\n\xe6\x97\xa5" "ab cd\nfour"), "after the commit: \"%s\"", tb_buf);
+    CHECK_G(!strcmp(tb_buf, "one\ntwo\n\xe6\x97\xa5" "ab cd\nfour"), "after the commit: %d bytes", tb_doc.len);
     wi_key(VK_RETURN); if (!wi_frames(2)) goto out;
-    CHECK_G(!strcmp(tb_buf, "one\ntwo\n\xe6\x97\xa5\n" "ab cd\nfour"), "Enter after the commit: \"%s\"", tb_buf);
+    CHECK_G(!strcmp(tb_buf, "one\ntwo\n\xe6\x97\xa5\n" "ab cd\nfour"), "Enter after the commit: %d bytes, caret %d", tb_doc.len, tb_doc.caret);
+    gy_unfocus(); if (!wi_frames(2)) goto out;   /* no caret in the picture (the real clock blinks it) */
     LOG("composition window at the caret on line 3, candidates under it, one commit, Enter a new line; ");
     ok = 1;
 out:
@@ -2062,12 +2063,13 @@ static int t_w_w3_clipboard(void) {
         if (!wi_ctrl('A') || !wi_ctrl('V')) goto out;
         CHECK_G(tb_doc.len == 200000 - 4000 && !strchr(tb_buf, '\r'), "the 200 KB paste gave %d bytes", tb_doc.len);
         GlobalFree(wc_give); wc_give = NULL; }
-    wi_key(VK_TAB); if (!wi_frames(2)) goto out; wi_key(VK_TAB); if (!wi_frames(2)) goto out;
+    wi_key(VK_TAB); if (!wi_frames(2)) goto out;   /* from the text box, round to the field */
     CHECK_G(gy__c.focus == gy__id("F##w"), "Tab did not reach the field");
     if (!wi_ctrl('A') || !wi_ctrl('C')) goto out;
     {   const WCHAR *w = (const WCHAR *)GlobalLock(wc_set);
         CHECK_G(w && !lstrcmpW(w, L"hello") && gy__c.clip_alloc_bytes == 12, "a field's copy is not byte-equal to before");
         GlobalUnlock(wc_set); }
+    gy_unfocus(); if (!wi_frames(2)) goto out;   /* no caret in the picture (the real clock blinks it) */
     LOG("copy: open, empty, set, close; 16 bytes asked; a\\r\\nb\\r\\nc; a 200 KB paste whole; a field's copy as before; the real clipboard never called; ");
     ok = 1;
 out:
