@@ -5,7 +5,7 @@
      gytest --shots      also write every picture to work\out (they are written anyway when a test fails)
      gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
-     gytest --windowed   the w_* tests, on a desktop of their own
+     gytest --windowed   the w_* tests, on a desktop of their own, in two relaunched halves (each 300 s at most)
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
                          the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
@@ -442,12 +442,16 @@ static int on_default_desktop(void) {
     GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, name, sizeof name, &need);
     return !lstrcmpiW(name, L"Default");
 }
-static int relaunch_on_test_desktop(void) {
+/* one relaunch per half (--half1, --half2): each half of the w_* tests gets its own 300 s, so the
+   windowed run stays far from the limit as tests are added (W3, 2026-11-30) */
+static int relaunch_on_test_desktop(const WCHAR *extra) {
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     HDESK desk = CreateDesktopW(L"gytest_windowed", NULL, NULL, 0, GENERIC_ALL, NULL);
     DWORD code = 99;
-    WCHAR *cmd = GetCommandLineW(), desk_name[] = L"gytest_windowed";
+    static WCHAR cmd[4096];
+    WCHAR desk_name[] = L"gytest_windowed";
+    lstrcpynW(cmd, GetCommandLineW(), 4000); lstrcatW(cmd, extra);
     if (!desk) { printf("FAIL --windowed: CreateDesktop failed (%lu)\n", GetLastError()); return 1; }
     memset(&si, 0, sizeof si); si.cb = sizeof si; si.lpDesktop = desk_name;
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -462,7 +466,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
+    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0, half = 0, nw = 0, wi = 0;
     FILE *counts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
@@ -476,9 +480,22 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--no-more")) no_more = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else if (!strcmp(argv[a], "--long")) g_long = 1;
+        else if (!strcmp(argv[a], "--half1")) half = 1;
+        else if (!strcmp(argv[a], "--half2")) half = 2;
         else named = 1;
     }
-    if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
+    if (windowed && on_default_desktop()) {    /* two halves, each relaunched with its own time limit */
+        int f1 = relaunch_on_test_desktop(L" --half1"), f2 = relaunch_on_test_desktop(L" --half2");
+        printf("--windowed: two relaunched halves, %d and %d failed\n", f1, f2);
+        fflush(stdout);
+        return f1 + f2;
+    }
+    if (half)                                  /* the windowed tests this run would take, to split them in two */
+        for (i = 0; i < NTESTS; i++) {
+            int want = !named;
+            for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
+            if (want && TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') nw++;
+        }
     snprintf(out, sizeof out, "%s\\work", g_root); CreateDirectoryA(out, NULL);
     snprintf(out, sizeof out, "%s\\work\\out", g_root); CreateDirectoryA(out, NULL);
     if (!named) {                              /* a full run starts with no old pictures, so none can be taken for new ones */
@@ -502,7 +519,7 @@ int main(int argc, char **argv) {
     if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
     if (no_more) { gy__test_no_more = 1; update = 0; }   /* strips as before G2: the same goldens (g2.md 4.1) */
     snprintf(out, sizeof out, "%s\\work\\more_counts%s.txt", g_root, windowed ? "_w" : "");
-    counts = fopen(out, "w");                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
+    counts = fopen(out, half == 2 ? "a" : "w");   /* the second windowed half adds to the first's */                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
@@ -513,6 +530,7 @@ int main(int argc, char **argv) {
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
         if ((TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') != windowed) continue;   /* w_* only under --windowed */
+        if (half && (half == 1) != (wi++ < (nw + 1) / 2)) continue;   /* --half1: the first half, --half2: the rest */
         if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */

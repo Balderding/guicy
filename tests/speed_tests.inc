@@ -204,6 +204,7 @@ static void sd_force(const char *why) {
 }
 
 static int sd_spin;                            /* steps whose passes never stopped asking for more */
+static int sd_popup_steps;                     /* steps that ended with a popup, menu or » menu open */
 /* the pixel hash after a step: a word-wise hash, and only made again when a frame drew (px changes
    only then), so a 1540x950 walk doesn't spend its time hashing the same picture */
 static int sd_ph_drawn = -1, sd_ph_frames = -1;
@@ -264,6 +265,7 @@ static void sd_step(const sd_ev *e) {
     if (sd_audit && gy__c.moves_skipped != m0 && gy__c.passes == 0) sd_force("move");
     sd_passes();                               /* 3. the passes */
     if (sd_nhash < SD_MAXEV) sd_hash[sd_nhash++] = sd_px_hash();
+    if (sd_audit && (gy__c.popup_id || gy__c.fold_row)) sd_popup_steps++;
 }
 
 /* --- the scenes the audits walk ------------------------------------------------------------------- */
@@ -303,6 +305,11 @@ static int sd_set_tzoom(void) { if (!tiles_open(720, 460)) return 0; key(t_scene
 static int sd_set_split_lock(void) { gy_shutdown(); if (!open_at(600, 200)) return 0; sp_pos = 0; gy_input_mouse(-100, -100); frames(sp_scene, 2); return 1; }
 static int sd_set_layout_lock(void) { if (!l1_open(GY_LOCK_MOVE)) return 0; gy_layout_lock(1); frames(l1_scene, 2); return 1; }
 static int sd_set_demo(void) { SDD.clicks = 0; SDD.pixel = 0; SDD.tex = 1; SDD.size = 1; if (!open_at(1540, 950)) return 0; gy_input_mouse(-100, -100); frames(sd_demo_ui, 2); return 1; }
+typedef struct sd_open { int x, y, button; } sd_open;
+static sd_open sd_opens[8];
+static int sd_nopen;
+static void sd_openers(const struct sd_scene *sc, float factor);
+static int sd_set_w3(void) { if (!open_at(760, 560)) return 0; w3_reset(); gy_input_mouse(-100, -100); frames(w3_scene, 2); return 1; }
 static int sd_fault_on;
 static void sd_fault_ui(void) {                /* the planted fault: the caret phase from the clock, with no gy_animate */
     gy_begin();
@@ -326,6 +333,7 @@ static const sd_scene SD_SCENES[] = {
     { "p1_row", sdp_set_row, sdp_row_ui, &SDP, sizeof SDP, 260, 250 },   /* P1 (p1.md 6): a folding items row, its » menu open */
     { "p1_docks", sdp_set_dock, sdp_dock_ui, &SDP, sizeof SDP, 420, 250 }, /* the toolbar dock, a free and a locked handle */
     { "p1_splitn", sdp_set_split, sdp_split_ui, &SDP, sizeof SDP, 420, 250 }, /* a 3-way gy_splitn */
+    { "w3", sd_set_w3, w3_scene, &W, sizeof W, 760, 560 },                 /* W3 (w3.md 3.7): every new widget, the split list and edit menus clicked */
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
     { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */
@@ -336,6 +344,24 @@ static const sd_scene SD_SCENES[] = {
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
 #define SD_NSCENES ((int)(sizeof SD_SCENES / sizeof SD_SCENES[0]))
+
+static void sd_openers(const struct sd_scene *sc, float factor) {
+    sd_nopen = 0;
+    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3")) return;
+    gy_shutdown();
+    if (!sc->setup()) return;
+    gy_scale_set(factor); sc->ui(); sc->ui();
+    if (!strcmp(sc->name, "p1_row")) {         /* the » */
+        gy__irow *r = p1_row("sdp_row");
+        if (r) { sd_opens[0].x = r->more.x + r->more.w / 2; sd_opens[0].y = r->more.y + r->more.h / 2; sd_opens[0].button = 0; sd_nopen = 1; }
+    } else {                                   /* the split button's arrow, the menu field and the text box (right-clicks) */
+        sd_opens[0].x = W.r[R_SPLIT].x + W.r[R_SPLIT].w - gy__c.rs.button_w / 2; sd_opens[0].y = W.r[R_SPLIT].y + W.r[R_SPLIT].h / 2; sd_opens[0].button = 0;
+        sd_opens[1].x = W.r[R_F4].x + W.r[R_F4].w - 10; sd_opens[1].y = W.r[R_F4].y + W.r[R_F4].h / 2; sd_opens[1].button = 1;
+        sd_opens[2].x = W.r[R_TB].x + 30; sd_opens[2].y = W.r[R_TB].y + 20; sd_opens[2].button = 1;
+        sd_nopen = 3;
+    }
+    gy_shutdown();
+}
 
 /* every glyph a walk can draw is in the cache before the first counted step */
 static void sd_prewarm(void) {
@@ -348,8 +374,11 @@ static void sd_prewarm(void) {
 
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
+/* the openers of a scene's popups and menus (the p1 », W3's split list and edit menus): the walk clicks
+   one now and then, so the quick walks see a popup opening and closing too (Master Control, 2026-11-30) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
-   for 3 moves (a drag), and the clock moved 0-3,000 ms between steps */
+   for 3 moves (a drag), a click on one of the scene's openers every 15 moves, and the clock moved
+   0-3,000 ms between steps */
 static void sd_walk_make(unsigned seed, int w, int h, int n) {
     int i, x = w / 2, y = h / 2;
     unsigned now = 5000;
@@ -360,6 +389,12 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         now += dt;
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
+        if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 4 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked */
+            const sd_open *o = &sd_opens[(i / 15) % sd_nopen];
+            e.now = now; e.kind = SD_MOVE; e.x = o->x; e.y = o->y; e.a = 0; sd_evs[sd_nev++] = e; now += 10;
+            e.now = now; e.kind = SD_DOWN; e.a = o->button; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40;
+            e.now = now; e.kind = SD_UP; sd_evs[sd_nev++] = e; now += sd_rand() % 50;
+        }
         r = sd_rand() % 100;
         if (r < 70) { x += (int)(sd_rand() % 17) - 8; y += (int)(sd_rand() % 17) - 8; }
         else if (r < 97) { x = (int)(sd_rand() % (unsigned)w); y = (int)(sd_rand() % (unsigned)h); }
@@ -414,11 +449,13 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
     int s, f, l, ok = 1;
     for (s = 0; s < SD_NSCENES; s++) {
         int sk = 0, mv = 0, st = 0, ca = 0, ck = 0, bad = 0, hm = 0;
+        sd_popup_steps = 0;
         {   char only[32];                     /* GYTEST_SD_SCENE=name: one scene only (a debugging aid) */
             if (GetEnvironmentVariableA("GYTEST_SD_SCENE", only, sizeof only) && strcmp(only, SD_SCENES[s].name)) continue; }
         for (f = 0; f < 3; f++)
             for (l = 0; l < 2; l++) {
                 sd_res r;
+                sd_openers(&SD_SCENES[s], factors[f]);
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
@@ -433,6 +470,7 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
                 if (sd_mlog[0]) { LOG("%s at %.2f%s: %s", SD_SCENES[s].name, (double)factors[f], l ? " with leaves" : "", sd_mlog); sd_mlog[0] = 0; }
                 if (r.glyph_new) LOG("%s at %.2f%s: %d forced frames drew a new glyph; ", SD_SCENES[s].name, (double)factors[f], l ? " with leaves" : "", r.glyph_new);
             }
+        if (sd_popup_steps) LOG("%s: a popup open after %d steps; ", SD_SCENES[s].name, sd_popup_steps);
         LOG("%s: %d moves, %d skipped (%.0f %%, %d cancels), %d settles skipped, %d checks, hits_max %d%s; ", SD_SCENES[s].name, mv, sk,
             mv ? 100.0 * sk / mv : 0.0, ca, st, ck, hm, hm >= GY__HITS ? " (hit list full: no move skips)" : "");
         if (bad) ok = 0;
@@ -489,7 +527,7 @@ static int t_speed_move_audit(void) {
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
     if (mm || bs || fa || tb) ok = 0;
-    sd_walk_make(0xFA017u, 420, 250, 400);   /* the check of the check: the planted fault must be seen */
+    sd_nopen = 0; sd_walk_make(0xFA017u, 420, 250, 400);   /* the check of the check: the planted fault must be seen */
     if (!sd_walk_run(&SD_FAULT, 1.0f, 0, GY_SPEED_ALL, &r)) return 0;
     LOG("sp_fault: %d mismatches in %d checks (must be > 0); ", r.mismatch, r.checks);
     if (r.mismatch == 0) { LOG("the audit did not see the planted fault; "); ok = 0; }
