@@ -544,6 +544,8 @@ float gy_line_height(void);                  /* DIPs */
 typedef struct gy_test_text { gy_rect r; gy_color fg; int inst; char s[48]; } gy_test_text;
 int gy_test_texts(const gy_test_text **out);  /* the last frame's texts, in drawing order */
 gy_color gy_test_text_bg(int i);              /* the opaque colour under text i (the box drawn under it) */
+int gy__test_key_used(int key, int mods);     /* W3: 1 a key event with this key and mods was used in the last frame,
+                                                 0 one was there and unused, -1 none was sent */
 #endif
 
 /* --- scale: everything is in DIPs; pixels = DIPs x monitor factor x zoom x font ratio ----------- */
@@ -780,9 +782,9 @@ typedef struct gy__tx {
     int want_x;                                /* Up/Down keep this x (px from the line start), -1: none */
     int clicks;                                /* 1, 2, 3: single, double, triple click */
     int hold;                                  /* the left button went down in this box (drag-select) */
-    int hold_bar;                              /* 1, 2: a scroll thumb is held (vertical, sideways) */
     unsigned scroll_t;                         /* the last auto-scroll step of a drag past an edge */
-    int menu_at;                               /* the doc's anchor/caret saved for the menu (unused: 0) */
+    int sx_px, sy_px;                          /* the scroll in px as last written, exact (a float DIP loses px in a long line) */
+    float sx_f, sy_f;                          /* the DIPs written to the doc with them: when the doc still holds these, the px are used */
 } gy__tx;
 
 /* --- the input path (speed): what a frame asked of the mouse ------------------------------------- */
@@ -1137,6 +1139,8 @@ typedef struct gy__ctx {
     gy__ir w3_rect_px[64]; int w3_nrect;       /* device-px rects (gy__c.last) per widget, for w3_scale */
     int tx_undo_cap;                           /* test hook: the undo ring's limit (0: 4 MB) */
     int clip_alloc_bytes;                      /* the size gy__clip_set last passed to GlobalAlloc */
+    struct { int key, mods, used; } kev_last[64];   /* the last frame's key events as gy_end left them (gy__test_key_used) */
+    int nkev_last;
 #endif
 
     /* tiling */
@@ -2691,8 +2695,8 @@ static float gy__slider_t(float v, float lo, float hi, int lg) {
     return gy__log2f(v / lo) / gy__log2f(hi / lo);
 }
 static float gy__slider_v(float t, float lo, float hi, int lg) {
-    if (t <= 0) return lo;
-    if (t >= 1) return hi;
+    if (t <= 1e-4f) return lo;                 /* the ends exactly, also after twenty 1/20 steps */
+    if (t >= 1 - 1e-4f) return hi;
     return lg ? lo * gy__exp2f(t * gy__log2f(hi / lo)) : lo + (hi - lo) * t;
 }
 
@@ -3358,7 +3362,8 @@ void gy_context_end(void) {
    the row picked (1..7) on the frame it fires */
 GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can_redo, int has_sel, int ro, int *cmd) {
     static const char *const rows[7] = { "Undo", "Redo", "Cut", "Copy", "Paste", "Delete", "Select all" };
-    uint32_t owner = id ^ 0xED17u;
+    uint32_t owner = id ^ 0xED17u, last_id = gy__c.last_id;
+    gy__ir last = gy__c.last;                  /* the box stays the last widget (gy_hovered, gy_tip, gy_context_begin) */
     int was = gy__c.popup_id == owner, i;
     *cmd = 0;
     if (!gy__ctx_open(owner, r, 7, 1)) return;
@@ -3374,6 +3379,7 @@ GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can
     }
     gy_id_pop();
     gy_context_end();
+    gy__c.last = last; gy__c.last_id = last_id;
     if (*cmd) gy__ask(1);
 }
 
@@ -3607,7 +3613,10 @@ static int gy__repeat(uint32_t id, gy__ir r, int *hot, int *held) {
             if ((int)(gy__c.now - (unsigned)st->i0) >= 0) st->i0 = (int)(gy__c.now + (unsigned)st->i1);   /* the cap: catch up no more */
         } else if ((int)(gy__c.now - (unsigned)st->i0) >= 0) st->i0 = (int)(gy__c.now + (unsigned)st->i1);   /* off it: paused */
     }
-    if (!*held) st->i2 = 0;
+    if (!*held && st->i2) {                    /* let go: its own wake goes too (nothing else asked for that moment) */
+        st->i2 = 0;
+        if (gy__c.anim_on && gy__c.anim_at == (unsigned)st->i0) gy__c.anim_on = 0;
+    }
     if (st->i2 && *hot) gy_animate((int)((unsigned)st->i0 - gy__c.now));
     return fires;
 }
@@ -3867,15 +3876,16 @@ int gy_knob(const char *label, float *v, float lo, float hi, float def, const ch
     if (hot && gy__c.wheel != 0 && !gy__c.disabled && gy__wheel_ok(id)) { *v += (hi - lo) / 20 * gy__c.wheel; gy__c.wheel = 0; }
     *v = gy__clampf(*v, lo, hi);
     t = hi > lo ? (*v - lo) / (hi - lo) : 0;
-    cx = kr.x + d / 2; cy = kr.y + d / 2; rad = d / 2 - GY__S.track;
+    cx = kr.x + d / 2; cy = kr.y + d / 2; rad = d / 2 - GY__S.track / 2 - GY__S.line;
     gy__arc(cx, cy, rad, 0, 1, (float)GY__S.track, GY__T.field);
     if (t > 0) gy__arc(cx, cy, rad, 0, t, (float)GY__S.track, gy__c.disabled ? GY__T.text_off : hot || held ? GY__T.accent_hot : GY__T.accent);
     gy__arc_at(t, &px, &py);
-    gy__line((float)cx + px * (float)rad * 0.35f, (float)cy + py * (float)rad * 0.35f, (float)cx + px * (float)(rad - GY__S.track), (float)cy + py * (float)(rad - GY__S.track),
-             (float)GY__S.line * 2, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__line((float)cx + px * ((float)rad - (float)GY__S.track * 1.5f), (float)cy + py * ((float)rad - (float)GY__S.track * 1.5f),
+             (float)cx + px * ((float)rad + (float)GY__S.track * 0.5f), (float)cy + py * ((float)rad + (float)GY__S.track * 0.5f),
+             (float)GY__S.line * 2, gy__c.disabled ? GY__T.text_off : GY__T.text);   /* the pointer: a mark across the arc */
     gy__draw_text_n(r.x + (r.w - lw) / 2, r.y, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
     tw = gy__text_w(s, NULL);
-    gy__draw_text_n(cx - tw / 2, cy + rad / 3, s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__draw_text_n(cx - tw / 2, cy - lh / 2, s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
     gy__c.last = cell; gy__c.last_id = id;
     GY__W3REC();
     return *v != old;
@@ -3978,10 +3988,787 @@ int gy_field_int(const char *label, int *v, int lo, int hi) {
     *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
     return ch;
 }
-/*TXSTUB*/static void gy__tx_free_all(void) { if (gy__c.clip_big) HeapFree(GetProcessHeap(), 0, gy__c.clip_big); }
-int gy_textbox(const char *id, gy_textdoc *d, float h, int flags) { (void)id; (void)d; (void)h; (void)flags; return 0; }
-void gy_textdoc_set(gy_textdoc *d, const char *text) { (void)d; (void)text; }
-/*TXSTUBEND*/
+/* --- the multi-line text box (plans/w3.md 2.2, 2.5-2.7) ------------------------------------------ */
+#ifdef GUICY_TESTS
+#define GY__TXW(n) (gy__c.tx_walked += (n))    /* text bytes a frame's text boxes visit (w3_text_big) */
+#else
+#define GY__TXW(n) ((void)(n))
+#endif
+static void gy__heap_free(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+/* make *p hold at least need elements of size es (zeroed tail); 0 when out of memory */
+static int gy__grow(void **p, int *cap, int need, int es) {
+    int n = *cap ? *cap : 64;
+    void *q;
+    if (need <= *cap) return 1;
+    while (n < need) n *= 2;
+    q = *p ? HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, *p, (size_t)n * (size_t)es) : HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)n * (size_t)es);
+    if (!q) { gy__set_error("gy_textbox", "out of memory"); return 0; }
+    *p = q; *cap = n;
+    return 1;
+}
+static void gy__tx_free(gy__tx *t) {
+    gy__heap_free(t->ls); gy__heap_free(t->lw); gy__heap_free(t->ckp); gy__heap_free(t->ckx); gy__heap_free(t->ckc); gy__heap_free(t->ckt); gy__heap_free(t->u);
+    gy__memset(t, 0, sizeof *t);
+}
+static void gy__tx_free_all(void) {
+    int i;
+    for (i = 0; i < gy__c.ntx; i++) gy__tx_free(&gy__c.tx[i]);
+    gy__heap_free(gy__c.tx); gy__heap_free(gy__c.clip_big); gy__heap_free(gy__c.big);
+}
+/* the slot of box id: its own, a free one, the one not seen the longest (2 frames or more), or a new one */
+GY__SMALL static gy__tx *gy__tx_get(uint32_t id) {
+    int i, best = -1;
+    if (!gy__c.tx) {
+        gy__c.tx = (gy__tx *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(gy__tx) * GY__TX);
+        if (!gy__c.tx) return NULL;
+        gy__c.ntx = GY__TX;
+    }
+    for (i = 0; i < gy__c.ntx; i++) if (gy__c.tx[i].id == id) return &gy__c.tx[i];
+    for (i = 0; i < gy__c.ntx && best < 0; i++) if (!gy__c.tx[i].id) best = i;
+    if (best < 0)
+        for (i = 0; i < gy__c.ntx; i++)
+            if (gy__c.frames - gy__c.tx[i].seen >= 2 && (best < 0 || gy__c.tx[i].seen < gy__c.tx[best].seen)) best = i;
+    if (best < 0) {                            /* every box was drawn this frame or the last: twice the slots */
+        gy__tx *n = (gy__tx *)HeapReAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, gy__c.tx, sizeof(gy__tx) * (size_t)gy__c.ntx * 2);
+        if (!n) return NULL;
+        gy__c.tx = n; best = gy__c.ntx; gy__c.ntx *= 2;
+    }
+    gy__tx_free(&gy__c.tx[best]);
+    gy__c.tx[best].id = id; gy__c.tx[best].len = -1; gy__c.tx[best].want_x = -1;
+    return &gy__c.tx[best];
+}
+
+static int gy__tx_adv(uint32_t cp) { return gy__glyph_get(gy__c.font, cp)->adv; }
+static int gy__tx_tabw(void) { return gy__maxi(1, 4 * gy__tx_adv(' ')); }
+static int gy__tx_stop(int x, int tw) { return (x / tw + 1) * tw; }   /* the next tab stop after x */
+/* one character at p: its advance at x and the byte after it */
+static int gy__tx_ch(const char *b, int p, int len, int x, int tw, int *q) {
+    unsigned char ch = (unsigned char)b[p];
+    if (ch == '\t') { *q = p + 1; return gy__tx_stop(x, tw) - x; }
+    if (ch == '\n') { *q = p + 1; return 0; }
+    if (ch < 0x80) { *q = p + 1; return gy__tx_adv(ch); }
+    {   const char *s = b + p;
+        uint32_t cp = gy__utf8_next(&s);
+        *q = gy__mini((int)(s - b), len);
+        return gy__tx_adv(cp);
+    }
+}
+/* walk from p (at x, c characters) to `to`: the x there; *c counts characters */
+static int gy__tx_walk(const char *b, int len, int p, int to, int x, int *c, int tw) {
+    int q, n = 0, p0 = p;
+    while (p < to) { x += gy__tx_ch(b, p, len, x, tw, &q); p = q; n++; }
+    GY__TXW(p - p0);
+    if (c) *c += n;
+    return x;
+}
+/* the end of the visual line that starts at s (the start of the next one); *w its width. A line ends
+   after \n, or with wrap > 0 after the last space or tab that fits (else at the last character that
+   fits, at least one), or after GY__TX_CK bytes */
+static int gy__tx_line_end(const char *b, int len, int s, int wrap, int tw, int *w) {
+    int p = s, x = 0, brk = -1, bx = 0, q, a;
+    while (p < len) {
+        unsigned char ch = (unsigned char)b[p];
+        if (ch == '\n') { *w = x; return p + 1; }
+        a = gy__tx_ch(b, p, len, x, tw, &q);
+        if (wrap > 0 && p > s) {
+            if (q - s > GY__TX_CK) { *w = x; return p; }
+            if (ch != ' ' && x + a > wrap) { if (brk > s) { *w = bx; return brk; } *w = x; return p; }
+        }
+        x += a;
+        if (ch == ' ' || ch == '\t') { brk = q; bx = x; }
+        p = q;
+    }
+    *w = x;
+    return len;
+}
+static int gy__tx_line_of(const gy__tx *t, int pos) {   /* the visual line holding pos: the last start <= pos */
+    int lo = 0, hi = t->nls - 1;
+    while (lo < hi) { int m = (lo + hi + 1) / 2; if (t->ls[m] <= pos) lo = m; else hi = m - 1; }
+    return lo;
+}
+/* the checkpoints of line L: [*k0, *k1) */
+static void gy__tx_ck_range(const gy__tx *t, int line, int *k0, int *k1) {
+    int a = t->ls[line], b = t->ls[line + 1], lo = 0, hi = t->nck;
+    while (lo < hi) { int m = (lo + hi) / 2; if (t->ckp[m] < a) lo = m + 1; else hi = m; }
+    *k0 = lo; hi = t->nck;
+    while (lo < hi) { int m = (lo + hi) / 2; if (t->ckp[m] < b) lo = m + 1; else hi = m; }
+    *k1 = lo;
+}
+/* the last checkpoint of line at or before a byte (by_x 0) or an x (by_x 1); -1: the line's start */
+static int gy__tx_ck_find(const gy__tx *t, int line, int v, int by_x) {
+    int k0, k1, lo, hi;
+    if (!t->nck) return -1;
+    gy__tx_ck_range(t, line, &k0, &k1);
+    lo = k0; hi = k1;
+    while (lo < hi) { int m = (lo + hi) / 2; if ((by_x ? t->ckx[m] : t->ckp[m]) <= v) lo = m + 1; else hi = m; }
+    return lo - 1 >= k0 ? lo - 1 : -1;
+}
+/* x (px from its visual line's start) of byte pos, and its column in characters */
+static int gy__tx_x(const gy__tx *t, const gy_textdoc *d, int pos, int *col) {
+    int line = gy__tx_line_of(t, pos), k = gy__tx_ck_find(t, line, pos, 0), c = k >= 0 ? t->ckc[k] : 0;
+    int x = gy__tx_walk(d->buf, d->len, k >= 0 ? t->ckp[k] : t->ls[line], pos, k >= 0 ? t->ckx[k] : 0, &c, gy__tx_tabw());
+    if (col) *col = c;
+    return x;
+}
+/* where a line's text ends for the caret: before its \n, before the last character of a wrapped line */
+static int gy__tx_line_stop(const gy__tx *t, const gy_textdoc *d, int line) {
+    int e = t->ls[line + 1];
+    if (line == t->nls - 1) return d->len;
+    if (e > t->ls[line] && d->buf[e - 1] == '\n') return e - 1;
+    return gy__maxi(t->ls[line], gy__prev_cp(d->buf, e));
+}
+/* the byte nearest x on a visual line */
+static int gy__tx_hit(const gy__tx *t, const gy_textdoc *d, int line, int x) {
+    int k = gy__tx_ck_find(t, line, x, 1), p = k >= 0 ? t->ckp[k] : t->ls[line], px = k >= 0 ? t->ckx[k] : 0, e = gy__tx_line_stop(t, d, line), tw = gy__tx_tabw(), q, p0 = p;
+    while (p < e) {
+        int a = gy__tx_ch(d->buf, p, d->len, px, tw, &q);
+        if (px + a / 2 >= x) break;
+        px += a; p = q;
+    }
+    GY__TXW(p - p0);
+    return p;
+}
+
+/* --- checkpoints of long lines (no WRAP) ---------------------------------------------------------- */
+static int gy__tx_ck_room(gy__tx *t, int need) {
+    int c = t->cck, ok;
+    ok = gy__grow((void **)&t->ckp, &c, need, 4); c = t->cck;
+    ok = ok && gy__grow((void **)&t->ckx, &c, need, 4); c = t->cck;
+    ok = ok && gy__grow((void **)&t->ckc, &c, need, 4); c = t->cck;
+    ok = ok && gy__grow((void **)&t->ckt, &c, need, 4);
+    if (ok) t->cck = c;
+    return ok;
+}
+static void gy__tx_ck_ins(gy__tx *t, int at, int p, int x, int c, int tab) {
+    if (!gy__tx_ck_room(t, t->nck + 1)) return;
+    gy__memmove(t->ckp + at + 1, t->ckp + at, sizeof(int) * (size_t)(t->nck - at));
+    gy__memmove(t->ckx + at + 1, t->ckx + at, sizeof(int) * (size_t)(t->nck - at));
+    gy__memmove(t->ckc + at + 1, t->ckc + at, sizeof(int) * (size_t)(t->nck - at));
+    gy__memmove(t->ckt + at + 1, t->ckt + at, sizeof(int) * (size_t)(t->nck - at));
+    t->ckp[at] = p; t->ckx[at] = x; t->ckc[at] = c; t->ckt[at] = tab; t->nck++;
+}
+static void gy__tx_ck_del(gy__tx *t, int at, int n) {
+    if (n <= 0) return;
+    gy__memmove(t->ckp + at, t->ckp + at + n, sizeof(int) * (size_t)(t->nck - at - n));
+    gy__memmove(t->ckx + at, t->ckx + at + n, sizeof(int) * (size_t)(t->nck - at - n));
+    gy__memmove(t->ckc + at, t->ckc + at + n, sizeof(int) * (size_t)(t->nck - at - n));
+    gy__memmove(t->ckt + at, t->ckt + at + n, sizeof(int) * (size_t)(t->nck - at - n));
+    t->nck -= n;
+}
+/* the first tab in [a, b), -1: none */
+static int gy__tx_first_tab(const char *buf, int a, int b) {
+    int p;
+    for (p = a; p < b; p++) if (buf[p] == '\t') { GY__TXW(p - a + 1); return p; }
+    GY__TXW(b - a);
+    return -1;
+}
+/* checkpoints over [p0, e) of a line (p0 at x0, c0 characters; the line's own checkpoint before p0, if
+   any, is at index at - 1): one at the first character start at or after every gap bytes. Returns the
+   x at e; the new ones go in at `at` */
+static int gy__tx_ck_fill(gy__tx *t, const gy_textdoc *d, int at, int p0, int e, int x0, int c0, int gap, int *tab0) {
+    const char *b = d->buf;
+    int p = p0, x = x0, c = c0, q, next = p0 + gap, tw = gy__tx_tabw(), last = at - 1, firsttab = -1;
+    while (p < e) {
+        if (p >= next && e - p > 0) {          /* a checkpoint here */
+            if (last >= 0 && last < t->nck && t->ckt[last] == -2) t->ckt[last] = firsttab;
+            else if (tab0) *tab0 = firsttab;
+            tab0 = NULL;
+            gy__tx_ck_ins(t, at, p, x, c, -2);
+            last = at; at++; firsttab = -1; next = p + gap;
+        }
+        if (b[p] == '\t' && firsttab < 0) firsttab = p;
+        x += gy__tx_ch(b, p, d->len, x, tw, &q); p = q; c++;
+    }
+    GY__TXW(p - p0);
+    if (last >= 0 && last < t->nck && t->ckt[last] == -2) t->ckt[last] = firsttab;
+    else if (tab0) *tab0 = firsttab;
+    return x;
+}
+/* the checkpoints of one long line, from scratch: one at the first character start at or after every
+   GY__TX_CK bytes from its start */
+GY__SMALL static int gy__tx_ck_build(gy__tx *t, const gy_textdoc *d, int line) {
+    int k0, k1, e = t->ls[line + 1];
+    gy__tx_ck_range(t, line, &k0, &k1);
+    gy__tx_ck_del(t, k0, k1 - k0);
+    if (e > t->ls[line] && d->buf[e - 1] == '\n') e--;
+    return gy__tx_ck_fill(t, d, k0, t->ls[line], e, 0, 0, GY__TX_CK, NULL);
+}
+
+/* --- line starts ---------------------------------------------------------------------------------- */
+static int gy__tx_wrapw(const gy__tx *t) { return (t->flags & GY_TEXT_WRAP) ? gy__maxi(1, t->wrap_px) : 0; }
+static int gy__tx_room(gy__tx *t, int need) {
+    int c = t->cls, ok = gy__grow((void **)&t->ls, &c, need, 4);
+    c = t->cls;
+    ok = ok && gy__grow((void **)&t->lw, &c, need, 4);
+    if (ok) t->cls = c;
+    return ok;
+}
+/* every line start again (the width, font, scale or text changed) */
+GY__SMALL static void gy__tx_full(gy__tx *t, const gy_textdoc *d) {
+    int s = 0, len = d->len, wrap = gy__tx_wrapw(t), tw = gy__tx_tabw(), w, e;
+    t->nls = 0; t->nck = 0; t->wmax = 0;
+#ifdef GUICY_TESTS
+    gy__c.tx_fullwraps++;
+#endif
+    for (;;) {
+        if (s >= len && !(t->nls == 0 || d->buf[len - 1] == '\n')) break;
+        if (!gy__tx_room(t, t->nls + 2)) { t->nls = 0; break; }
+        t->ls[t->nls] = s;
+        if (s >= len) { t->lw[t->nls++] = 0; break; }
+        e = gy__tx_line_end(d->buf, len, s, wrap, tw, &w);
+        GY__TXW(e - s);
+        t->lw[t->nls++] = w;
+        t->wmax = gy__maxi(t->wmax, w);
+        if (!wrap && e - s > GY__TX_CK) { t->ls[t->nls] = e; (void)gy__tx_ck_build(t, d, t->nls - 1); }
+        s = e;
+    }
+    if (!t->nls && gy__tx_room(t, 2)) { t->ls[0] = 0; t->lw[0] = 0; t->nls = 1; }
+    if (t->ls) t->ls[t->nls] = len;
+}
+static void gy__tx_wmax(gy__tx *t) { int i; t->wmax = 0; for (i = 0; i < t->nls; i++) t->wmax = gy__maxi(t->wmax, t->lw[i]); }
+
+/* after an edit [a, b) of the old text replaced by n bytes (delta = n - (b - a)); nl: the deleted or
+   inserted bytes hold a \n. Rewraps from the line before the edit until a new start meets an old one
+   past it; a no-WRAP edit inside one line moves its checkpoints and the later starts instead */
+static void gy__tx_wrap(gy__tx *t, const gy_textdoc *d, int a, int b, int n, int nl) {
+    int delta = n - (b - a), wrap = gy__tx_wrapw(t), tw = gy__tx_tabw(), len = d->len, L, L0, i, j, s, w, e, k0, k1, nnew = 0, cap = 0, cap2 = 0;
+    int *nls_buf = NULL, *nlw_buf = NULL;
+    L = gy__tx_line_of(t, a);
+    if (!wrap && !nl) {                        /* inside one line: the line set stays */
+        int lstart = t->ls[L], oldend = t->ls[L + 1], newend = oldend + delta, cend = newend, oldlong, newlong, oldlw = t->lw[L], first;
+        if (cend > lstart && d->buf[cend - 1] == '\n') cend--;
+        oldlong = oldend - lstart > GY__TX_CK; newlong = newend - lstart > GY__TX_CK;
+        if (t->nck) gy__tx_ck_range(t, L, &k0, &k1); else k0 = k1 = 0;   /* (before the starts move) */
+        for (i = L + 1; i <= t->nls; i++) t->ls[i] += delta;
+        for (i = k1; i < t->nck; i++) { t->ckp[i] += delta; if (t->ckt[i] >= 0) t->ckt[i] += delta; }
+        if (oldlong && newlong) {              /* the checkpoints near the edit, then a constant shift */
+            int i0 = -1, i1 = k1, p0 = lstart, x0 = 0, c0 = 0, xn, cn, dx, dc, jt;
+            for (i = k0; i < k1 && t->ckp[i] <= a; i++) i0 = i;
+            for (i = k0; i < k1; i++) if (t->ckp[i] > b) { i1 = i; break; }
+            if (i0 >= 0) { p0 = t->ckp[i0]; x0 = t->ckx[i0]; c0 = t->ckc[i0]; }
+            first = i0 >= 0 ? i0 + 1 : k0;     /* the checkpoints inside the edit go */
+            gy__tx_ck_del(t, first, i1 - first);
+            k1 -= i1 - first; i1 = first;
+            if (i1 < k1) {
+                int np = t->ckp[i1] + delta, oldx = t->ckx[i1], tab0 = gy__tx_first_tab(d->buf, p0, np);
+                cn = c0; xn = gy__tx_walk(d->buf, len, p0, np, x0, &cn, tw);
+                dx = xn - oldx; dc = cn - t->ckc[i1];
+                for (jt = -1, j = i1; j < k1; j++) {   /* the first tab after the edit: x moves by dx up to it */
+                    t->ckp[j] += delta; t->ckc[j] += dc; if (t->ckt[j] >= 0) t->ckt[j] += delta;
+                    if (jt < 0 && t->ckt[j] >= 0) jt = j;
+                }
+                if (jt < 0) { for (j = i1; j < k1; j++) t->ckx[j] += dx; t->lw[L] += dx; }
+                else {                         /* after the tab, by one constant: tab stops absorb the rest */
+                    int xb = gy__tx_walk(d->buf, len, t->ckp[jt], t->ckt[jt], t->ckx[jt], NULL, tw), sh = gy__tx_stop(xb + dx, tw) - gy__tx_stop(xb, tw);
+                    for (j = i1; j <= jt; j++) t->ckx[j] += dx;
+                    for (j = jt + 1; j < k1; j++) t->ckx[j] += sh;
+                    t->lw[L] += sh;
+                }
+                if (i0 >= 0) t->ckt[i0] = tab0;
+            } else {                           /* no checkpoint after the edit: walk to the line's end */
+                cn = c0; t->lw[L] = gy__tx_walk(d->buf, len, p0, cend, x0, &cn, tw);
+                if (i0 >= 0) t->ckt[i0] = gy__tx_first_tab(d->buf, p0, cend);
+            }
+            for (j = 0; j < 4; j++) {          /* the gap holding the edit: merge it when short, split it when long */
+                int ki = -1, kn, kend, gs, ge, g;
+                gy__tx_ck_range(t, L, &k0, &k1);
+                for (i = k0; i < k1 && t->ckp[i] <= a; i++) ki = i;
+                kn = ki >= 0 ? ki + 1 : k0; kend = kn < k1 ? kn : -1;
+                gs = ki >= 0 ? t->ckp[ki] : lstart; ge = kend >= 0 ? t->ckp[kend] : cend; g = ge - gs;
+                if (kend >= 0 && g < GY__TX_CK / 2) {
+                    if (ki >= 0 && t->ckt[ki] < 0) t->ckt[ki] = t->ckt[kend];
+                    gy__tx_ck_del(t, kend, 1);
+                    continue;
+                }
+                if (kend < 0 && ki >= 0 && ki > k0 && t->ckp[ki] - t->ckp[ki - 1] + g < 2 * GY__TX_CK && t->ckp[ki] - t->ckp[ki - 1] < GY__TX_CK / 2) {
+                    if (t->ckt[ki - 1] < 0) t->ckt[ki - 1] = t->ckt[ki];   /* a short gap before the last one: merge */
+                    gy__tx_ck_del(t, ki, 1);
+                    continue;
+                }
+                if (g > 2 * GY__TX_CK) {
+                    int m = (g + GY__TX_CK - 1) / GY__TX_CK, t0 = -1;
+                    (void)gy__tx_ck_fill(t, d, kend >= 0 ? kend : k1, gs, ge, ki >= 0 ? t->ckx[ki] : 0, ki >= 0 ? t->ckc[ki] : 0, kend >= 0 ? g / m : GY__TX_CK, &t0);
+                    if (ki >= 0) t->ckt[ki] = t0;
+                }
+                break;
+            }
+        } else if (newlong) {                  /* it just became long: its checkpoints, once */
+            t->lw[L] = gy__tx_ck_build(t, d, L);
+        } else {                               /* short: walk it */
+            if (oldlong) gy__tx_ck_del(t, k0, k1 - k0);
+            t->lw[L] = gy__tx_walk(d->buf, len, lstart, cend, 0, NULL, tw);
+        }
+#ifdef GUICY_TESTS
+        gy__c.tx_rewrapped = 1;
+#endif
+        if (t->lw[L] >= t->wmax) t->wmax = t->lw[L];
+        else if (oldlw == t->wmax) gy__tx_wmax(t);   /* the widest line shrank: over the widths (ints) */
+        return;
+    }
+    /* the general case: lines from the one before the edit are made again until a new start meets an old one */
+    L0 = gy__maxi(0, L - 1);
+    s = t->ls[L0];
+    j = t->nls;
+    for (;;) {
+        if (s >= len) {                        /* the end: an empty last line after a \n (or in an empty text) */
+            if (len == 0 || d->buf[len - 1] == '\n') {
+                if (!gy__grow((void **)&nls_buf, &cap, nnew + 1, 4) || !gy__grow((void **)&nlw_buf, &cap2, nnew + 1, 4)) break;
+                nls_buf[nnew] = s; nlw_buf[nnew] = 0; nnew++;
+            }
+            j = t->nls;
+            break;
+        }
+        if (nnew > 0 && s >= a + n) {          /* an old start past the edit: from there on the lines are the same */
+            int o = s - delta, lo = L0 + 1, hi = t->nls - 1;
+            while (lo < hi) { int m = (lo + hi) / 2; if (t->ls[m] < o) lo = m + 1; else hi = m; }
+            if (lo <= t->nls - 1 && lo > L0 && t->ls[lo] == o) { j = lo; break; }
+        }
+        e = gy__tx_line_end(d->buf, len, s, wrap, tw, &w);
+        GY__TXW(e - s);
+        if (!gy__grow((void **)&nls_buf, &cap, nnew + 1, 4) || !gy__grow((void **)&nlw_buf, &cap2, nnew + 1, 4)) break;
+        nls_buf[nnew] = s; nlw_buf[nnew] = w; nnew++;
+        s = e;
+    }
+    {   int tail = t->nls - j, nn = L0 + nnew + tail;
+        if (t->nck) {                          /* the checkpoints of the replaced lines go; the later ones move */
+            int lo = 0, hi = t->nck, from = t->ls[L0], to = j < t->nls ? t->ls[j] : 0x7FFFFFFF, c0;
+            while (lo < hi) { int m = (lo + hi) / 2; if (t->ckp[m] < from) lo = m + 1; else hi = m; }
+            c0 = lo; hi = t->nck;
+            while (lo < hi) { int m = (lo + hi) / 2; if (t->ckp[m] < to) lo = m + 1; else hi = m; }
+            gy__tx_ck_del(t, c0, lo - c0);
+            for (i = c0; i < t->nck; i++) { t->ckp[i] += delta; if (t->ckt[i] >= 0) t->ckt[i] += delta; }
+        }
+        if (gy__tx_room(t, nn + 2)) {
+            gy__memmove(t->ls + L0 + nnew, t->ls + j, sizeof(int) * (size_t)tail);
+            gy__memmove(t->lw + L0 + nnew, t->lw + j, sizeof(int) * (size_t)tail);
+            for (i = L0 + nnew; i < nn; i++) t->ls[i] += delta;
+            for (i = 0; i < nnew; i++) { t->ls[L0 + i] = nls_buf[i]; t->lw[L0 + i] = nlw_buf[i]; }
+            t->nls = nn; t->ls[nn] = len;
+            if (!wrap)                         /* the new long lines' checkpoints */
+                for (i = L0; i < L0 + nnew; i++) if (t->ls[i + 1] - t->ls[i] > GY__TX_CK) (void)gy__tx_ck_build(t, d, i);
+        }
+        if (!t->nls && gy__tx_room(t, 2)) { t->ls[0] = 0; t->lw[0] = 0; t->nls = 1; t->ls[1] = len; }
+#ifdef GUICY_TESTS
+        gy__c.tx_rewrapped = nnew;
+#endif
+        gy__heap_free(nls_buf); gy__heap_free(nlw_buf);
+        gy__tx_wmax(t);
+    }
+}
+
+/* --- undo records: int kind, pos, ndel, nins, car0, anc0; the deleted bytes; the inserted ones; int total */
+#define GY__UH 24
+static int gy__tx_ucap_max(void) {
+#ifdef GUICY_TESTS
+    if (gy__c.tx_undo_cap > 0) return gy__c.tx_undo_cap;
+#endif
+    return 4 << 20;
+}
+static void gy__tx_rd(const unsigned char *p, int *v, int n) { gy__memcpy(v, p, sizeof(int) * (size_t)n); }
+GY__SMALL static void gy__tx_record(gy__tx *t, int kind, int pos, const char *del, int ndel, const char *ins, int nins, int car0, int anc0) {
+    int size = GY__UH + ndel + nins + 4, mx = gy__tx_ucap_max(), h[6];
+    unsigned char *p;
+    t->un = t->ucur;                           /* a new edit drops the redo tail */
+    if (t->un > 0 && (kind == 1 || kind == 2) && t->ukind == kind && gy__c.now - t->ut < 1000) {
+        int total;
+        gy__tx_rd(t->u + t->un - 4, &total, 1);
+        gy__tx_rd(t->u + t->un - total, h, 6);
+        if (kind == 1 && h[0] == 1 && ndel == 0 && h[1] + h[3] == pos && !(nins == 1 && ins[0] == '\n') && t->un - 4 + nins + 4 <= mx) {
+            if (gy__grow((void **)&t->u, &t->ucap, t->un + nins, 1)) {   /* the typed bytes join the last record */
+                p = t->u + t->un - 4;
+                gy__memcpy(p, ins, (size_t)nins);
+                h[3] += nins; gy__memcpy(t->u + t->un - total, h, sizeof h);
+                total += nins; gy__memcpy(p + nins, &total, 4);
+                t->un += nins; t->ucur = t->un; t->ut = gy__c.now;
+                return;
+            }
+        }
+        if (kind == 2 && h[0] == 2 && nins == 0 && h[3] == 0 && (pos + ndel == h[1] || pos == h[1]) && t->un + ndel <= mx) {
+            if (gy__grow((void **)&t->u, &t->ucap, t->un + ndel, 1)) {   /* a Backspace or Delete run joins it */
+                unsigned char *r0 = t->u + t->un - total, *dp = r0 + GY__UH;
+                if (pos + ndel == h[1]) { gy__memmove(dp + ndel, dp, (size_t)h[2]); gy__memcpy(dp, del, (size_t)ndel); h[1] = pos; }
+                else gy__memcpy(dp + h[2], del, (size_t)ndel);
+                h[2] += ndel; gy__memcpy(r0, h, sizeof h);
+                total += ndel; gy__memcpy(r0 + total - 4, &total, 4);
+                t->un += ndel; t->ucur = t->un; t->ut = gy__c.now;
+                return;
+            }
+        }
+    }
+    if (size > mx) { t->un = t->ucur = 0; t->ukind = 0; return; }   /* bigger than the whole history: none kept */
+    while (t->un + size > mx && t->un > 0) {   /* the oldest records go */
+        int first = GY__UH + 4, hh[6];
+        gy__tx_rd(t->u, hh, 6); first += hh[2] + hh[3];
+        gy__memmove(t->u, t->u + first, (size_t)(t->un - first));
+        t->un -= first;
+    }
+    if (!gy__grow((void **)&t->u, &t->ucap, gy__maxi(t->un + size, 4096), 1)) return;
+    p = t->u + t->un;
+    h[0] = kind; h[1] = pos; h[2] = ndel; h[3] = nins; h[4] = car0; h[5] = anc0;
+    gy__memcpy(p, h, sizeof h);
+    if (ndel) gy__memcpy(p + GY__UH, del, (size_t)ndel);
+    if (nins) gy__memcpy(p + GY__UH + ndel, ins, (size_t)nins);
+    gy__memcpy(p + GY__UH + ndel + nins, &size, 4);
+    t->un += size; t->ucur = t->un; t->ukind = kind; t->ut = gy__c.now;
+}
+
+static uint32_t gy__tx_sig(const gy_textdoc *d) {
+    uint32_t h = 2166136261u;
+    int i, n = gy__mini(32, d->len);
+    for (i = 0; i < n; i++) { h ^= (unsigned char)d->buf[i]; h *= 16777619u; }
+    for (i = gy__maxi(n, d->len - 32); i < d->len; i++) { h ^= (unsigned char)d->buf[i]; h *= 16777619u; }
+    return h;
+}
+static void gy__tx_seen(gy__tx *t, const gy_textdoc *d) { t->rev = d->rev; t->len = d->len; t->sig = gy__tx_sig(d); }
+/* the bytes of [a, b) become ins (n bytes): no undo record, no filter. The one place the text changes */
+static void gy__tx_apply(gy__tx *t, gy_textdoc *d, int a, int b, const char *ins, int n) {
+    int nl = 0, i;
+    for (i = a; i < b && !nl; i++) nl = d->buf[i] == '\n';
+    for (i = 0; i < n && !nl; i++) nl = ins[i] == '\n';
+    gy__memmove(d->buf + a + n, d->buf + b, (size_t)(d->len - b + 1));
+    gy__memcpy(d->buf + a, ins, (size_t)n);
+    d->len += n - (b - a); d->rev++;
+    gy__tx_wrap(t, d, a, b, n, nl);
+    gy__tx_seen(t, d);
+}
+/* replace [a, b) with ins as typed or pasted: \r\n and a lone \r become \n, cut at cap (never inside a
+   character), one undo record of kind; returns the new caret */
+static int gy__tx_replace(gy__tx *t, gy_textdoc *d, int a, int b, const char *ins, int n, int kind) {
+    int k = 0, i, room = d->cap - 1 - (d->len - (b - a));
+    char *tmp, small[8];
+    tmp = n <= 8 ? small : (char *)gy__arena_push(&gy__c.frame, (size_t)n + 1);
+    if (!tmp) return a;
+    for (i = 0; i < n; i++) {
+        if (ins[i] == '\r') { tmp[k++] = '\n'; if (i + 1 < n && ins[i + 1] == '\n') i++; }
+        else tmp[k++] = ins[i];
+    }
+    if (k > room) { k = gy__maxi(0, room); while (k > 0 && ((unsigned char)tmp[k] & 0xC0) == 0x80) k--; }
+    if (k == 0 && a == b) return a;
+    gy__tx_record(t, kind, a, d->buf + a, b - a, tmp, k, d->caret, d->anchor);
+    gy__tx_apply(t, d, a, b, tmp, k);
+    return a + k;
+}
+/* one undo (redo 0) or redo (1) step; 1 when it did */
+GY__SMALL static int gy__tx_undo(gy__tx *t, gy_textdoc *d, int redo) {
+    int h[6], total;
+    char *tmp;
+    if (redo ? t->ucur >= t->un : t->ucur <= 0) return 0;
+    if (redo) { gy__tx_rd(t->u + t->ucur, h, 6); total = GY__UH + h[2] + h[3] + 4; }
+    else { gy__tx_rd(t->u + t->ucur - 4, &total, 1); gy__tx_rd(t->u + t->ucur - total, h, 6); }
+    {   const unsigned char *r0 = t->u + (redo ? t->ucur : t->ucur - total);
+        int nput = redo ? h[3] : h[2], nrem = redo ? h[2] : h[3];
+        if (d->len - nrem + nput > d->cap - 1) return 0;
+        tmp = (char *)gy__arena_push(&gy__c.frame, (size_t)nput + 1);
+        if (!tmp) return 0;
+        gy__memcpy(tmp, r0 + GY__UH + (redo ? h[2] : 0), (size_t)nput);
+        gy__tx_apply(t, d, h[1], h[1] + nrem, tmp, nput);
+    }
+    if (redo) { d->caret = d->anchor = h[1] + h[3]; t->ucur += total; }
+    else { d->caret = h[4]; d->anchor = h[5]; t->ucur -= total; }
+    t->ukind = 0;
+    return 1;
+}
+
+static int gy__tx_sp(char c) { return c == ' ' || c == '\t' || c == '\n'; }
+static int gy__tx_word_l(const char *s, int i) { while (i > 0 && gy__tx_sp(s[i - 1])) i--; while (i > 0 && !gy__tx_sp(s[i - 1])) i--; return i; }
+static int gy__tx_word_r(const char *s, int len, int i) { while (i < len && !gy__tx_sp(s[i])) i++; while (i < len && gy__tx_sp(s[i]) && s[i] != '\n') i++; return i; }
+static int gy__tx_cs(const char *s, int i) { while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80) i--; return i; }   /* back to a character start */
+
+/* draw one visual line from its checkpoint before the view's left edge to its right edge (or the second
+   checkpoint past the start: zero-width runs can't make it long); ip / comp: an IME composition
+   drawn at byte ip, the rest of the line moved right by its width */
+static void gy__tx_draw_line(const gy__tx *t, const gy_textdoc *d, int line, int ox, int y, int sx, int vw, gy_color col, int ip, const char *comp, int cw) {
+    const char *b = d->buf;
+    int k = gy__tx_ck_find(t, line, sx, 1), p = k >= 0 ? t->ckp[k] : t->ls[line], x = k >= 0 ? t->ckx[k] : 0, e = t->ls[line + 1];
+    int tw = gy__tx_tabw(), q, a, run = -1, rx = 0, p0 = p, stop = 0x7FFFFFFF;
+    if (t->nck) { int k0, k1, ks; gy__tx_ck_range(t, line, &k0, &k1); ks = (k >= 0 ? k + 1 : k0) + 1; if (ks < k1) stop = t->ckp[ks]; }
+    if (e > t->ls[line] && b[e - 1] == '\n') e--;
+    for (;;) {
+        if (p == ip && comp) {                 /* the composition, underlined */
+            if (run >= 0) { gy__draw_text_n(ox + rx, y, b + run, b + p, col); run = -1; }
+            gy__draw_text_n(ox + x, y, comp, NULL, col);
+            gy__rectf((gy__ir){ ox + x, y + gy__lineh() - GY__S.line, cw, GY__S.line }, col, 0);
+            x += cw; comp = NULL;
+        }
+        if (p >= e || x - sx > vw || p >= stop) break;
+        a = gy__tx_ch(b, p, d->len, x, tw, &q);
+        if (b[p] == '\t' || x + a <= sx) { if (run >= 0) { gy__draw_text_n(ox + rx, y, b + run, b + p, col); run = -1; } }
+        else if (run < 0) { run = p; rx = x; }
+        x += a; p = q;
+    }
+    if (run >= 0) gy__draw_text_n(ox + rx, y, b + run, b + p, col);
+    GY__TXW(p - p0);
+}
+
+int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
+    gy__ir r = gy__next(), ta, vb, hb, th, hit;
+    gy__lay *l = &GY__L;
+    uint32_t id = gy__id(idl);
+    gy__st *st = gy__state(id);                /* i2: the caret's blink start; f1: 1 while it has the keys (DONE) */
+    gy__tx *t;
+    int H, lh = gy__lineh(), ro = flags & GY_TEXT_READONLY, wrapf = flags & GY_TEXT_WRAP, menu = !(flags & GY_TEXT_NOMENU);
+    int hot, held, focused, out = 0, moved = 0, i, sb = GY__S.scroll, inset = GY__S.inset, vshow, hshow, content, sy, sx, vh, vw, cmd = 0;
+    float sc = gy__c.scale > 0 ? gy__c.scale : 1;
+    GY__NAT(gy__px(20.0f), gy__px(8.0f));
+    H = h > 0 ? gy__dip(h) : gy__maxi(GY__S.row_h, l->area.y + l->area.h - r.y);
+    if (H > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, H - gy__rowh(l));
+    r.h = H;
+    if (gy__c.fold_hide) { if (gy__c.focus == id) gy__c.focus = 0; return 0; }
+    if (!d || !d->buf || d->cap <= 0 || !(t = gy__tx_get(id))) { gy__box(r, GY__T.field, GY__T.border, (float)GY__S.radius, (float)GY__S.line); return 0; }
+    t->seen = gy__c.frames;
+    if (d->len < 0 || d->len > d->cap - 1) { int n = 0; while (n < d->cap - 1 && d->buf[n]) n++; d->len = n; }
+    d->buf[d->len] = 0;
+    /* the cache: an app change empties the history and wraps everything again; a width, font or scale change wraps again */
+    {   int wp = r.w - 2 * inset - sb;
+        int app = t->rev != d->rev || t->len != d->len || t->sig != gy__tx_sig(d);
+        if (app) { t->un = t->ucur = 0; t->ukind = 0; }
+        if (app || (wrapf && t->wrap_px != wp) || t->font != gy__c.font || t->scale_bits != gy__fbits(gy__c.scale) || (t->flags & GY_TEXT_WRAP) != wrapf || !t->ls) {
+            t->wrap_px = wrapf ? wp : 0; t->font = gy__c.font; t->scale_bits = gy__fbits(gy__c.scale); t->flags = flags;
+            gy__tx_full(t, d);
+            gy__tx_seen(t, d);
+        }
+        t->flags = flags;
+    }
+    d->caret = gy__tx_cs(d->buf, gy__clampi(d->caret, 0, d->len)); d->anchor = gy__tx_cs(d->buf, gy__clampi(d->anchor, 0, d->len));
+    /* the view: the scroll bars' room (WRAP always keeps the vertical one's) */
+    content = t->nls * lh;
+    vshow = content > r.h - 2 * inset;
+    hshow = !wrapf && t->wmax + GY__S.line > r.w - 2 * inset - (vshow ? sb : 0);
+    if (hshow && !vshow) vshow = content > r.h - 2 * inset - sb;
+    ta.x = r.x + inset; ta.y = r.y + inset; ta.w = r.w - 2 * inset - (vshow || wrapf ? sb : 0); ta.h = r.h - 2 * inset - (hshow ? sb : 0);
+    ta.w = gy__maxi(1, ta.w); ta.h = gy__maxi(1, ta.h);
+    vw = ta.w; vh = ta.h;
+    sy = d->scroll_y == t->sy_f ? t->sy_px : (int)(d->scroll_y * sc + 0.5f);
+    sx = d->scroll_x == t->sx_f ? t->sx_px : (int)(d->scroll_x * sc + 0.5f);
+    sy = gy__clampi(sy, 0, gy__maxi(0, content - vh));
+    sx = wrapf ? 0 : gy__clampi(sx, 0, gy__maxi(0, t->wmax + GY__S.line - vw));
+    vb.x = r.x + r.w - sb; vb.y = r.y + 3 * GY__S.line; vb.w = sb - 3 * GY__S.line; vb.h = r.h - 6 * GY__S.line - (hshow ? sb : 0);
+    hb.x = r.x + 3 * GY__S.line; hb.y = r.y + r.h - sb; hb.h = sb - 3 * GY__S.line; hb.w = r.w - 6 * GY__S.line - (vshow ? sb : 0);
+    /* the scroll thumbs: their own ids, before the box takes the press */
+    {   int bh, bd;
+        if (vshow) {
+            th = vb; th.h = gy__maxi(2 * sb, (int)((float)vb.h * (float)vh / (float)content));
+            (void)gy__button_logic(id ^ 0xBA5u, vb, &bh, &bd);
+            if (bd && vb.h > th.h) sy = gy__clampi((int)((float)(gy__myr() - vb.y - th.h / 2) / (float)(vb.h - th.h) * (float)(content - vh)), 0, content - vh);
+        }
+        if (hshow) {
+            int cw = t->wmax + GY__S.line;
+            th = hb; th.w = gy__maxi(2 * sb, (int)((float)hb.w * (float)vw / (float)cw));
+            (void)gy__button_logic(id ^ 0xBA6u, hb, &bh, &bd);
+            if (bd && hb.w > th.w) sx = gy__clampi((int)((float)(gy__mxr() - hb.x - th.w / 2) / (float)(hb.w - th.w) * (float)(cw - vw)), 0, cw - vw);
+        }
+    }
+    hit = r; hit.w -= vshow || wrapf ? sb : 0; hit.h -= hshow ? sb : 0;   /* the box but its scroll bars */
+    (void)gy__button_logic(id, hit, &hot, &held);
+    if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
+    (void)gy__kfocus(id, r);
+    if (gy__c.ktabbed == id && !gy__c.disabled) gy__c.focus = id;   /* a Tab here: the keys; the caret stays */
+    if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_IBEAM);
+    focused = gy__c.focus == id;
+    /* the mouse: click, drag, double (a word), triple (a line), Shift+click, auto-scroll past an edge */
+    if (hot && gy__c.pressed[0] && !gy__c.disabled) {
+        int line = gy__clampi((gy__myr() - ta.y + sy) / gy__maxi(1, lh), 0, t->nls - 1), p = gy__tx_hit(t, d, line, gy__mxr() - ta.x + sx);
+        t->clicks = gy__c.dbl[0] ? t->clicks % 3 + 1 : 1;
+        t->hold = 1; t->want_x = -1;
+        d->caret = p;
+        if (!(gy__c.mods & GY_MOD_SHIFT) || t->clicks > 1) d->anchor = p;
+        if (t->clicks == 2) { int ws = p, we = p; while (ws > 0 && !gy__tx_sp(d->buf[ws - 1])) ws--; while (we < d->len && !gy__tx_sp(d->buf[we])) we++; d->anchor = ws; d->caret = we; }
+        if (t->clicks == 3) {                  /* the logical line: from the line start after a \n to after the next \n */
+            int a = line, b = line + 1;
+            while (a > 0 && d->buf[t->ls[a] - 1] != '\n') a--;
+            while (b < t->nls && d->buf[t->ls[b] - 1] != '\n') b++;
+            d->anchor = t->ls[a]; d->caret = b < t->nls ? t->ls[b] : d->len;
+        }
+        st->i2 = (int)gy__c.now; moved = 1;
+    } else if (t->hold && gy__c.down[0] && t->clicks == 1 && !gy__c.disabled) {
+        int my = gy__myr(), line;
+        if (my < ta.y || my >= ta.y + ta.h) {  /* past an edge: one line every 50 ms */
+            unsigned dt = gy__c.now - t->scroll_t;
+            if (dt >= 50) { sy = gy__clampi(sy + (my < ta.y ? -lh : lh), 0, gy__maxi(0, content - vh)); t->scroll_t = gy__c.now; gy_animate(50); }
+            else gy_animate((int)(50 - dt));
+        }
+        line = gy__clampi((my - ta.y + sy) / gy__maxi(1, lh), 0, t->nls - 1);
+        d->caret = gy__tx_hit(t, d, line, gy__mxr() - ta.x + sx);
+        st->i2 = (int)gy__c.now;
+    }
+    if (!gy__c.down[0] && t->hold) {           /* let go: an auto-scroll's wake goes too */
+        if (gy__c.anim_on && gy__c.anim_at == t->scroll_t + 50) gy__c.anim_on = 0;
+        t->hold = 0;
+    }
+    if (menu && gy__c.pressed[1] && !gy__c.disabled && gy__mouse_in(hit)) {   /* a right-click: the keys, the caret there */
+        int line = gy__clampi((gy__myr() - ta.y + sy) / gy__maxi(1, lh), 0, t->nls - 1), p = gy__tx_hit(t, d, line, gy__mxr() - ta.x + sx);
+        int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor);
+        gy__c.focus = id; gy__c.focus_claimed = id; focused = 1;
+        if (!(a != b && p >= a && p <= b)) d->caret = d->anchor = p;
+        st->i2 = (int)gy__c.now;
+    }
+    /* the keys */
+    if (focused && !gy__c.disabled) {
+        int page = gy__maxi(1, vh / gy__maxi(1, lh) - 1);
+        for (i = 0; i < gy__c.nkev; i++) {
+            int k = gy__c.kev[i].key, m = gy__c.kev[i].mods, shift = m & GY_MOD_SHIFT, ctrl = m & GY_MOD_CTRL, car = d->caret, nav = 1, keepx = 0;
+            int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor), line = gy__tx_line_of(t, d->caret);
+            if (gy__c.kev[i].used || (m & GY_MOD_ALT)) continue;   /* Alt keys stay for the tiles and the app */
+            if (k == GY_KEY_ESC && menu && gy__c.popup_id == (id ^ 0xED17u)) continue;   /* Esc closes the menu */
+            gy__c.kev[i].used = 1;
+            if (k == GY_KEY_LEFT) car = a != b && !shift ? a : ctrl ? gy__tx_word_l(d->buf, car) : gy__prev_cp(d->buf, car);
+            else if (k == GY_KEY_RIGHT) car = a != b && !shift ? b : ctrl ? gy__tx_word_r(d->buf, d->len, car) : gy__next_cp(d->buf, car);
+            else if ((k == GY_KEY_UP || k == GY_KEY_DOWN || k == GY_KEY_PGUP || k == GY_KEY_PGDN) && !ctrl) {
+                int to = line + (k == GY_KEY_UP ? -1 : k == GY_KEY_DOWN ? 1 : k == GY_KEY_PGUP ? -page : page);
+                if (t->want_x < 0) t->want_x = gy__tx_x(t, d, car, NULL);
+                if (to < 0) car = 0;
+                else if (to >= t->nls) car = d->len;
+                else car = gy__tx_hit(t, d, to, t->want_x);
+                if (k == GY_KEY_PGUP || k == GY_KEY_PGDN) sy = gy__clampi(sy + (to - line) * lh, 0, gy__maxi(0, content - vh));
+                keepx = 1;
+            }
+            else if (k == GY_KEY_HOME) car = ctrl ? 0 : t->ls[line];
+            else if (k == GY_KEY_END) car = ctrl ? d->len : gy__tx_line_stop(t, d, line);
+            else {
+                nav = 0;
+                if (ctrl && k == 'A') { d->anchor = 0; d->caret = d->len; moved = 1; }
+                else if (ctrl && (k == 'C' || k == 'X')) {
+                    if (a != b) gy__clip_set(d->buf + a, b - a);
+                    if (k == 'X' && a != b && !ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "", 0, 3); out |= GY_EDIT_CHANGED; moved = 1; }
+                }
+                else if (ctrl && k == 'V') {
+                    if (!ro) { const char *p = gy__clip_get(); d->caret = d->anchor = gy__tx_replace(t, d, a, b, p, gy__strlen(p), 3); out |= GY_EDIT_CHANGED; moved = 1; }
+                }
+                else if (ctrl && (k == 'Y' || k == 'Z')) { if (!ro && gy__tx_undo(t, d, k == 'Y' || shift)) { out |= GY_EDIT_CHANGED; moved = 1; } }
+                else if (k == GY_KEY_BACK || k == GY_KEY_DELETE) {
+                    if (!ro) {
+                        if (a == b) { if (k == GY_KEY_BACK) a = ctrl ? gy__tx_word_l(d->buf, a) : gy__prev_cp(d->buf, a); else b = ctrl ? gy__tx_word_r(d->buf, d->len, b) : gy__next_cp(d->buf, b); }
+                        if (a != b) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "", 0, 2); out |= GY_EDIT_CHANGED; }
+                        moved = 1;
+                    }
+                }
+                else if (k == GY_KEY_ENTER && ctrl) out |= GY_EDIT_ENTER;
+                else if (k == GY_KEY_ENTER) { if (!ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "\n", 1, 1); out |= GY_EDIT_CHANGED; moved = 1; } }
+                else if (k == GY_KEY_TAB && !m && (flags & GY_TEXT_TABS) && !ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "\t", 1, 6); out |= GY_EDIT_CHANGED; moved = 1; }
+                else if (k == GY_KEY_ESC) gy__c.focus = 0;
+                else gy__c.kev[i].used = ctrl ? 0 : 1;   /* other ctrl keys stay for the app */
+                if (gy__c.kev[i].used) st->i2 = (int)gy__c.now;
+            }
+            if (nav) {
+                d->caret = car;
+                if (!shift) d->anchor = car;
+                if (!keepx) t->want_x = -1;
+                st->i2 = (int)gy__c.now; moved = 1;
+            }
+        }
+        if (!ro && gy__c.nchars) {             /* typed text: each character a step that may join the last; an IME commit one step */
+            if (gy__c.ime_commit) {
+                char u[64 * 4 + 1];
+                int n = 0;
+                for (i = 0; i < gy__c.nchars; i++) n += gy__utf8_put(u + n, gy__c.chars[i]);
+                d->caret = d->anchor = gy__tx_replace(t, d, gy__mini(d->caret, d->anchor), gy__maxi(d->caret, d->anchor), u, n, 4);
+            } else
+                for (i = 0; i < gy__c.nchars; i++) {
+                    char u[4];
+                    int n = gy__utf8_put(u, gy__c.chars[i]);
+                    d->caret = d->anchor = gy__tx_replace(t, d, gy__mini(d->caret, d->anchor), gy__maxi(d->caret, d->anchor), u, n, 1);
+                }
+            out |= GY_EDIT_CHANGED; moved = 1; t->want_x = -1; st->i2 = (int)gy__c.now;
+        }
+        gy__c.nchars = 0; gy__c.ime_commit = 0;
+    }
+    content = t->nls * lh;
+    /* the wheel: only when the text can scroll and the box may take it (gy__wheel_ok, or it has the keys) */
+    if (gy__mouse_in(r) && gy__c.wheel != 0 && !gy__c.disabled && (gy__wheel_ok(id) || focused)) {
+        if ((gy__c.mods & GY_MOD_SHIFT) && !wrapf && t->wmax + GY__S.line > vw) { sx = gy__clampi(sx - (int)(gy__c.wheel * (float)(3 * gy__tx_adv(' ') * 4)), 0, t->wmax + GY__S.line - vw); gy__c.wheel = 0; }
+        else if (content > vh) { sy = gy__clampi(sy - (int)(gy__c.wheel * (float)(3 * lh)), 0, content - vh); gy__c.wheel = 0; }
+    }
+    /* the caret in view after it moved */
+    {   int cl = gy__tx_line_of(t, d->caret), cx = gy__tx_x(t, d, d->caret, &d->col), cy = cl * lh;
+        d->line = cl;
+        if (moved) {
+            if (cy < sy) sy = cy;
+            if (cy + lh > sy + vh) sy = cy + lh - vh;
+            if (!wrapf) { if (cx < sx) sx = cx; if (cx + GY__S.line > sx + vw) sx = cx + GY__S.line - vw; }
+        }
+        sy = gy__clampi(sy, 0, gy__maxi(0, content - vh));
+        sx = wrapf ? 0 : gy__clampi(sx, 0, gy__maxi(0, t->wmax + GY__S.line - vw));
+        d->scroll_y = t->sy_f = (float)sy / sc; d->scroll_x = t->sx_f = (float)sx / sc; t->sy_px = sy; t->sx_px = sx;
+        /* draw: the box, the visible lines (selection, text, composition), the caret, the scroll bars */
+        gy__box(r, ro ? GY__T.panel : focused || hot ? GY__T.field_hot : GY__T.field, focused || hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        {
+            int clip = gy__clip_push(ta), saved = GY__L.clip, first = sy / gy__maxi(1, lh), last = gy__mini(t->nls - 1, (sy + vh) / gy__maxi(1, lh));
+            int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor), ime = focused && gy__c.ime[0] && !ro, cw = ime ? gy__text_w(gy__c.ime, NULL) : 0, al = gy__tx_line_of(t, a);
+            gy_color col = gy__c.disabled ? GY__T.text_off : GY__T.text;
+            GY__L.clip = clip;
+            for (i = first; i <= last; i++) {
+                int y = ta.y + i * lh - sy, ls = t->ls[i], le = t->ls[i + 1];
+                if (focused && a != b && !ime && a < le && b > ls) {   /* the selection on this line (a selected \n: one space wide) */
+                    int x0 = gy__tx_x(t, d, gy__maxi(a, ls), NULL), x1;
+                    if (b >= le && i < t->nls - 1) x1 = t->lw[i] + (d->buf[le - 1] == '\n' ? gy__tx_adv(' ') : 0);
+                    else x1 = gy__tx_x(t, d, gy__mini(b, le), NULL);
+                    if (x1 > x0) gy__rectf((gy__ir){ ta.x - sx + x0, y, x1 - x0, lh }, GY__T.select, 0);
+                }
+                gy__tx_draw_line(t, d, i, ta.x - sx, y, sx, vw, col, ime && i == al ? a : -1, ime && i == al ? gy__c.ime : NULL, cw);
+            }
+            if (focused) {                     /* where the IME puts its windows; the caret, blinking */
+                int imx = ime ? gy__text_w(gy__c.ime, gy__c.ime + gy__c.ime_cur) : 0;
+                gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - sy; gy__c.ime_h = lh;
+                if (!ro) {
+                    unsigned tt = gy__c.now - (unsigned)st->i2;
+                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, GY__T.text, 0);
+                    gy_animate((int)(530 - tt % 530));
+                }
+            }
+            GY__L.clip = saved;
+        }
+        {   int bh = 0, bd = 0;
+            if (vshow) {
+                (void)bh; (void)bd;
+                th = vb; th.h = gy__maxi(2 * sb, (int)((float)vb.h * (float)vh / (float)gy__maxi(1, content)));
+                th.y = vb.y + (int)((float)(vb.h - th.h) * (float)sy / (float)gy__maxi(1, content - vh));
+                bh = gy__c.active == (id ^ 0xBA5u) || gy__at(vb);
+                gy__rectf(th, bh ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
+            }
+            if (hshow) {
+                int cwid = t->wmax + GY__S.line;
+                th = hb; th.w = gy__maxi(2 * sb, (int)((float)hb.w * (float)vw / (float)gy__maxi(1, cwid)));
+                th.x = hb.x + (int)((float)(hb.w - th.w) * (float)sx / (float)gy__maxi(1, cwid - vw));
+                bh = gy__c.active == (id ^ 0xBA6u) || gy__at(hb);
+                gy__rectf(th, bh ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
+            }
+        }
+    }
+    if (menu) {
+        int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor);
+        gy__edit_menu(id, hit, t->ucur > 0, t->ucur < t->un, a != b, ro ? 1 : 0, &cmd);
+    }
+    if (cmd) {                                 /* a menu row, as its key; the box keeps the keys */
+        int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor);
+        gy__c.focus = id; gy__c.focus_claimed = id;
+        if (cmd == 1 || cmd == 2) { if (!ro && gy__tx_undo(t, d, cmd == 2)) out |= GY_EDIT_CHANGED; }
+        else if (cmd == 3 || cmd == 4) {
+            if (a != b) gy__clip_set(d->buf + a, b - a);
+            if (cmd == 3 && a != b && !ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "", 0, 5); out |= GY_EDIT_CHANGED; }
+        }
+        else if (cmd == 5) { if (!ro) { const char *p = gy__clip_get(); d->caret = d->anchor = gy__tx_replace(t, d, a, b, p, gy__strlen(p), 5); out |= GY_EDIT_CHANGED; } }
+        else if (cmd == 6) { if (!ro && a != b) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "", 0, 5); out |= GY_EDIT_CHANGED; } }
+        else { d->anchor = 0; d->caret = d->len; }
+        st->i2 = (int)gy__c.now;
+        d->line = gy__tx_line_of(t, d->caret); (void)gy__tx_x(t, d, d->caret, &d->col);
+    }
+    if (gy__c.focus == id) { st->f1 = 1; gy__c.focus_kind = ro ? 1 : (flags & GY_TEXT_TABS) ? 2 : 0; }
+    else if (st->f1 != 0) { st->f1 = 0; out |= GY_EDIT_DONE; }
+    gy__c.last = r; gy__c.last_id = id;
+    GY__W3REC();
+    return out;
+}
+
+void gy_textdoc_set(gy_textdoc *d, const char *text) {
+    int n = 0;
+    if (!d || !d->buf || d->cap <= 0) return;
+    if (text) while (text[n] && n < d->cap - 1) n++;
+    if (text && text[n] && n > 0) n = gy__tx_cs(text, n);   /* never inside a character */
+    if (n) gy__memmove(d->buf, text, (size_t)n);
+    d->buf[n] = 0; d->len = n; d->rev++;
+    d->caret = d->anchor = 0; d->scroll_x = d->scroll_y = 0;
+}
+
 
 /* --- images --------------------------------------------------------------------------------------- */
 static void gy__image_convert(uint32_t *d, const void *src, int n, int fmt) {
@@ -7373,6 +8160,12 @@ GY__SMALL int gy_view_load(const char *line) {
 
 #ifdef GUICY_TESTS
 int gy_test_texts(const gy_test_text **out) { *out = gy__c.texts; return gy__c.ntexts; }
+/* W3: 1 a key event with this key and mods was used in the last frame, 0 one was there unused, -1 none */
+int gy__test_key_used(int key, int mods) {
+    int i, r = -1;
+    for (i = 0; i < gy__c.nkev_last; i++) if (gy__c.kev_last[i].key == key && gy__c.kev_last[i].mods == mods) { if (gy__c.kev_last[i].used) return 1; r = 0; }
+    return r;
+}
 
 gy_color gy_test_text_bg(int i) {
     int k, cx, cy;
@@ -7471,7 +8264,7 @@ void gy_begin(void) {
     gy__c.nkf = 0;
     gy__c.focus_kind = 0;                      /* W3: set again by the box that has the keys */
 #ifdef GUICY_TESTS
-    gy__c.w3_nrect = 0; gy__c.tx_walked = 0;
+    gy__c.w3_nrect = 0; gy__c.tx_walked = 0; gy__c.tx_rewrapped = 0;
 #endif
     if (gy__c.anim_on && (int)(gy__c.now - gy__c.anim_at) >= 0) gy__c.anim_on = 0;   /* this is the frame it asked for */
     {   gy__arena a = gy__c.frame;             /* last frame's list stays readable in frame_prev (S1) */
@@ -8080,6 +8873,9 @@ void gy_end(void) {
     gy__memset(gy__c.pressed, 0, sizeof gy__c.pressed);
     gy__memset(gy__c.released, 0, sizeof gy__c.released);
     gy__memset(gy__c.dbl, 0, sizeof gy__c.dbl);
+#ifdef GUICY_TESTS
+    gy__memcpy(gy__c.kev_last, gy__c.kev, sizeof gy__c.kev); gy__c.nkev_last = gy__c.nkev;
+#endif
     gy__c.nkev = 0; gy__c.nchars = 0; gy__c.wheel = 0; gy__c.edge = 0;
     gy__c.more_nkeys = 0;                      /* a key typed after the list closed reaches the app next frame */
 }

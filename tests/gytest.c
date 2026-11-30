@@ -152,6 +152,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "full_tests.inc"
 #endif
 #include "p1_tests.inc"
+#include "w3_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -320,6 +321,48 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1f_sticky", t_p1f_sticky, 0 },
     { "p1f_sticky_many", t_p1f_sticky_many, 1 },
 #endif
+    { "w3_old_same", t_w3_old_same, 1 },
+    { "w3_widgets", t_w3_widgets, 0 },
+    { "w3_widgets_150", t_w3_widgets_150, 0 },
+    { "w3_widgets_200", t_w3_widgets_200, 0 },
+    { "w3_scale", t_w3_scale, 1 },
+    { "w3_switch", t_w3_switch, 1 },
+    { "w3_check3", t_w3_check3, 1 },
+    { "w3_radio", t_w3_radio, 1 },
+    { "w3_buttons", t_w3_buttons, 1 },
+    { "w3_split", t_w3_split, 1 },
+    { "w3_split_open", t_w3_split_open, 0 },
+    { "w3_repeat", t_w3_repeat, 1 },
+    { "w3_slider_ex", t_w3_slider_ex, 1 },
+    { "w3_vslider", t_w3_vslider, 1 },
+    { "w3_range", t_w3_range, 1 },
+    { "w3_knob", t_w3_knob, 1 },
+    { "w3_knob_0", t_w3_knob_0, 0 },
+    { "w3_knob_50", t_w3_knob_50, 0 },
+    { "w3_knob_100", t_w3_knob_100, 0 },
+    { "w3_spin", t_w3_spin, 1 },
+    { "w3_password", t_w3_password, 1 },
+    { "w3_filters", t_w3_filters, 1 },
+    { "w3_search", t_w3_search, 1 },
+    { "w3_readonly", t_w3_readonly, 1 },
+    { "w3_field_value", t_w3_field_value, 1 },
+    { "w3_done", t_w3_done, 1 },
+    { "w3_undo_per_box", t_w3_undo_per_box, 1 },
+    { "w3_menu", t_w3_menu, 1 },
+    { "w3_text_keys", t_w3_text_keys, 1 },
+    { "w3_text_mouse", t_w3_text_mouse, 1 },
+    { "w3_text_clip", t_w3_text_clip, 1 },
+    { "w3_text_wrap", t_w3_text_wrap, 1 },
+    { "w3_wrap_fuzz", t_w3_wrap_fuzz, 1 },
+    { "w3_text_undo", t_w3_text_undo, 1 },
+    { "w3_text_big", t_w3_text_big, 1 },
+    { "w3_text_many", t_w3_text_many, 1 },
+    { "w3_text_ime", t_w3_text_ime, 1 },
+    { "w3_caret_tiles", t_w3_caret_tiles, 1 },
+    { "w3_exact", t_w3_exact, 1 },
+    { "w3_focus_walk", t_w3_focus_walk, 1 },
+    { "w3_idle", t_w3_idle, 1 },
+    { "w3_contrast", t_w3_contrast, 1 },
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -343,6 +386,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
     { "w_p1_idle", t_w_p1_idle, 1 },
+    { "w_w3_ime", t_w_w3_ime, 1 },
+    { "w_w3_password_ime", t_w_w3_password_ime, 1 },
+    { "w_w3_clipboard", t_w_w3_clipboard, 1 },
+    { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif
