@@ -50,6 +50,19 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
 
   ![Locked side panel with a padlock](docs/img/tiles-locked.png)
 
+- **The user's own locks and layout undo (`#define GUICY_TILING_FULL`):** with GUICY_TILING_FULL the
+  user may add locks of their own (`gy_allow_user_lock(1)`); they never weaken yours. Alt+L (default)
+  pins the focused tile: it can't be moved, resized, closed or stacked onto until Alt+L again, and its
+  title shows a green padlock. Every layout change the user makes can be stepped back with
+  Alt+Backspace (default; 16 steps). A right-click on a tile's title opens a menu: Lock or Unlock,
+  Close, Undo layout. Rows your locks forbid are greyed and say Locked by the app. Both keys can be
+  rebound (`lock=` and `undo=` in the keys line); the reset key clears the user's pins (one undo brings
+  them back). With GUICY_TILING_FULL save into a buffer of `GY_TILES_LINE` bytes; a smaller one can
+  return 0 once the user has locked tiles. Call `gy_allow_user_lock(1)` before `gy_tiles_load`, or the
+  line's user locks are dropped. A keys line saved by a GUICY_TILING_FULL build holds `lock=` and
+  `undo=`; a build without the switch applies every other key in it and returns 0 for those two names.
+  A line with user locks loads only in a GUICY_TILING_FULL build.
+
 - **Containers (new in 0.6):** a container holds any number of tiles and lays them out side by side,
   top to bottom, tabbed (one shown, with a tab strip) or stacked (one title row each, one shown under
   them). The app or the user can switch a container's arrangement, and switching back keeps the sizes.

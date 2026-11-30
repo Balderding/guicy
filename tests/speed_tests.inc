@@ -323,6 +323,13 @@ static const sd_scene SD_SCENES[] = {
     { "g2_tabbed", g2_set_tabbed, g2_scene, &G, sizeof G, 720, 460 },     /* G2 (g2.md 4.3): an overflowing TABBED strip */
     { "g2_stacked", g2_set_stacked, g2_scene, &G, sizeof G, 720, 460 },   /* a STACKED container's 3 title rows */
     { "g2_list", g2_set_list, g2_scene, &G, sizeof G, 720, 460 },         /* the TABBED strip's » list open */
+#ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
+    { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
+    { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */
+    { "full_div", sd_set_full_div, fu_scene, NULL, 0, 900, 500 },         /* a divider drag held as an open undo step */
+    { "full_stack", sd_set_full_stack, fu_scene, NULL, 0, 900, 500 },     /* a two-tab stack with one tab pinned */
+    { "full_menu", sd_set_full_menu, fu_scene, NULL, 0, 900, 500 },       /* the title menu open, a greyed row's hint */
+#endif
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
 #define SD_NSCENES ((int)(sizeof SD_SCENES / sizeof SD_SCENES[0]))
@@ -472,7 +479,7 @@ static int sd_tip_walk(int *tip_ids_bad, int *first_after_skipped, int *before_s
 static int t_speed_move_audit(void) {
     int ok, tb = 0, fa = 0, bs = 0, mm = 0;
     sd_res r;
-    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, 2000);
+    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, QN(2000));
     if (!sd_tip_walk(&tb, &fa, &bs, &mm)) return 0;
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
@@ -755,7 +762,7 @@ static void oe_l1_fuzz(void) {                 /* l1_fuzz's 10,000 events */
     static const char *const names[] = { "Side", "Main", "Log" };
     int i;
     l1_rng = 12345;
-    for (i = 0; i < 10000; i++) {
+    for (i = 0; i < QN(10000); i++) {
         unsigned r = l1_rand() % 100;
         if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); oe_app(); oe_key((l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500), x1 = (int)(l1_rand() % 900); oe_drag(x0, y0, x1, (int)(l1_rand() % 500)); }
@@ -804,7 +811,7 @@ static int t_speed_off_equal(void) {
 
 /* --- S3: the settle skip never skips a pass that would have changed ------------------------------- */
 static int t_speed_settle_audit(void) {
-    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, 2000);   /* moves not filtered: every move frame settles */
+    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, QN(2000));   /* moves not filtered: every move frame settles */
     if (!sd_set_widgets()) return 0;
     return ok;
 }
@@ -882,10 +889,16 @@ static int t_speed_carry_fields(void) {
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48 + 16;   /* G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+#ifdef GUICY_TILING_FULL
+    sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
+#endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
     sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
+#ifdef GUICY_TILING_FULL
+    sum += sizeof(int) + 2 * sizeof(float);   /* full: ulock, uw, uh */
+#endif
     CHECK(sizeof(gy__tile) == sum, "gy__tile is %d bytes, its members %d", (int)sizeof(gy__tile), (int)sum);
     {   gy__carry a, b;                        /* padding bytes never count */
         if (!tiles_open(720, 460)) return 0;
@@ -905,6 +918,16 @@ static int t_speed_carry_fields(void) {
     CF("a tile's tab_of", gy__c.tl[0].tab_of[0] = 'x', gy__c.tl[0] = t0);
     CF("a tile's lock", gy__c.tl[0].lock ^= GY_LOCK_MOVE, gy__c.tl[0] = t0);
     CF("a tile's rw", gy__c.tl[0].rw += 1, gy__c.tl[0] = t0);
+#ifdef GUICY_TILING_FULL
+    CF("a tile's user lock", gy__c.tl[0].ulock ^= GY_LOCK_MOVE, gy__c.tl[0] = t0);
+    CF("a tile's uw", gy__c.tl[0].uw += 1, gy__c.tl[0] = t0);
+    v = gy__c.user_lock_ok; CF("user_lock_ok", gy__c.user_lock_ok = !v, gy__c.user_lock_ok = v);
+    v = gy__c.uring_n; CF("uring_n", gy__c.uring_n = v + 1, gy__c.uring_n = v);
+    v = gy__c.udrop; CF("udrop", gy__c.udrop = !v, gy__c.udrop = v);
+    v = gy__c.umenu; CF("umenu", gy__c.umenu = v + 1, gy__c.umenu = v);
+    v = gy__c.umact; CF("umact", gy__c.umact = v + 1, gy__c.umact = v);
+    r0 = gy__c.umenu_r; CF("umenu_r", gy__c.umenu_r.w++, gy__c.umenu_r = r0);
+#endif
     CF("a tile's seen from -1 to a frame", (gy__c.carry_tl[0].seen = -1, gy__c.tl[0].seen = 7), (gy__c.carry_tl[0].seen = t0.seen, gy__c.tl[0] = t0));
     gy__c.carry_tl[0].seen = 5; gy__c.tl[0].seen = 6;
     if (!cf_same()) { LOG("a tile's seen from frame 5 to 6 gave \"changed\"; "); bad++; }

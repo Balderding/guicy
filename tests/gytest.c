@@ -7,8 +7,10 @@
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
      gytest --windowed   the w_* tests, on a desktop of their own
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
-                         the g2 tests are left out (g2.md 4.1)
-     gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1)
+                         the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
+     gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
+     gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
+                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
      gytest NAME...      run only the named tests
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
@@ -24,6 +26,8 @@
 
 static int g_isa;                              /* the kernels the current run uses */
 static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
+static int g_long;                             /* --long: the slow rows' whole event counts */
+#define QN(n) (g_long || g_trace ? (n) : (n) / 10)   /* a slow row's event count: a tenth unless --long */
 static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
 
@@ -144,6 +148,9 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "a1_tests.inc"
 #include "l1_tests.inc"
 #include "g2_tests.inc"
+#ifdef GUICY_TILING_FULL
+#include "full_tests.inc"
+#endif
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -249,6 +256,34 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "g2_more_locks", t_g2_more_locks, 0 },
     { "g2_more_dirty", t_g2_more_dirty, 0 },
     { "g2_more_idle", t_g2_more_idle, 0 },
+#ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
+    { "full_neutral", t_full_neutral, 1 },
+    { "full_allow_off", t_full_allow_off, 1 },
+    { "full_user_lock", t_full_user_lock, 1 },
+    { "full_user_padlock", t_full_user_padlock, 0 },
+    { "full_code_final", t_full_code_final, 1 },
+    { "full_layout_lock", t_full_layout_lock, 1 },
+    { "full_size_dips", t_full_size_dips, 1 },
+    { "full_size_conflict", t_full_size_conflict, 1 },
+    { "full_line_roundtrip", t_full_line_roundtrip, 1 },
+    { "full_hostile_tail", t_full_hostile_tail, 1 },
+    { "full_allow_off_load", t_full_allow_off_load, 1 },
+    { "full_undo_steps", t_full_undo_steps, 1 },
+    { "full_undo_ring16", t_full_undo_ring16, 1 },
+    { "full_undo_quiet", t_full_undo_quiet, 1 },
+    { "full_undo_gate", t_full_undo_gate, 1 },
+    { "full_undo_lock", t_full_undo_lock, 1 },
+    { "full_undo_load_clears", t_full_undo_load_clears, 1 },
+    { "full_app_place", t_full_app_place, 1 },
+    { "full_fuzz", t_full_fuzz, 1 },
+    { "full_dirty_exact", t_full_dirty_exact, 1 },
+    { "full_nary", t_full_nary, 1 },
+    { "full_nary_pinned", t_full_nary_pinned, 0 },
+    { "full_hiders", t_full_hiders, 1 },
+    { "full_menu_rows", t_full_menu_rows, 1 },
+    { "full_menu_actions", t_full_menu_actions, 1 },
+    { "full_menu", t_full_menu, 0 },
+#endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -271,6 +306,9 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_cursor", t_w_speed_cursor, 1 },
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
+#ifdef GUICY_TILING_FULL
+    { "w_full_idle", t_w_full_idle, 1 },
+#endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 
@@ -340,7 +378,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
+    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
     FILE *counts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
@@ -353,6 +391,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
         else if (!strcmp(argv[a], "--no-more")) no_more = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
+        else if (!strcmp(argv[a], "--long")) g_long = 1;
         else named = 1;
     }
     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
@@ -384,11 +423,17 @@ int main(int argc, char **argv) {
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
         int want = !named, isa, ok = 1, k;
+        ULONGLONG t0 = GetTickCount64();
+        char md[48];
+        fflush(stdout);                        /* every test's line reaches the log as it ends (a long run shows where it is) */
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
         if ((TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') != windowed) continue;   /* w_* only under --windowed */
         if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
+        if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
+            printf("SKIP %s: needs the tab list button (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
+        }
         g_log[0] = 0;
         gy__test_more_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
@@ -405,27 +450,30 @@ int main(int argc, char **argv) {
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
-        if (!ok) { printf("FAIL %s: %s%s\n", TESTS[i].name, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
+        snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
+        if (!ok) { printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
         if (h[0] != h[1] || h[1] != h[2]) {
-            printf("FAIL %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name,
+            printf("FAIL %s %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name, md,
                    (unsigned long long)h[0], (unsigned long long)h[1], (unsigned long long)h[2]);
             fails++; continue;
         }
         k = find_hash(TESTS[i].name);
         if (TESTS[i].counts_only) {
-            printf("PASS %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, g_log);
+            printf("PASS %s %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, md, g_log);
         } else if (update) {
             if (k < 0) { k = g_nh++; strncpy(g_names[k], TESTS[i].name, 31); }
             g_hash[k] = h[2];
             printf("UPDATED %s %016llx %s\n", TESTS[i].name, (unsigned long long)h[2], g_log);
         } else if (k < 0) {
-            printf("FAIL %s: no golden (look at work\\out\\%s.bmp, then run --update)\n", TESTS[i].name, TESTS[i].name); fails++;
+            printf("FAIL %s %s: no golden (look at work\\out\\%s.bmp, then run --update)\n", TESTS[i].name, md, TESTS[i].name); fails++;
         } else if (g_hash[k] != h[2]) {
-            printf("FAIL %s: differs from the golden (%016llx, golden %016llx)\n", TESTS[i].name, (unsigned long long)h[2], (unsigned long long)g_hash[k]); fails++;
-        } else printf("PASS %s (3 kernels equal) %s\n", TESTS[i].name, g_log);
+            printf("FAIL %s %s: differs from the golden (%016llx, golden %016llx)\n", TESTS[i].name, md, (unsigned long long)h[2], (unsigned long long)g_hash[k]); fails++;
+        } else printf("PASS %s %s (3 kernels equal) %s\n", TESTS[i].name, md, g_log);
     }
     if (counts) fclose(counts);
     if (update) save_hashes(hashes);
-    printf("%d test(s), %d failed\n", ran, fails);
+    if (skipped) printf("%d test(s), %d failed, %d skipped\n", ran, fails, skipped);
+    else printf("%d test(s), %d failed\n", ran, fails);
+    fflush(stdout);
     return fails;
 }

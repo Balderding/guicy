@@ -1392,7 +1392,7 @@ static int t_g2_load_fuzz(void) {
     g2_rng = 777;
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     gy_tile_close("Gone"); l1_scene();
-    for (i = 0; i < 10000 && !bad; i++) {
+    for (i = 0; i < QN(10000) && !bad; i++) {
         int r;
         g2_mutate(line, sizeof line);
         g2_save(before, sizeof before);
@@ -1433,7 +1433,7 @@ static int t_g2_load_fuzz(void) {
         }
     }
     CHECK(build_fail == 0, "%d loads passed the check and failed in the build", build_fail);
-    LOG("10,000 lines: %d accepted (each sound, save-load-save byte-equal), %d refused (the layout kept); ", acc, ref);
+    LOG("%d lines: %d accepted (each sound, save-load-save byte-equal), %d refused (the layout kept); ", QN(10000), acc, ref);
     frames(l1_scene, 2);
     return 1;
 }
@@ -1451,7 +1451,7 @@ static int t_g2_lock_fuzz(void) {
     g2_rng = 4242;
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
-    for (i = 0; i < 10000 && !bad; i++) {
+    for (i = 0; i < QN(10000) && !bad; i++) {
         unsigned r = g2_rand() % 100;
         int user = 1, leaves0 = 0, leaves1 = 0, n, e;
         for (n = 0; n < GY__TNODES; n++) leaves0 += gy__c.tn[n].used && gy__c.tn[n].leaf;
@@ -1495,7 +1495,7 @@ static int t_g2_lock_fuzz(void) {
     gy_offscreen(900, 500); key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); frames(l1_scene, 2);
     if (bad) return 0;
     CHECK(moved && resized, "over the run the unlocked tiles never %s", !moved ? "moved" : "resized");
-    LOG("10,000 events (%d list visits): Side always at x %d, 200 px, alone, shown; gy__tn_check 0; the MOVE path kept by the user; ", nk, sx0);
+    LOG("%d events (%d list visits): Side always at x %d, 200 px, alone, shown; gy__tn_check 0; the MOVE path kept by the user; ", QN(10000), nk, sx0);
     return 1;
 }
 
