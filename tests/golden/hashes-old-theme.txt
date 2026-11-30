@@ -102,3 +102,5 @@ p1_minmax_align da254a9449616a12
 p1_toolbar_narrow 08ec1eebce77b2ba
 p1_toolbar_mid 24ff45606f1177be
 p1_toolbar_wide 7e2b5ea42f930dcc
+p1_fold_menu ada1019d8eb3f459
+p1_chips_cells 8313025c6860325c

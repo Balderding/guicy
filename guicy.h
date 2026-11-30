@@ -955,6 +955,7 @@ typedef struct gy__ctx {
     int ir_full_err, ir_open, ir_lay, ir_mlay, ir_cell, ir_nat_ok, ir_y;   /* ir_mlay: the » menu's lay index (0: not pushed) */
     int fold_hide, fold_in, fold_kf, fold_first, fold_hit, popup_used_save;
     uint32_t fold_row;                         /* the row whose » menu is open (0: none) */
+    uint32_t fold_popup;                       /* popup_id when it opened: another popup opening closes it */
     struct { int ninst, nmasks, nclips, row_extra; uint32_t cut_tip_id;
 #ifdef GUICY_TESTS
              int ntexts;
@@ -3498,7 +3499,9 @@ GY__SMALL static void gy__items_finish(void) {
         if (gy__more_button(mid, r->more, r->fold_open)) {
             if (r->fold_open) gy__fold_close(r);
             else {
-                r->fold_open = 1; gy__c.fold_row = r->id; gy__c.popup_id = 0;
+                r->fold_open = 1; gy__c.fold_row = r->id;
+                if (!gy__c.layer) gy__c.popup_id = 0;   /* a row inside a popup keeps that popup open */
+                gy__c.fold_popup = gy__c.popup_id;
                 gy__c.fold_kf = gy__c.fold_first = kb;
             }
         }
@@ -3544,7 +3547,7 @@ static gy__ir gy__item_next(void) {
     gy__fold_step(r);
     k = ++gy__c.ir_cell;
     r->used_now |= 1u << k;
-    if (r->fold_open && gy__c.popup_id) gy__fold_close(r);   /* a combo or menu opened elsewhere */
+    if (r->fold_open && gy__c.popup_id != gy__c.fold_popup) gy__fold_close(r);   /* a combo or menu opened elsewhere */
     gy__c.ir_nat_ok = !r->scratch;
     if (!(r->folded >> k & 1)) {
         if (gy__c.ir_mlay) gy__fold_leave(r);
@@ -3632,7 +3635,7 @@ void gy_items_begin(const char *idl, int n, const gy_item *items, int flags) {
     if (r->over) {
         if (r->over_w != W) { r->over_w = W; gy__fmt(msg, sizeof msg, "%s: too narrow, nothing left to fold", gy__c.ir_name); gy__set_error("gy_items", msg); }
     } else r->over_w = -1;
-    if (r->fold_open && (gy__c.fold_row != id || gy__c.popup_id)) { r->fold_open = 0; if (gy__c.fold_row == id) { gy__c.fold_row = 0; gy__c.fold_kf = 0; } }
+    if (r->fold_open && (gy__c.fold_row != id || gy__c.popup_id != gy__c.fold_popup)) { r->fold_open = 0; if (gy__c.fold_row == id) { gy__c.fold_row = 0; gy__c.fold_kf = 0; } }
     if (r->fold_open) {                        /* the menu: right-aligned under the », as tall as its listed rows */
         int nf = 0, mw = 0, h;
         for (i = 0; i < n; i++) if ((r->folded & r->used) >> i & 1) { nf++; mw = gy__maxi(mw, r->nat[i] >= 0 ? r->nat[i] : gy__px(8.0f)); }
@@ -3660,7 +3663,7 @@ static int gy__in_fold_cell(void) {
 }
 GY__SMALL static void gy__fold_refuse(const char *what) {
     char msg[96];
-    gy__fmt(msg, sizeof msg, "%s: a combo or menu can't be in a cell that folds", what);
+    gy__fmt(msg, sizeof msg, "%s: a combo or menu can't be in a cell that folds (row %s)", what, gy__c.ir_name);
     gy__set_error("gy_items", msg);
 }
 
@@ -5635,7 +5638,11 @@ int gy_tile(const char *name) {
     if (gy__c.in_tile && gy__c.nlay > 1) {     /* the tile before, with P1 docks or panes the app left open above it */
         int i = gy__c.nlay - 1;
         while (i > 0 && (gy__c.lay[i].kind == GY__L_DOCK || gy__c.lay[i].kind == GY__L_PANE_N)) i--;
-        if (gy__c.lay[i].kind == GY__L_TILE) { while (gy__c.nlay > 1) gy__c.nlay--; gy__c.nsn = 0; }
+        if (gy__c.lay[i].kind == GY__L_TILE) {
+            if (i != gy__c.nlay - 1) gy__set_error("gy_tile", "a dock or gy_splitn left open in the tile before");
+            while (gy__c.nlay > 1) gy__c.nlay--;
+            gy__c.nsn = 0;
+        }
     }
     gy__c.in_tile = 0;
     t = gy__tile_add(name);

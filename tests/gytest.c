@@ -148,10 +148,10 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "a1_tests.inc"
 #include "l1_tests.inc"
 #include "g2_tests.inc"
-#include "p1_tests.inc"
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
 #endif
+#include "p1_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -263,6 +263,16 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_toolbar_narrow", t_p1_toolbar_narrow, 0 },
     { "p1_toolbar_mid", t_p1_toolbar_mid, 0 },
     { "p1_toolbar_wide", t_p1_toolbar_wide, 0 },
+    { "p1_fold_hidden", t_p1_fold_hidden, 1 },
+    { "p1_fold_menu", t_p1_fold_menu, 0 },
+    { "p1_fold_refuse", t_p1_fold_refuse, 1 },
+    { "p1_fold_layers", t_p1_fold_layers, 1 },
+    { "p1_fold_keys", t_p1_fold_keys, 1 },
+    { "p1_items_containers", t_p1_items_containers, 1 },
+    { "p1_items_more", t_p1_items_more, 1 },
+    { "p1_chips_cells", t_p1_chips_cells, 0 },
+    { "p1_wrap_cell", t_p1_wrap_cell, 1 },
+    { "p1_split_nested", t_p1_split_nested, 1 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
