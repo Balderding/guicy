@@ -1109,8 +1109,7 @@ in the same proportion after it.
   h <= 0 it takes the rest of the area below.
 - The text box's End on a soft-wrapped line stops before the line's last character (there is no
   caret affinity: the end of a wrapped line is the next line's start); on the last line it is the
-  text's end. A triple-click selects the logical line with its `
-`.
+  text's end. A triple-click selects the logical line with its new line.
 - `gy_range`: a press on the track takes the knob's keyboard focus quietly (as a click does); the wheel
   moves the knob nearer the mouse.
 - Tests: w3_scale allows 2 DIPs for the vertical slider's and the knob's heights (each is a sum of 3-5
