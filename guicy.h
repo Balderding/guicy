@@ -1054,6 +1054,7 @@ typedef struct gy__ctx {
     gy__ir presel_r;                           /* its preview, px */
     gy__dkey presel_ck;                        /* the key presel_r was worked out for */
     int rdrag_c, rdrag_i, rdrag_x0, rdrag_y0, rdrag_px0;   /* an Alt+right-drag: container, divider, start, start px */
+    int rdrag_eat;                             /* an Alt+right-press the gesture took: its release opens no menu either */
     float rdrag_s0, rdrag_s1;                  /* the two shares it started from */
     int dmenu, dmenu_i, dmenu_act;             /* the divider menu: its container + 1 (0 none), divider, a pick waiting */
     gy__ir dmenu_r;                            /* the divider it opened on */
@@ -6102,6 +6103,7 @@ GY__SMALL static void gy__rdrag_frame(void) {
     int c = gy__c.rdrag_c, i = gy__c.rdrag_i, before, it;
     gy__tnode *A, *B;
     float oa, ob, P, want;
+    if (gy__c.rdrag_eat && (gy__c.released[1] || !gy__c.down[1])) { gy__c.released[1] = 0; gy__c.rdrag_eat = 0; }   /* refused or not, no menu */
     if (c < 0) return;
     gy__c.pressed[1] = 0;
     if (!gy__c.tn[c].used || gy__c.tn[c].leaf || gy__c.tn[c].nkids < i + 2) { gy__c.rdrag_c = -1; gy__ucancel(); return; }
@@ -6141,7 +6143,7 @@ GY__SMALL static void gy__alt_gestures(void) {
             return;
         }
         if (gy__c.pressed[1] && !gy__owned(GY_KEYCODE(GY_MOD_ALT, GY_KEY_MOUSE_R)) && gy__at(t->r) && !gy__upop()) {
-            gy__c.pressed[1] = 0;                  /* no title menu, no context menu */
+            gy__c.pressed[1] = 0; gy__c.rdrag_eat = 1;   /* no title menu, no context menu, also on its release */
             gy__rdrag_start(n);
             return;
         }

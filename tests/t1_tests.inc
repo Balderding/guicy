@@ -1025,7 +1025,7 @@ static int t_t1_fuzz(void) {
             t1_f();
             if (gy__tn_check()) { LOG("event %d: check %d on a hover frame; ", i, gy__tn_check()); return 0; }
             if (gy__c.td.on && (int)gy__c.tgen != tg0) { LOG("event %d: a hover frame changed tgen; ", i); return 0; }
-            if (ctrl && t1z_rand() % 2) gy_input_key(GY_KEY_CTRL, 0);
+            if (ctrl && t1z_rand() % 2) { gy_input_key(GY_KEY_CTRL, 0); t1_f(); }   /* Ctrl let go before the release: a frame sees it */
             if (mid && gy__c.td.on) {          /* a change after the preview is shown */
                 int k = (int)(t1z_rand() % 4);
                 if (mid == 1) { T1.extra[0] = "New"; T1.nextra = 1; }
@@ -1065,6 +1065,7 @@ static int t_t1_fuzz(void) {
                 for (s = 0; s < m; s++) key(t1_f, 0, (int[]){ GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_TAB }[t1z_rand() % 5]);
                 t1_save(a);
                 key(t1_f, 0, t1z_rand() % 3 ? GY_KEY_ENTER : GY_KEY_ESC);
+                if (gy__c.td.keys) key(t1_f, 0, GY_KEY_ESC);   /* an Enter with no zone offered is eaten and the mode stays (3.3) */
                 CHECK(!gy__c.td.keys, "event %d: the move mode did not end", i);
             }
         } else if (r < 80) { tick(2100); gy_tiles_load(lines[t1z_rand() % 4]); t1_f();
@@ -1450,13 +1451,14 @@ static int t_t1f_fuzz(void) {
             }
         } else if (r < 45) {                   /* an Alt+right-drag */
             gy__ir L = l1_r(nm[t]);
-            int sh0 = gy__tiles_short();
+            int sh0 = gy__tiles_short(), took;
             x = L.x + (int)(t1z_rand() % (unsigned)gy__maxi(1, L.w)); y = L.y + (int)(t1z_rand() % (unsigned)gy__maxi(1, L.h));
             gy_input_key(GY_KEY_ALT, 1); tick(450); gy_input_mouse(x, y); t1_f(); gy_input_button(1, 1); t1_f();
+            took = gy__c.rdrag_eat;            /* the gesture took the press (not while a popup is open or a tile zoomed) */
             t1_move(x + (int)(t1z_rand() % 81) - 40, y + (int)(t1z_rand() % 81) - 40);
             if (t1z_rand() % 6 == 0) { gy_input_key(GY_KEY_ESC, 1); t1_f(); gy_input_key(GY_KEY_ESC, 0); }
             gy_input_button(1, 0); t1_f(); gy_input_key(GY_KEY_ALT, 0); t1_f();
-            CHECK(gy__c.rdrag_c < 0 && gy__c.popup_id == 0 && gy__tiles_short() <= sh0, "event %d: after an Alt+right-drag: drag %d, popup %x, short %d (was %d)", i, gy__c.rdrag_c, gy__c.popup_id, gy__tiles_short(), sh0);
+            CHECK(gy__c.rdrag_c < 0 && (!took || gy__c.popup_id == 0) && gy__tiles_short() <= sh0, "event %d: after an Alt+right-drag: drag %d, popup %x, short %d (was %d)", i, gy__c.rdrag_c, gy__c.popup_id, gy__tiles_short(), sh0);
         } else if (r < 60) {                   /* the preselection and Alt+Shift+E */
             static const int ks[5] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, 'E' };
             int k = (int)(t1z_rand() % 5);

@@ -1052,7 +1052,11 @@ applied, Ctrl swaps applied and refused, the hider refusals counted); `t1_dirty`
 
 Speed's audits walk three T1 scenes (a title drag held over a zone, the move mode, full: a
 preselection) with presses on the title rows, so the quick walks start real title drags: 0 mismatches
-quick and `--long`; moves skipped 76-79 % (none while a drag is held), settles skipped.
+quick and `--long`; moves skipped 76-92 % (none while a drag is held), settles skipped.
+The first `--long` run found one real bug: an Alt+right-press the gesture took but refused (no inner
+divider, or a locked one) still let its release open the title or divider menu; the release is now
+eaten too (`rdrag_eat`). It also found two test slips (a Ctrl let go with no frame before the release;
+an Enter with no zone offered, which the mode eats and stays on), fixed in the tests.
 `speed_raw_reads` and `speed_carry_fields` pass.
 
 One drop tried (`gy__drop_sim`, Log onto Picker's top at 1400 x 900, 200 in a row): 2.4-2.5 us (t1_dirty's
