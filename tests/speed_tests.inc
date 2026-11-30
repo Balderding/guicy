@@ -888,7 +888,7 @@ static int t_speed_carry_fields(void) {
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + 4 * sizeof(gy__ir) + 48 + 16;   /* G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+        + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
 #endif
