@@ -208,7 +208,7 @@ static int t_l1_fuzz(void) {
     int i, bad = 0, moved = 0, resized = 0, mw0, sx0;
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
-    for (i = 0; i < 10000 && !bad; i++) {
+    for (i = 0; i < QN(10000) && !bad; i++) {
         unsigned r;
         if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
         r = l1_rand() % 100;
@@ -230,6 +230,6 @@ static int t_l1_fuzz(void) {
     gy_offscreen(900, 500); key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); frames(l1_scene, 2);
     if (bad) return 0;
     if (!moved || !resized) { LOG("over the run the unlocked tiles never %s; ", !moved ? "moved" : "resized"); return 0; }
-    LOG("10,000 events: Side always at x %d, 200 px, alone; the unlocked tiles moved and resized; ", sx0);
+    LOG("%d events: Side always at x %d, 200 px, alone; the unlocked tiles moved and resized; ", QN(10000), sx0);
     return 1;
 }

@@ -846,7 +846,7 @@ static int t_full_fuzz(void) {
     if (!full_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     fu_rng = 777;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
-    for (i = 0; i < 10000 && !bad; i++) {
+    for (i = 0; i < QN(10000) && !bad; i++) {
         unsigned r = fu_rand() % 100;
         int kind = 0, intree0 = 0, intree1 = 0;
         float fz0 = FZ(), gw0 = gy__c.giveway;
@@ -908,7 +908,7 @@ static int t_full_fuzz(void) {
     gy_offscreen(900, 500); fu_reset(); frames(fu_scene, 2);
     if (bad) return 0;
     CHECK(locks && undos && resets && refused && moved && resized, "over the run: %d locks, %d undos, %d resets that cleared a lock, %d keys refused mid-drag, moved %d, resized %d", locks, undos, resets, refused, moved, resized);
-    LOG("10,000 events: Side on its scaled rule, the tree sound, pins kept; %d locks, %d undos, %d resets, %d keys refused mid-drag, %d events zoomed or giving way; ", locks, undos, resets, refused, zoomed);
+    LOG("%d events: Side on its scaled rule, the tree sound, pins kept; %d locks, %d undos, %d resets, %d keys refused mid-drag, %d events zoomed or giving way; ", QN(10000), locks, undos, resets, refused, zoomed);
     return 1;
 }
 

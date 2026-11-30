@@ -8,7 +8,9 @@
      gytest --windowed   the w_* tests, on a desktop of their own
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
                          the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
-     gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1)
+     gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
+     gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
+                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
      gytest NAME...      run only the named tests
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
@@ -24,6 +26,8 @@
 
 static int g_isa;                              /* the kernels the current run uses */
 static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
+static int g_long;                             /* --long: the slow rows' whole event counts */
+#define QN(n) (g_long || g_trace ? (n) : (n) / 10)   /* a slow row's event count: a tenth unless --long */
 static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
 
@@ -387,6 +391,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
         else if (!strcmp(argv[a], "--no-more")) no_more = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
+        else if (!strcmp(argv[a], "--long")) g_long = 1;
         else named = 1;
     }
     if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
@@ -418,6 +423,8 @@ int main(int argc, char **argv) {
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
         int want = !named, isa, ok = 1, k;
+        ULONGLONG t0 = GetTickCount64();
+        char md[48];
         fflush(stdout);                        /* every test's line reaches the log as it ends (a long run shows where it is) */
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
@@ -425,7 +432,7 @@ int main(int argc, char **argv) {
         if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
-            printf("SKIP %s: needs the \xc2\xbb list (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
+            printf("SKIP %s: needs the tab list button (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
         gy__test_more_count = 0;
@@ -443,24 +450,25 @@ int main(int argc, char **argv) {
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
-        if (!ok) { printf("FAIL %s: %s%s\n", TESTS[i].name, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
+        snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
+        if (!ok) { printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
         if (h[0] != h[1] || h[1] != h[2]) {
-            printf("FAIL %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name,
+            printf("FAIL %s %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name, md,
                    (unsigned long long)h[0], (unsigned long long)h[1], (unsigned long long)h[2]);
             fails++; continue;
         }
         k = find_hash(TESTS[i].name);
         if (TESTS[i].counts_only) {
-            printf("PASS %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, g_log);
+            printf("PASS %s %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, md, g_log);
         } else if (update) {
             if (k < 0) { k = g_nh++; strncpy(g_names[k], TESTS[i].name, 31); }
             g_hash[k] = h[2];
             printf("UPDATED %s %016llx %s\n", TESTS[i].name, (unsigned long long)h[2], g_log);
         } else if (k < 0) {
-            printf("FAIL %s: no golden (look at work\\out\\%s.bmp, then run --update)\n", TESTS[i].name, TESTS[i].name); fails++;
+            printf("FAIL %s %s: no golden (look at work\\out\\%s.bmp, then run --update)\n", TESTS[i].name, md, TESTS[i].name); fails++;
         } else if (g_hash[k] != h[2]) {
-            printf("FAIL %s: differs from the golden (%016llx, golden %016llx)\n", TESTS[i].name, (unsigned long long)h[2], (unsigned long long)g_hash[k]); fails++;
-        } else printf("PASS %s (3 kernels equal) %s\n", TESTS[i].name, g_log);
+            printf("FAIL %s %s: differs from the golden (%016llx, golden %016llx)\n", TESTS[i].name, md, (unsigned long long)h[2], (unsigned long long)g_hash[k]); fails++;
+        } else printf("PASS %s %s (3 kernels equal) %s\n", TESTS[i].name, md, g_log);
     }
     if (counts) fclose(counts);
     if (update) save_hashes(hashes);

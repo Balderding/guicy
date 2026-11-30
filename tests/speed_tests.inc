@@ -479,7 +479,7 @@ static int sd_tip_walk(int *tip_ids_bad, int *first_after_skipped, int *before_s
 static int t_speed_move_audit(void) {
     int ok, tb = 0, fa = 0, bs = 0, mm = 0;
     sd_res r;
-    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, 2000);
+    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, QN(2000));
     if (!sd_tip_walk(&tb, &fa, &bs, &mm)) return 0;
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
@@ -762,7 +762,7 @@ static void oe_l1_fuzz(void) {                 /* l1_fuzz's 10,000 events */
     static const char *const names[] = { "Side", "Main", "Log" };
     int i;
     l1_rng = 12345;
-    for (i = 0; i < 10000; i++) {
+    for (i = 0; i < QN(10000); i++) {
         unsigned r = l1_rand() % 100;
         if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); oe_app(); oe_key((l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500), x1 = (int)(l1_rand() % 900); oe_drag(x0, y0, x1, (int)(l1_rand() % 500)); }
@@ -811,7 +811,7 @@ static int t_speed_off_equal(void) {
 
 /* --- S3: the settle skip never skips a pass that would have changed ------------------------------- */
 static int t_speed_settle_audit(void) {
-    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, 2000);   /* moves not filtered: every move frame settles */
+    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, QN(2000));   /* moves not filtered: every move frame settles */
     if (!sd_set_widgets()) return 0;
     return ok;
 }
