@@ -5,13 +5,17 @@
      gytest --shots      also write every picture to work\out (they are written anyway when a test fails)
      gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
-     gytest --windowed   the w_* tests, on a desktop of their own, in two relaunched halves (each 300 s at most)
+     gytest --windowed   the w_* tests, on a desktop of their own, in two relaunched halves (each 300 s at most; 600 s in gytest_gpu)
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
                          the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
      gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
                          they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
      gytest NAME...      run only the named tests
+     gytest_gpu (built with GUICY_GPU): every existing test runs on the CPU renderer (GY_RENDER_CPU) against
+                         the same goldens, plus the g1_* rows; and
+     gytest_gpu --gpu    every off-screen test again on the GPU, its last frame against the CPU's by the
+                         pixel rule (plans/g1.md 4: g1_goldens_gpu); --warp the same on WARP (g1_goldens_warp)
 
    Every test is drawn three times, with the scalar, SSE2 and AVX2 kernels, and the three frames
    must be equal byte for byte. The frame is written to work\out\NAME.bmp, and its hash must match
@@ -30,6 +34,7 @@ static int g_long;                             /* --long: the slow rows' whole e
 #define QN(n) (g_long || g_trace ? (n) : (n) / 10)   /* a slow row's event count: a tenth unless --long */
 static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
+static char g_root[MAX_PATH];                  /* the repo folder: the parent of the exe's build\ */
 
 static int frame_open(int w, int h) {
     if (!gy_offscreen(w, h)) return 0;
@@ -168,7 +173,11 @@ static const gy_theme g_old_theme = {
 };
 
 typedef int (*test_fn)(void);
-static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] = {   /* counts_only: no picture golden */
+typedef struct { const char *name; test_fn fn; int counts_only; } gy_test_row;
+#ifdef GUICY_GPU
+#include "g1_tests.inc"
+#endif
+static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "blank", t_blank, 0 },
     { "widgets", t_widgets, 0 },
     { "button_hot", t_button_hot, 0 },
@@ -374,6 +383,22 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "speed_settle_audit", t_speed_settle_audit, 1 },
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
+#ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
+    { "g1_shader_bytes", t_g1_shader_bytes, 1 },
+    { "g1_selftest", t_g1_selftest, 1 },
+    { "g1_exact_kit", t_g1_exact_kit, 1 },
+    { "g1_layout", t_g1_layout, 1 },
+    { "g1_classes", t_g1_classes, 1 },
+    { "g1_counts", t_g1_counts, 1 },
+    { "g1_chooser", t_g1_chooser, 1 },
+    { "g1_switch_same", t_g1_switch_same, 1 },
+    { "g1_mode_p_tiles", t_g1_mode_p_tiles, 1 },
+    { "g1_names", t_g1_names, 1 },
+    { "g1_lost_offscreen", t_g1_lost_offscreen, 1 },
+    { "g1_images_change", t_g1_images_change, 1 },
+    { "g1_images_many", t_g1_images_many, 1 },
+    { "g1_atlas_grow", t_g1_atlas_grow, 1 },
+#endif
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
     { "x1_no_font", t_x1_no_font, 0 },
@@ -394,10 +419,24 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif
+#ifdef GUICY_GPU                               /* plans/g1.md 4.2 */
+    { "w_g1_mode_p", t_w_g1_mode_p, 1 },
+    { "w_g1_mode_c", t_w_g1_mode_c, 1 },
+    { "w_g1_no_black", t_w_g1_no_black, 1 },
+    { "w_g1_lost", t_w_g1_lost, 1 },
+    { "w_g1_occluded", t_w_g1_occluded, 1 },
+    { "w_g1_wait", t_w_g1_wait, 1 },
+    { "w_g1_idle", t_w_g1_idle, 1 },
+    { "w_g1_minimize", t_w_g1_minimize, 1 },
+    { "w_g1_focus", t_w_g1_focus, 1 },
+    { "w_g1_resize_dpi", t_w_g1_resize_dpi, 1 },
+    { "w_g1_start", t_w_g1_start, 1 },
+    { "w_g1_attach", t_w_g1_attach, 1 },
+    { "w_g1_mode_race", t_w_g1_mode_race, 1 },
+    { "w_g1_remote", t_w_g1_remote, 1 },
+#endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
-
-static char g_root[MAX_PATH];                  /* the repo folder: the parent of the exe's build\ */
 
 static uint64_t fnv64(const uint32_t *px, int n, int w, int h) {
     uint64_t x = 1469598103934665603ull;
@@ -444,7 +483,8 @@ static int on_default_desktop(void) {
     return !lstrcmpiW(name, L"Default");
 }
 /* one relaunch per half (--half1, --half2): each half of the w_* tests gets its own 300 s, so the
-   windowed run stays far from the limit as tests are added (W3, 2026-11-30) */
+   windowed run stays far from the limit as tests are added (W3, 2026-11-30); in the GPU build
+   each half gets 600 s (G1) */
 static int relaunch_on_test_desktop(const WCHAR *extra) {
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -459,7 +499,11 @@ static int relaunch_on_test_desktop(const WCHAR *extra) {
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE); si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE); si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     fflush(stdout);
     if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) { printf("FAIL --windowed: CreateProcess failed (%lu)\n", GetLastError()); CloseDesktop(desk); return 1; }
+#ifdef GUICY_GPU
+    WaitForSingleObject(pi.hProcess, 600000);   /* 10 min a half: the GPU build adds about 60 s of w_g1 rows (all in --half2) */
+#else
     WaitForSingleObject(pi.hProcess, 300000);
+#endif
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseDesktop(desk);
     return (int)code;
@@ -483,6 +527,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--long")) g_long = 1;
         else if (!strcmp(argv[a], "--half1")) half = 1;
         else if (!strcmp(argv[a], "--half2")) half = 2;
+        else if (!strcmp(argv[a], "--gpu") || !strcmp(argv[a], "--warp")) {}
         else named = 1;
     }
     if (windowed && on_default_desktop()) {    /* two halves, each relaunched with its own time limit */
@@ -497,6 +542,46 @@ int main(int argc, char **argv) {
             for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
             if (want && TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') nw++;
         }
+#ifdef GUICY_GPU
+    gy__test_render = GY_RENDER_CPU;           /* g1_cpu_unchanged: every existing test on the CPU renderer */
+    for (a = 1; a < argc; a++)
+        if (!strcmp(argv[a], "--gpu") || !strcmp(argv[a], "--warp")) {   /* g1_goldens_gpu / g1_goldens_warp */
+            int render = argv[a][2] == 'g' ? GY_RENDER_GPU : GY_RENDER_WARP, r2, k, bad = 0, n = 0, runfail = 0;
+            g1_hist hs;
+            memset(&g1_total, 0, sizeof g1_total);
+            for (k = 0; k < NTESTS; k++) {
+                ULONGLONG t0g = GetTickCount64();
+                if (TESTS[k].name[0] == 'w' && TESTS[k].name[1] == '_') continue;
+                if (!strncmp(TESTS[k].name, "g1_", 3)) continue;
+                if (named) { int b2, want = 0; for (b2 = 1; b2 < argc; b2++) if (!strcmp(argv[b2], TESTS[k].name)) want = 1; if (!want) continue; }
+                n++;
+                memset(&hs, 0, sizeof hs);
+                gy__test_g1_skip_check = render == GY_RENDER_WARP;   /* WARP is refused by the start-up check here: reported only */
+                r2 = g1_goldens_one(TESTS[k].fn, render, &hs);
+                gy__test_g1_skip_check = 0;
+                g1_hist_add(&g1_total, &hs);
+                if (r2 == 1 || (render == GY_RENDER_WARP && r2 == 0)) {   /* WARP: reported, not judged */
+                    if (r2 != 1) bad++;
+                    printf("%s %s [%llu ms]: exact %ld (%ld differ), fuzzy %ld (1 off %ld, 2+ off %ld, %ld with 2+ partial writes)\n", r2 == 1 ? "PASS" : "INFO",
+                           TESTS[k].name, (unsigned long long)(GetTickCount64() - t0g), hs.exact, hs.ex_diff, hs.fuzzy, hs.fz1, hs.fz2, hs.multi);
+                } else {
+                    bad++; runfail += r2 < 0;
+                    if (r2 < 0) printf("FAIL %s: the %s run failed (%d): %s\n", TESTS[k].name, r2 == -1 ? "CPU" : r2 == -2 ? "GPU" : "size", r2, g_log);
+                    else printf("FAIL %s: exact %ld (%ld differ), fuzzy %ld (2+ off %ld), first bad pixel %d,%d\n", TESTS[k].name, hs.exact, hs.ex_diff, hs.fuzzy, hs.fz2, hs.worst_x, hs.worst_y);
+                }
+                fflush(stdout);
+            }
+            if (render == GY_RENDER_WARP) {
+                printf("g1_goldens_warp: reported only (WARP is refused by the start-up check on this machine: its blending is not round-to-nearest; run with the check skipped): %d test(s), %d over the rule; total exact %ld (%ld differ), fuzzy %ld (0 off %ld, 1 off %ld, 2+ off %ld)\n",
+                       n, bad, g1_total.exact, g1_total.ex_diff, g1_total.fuzzy, g1_total.fz0, g1_total.fz1, g1_total.fz2);
+                return runfail;                /* a run that failed is a failure; pixels are reported */
+            }
+            printf("%s: %d test(s), %d failed; total exact %ld (%ld differ), fuzzy %ld (0 off %ld, 1 off %ld, 2+ off %ld; %ld with 2+ partial writes)\n",
+                   render == GY_RENDER_GPU ? "g1_goldens_gpu" : "g1_goldens_warp", n, bad, g1_total.exact, g1_total.ex_diff, g1_total.fuzzy,
+                   g1_total.fz0, g1_total.fz1, g1_total.fz2, g1_total.multi);
+            return bad;
+        }
+#endif
     snprintf(out, sizeof out, "%s\\work", g_root); CreateDirectoryA(out, NULL);
     snprintf(out, sizeof out, "%s\\work\\out", g_root); CreateDirectoryA(out, NULL);
     if (!named) {                              /* a full run starts with no old pictures, so none can be taken for new ones */

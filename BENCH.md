@@ -1141,3 +1141,302 @@ unless the app asks for `GY_TEXT_TABS`; the edit menu is off in one-line fields 
   scene uses about 60 of the 1,024 slots).
 - p1's open gystress benches (p1.md section 3), still open and not built here: the plain scene against
   435a933 with the 2 % line, the items row scene, the 130-row scene, and the compare.md re-run.
+
+## g1: the hybrid GPU renderer, `GUICY_GPU` (plans/g1.md, wave A, 2026-11-30)
+
+### What was built (branch wave-a/g1)
+
+- **Public, every build:** `GY_RENDER_*`, `gy_desc.render` (last field), `gy_render_set`,
+  `gy_renderer_name`, `gy_on_log`, and `gy_stats.gpu_frames / gpu_mode / gpu_lost` (speed's `presents`
+  counts G1's presents too). Without `GUICY_GPU` they are stubs: `GY_RENDER_CPU`, "CPU only: built without
+  GUICY_GPU". `GUICY_NO_GPU` undefines `GUICY_GPU` before anything reads it.
+- **`gy__render` split, every build:** the hash pass first, then one draw step (`gy__draw_cpu`: the
+  full redraw, or the dirty tiles cleared and drawn). Same bytes (131/131 and 161/161 goldens).
+- **The GPU part (`#ifdef GUICY_GPU`):** only `d3d11.dll` is loaded (`LoadLibraryExW`, System32), only
+  `D3D11CreateDevice` looked up; every DXGI object comes from the device. FL 11.0 only, `BGRA_SUPPORT`;
+  the Basic Render Driver and software adapters refused unless WARP is asked; no `IDXGIFactory2`: mode C
+  only. No COBJMACROS: every call is `p->lpVtbl->M(p, ...)`; local `gy__iid_*` GUIDs.
+- **Shaders** (`shaders/guicy.hlsl`, compiled by `tools/gyshader.c` into guicy.h between the
+  `GY__SHADERS` markers, `vs_5_0`/`ps_5_0`, IEEE strictness, O3): the 48-byte instance struct (stride and
+  12 member offsets read from the reflection before stripping, checked by C89 typedefs), sign-extending
+  rect unpack, one pass over `inst` in draw order with a CLEAR instance first. The pixel shader redoes
+  `gy__box_cov / box_px / box_mix` at the CPU's own points (middle rows at `cy`, band spans at `cx`,
+  `col0` in the middle span), `gy__seg_dist2 / line_px`, the glyph and mask bytes, and the image maps;
+  colour maths in `uint` (`div255`, `gy__scale`); blend `ONE, INV_SRC_ALPHA`.
+- **The exact kit:** `gy_div_rn` / `gy_sqrt_rn`, up to 3 one-ULP steps decided exactly by the sign of a
+  two-product / two-sum (Shewchuk grow-expansion) error term; special cases give x86's bits (the default
+  NaN 0xFFC00000, a quieted NaN operand, signed zeros).
+- **min / max:** fxc turned 29 `precise` compare-selects into float `min`/`max` (the scan caught them);
+  they are now `and`/`or` selects on the compare's mask, which nothing folds. `gyshader --check` fails on
+  any float `min`/`max` in either pixel shader (0 now).
+- **Start-up check, once per device** (worker thread in a window): part 1, the kit against
+  `divss`/`sqrtss` on 65,536 inputs (half-way cases among them); part 2, the real blend state and
+  UNORM write over the whole 256 x 256 (D, a) grid with 4 sources, plus every level of every channel over
+  0, against `gy__over`, byte for byte. Any difference refuses the device with its own line.
+- **Uploads:** glyph atlas rows by per-page dirty ranges kept in `gy__atlas_alloc` (a page coming into
+  use is wholly dirty); every new device starts with nothing uploaded (`gy__g1_reset_uploads`). Images
+  go into one image store (a raw buffer; see deviations), changed generations only; masks and image maps
+  in one per-frame raw buffer; instances and clips by `Map(WRITE_DISCARD)`. **One draw call per frame,
+  always.**
+- **Classes and the chooser:** small / big / image (img_px >= 262,144); QPC wall time from after the
+  hash pass to the end of `gy__render`; 15 samples per path per class, median and the 4th-12th spread;
+  16 warm-up frames with a shadow draw by the other path, then 1 in 64; ties go to the CPU both ways
+  (8 GPU wins in a row to move, 8 non-wins in a row to come back).
+- **Modes:** mode C (GDI BitBlt presents; GPU frames read back dirty tiles only) and mode P (a
+  `FLIP_DISCARD` swap chain on a child window at `HWND_BOTTOM`, `HTTRANSPARENT`, focus to the parent,
+  latency waitable waited at most once per S_OK Present, `WS_CLIPCHILDREN` only after the first good
+  Present). The mode race (3.7): c_ms rings in mode C, the trial of 256 frames against the snapshot,
+  void trials (backoff 1024), lost trials (4096), a resize to twice/half the pixels clears both.
+  `GY_RENDER_GPU` / `HYBRID_P` in a window go to P after the device is ready.
+- **P to C in the binding order** (`gy__g1_to_c`): CPU frame (`F`), clip style cleared (`u`), BitBlt +
+  GdiFlush (`B`), swap chain released (`r`), child destroyed (`D`), for every reason: the app
+  (`gy_render_set(CPU)`, pending to the next gy_end), a lost trial, a device loss, a remote session,
+  out of memory for F.
+- **Loss and memory:** every HRESULT through `gy__g1_hr`; a loss only marks (`dev_dead`, pending
+  `to_c`); the frame is finished by the CPU in the same gy_end (in `gy__render`, or `gy__g1_cpu_full`
+  with its stamp check after a failed Present); the worker makes a new device (off screen: on the next
+  frame); a second loss gives the CPU for good. `E_OUTOFMEMORY` for images is not a loss: the frame is
+  the CPU's, the image marked so it is not retried, logged once.
+- **Other:** occlusion (`occl`: activate / show / Z-order / restore / paint each give one whole frame),
+  minimized windows present nothing, `WM_DISPLAYCHANGE` checks a remote session, `__FAST_MATH__`
+  refuses with its line, `GUICY_RENDER` (read with `GetEnvironmentVariableA`) wins.
+- **The contraction pin:** clang `#pragma float_control(push)` + `fp contract(off)` around the whole
+  implementation (every build); gcc `GY__NOFMA` on the set S only, and only when `__FMA__` is defined
+  (`noinline` on `gy__draw_inst`).
+- **Demo:** the Guide panel has a Renderer row (Auto / CPU / GPU chips, `gy_renderer_name()`, GPU
+  frames and mode); `build\demo_gpu.exe --shot out.png 1540 950 +g1` draws every frame on the GPU.
+  Checked: work/g1/demo_g1.png shows "GPU, mode C (NVIDIA GeForce RTX 4090): every changed frame on the
+  GPU", GPU frames 3.
+
+### Size (clang, text + data, 1,000-byte kB)
+
+| | text | data | kB |
+|---|---|---|---|
+| 9b45b4d (before), default | 182,747 | 15,916 | **198.7** |
+| wave-a/g1, default (no `GUICY_GPU`) | 182,786 | 15,824 | **198.6** |
+| 9b45b4d, `GUICY_TILING_FULL` | 198,571 | 16,958 | **215.5** |
+| wave-a/g1, `GUICY_TILING_FULL` | 198,626 | 16,882 | **215.5** |
+| wave-a/g1, `GUICY_GPU`, -O2 | 208,802 | 63,368 | **272.2** |
+| wave-a/g1, `GUICY_GPU` + full, -O2 | 224,626 | 64,428 | **289.1** |
+| wave-a/g1, default, -Os | 138,223 | 14,340 | 152.6 |
+| wave-a/g1, `GUICY_GPU`, -Os | 160,344 | 61,800 | 222.1 |
+
+- Without `GUICY_GPU`: +39 bytes of code (the stubs, the split), -92 data: the same program.
+- `GUICY_GPU`: **+26.0 kB code at -O2** (+22.1 kB at -Os), +5.4 kB other data (log lines, GUIDs), and
+  **42.1 kB of shader bytes** apart (VS 1,204, PS 30,104, the kit's VS 344 and PS 10,476), against the
+  spec's 23.5 + 10.5 kB. The PS is 3 times the estimate: the kit (two 3-step loops over 4- and 5-term
+  expansions) is inlined once in each of BOX and LINE, and the mask selects add instructions. Reported
+  only. VRAM: the glyph atlas 8 MB, F and its staging copy 2 x w x h x 4, the image store as images need.
+
+### Tests
+
+Every row below was run on the final commit with a clean tree, once; the counts, exit codes, skips and wall
+times are in **work/g1/matrix.txt** (with each run's whole output beside it in work/g1/matrix/), and in the
+build report. Runs: gytest and gytest_full each normal, `--old-theme`, `--speed-off`, `--no-more`, `--windowed`
+(gytest_full also `--long`); gytest_gpu the same five plus `--gpu` (g1_goldens_gpu) and `--warp`
+(g1_goldens_warp, reported only); gytest_native; gytest_gcc_native (reported); gytest_gpu_gcc_native's g1 rows
+and `--gpu`; gytest_gpu_native_fast and its `--gpu` (reported); `build.cmd`, `build.cmd examples`, `build.cmd native`;
+`demo_gpu --shot ... +g1`.
+
+
+- **g1_cpu_unchanged:** gytest_gpu runs every existing test on `GY_RENDER_CPU` against the same goldens,
+  also `--old-theme` and `--speed-off`. Every golden of the default build unchanged; `hashes.txt` and
+  `hashes-old-theme.txt` are not touched (no line added: the g1 rows have no picture golden).
+- **g1_goldens_gpu (`--gpu`):** all 131 off-screen tests again with `GY_RENDER_GPU`, each last frame
+  against its own CPU frame by the pixel rule: **exact 49,270,073 pixels, 0 differ; fuzzy 476,050, all
+  476,050 at 0 levels** (5,316 with 2+ partial writes). The GPU's pixels are the CPU's bit for bit on
+  this RTX 4090: the 1-level margin is never used.
+- **Off-screen rows (14):** g1_shader_bytes, g1_selftest, g1_exact_kit (8,388,608 results, 0 differ,
+  also from a start 3 ULP off either way; WARP 2,097,152, 0), g1_layout (negative x0/y0, a scrolled
+  clip), g1_classes (radius 0..64 in quarters and 0.3, borders 0..16, circles, lines at 0/1/45/89/90 and
+  32 random, dot lines, 3 fonts, 4 masks, images up and down, a 4-layer translucent stack over AA edges,
+  2,000 random instances, popups; plus the CPU-only box check: 500 random boxes cache on / off / per pixel
+  byte-equal), g1_counts, g1_chooser, g1_switch_same, g1_mode_p_tiles (40 scripted frames), g1_names,
+  g1_lost_offscreen, g1_images_change, g1_images_many (200 and 400 icons, 1 draw call), g1_atlas_grow.
+- **Windowed rows (14):** w_g1_mode_p, w_g1_mode_c, w_g1_no_black (part A), w_g1_lost, w_g1_occluded,
+  w_g1_wait, w_g1_idle, w_g1_minimize, w_g1_focus (with the hit test and a click), w_g1_resize_dpi,
+  w_g1_start, w_g1_attach, w_g1_mode_race, w_g1_remote. Every frame they check is byte-exact against the
+  CPU's drawing of the same list.
+- **WARP:** refused by the start-up check's part 2 here. Its blend unit is not round-to-nearest: 96
+  cells of the grid (384 bytes) are 1 low, e.g. D 191, a 2: 191 x 253 / 255 + 2 = 191.502 comes back 191.
+  The kit itself (part 1) is exact on WARP. So `g1_goldens_warp` runs with the check skipped and is
+  reported, not judged (see the matrix).
+- On the test desktop **every Present returns `DXGI_STATUS_OCCLUDED`**: mode P runs, but the S_OK path
+  (and so every latency wait after the first) is not reached; w_g1_wait judges the counts only.
+
+### Proofs (plans/g1.md 2.1, 4.3)
+
+- **No D3D in a build without GUICY_GPU** (tools/g1check.py, run by build.cmd): guicy.o, guicy_full.o
+  and guicy_nogpu.o (`-DGUICY_GPU -DGUICY_NO_GPU`) hold no d3d / dxgi string; the preprocessed default
+  implementation includes no D3D header; guicy_gpu.o imports nothing from d3d11 / dxgi by name;
+  demo_gpu.exe imports the same DLLs as demo.exe (kernel32, user32, gdi32 and the C runtime's).
+- **Compilers:** clang and gcc at `-Wall -Wextra -Werror` (and `-Wshadow -Wstrict-prototypes` for clang)
+  with and without `GUICY_GPU` and `GUICY_TILING_FULL`; `build.cmd examples` builds every example both
+  ways with both compilers, hello with `-std=c99` both ways, and with `-DGUICY_GPU -DGUICY_NO_GPU`. The gcc
+  `-Wextra -Werror` GPU build proves the `gy__os` initializer.
+- **(1) gytest_native** (clang `-march=native -ffp-contract=on`): 131 tests, 0 failed: every golden.
+  gcc `-march=native -ffp-contract=fast` (reported): 131 tests, 0 failed, **0 goldens moved**; its GPU build
+  `gytest_gpu_gcc_native`: g1_layout, g1_classes and g1_goldens_gpu (131, 0 failed, every pixel exact).
+- **(2) tools/fmascan.py:** clang native guicy.o: 348 functions, **0 with FMA**; gcc native: 396
+  functions, 36 with FMA, **none of S or the float helpers** (gy__atof, gy__draw_icon, gy__ell_pts,
+  gy__factor_of, gy__fill_path, gy__font_build, gy__from_dip, gy__g1_make, gy__ibase, gy__line_w,
+  gy__more_button, gy__number_core, gy__pt_at, gy__px, gy__slider_core, gy__sn_solve, gy__tiles_fit,
+  gy__tlayout, gy__tneed, gy_begin, gy_canvas_dash, gy_canvas_ellipse, gy_canvas_text, gy_context_begin,
+  gy_dock_begin, gy_grid, gy_image, gy_items_begin, gy_open, gy_progress, gy_row_h, gy_scroll_begin,
+  gy_scroll_end, gy_split, gy_splitn, gy_tile). S is closed (from the source: only `gy__draw_inst` from
+  outside, the excused `gy__seg_dist` -> `gy__seg_dist2` with `gy__icon` its only caller, and
+  `gy__g1_draw` -> `gy__g1_imap`, see deviations).
+- **(3)** gcc, with and without the pin (`-DGY__NOFMA_OFF`), baseline and `-march=native`: the three
+  kernels and every GY__SMALL function, 115 functions, **0 differ** in either pair.
+- **Reported:** clang `-march=native -ffp-contract=fast` ignores the pragma: 44 functions with FMA, among
+  them S's gy__box_px, gy__draw_inst and gy__line_px. Its gytest_gpu run: 145 tests, 0 failed (every
+  golden); its `--gpu`: 131 tests, 0 failed, every pixel exact. The README's warning stands: the fused build happened to give the same
+  bytes on these scenes, which proves nothing for other ones.
+
+### The hybrid proof (bench/gyrace.c)
+
+`bench/gyrace.c` on its own desktop (never the user's): one GUICy window per renderer, case and run, at the
+three asked sizes (the window is held to the work area, so the clients were 1925 x 1188, 2400 x 1350 and
+2544 x 1353), 160 warm-up frames, then 60 timed frames; the median of gy_end's wall time (the draw, the
+readback in mode C, the present step), the median of 3 runs and their spread (max - min). **auto** is the
+default hybrid (GY_RENDER_AUTO: the chooser and the mode race); hybrid P and hybrid C are the forced
+modes, shown, not judged. "Never loses" is the spec's: auto's median at most the better single path's
+plus the larger spread of CPU and GPU. Timing benches on a PC in use: noisy, the medians are what count.
+(The mode letter after auto is the mode it ended in; every GPU-drawing run drew GPU frames.)
+
+| size | case | CPU | GPU (mode P) | hybrid P | hybrid C | auto | auto never loses |
+|---|---|---|---|---|---|---|---|
+| 1540 x 950 (client 1925 x 1188) | hover | 0.559 [0.033] | 0.101 [0.025] | 0.098 [0.009] | 0.558 [0.046] | 0.100 [0.001] P | yes |
+| 1540 x 950 (client 1925 x 1188) | typing | 0.267 [0.070] | 0.102 [0.004] | 0.107 [0.022] | 0.264 [0.014] | 0.102 [0.003] P | yes |
+| 1540 x 950 (client 1925 x 1188) | slider | 0.306 [0.005] | 0.101 [0.020] | 0.106 [0.193] | 0.306 [0.010] | 0.103 [0.023] P | yes |
+| 1540 x 950 (client 1925 x 1188) | scroll | 0.921 [0.196] | 0.105 [0.004] | 0.104 [0.005] | 0.916 [0.044] | 0.118 [0.024] P | yes |
+| 1540 x 950 (client 1925 x 1188) | full redraw | 1.977 [0.043] | 0.103 [0.021] | 0.105 [0.022] | 1.962 [0.085] | 0.101 [0.021] P | yes |
+| 1540 x 950 (client 1925 x 1188) | zoom | 1.959 [0.046] | 0.183 [0.002] | 0.190 [0.003] | 1.990 [0.049] | 0.185 [0.004] P | yes |
+| 1540 x 950 (client 1925 x 1188) | image scaled | 1.440 [0.014] | 0.138 [0.024] | 0.116 [0.051] | 1.444 [0.026] | 0.118 [0.005] P | yes |
+| 1540 x 950 (client 1925 x 1188) | icon grid scroll | 0.265 [0.010] | 0.128 [0.003] | 0.305 [0.207] | 0.269 [0.007] | 0.130 [0.002] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | hover | 0.654 [0.158] | 0.100 [0.007] | 0.100 [0.000] | 0.649 [0.019] | 0.099 [0.004] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | typing | 0.297 [0.003] | 0.102 [0.026] | 0.102 [0.009] | 0.307 [0.004] | 0.102 [0.040] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | slider | 0.346 [0.067] | 0.101 [0.016] | 0.101 [0.043] | 0.352 [0.026] | 0.101 [0.002] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | scroll | 0.935 [0.029] | 0.105 [0.019] | 0.105 [0.001] | 0.912 [0.023] | 0.111 [0.010] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | full redraw | 2.594 [0.150] | 0.100 [0.017] | 0.103 [0.010] | 2.603 [0.019] | 0.098 [0.003] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | zoom | 2.677 [0.085] | 0.191 [0.008] | 0.189 [0.003] | 2.529 [0.089] | 0.192 [0.011] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | image scaled | 1.485 [0.004] | 0.117 [0.027] | 0.118 [0.006] | 1.498 [0.042] | 0.118 [0.053] P | yes |
+| 1920 x 1080 (client 2400 x 1350) | icon grid scroll | 0.299 [0.006] | 0.106 [0.003] | 0.349 [0.032] | 0.301 [0.029] | 0.114 [0.012] P | no, +0.002 ms over |
+| 2560 x 1440 (client 2544 x 1353) | hover | 0.680 [0.016] | 0.104 [0.023] | 0.100 [0.002] | 0.695 [0.041] | 0.102 [0.003] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | typing | 0.308 [0.011] | 0.103 [0.028] | 0.104 [0.028] | 0.323 [0.015] | 0.105 [0.004] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | slider | 0.364 [0.025] | 0.102 [0.001] | 0.099 [0.431] | 0.361 [0.014] | 0.103 [0.033] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | scroll | 0.944 [0.024] | 0.102 [0.019] | 0.104 [0.025] | 0.947 [0.009] | 0.103 [0.004] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | full redraw | 2.625 [0.035] | 0.100 [0.004] | 0.099 [0.005] | 2.841 [0.163] | 0.101 [0.011] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | zoom | 2.830 [0.047] | 0.190 [0.006] | 0.198 [0.010] | 2.686 [0.142] | 0.190 [0.007] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | image scaled | 1.527 [0.012] | 0.120 [0.003] | 0.120 [0.002] | 1.538 [0.015] | 0.119 [0.074] P | yes |
+| 2560 x 1440 (client 2544 x 1353) | icon grid scroll | 0.329 [0.034] | 0.120 [0.018] | 0.411 [0.057] | 0.316 [0.014] | 0.112 [0.025] P | yes |
+
+- **auto never loses in 23 of 24 cases; the 24th is over by 0.002 ms** (1920 x 1080, the icon grid
+  scrolling: 0.114 ms against the GPU's 0.106 + 0.006): within the noise of 3 runs, said as measured.
+- **This is the third gyrace.** The first two found the two mode-race rules listed in the deviations
+  (a small class could not start a trial, and the first big frame blocked every trial): auto stayed in
+  mode C on the CPU for hover, typing, slider, scrolling and the icon grid (0.26-0.96 ms against the GPU's
+  0.10-0.13) and lost 16 of 24. With both fixed, auto moves to mode P with every class on the GPU.
+- **Why the GPU wins every case here:** gy_end in mode P only issues the frame (about 0.1 ms whatever the
+  size; zoom 0.19 with its new glyphs); the GPU's own time is not waited for, and **every Present on the
+  test desktop is occluded**, so it costs nothing. On a shown window the present and the latency wait
+  are real costs (not seen; check B), and the mode race measures them live: a P that costs more goes
+  back to C. The CPU's full redraw grows with the size (1.98 to 2.63 ms); its small frames do not.
+- **Mode C (GDI presents, the GPU read back) never pays here:** hybrid C keeps every class on the CPU,
+  correctly, because a GPU frame in mode C waits for its readback. The worst single readback wait of the
+  warm-up shadow draws was 2.29 to 3.80 ms (median 2.96): every one under one 60 Hz frame (16.7 ms), so it
+  is not an open item.
+- **hybrid P and the icon grid:** forced mode P keeps the icon grid's small frames on the CPU (0.31-0.41 ms
+  against the GPU's 0.11-0.13): its warm-up GPU samples include the first upload of the 200 icons, and the
+  wide spread they leave keeps "8 GPU wins in a row" from happening within 220 frames. auto, which got
+  there through a trial (its rings start again in mode P), does use the GPU. Left as measured (a
+  follow-up: drop a shadow sample that uploaded images).
+- Not measured (see deviations): the thread cycle time and GPU timestamps, 9 runs, the 0.5 ms budget for
+  5,000 glyphs and 500 rects, draw calls per case (always 1 by construction), the per-frame functions at
+  -Os against -O2.
+
+### Deviations from the spec
+
+- **A mode P trial may start from the small class too** (the spec: big or image only). The first gyrace
+  showed why: an app whose frames are all small (hover, typing, a slider, scrolling) never started a trial,
+  so it stayed in mode C on the CPU (0.3-0.95 ms) while mode P on the GPU was about 0.1 ms. And **a class
+  seen fewer than 8 times does not block a trial** (the spec: every class that has occurred needs 8 c_ms
+  samples): every app's first frame is big, so the big class had 1 sample and blocked every trial of an
+  app that then only draws small frames. The trial itself is unchanged: 256 frames against mode C's snapshot, real present costs, back to C with a
+  backoff when P costs more.
+- **No image atlas, no mask texture.** Images live in one image store (a raw `ByteAddressBuffer`,
+  grown as needed, up to 256 MB; an image is written again only when its generation changed) and each
+  frame's masks and image maps in one per-frame raw buffer. Reads are exact integer `Load`s as the spec
+  wants, and a frame is **always one draw call** (the spec's atlas needed a draw-call break per image over
+  1024 x 1024 and a repack). Out of memory is the store failing to grow: those images get `-3`, the frame
+  is the CPU's, logged once.
+- **The kit's own shaders:** the start-up check part 1 and g1_exact_kit use a second entry point
+  (`ps_kit` with a full-target `vs_full`, inputs in a structured buffer, an R32G32_UINT target), not an
+  internal kind of the main shader. Part 2 is an internal kind (TBLEND) of the main shader, as specified.
+- **"Start 3 ULP off":** this 4090's own division and rsq-sqrt start up to ~2 ULP off, so "the hardware
+  result + 3" can be 5 off and outside the kit's 3 steps by construction. The test hook instead moves the
+  *corrected* result by +-3 and runs the kit again (a second pass only when the hook is set): 0
+  differences, which proves the 3-step reach; `selftest_bad = 1` (+4 from the corrected value) is refused.
+- **WARP is refused** by part 2 (a finding, above), so `g1_goldens_warp` is reported with the check
+  skipped, and g1_selftest / g1_names accept "refused by the blend check" for WARP.
+- **The test desktop:** every Present is occluded, so WM_PAINT in mode P asks for a repaint while `occl` is
+  set; w_g1_mode_p's "WM_PAINT causes no frame" check clears `occl` first.
+- **fmascan's closure** excuses a second edge, `gy__g1_draw` -> `gy__g1_imap`: the spec puts the image-map
+  builder in S, but its only caller is the GPU draw, outside S; the builder is integer-only, so there is
+  nothing to contract.
+- **gcc test hosts** (gytest_gcc_native, gytest_gpu_gcc_native) are built without `-Werror` (gytest.c has
+  `-Wformat-truncation` warnings under gcc) and with `-Wa,-muse-unaligned-vector-move`: MinGW gcc does not
+  align the Win64 stack to 32 bytes for AVX locals, and the first build crashed in the second test. The
+  library objects keep `-Werror`.
+- **Event letters:** `r` is written once per switch (the swap chain's, or in mode C / off screen the
+  device's). After a Present failure the frame's letters are `f F u B r D` (the failed Present is `f`).
+- `gy_on_log` without `GUICY_GPU` stores nothing (nothing would call it).
+- gytest's `--windowed` relaunch waits 10 minutes, not 5: the GPU build's windowed run is about 250 s.
+- **Tests narrower than the spec:** w_g1_mode_p checks the child's class cursor and that WM_SETCURSOR
+  for the child is not GUICy's, not the size-WE cursor over a divider with `cur_backs`; w_g1_no_black
+  part A has the between-frames switch, a resize in mode P and a lost trial, not the DPI change; part B
+  (PrintWindow) is not built; w_g1_lost has Present, ResizeBuffers (a smaller resize, the loss in
+  gy_begin) and Map, not CreateTexture2D-by-resize or the double resize, and no canary words; w_g1_start
+  checks one worker, the first GPU frame's atlas and "CPU wanted meanwhile", not a field snapshot;
+  g1_names has no stubs for a failing `IDXGIFactory2`, an `E_INVALIDARG` swap chain or a missing
+  `IDXGISwapChain2` (all three paths are built), no `GUICY_USE_CRT` and no `-ffast-math` build;
+  g1_lost_offscreen has Map, Map(READ) and CreateTexture2D (UpdateSubresource and CopyResource return
+  nothing to fail), not the out-of-memory F in a resize or a loss in gy_pixels' readback;
+  g1_images_change does not count uploads.
+- **gyrace** is a reduced race (see its section): 8 of the 14 cases, QPC wall time of gy_end only (no
+  QueryThreadCycleTime, no GPU timestamps), 3 runs of 60 frames, no -Os / -O2 comparison of the per-frame
+  functions. **gybench** was not re-run (the CPU path before / after the split and the pin, the noinline
+  cost, the QPC reads' cost).
+
+### Not seen (the first-port checklist; section 8 decision 1: no window on the user's screen)
+
+Each of these is **not seen**, and stays so until a GUICy window with `GUICY_RENDER=gpu` may be shown.
+(During the build an agent message relayed that the user now allows check B; the build agent's tools
+refused to put a window on the user's screen without the user's own word, so it was not run. The
+check is a small program away: one window with `WS_EX_NOACTIVATE`, `SW_SHOWNOACTIVATE`, screen
+captures from a second thread counting black pixels while it switches, is covered, minimized and
+resized by `SetWindowPos`.)
+
+- [ ] not seen: the mouse over the GPU child on a shown window (hover, clicks, drags of dividers and tile
+      titles reach the parent; the resize cursor over a divider).
+- [ ] not seen: no black frame at the C to P switch (the child's first Present over the parent's last BitBlt).
+- [ ] not seen: no black frame at the P to C switch, also after a resize made in mode P.
+- [ ] not seen: the real present cost on a shown window (every Present here is occluded).
+- [ ] not seen: the latency waitable's per-frame wait on S_OK presents (w_g1_wait cannot reach it here).
+- [ ] not seen: the child repainted after it was occluded (minimize and restore; another window covering
+      it fully and moving away).
+- [ ] not seen: live drag-resize of the window's edges and corner in mode P (no black or undefined strip
+      while dragging; the named fix, mode C for the length of a drag, is not built).
+- [ ] not seen: a real device removal (driver reset) on screen.
+
+### Open follow-ups
+
+- The visible check B above, when the user allows it.
+- gyrace in full (14 cases, 9 runs, thread cycles and GPU timestamps, -Os against -O2 for the per-frame
+  functions); gybench before / after the split and the pin.
+- The PS is 30 kB: a shared out-of-line kit (one call site per kind through a small `switch`) or a
+  2-step kit on devices whose start is within 2 ULP would cut it.
+- The missing test stubs listed above (DXGI 1.2 missing, swap chain refused, no IDXGISwapChain2, the
+  out-of-memory F, a loss in gy_pixels, canary words, PrintWindow part B).
+- WARP is refused by the blend check on this machine; if a WARP path is wanted for CI, it needs a
+  blend-free (shader-side) blend, which is its own step.

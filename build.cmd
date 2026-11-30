@@ -3,6 +3,9 @@ rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW targe
 rem   build.cmd          gytest.exe, gytest_full.exe and probe_dwrite.exe, plus build\guicy.o and guicy_full.o (the library alone)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
 rem   build.cmd examples examples\hello.c, fifteen.c and docks.c from a bare folder, with clang and with MinGW gcc
+rem   build.cmd native   G1's contraction-pin proofs (plans/g1.md 2.1, 4.3): -march=native builds with clang and gcc,
+rem                      the FMA scan, the closure of the set S, the gcc pin's disassembly diff; then run the
+rem                      gytest_native*.exe it lists (tools\fmascan.py does the object checks here)
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -16,6 +19,7 @@ set W=-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
 set D=
 if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
+if /i "%1"=="native" goto native
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -30,7 +34,20 @@ clang %CLANG_FLAGS% %W% -static -o build\gystress.exe bench\gystress.c -lgdi32 -
 rem the twin with speed's per-frame code compiled out (plans/speed.md 4.5): tools\speed_gate.py compares the two
 clang %CLANG_FLAGS% %W% -DGY__SPEED_OUT -static -o build\gystress_out.exe bench\gystress.c -lgdi32 -luser32 -lpsapi || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyspike.exe bench\gyspike.c -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32 || exit /b 1
+rem G1 (plans/g1.md): the shader tool and its check, the GPU objects (with and without the full build, and the
+rem drop GUICY_NO_GPU), the GPU test host, the demo with the GPU, the race bench; then tools\g1check.py (no D3D
+rem in a build without GUICY_GPU or with the drop, the imports)
+clang %CLANG_FLAGS% %W% -static -o build\gyshader.exe tools\gyshader.c || exit /b 1
+build\gyshader.exe --check || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gpu.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_TILING_FULL -c -o build\guicy_gpu_full.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_NO_GPU -c -o build\guicy_nogpu.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
+python -I tools\g1check.py || exit /b 1
 echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
+echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
 exit /b 0
 
 :examples
@@ -46,9 +63,48 @@ for %%C in (clang gcc) do (
 pushd work\exbuild\clang
 for %%F in (hello fifteen docks) do clang %CLANG_FLAGS% %W% -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
 clang %CLANG_FLAGS% %W% -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+rem G1: every example with GUICY_GPU too, the full build with it, C99, and the drop GUICY_NO_GPU
+for %%F in (hello fifteen docks) do clang %CLANG_FLAGS% %W% -DGUICY_GPU -static -mwindows -o %%F_gpu.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -DGUICY_GPU -DGUICY_TILING_FULL -static -mwindows -o hello_gpu_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -std=c99 -static -mwindows -o hello_c99.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -std=c99 -DGUICY_GPU -static -mwindows -o hello_gpu_c99.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -DGUICY_GPU -DGUICY_NO_GPU -static -mwindows -o hello_nogpu.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
 pushd work\exbuild\gcc
 for %%F in (hello fifteen docks) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -static -mwindows -o %%F.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
 "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_TILING_FULL -static -mwindows -o hello_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+for %%F in (hello fifteen docks) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_GPU -static -mwindows -o %%F_gpu.exe %%F.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_GPU -DGUICY_TILING_FULL -static -mwindows -o hello_gpu_full.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c99 -O2 -Wall -Wextra -Werror -static -mwindows -o hello_c99.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c99 -O2 -Wall -Wextra -Werror -DGUICY_GPU -static -mwindows -o hello_gpu_c99.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -DGUICY_GPU -DGUICY_NO_GPU -static -mwindows -o hello_nogpu.exe hello.c -lgdi32 -luser32 || (popd & exit /b 1)
 popd
 echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe docks.exe hello_full.exe
+echo built (G1) the same with GUICY_GPU (_gpu, hello_gpu_full), C99 (hello_c99, hello_gpu_c99), the drop (hello_nogpu)
+exit /b 0
+
+:native
+rem G1's contraction-pin proofs. clang: the pragma covers the whole implementation, so no function may hold an FMA and
+rem every golden holds; clang with -ffp-contract=fast ignores the pragma (reported only); gcc: GY__NOFMA on the set S
+set GCC="%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe"
+set GW=-std=c11 -O2 -Wall -Wextra -Werror
+rem (the gcc test hosts below are built without -Werror: gytest.c has format-truncation warnings under gcc; the library objects keep it;
+rem and with -Wa,-muse-unaligned-vector-move: MinGW gcc does not align the stack to 32 bytes for AVX locals on Win64)
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -DGUICY_TESTS -static -o build\gytest_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native_fast.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=fast -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu_native_fast.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+%GCC% %GW% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gcc_native.o guicy.h || exit /b 1
+%GCC% %GW% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGY__NOFMA_OFF -c -o build\guicy_gcc_native_nopin.o guicy.h || exit /b 1
+%GCC% %GW% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gcc.o guicy.h || exit /b 1
+%GCC% %GW% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGY__NOFMA_OFF -c -o build\guicy_gcc_nopin.o guicy.h || exit /b 1
+%GCC% -std=c11 -O2 -Wall -Wno-format-truncation -march=native -ffp-contract=fast -Wa,-muse-unaligned-vector-move -DGUICY_TESTS -static -o build\gytest_gcc_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+%GCC% -std=c11 -O2 -Wall -Wno-format-truncation -march=native -ffp-contract=fast -Wa,-muse-unaligned-vector-move -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu_gcc_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+python -I tools\fmascan.py scan build\guicy_native.o --all || exit /b 1
+python -I tools\fmascan.py scan build\guicy_native_fast.o
+python -I tools\fmascan.py scan build\guicy_gcc_native.o || exit /b 1
+python -I tools\fmascan.py closed || exit /b 1
+python -I tools\fmascan.py diff build\guicy_gcc.o build\guicy_gcc_nopin.o || exit /b 1
+python -I tools\fmascan.py diff build\guicy_gcc_native.o build\guicy_gcc_native_nopin.o || exit /b 1
+echo built (native) build\gytest_native.exe build\gytest_gpu_native_fast.exe build\gytest_gcc_native.exe build\gytest_gpu_gcc_native.exe
+exit /b 0

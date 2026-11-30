@@ -11,6 +11,10 @@
        GUICY_NO_ASM    no hand-written assembly (the one kernel that won its race, see BENCH.md)
        GUICY_NO_CRT    the program has no C library: GUICy defines memcpy, memset and memmove, which
                        the compiler calls for struct copies (GUICy itself calls no C library function)
+       GUICY_GPU       the hybrid GPU renderer (D3D11, loaded at run time; plans/g1.md): each kind of
+                       changed frame goes to the path that measured faster here. Compile the
+                       implementation as C, without fast-math (README "GPU renderer")
+       GUICY_NO_GPU    drops GUICY_GPU even where it is defined
 
    Pixels are premultiplied BGRA8 in a uint32_t: 0xAARRGGBB, so the bytes in memory are B, G, R, A.
    Colours are in sRGB space; blending is not linear (it matches what GDI shows).
@@ -32,6 +36,9 @@
    spinners, password / search / number fields, a multi-line text box). CPU renderer (scalar, SSE2,
    AVX2, byte-equal); see BENCH.md.
 */
+#ifdef GUICY_NO_GPU                            /* the drop wins over GUICY_GPU (plans/g1.md) */
+#undef GUICY_GPU
+#endif
 #ifndef GUICY_H
 #define GUICY_H
 
@@ -97,11 +104,30 @@ enum { GY_COL_BG, GY_COL_PANEL, GY_COL_CARD, GY_COL_BORDER, GY_COL_TEXT, GY_COL_
        GY_COL_DIVIDER, GY_COL_DIVIDER_HOT, GY_COL_TIP, GY_COL_SHADOW, GY_COL_COUNT };
 
 /* --- a window ------------------------------------------------------------------------------------ */
+/* the renderer (G1). Built in only with #define GUICY_GPU; without it everything is the CPU */
+enum {
+    GY_RENDER_AUTO = 0,     /* the default: hybrid; each frame class takes the path that measured
+                               faster here, and a race picks mode P or mode C */
+    GY_RENDER_CPU,          /* the CPU renderer only; no device is made */
+    GY_RENDER_GPU,          /* every changed frame on the GPU (mode P in a window) */
+    GY_RENDER_WARP,         /* GY_RENDER_GPU on Windows' software D3D11 (testing without a GPU) */
+    GY_RENDER_HYBRID_P,     /* hybrid, mode P forced (the GPU presents through a flip swap chain) */
+    GY_RENDER_HYBRID_C      /* hybrid, mode C forced (GDI presents; GPU frames are read back) */
+};
 typedef struct gy_desc {
     const char *title;                        /* UTF-8 */
     int w, h;                                 /* the client size at start */
     int min_w, min_h;                         /* the smallest the window may be dragged to */
+    int render;                               /* GY_RENDER_*; 0 = GY_RENDER_AUTO. The environment variable
+                                                 GUICY_RENDER (auto|hybrid|cpu|gpu|warp|hybrid-p|hybrid-c)
+                                                 wins over it, so a user can always force the CPU */
 } gy_desc;
+int gy_render_set(int render);                /* choose the renderer now; returns the one really in use
+                                                 (GY_RENDER_CPU without GUICY_GPU, with no usable GPU, or
+                                                 after two device losses). GUICY_RENDER still wins */
+const char *gy_renderer_name(void);           /* one plain line about what draws; never NULL */
+void gy_on_log(void (*fn)(const char *line, void *user), void *user);   /* where GUICy's log lines go
+                                                 (the renderer's pick and why); default OutputDebugStringA */
 int  gy_open(const gy_desc *d);               /* make the window; 1 on success */
 int  gy_frame(void);                          /* draw the last frame, sleep until something happens,
                                                  start the next; 0 when the window was closed */
@@ -583,6 +609,9 @@ typedef struct gy_stats {
     int hashed;                               /* this frame: instances hashed into tiles (0 on a same-list frame) */
     int presents;                             /* since start: pictures handed to the window (gy__present calls) */
     int leaves;                               /* since start: WM_MOUSELEAVE messages GUICy handled */
+    int gpu_frames;                           /* since start: changed frames the GPU drew (0 without GUICY_GPU) */
+    int gpu_mode;                             /* 0 no device, 'P' (the GPU presents) or 'C' (GDI presents) */
+    int gpu_lost;                             /* since start: device losses survived */
 } gy_stats;
 gy_stats gy_get_stats(void);
 const char *gy_last_error(void);              /* "" when there is none */
@@ -604,6 +633,26 @@ const char *gy_last_error(void);              /* "" when there is none */
 #include <stdarg.h>
 #include <immintrin.h>
 #include <cpuid.h>
+#ifdef GUICY_GPU
+#ifdef __cplusplus
+#error "GUICY_GPU: compile the GUICy implementation as C (the D3D calls use the C interfaces)"
+#endif
+#include <d3d11.h>
+#include <dxgi1_3.h>
+#endif
+/* the maths the GPU redoes must not be contracted into fused multiply-adds (plans/g1.md 2.1): clang
+   for the whole implementation; gcc on the set S only (GY__NOFMA), and only when FMA is available */
+#if defined(__clang__)
+#pragma float_control(push)
+#pragma clang fp contract(off)
+#endif
+#if defined(__GNUC__) && !defined(__clang__) && defined(__FMA__) && !defined(GY__NOFMA_OFF)   /* (OFF: the proof's twin) */
+#define GY__NOFMA __attribute__((optimize("fp-contract=off")))
+#define GY__NOFMA_ENTRY __attribute__((optimize("fp-contract=off"), noinline))
+#else
+#define GY__NOFMA
+#define GY__NOFMA_ENTRY
+#endif
 
 /* a rect in whole device pixels: everything inside GUICy (the public gy_rect is in DIPs) */
 typedef struct gy__ir { int x, y, w, h; } gy__ir;
@@ -980,10 +1029,22 @@ typedef struct gy__os_t {
     /* the clipboard (W3): every clipboard call goes through these, so a test never touches the real one */
     BOOL (WINAPI *clip_open)(HWND); BOOL (WINAPI *clip_close)(void); BOOL (WINAPI *clip_empty)(void);
     HANDLE (WINAPI *clip_get)(UINT); HANDLE (WINAPI *clip_set)(UINT, HANDLE);
+#ifdef GUICY_GPU
+    int (*remote)(void);                       /* G1: a remote desktop session (tests flip it) */
+    HRESULT (*adapter_desc)(IDXGIAdapter1 *, DXGI_ADAPTER_DESC1 *);   /* G1: the adapter's name and ids */
+#endif
 } gy__os_t;
 static UINT gy__dpi_of_monitor(HMONITOR m);
+#ifdef GUICY_GPU
+static int gy__remote_session(void) { return GetSystemMetrics(SM_REMOTESESSION) != 0; }
+static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { return a->lpVtbl->GetDesc1(a, d); }
+#endif
 static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, GetTickCount, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
-                          OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData };
+                          OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData
+#ifdef GUICY_GPU
+    , gy__remote_session, gy__adapter_desc1
+#endif
+};
 
 /* the monitor's DPI through shcore's GetDpiForMonitor when Windows has it (8.1 and later) */
 static UINT gy__dpi_of_monitor(HMONITOR m) {
@@ -1002,6 +1063,81 @@ typedef struct gy__sizes {
     int line;                                  /* a 1-DIP line: max(1, floor(scale + 0.5)) */
     int font_px;                               /* the theme font at this scale */
 } gy__sizes;
+
+#ifdef GUICY_GPU
+/* --- G1: the GPU renderer's state (plans/g1.md 2.2), one member g1 of the context -------------- */
+enum { GY__G1_SMALL, GY__G1_BIG, GY__G1_IMAGE, GY__G1_CLASSES };
+enum { GY__G1_OFF, GY__G1_STARTING, GY__G1_READY, GY__G1_DEAD };   /* DEAD: lost twice, or refused */
+enum { GY__G1_TOC_REMOTE = 1, GY__G1_TOC_USER, GY__G1_TOC_TRIAL, GY__G1_TOC_LOST, GY__G1_TOC_OOM };
+#define GY__G1_SAMPLES 15
+typedef struct gy__g1_cost {
+    float ms[2][GY__G1_SAMPLES];     /* [path: 0 CPU, 1 GPU] the last samples, a ring */
+    int n[2], at[2];
+    float c_ms[GY__G1_SAMPLES];      /* mode C only: the in-use path's cost + its BitBlt, a ring */
+    int c_n, c_at;
+    float g_ms[GY__G1_SAMPLES];      /* mode C only: the GPU draw without its readback (the trial's test) */
+    int g_n, g_at;
+    int path;                        /* the path this class uses now */
+    int wins;                        /* evaluations in a row the other path won */
+    int seen;                        /* changed frames of this class since the device became ready */
+} gy__g1_cost;
+typedef struct gy__g1_dev {          /* what the worker makes; only the worker writes it until it posts
+                                        GUICy.gpu, then only gy__g1_ready reads it (2.2) */
+    int want, warp;                  /* copied in by gy__g1_start before CreateThread */
+    HWND post_to;
+#ifdef GUICY_TESTS
+    int selftest_bad, worker_hold_ms, kit_bias;   /* the test hooks, copied in the same way */
+#endif
+    int ok, no_flip, blend_diff, kit_diff;
+    char adapter[128], why[160];
+    float setup_ms, selftest_ms;
+    HMODULE d3d11;                   /* LoadLibraryExW's result */
+    ID3D11Device *dev; ID3D11DeviceContext *ctx; IDXGIFactory2 *fac;
+    ID3D11VertexShader *vs, *vs_full; ID3D11PixelShader *ps, *ps_kit;
+    ID3D11BlendState *blend; ID3D11RasterizerState *rs;
+    ID3D11Buffer *cb;
+    ID3D11Texture2D *atlas; ID3D11ShaderResourceView *atlas_srv;   /* made empty; the first GPU frame fills it */
+} gy__g1_dev;
+typedef struct gy__g1_img { uint32_t gen; int state, off, words; } gy__g1_img;   /* state 1 on this device,
+                                        -2 never uploaded on this device, -3 no GPU memory for it */
+typedef struct gy__g1_t {
+    int want;                        /* GY_RENDER_* asked for (desc, gy_render_set, environment) */
+    int state, mode;                 /* GY__G1_*; 0, 'P' or 'C' */
+    int lost, no_flip, remote_off, dev_dead, to_c, px_stale, oom_logged, bg_logged, kind_logged, iconic, rel_noted;
+    char why[160], name[256], lost_why[96];
+    gy__g1_dev d;                    /* the live device, moved from made on the UI thread */
+    gy__g1_dev made;                 /* the worker's own result */
+    HANDLE worker;
+    ID3D11Buffer *ib, *clipb, *fdb, *imgb;   /* instances, clips, this frame's data (image maps, masks), images */
+    ID3D11ShaderResourceView *ib_srv, *clip_srv, *fd_srv, *img_srv;
+    int ib_cap, clip_cap, fd_cap, img_cap, img_used;   /* instances, clips, bytes, words, words */
+    gy__g1_img img_at[GY__IMAGES];
+    int atlas_lo[GY__MAX_PAGES], atlas_hi[GY__MAX_PAGES];    /* per glyph atlas page: rows [lo, hi) written since the last upload */
+    ID3D11Texture2D *frame, *staging;   /* F, the whole frame (render target), and its readback copy */
+    ID3D11RenderTargetView *frame_rtv;
+    int fw, fh, cbw, cbh;
+    HWND child; IDXGISwapChain1 *sc; ID3D11Texture2D *bb; HANDLE waitable;
+    int need_wait, presented, occl, sc_flags;
+    LONG_PTR parent_style;
+    const int *ord; int nord, ord_w, ord_h; int ord_frame;   /* this frame's draw order, for gy__g1_cpu_full */
+    int64_t img_px, qpf, race_px;        /* race_px: the frame's pixels when mode C's costs were taken */
+    int cls, timed, path, draws;     /* this frame: class (-1 none), timed, path in use; draw calls */
+    float draw_ms, present_ms, issue_ms;
+    gy__g1_cost cost[GY__G1_CLASSES];
+    struct { int on, frames, skipped; float cost_p, cost_c, spread; float c_med[GY__G1_CLASSES]; } trial;
+    int trial_backoff, switches;
+    float stall_max_ms;
+    int gpu_frames;
+#ifdef GUICY_TESTS
+    const char *fail_name; int fail_after; HRESULT fail_hr;   /* the device-loss hook */
+    int selftest_bad, worker_hold_ms, kit_bias, force_occl, force_path, cpu_full_refused, threads;
+    int waits, wait_timeouts, waits_idle; int64_t wait_qpc;
+    float (*fake_ms)(int cls, int path);   /* the chooser test's clock */
+    float fake_present;
+    int nev; char ev[64];            /* the order of events, one letter each (plans/g1.md 2.2) */
+#endif
+} gy__g1_t;
+#endif
 
 /* --- the context: one, implicit ---------------------------------------------------------------- */
 typedef struct gy__ctx {
@@ -1238,9 +1374,20 @@ typedef struct gy__ctx {
     void (*k_fill)(uint32_t *d, int n, uint32_t s);
     void (*k_row)(uint32_t *d, const uint32_t *s, int n);
     void (*k_glyph)(uint32_t *d, const unsigned char *cov, int n, uint32_t col);
+#ifdef GUICY_GPU
+    gy__g1_t g1;                               /* the GPU renderer (last, so a context swap carries it) */
+#endif
 } gy__ctx;
 
 static gy__ctx gy__c;
+#ifdef GUICY_GPU
+static void (*gy__log_fn)(const char *line, void *user);   /* gy_on_log: where log lines go */
+static void *gy__log_user;
+static int gy__g1_env(int r);
+static void gy__g1_reset_uploads(void);
+static void gy__g1_start(void);
+static void gy__g1_fresh_px(void);
+#endif
 static void gy__ask(int n);                    /* ask for n frames (the input path, below gy__handle) */
 #ifndef GUICY_NO_IME
 static int gy__ime_load(void);
@@ -1278,6 +1425,11 @@ static const gy_theme gy__theme_dark = {
 static const gy_theme *gy__test_theme;          /* gytest --old-theme: each context starts with this theme */
 static int gy__test_flat_select;                /* and with choices drawn flat, as before 2026-11-23 */
 static int gy__test_speed_off;                  /* gytest --speed-off: each context starts with gy_speed(0) */
+#ifdef GUICY_GPU
+static int gy__test_render = -1;                /* gytest_gpu: each context starts with this renderer (-1: the default) */
+static int gy__test_g1_skip_check;               /* gytest_gpu --warp: devices made without the start-up check */
+static void (*gy__test_blend_bad)(int x, int y, uint32_t d, uint32_t s, uint32_t want, uint32_t got);   /* debugging */
+#endif
 static int gy__test_no_more;                    /* gytest --no-more: no », no tab_menu key, no list (g2.md 2.6) */
 static int gy__test_more_count;                 /* strips that drew a » plus list openings, over every context */
 #define GY__MORE_COUNT() (gy__test_more_count++)
@@ -1557,6 +1709,16 @@ GY__SMALL static int gy__init(void) {
 #ifdef GUICY_TESTS
     if (gy__test_speed_off) gy__c.speed = 0;
 #endif
+#ifdef GUICY_GPU
+#ifdef GUICY_TESTS
+    if (gy__test_render >= 0) gy__c.g1.want = gy__test_render;
+    gy__c.g1.force_path = -1;
+    if (gy__test_g1_skip_check) gy__c.g1.selftest_bad = 9;
+#endif
+    gy__c.g1.want = gy__g1_env(gy__c.g1.want);
+    gy__c.g1.cls = -1;
+    gy__g1_reset_uploads();
+#endif
     gy__tile_keys_default();
     gy__zoom_keys_default();
     gy__c.ready = 1;
@@ -1582,6 +1744,9 @@ GY__SMALL int gy_offscreen(int w, int h) {
     gy__c.w = w; gy__c.h = h;
     gy__c.want_full = 1;
     gy_clear();
+#ifdef GUICY_GPU
+    gy__g1_start();                            /* off screen the device is made at once */
+#endif
     return 1;
 }
 
@@ -1592,7 +1757,11 @@ void gy_clear(void) {
 
 int gy_width(void) { return gy__c.w; }
 int gy_height(void) { return gy__c.h; }
+#ifdef GUICY_GPU
+const uint32_t *gy_pixels(void) { if (gy__c.g1.px_stale) gy__g1_fresh_px(); return gy__c.px; }
+#else
 const uint32_t *gy_pixels(void) { return gy__c.px; }
+#endif
 const gy_theme *gy_theme_get(void) { gy__init(); return &gy__c.theme; }
 void gy_theme_set(const gy_theme *t) {
     if (!gy__init()) return;
@@ -1601,6 +1770,13 @@ void gy_theme_set(const gy_theme *t) {
     gy__scale_apply();
 }
 const char *gy_last_error(void) { return gy__c.error; }
+#ifdef GUICY_GPU
+void gy_on_log(void (*fn)(const char *line, void *user), void *user) { gy__log_fn = fn; gy__log_user = user; }
+#else
+void gy_on_log(void (*fn)(const char *line, void *user), void *user) { (void)fn; (void)user; }   /* nothing logs */
+int gy_render_set(int render) { (void)render; return GY_RENDER_CPU; }
+const char *gy_renderer_name(void) { return "CPU only: built without GUICY_GPU"; }
+#endif
 void gy_error(const char *text) { gy__strcpy(gy__c.banner, text ? text : "", sizeof gy__c.banner); }
 
 gy_stats gy_get_stats(void) {
@@ -1610,6 +1786,11 @@ gy_stats gy_get_stats(void) {
     s.next_wake_ms = gy__c.anim_on ? gy__c.anim_at : 0;
     s.moves = gy__c.moves; s.moves_skipped = gy__c.moves_skipped; s.settles_skipped = gy__c.settles_skipped;
     s.same_lists = gy__c.same_lists; s.hashed = gy__c.hashed; s.presents = gy__c.presents; s.leaves = gy__c.leaves;
+#ifdef GUICY_GPU
+    s.gpu_frames = gy__c.g1.gpu_frames; s.gpu_mode = gy__c.g1.state == GY__G1_READY ? gy__c.g1.mode : 0; s.gpu_lost = gy__c.g1.lost;
+#else
+    s.gpu_frames = 0; s.gpu_mode = 0; s.gpu_lost = 0;
+#endif
     return s;
 }
 
@@ -1889,9 +2070,18 @@ static int gy__atlas_alloc(int w, int h, int *page, int *u, int *v) {
             gy__c.pages[gy__c.npages] = (unsigned char *)gy__arena_push(&gy__c.perm, GY__ATLAS * GY__ATLAS);
         if (!gy__c.pages[gy__c.npages]) { gy__set_error("GUICy ran out of memory for glyphs", NULL); return 0; }
         gy__memset(gy__c.pages[gy__c.npages], 0, GY__ATLAS * GY__ATLAS);
+#ifdef GUICY_GPU
+        gy__c.g1.atlas_lo[gy__c.npages] = 0; gy__c.g1.atlas_hi[gy__c.npages] = GY__ATLAS;   /* a page coming into use: wholly dirty */
+#endif
         gy__c.npages++; gy__c.shelf_x = 0; gy__c.shelf_y = 0; gy__c.shelf_h = 0;
     }
     *page = gy__c.npages - 1; *u = gy__c.shelf_x; *v = gy__c.shelf_y;
+#ifdef GUICY_GPU
+    {   gy__g1_t *g = &gy__c.g1;               /* the rows this block covers go to the GPU with its next frame */
+        if (*v < g->atlas_lo[*page]) g->atlas_lo[*page] = *v;
+        if (*v + h > g->atlas_hi[*page]) g->atlas_hi[*page] = *v + h;
+    }
+#endif
     gy__c.shelf_x += w + 1;
     if (h > gy__c.shelf_h) gy__c.shelf_h = h;
     return 1;
@@ -2150,7 +2340,7 @@ GY__SMALL static int gy__label_cut(int x, int y, int maxw, const char *s, const 
 }
 
 /* --- baked icons: drawn once into the atlas by distance to their strokes ------------------------ */
-static float gy__seg_dist2(float px, float py, float ax, float ay, float bx, float by) {   /* squared */
+GY__NOFMA static float gy__seg_dist2(float px, float py, float ax, float ay, float bx, float by) {   /* squared */
     float vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
     float t = (wx * vx + wy * vy) / (vx * vx + vy * vy);
     t = gy__maxf(0, gy__minf(1, t));
@@ -2163,7 +2353,7 @@ static float gy__seg_dist(float px, float py, float ax, float ay, float bx, floa
 
 /* one pixel of a line: the coverage is hw + 0.5 - distance; a pixel at R or more gets none, so its
    square root is skipped (a pixel just inside R gets under 1/510 coverage, which rounds to 0 too) */
-static void gy__line_px(uint32_t *d, float px, float py, const float *g, gy_color col) {
+GY__NOFMA static void gy__line_px(uint32_t *d, float px, float py, const float *g, gy_color col) {
     float d2 = gy__seg_dist2(px, py, g[0], g[1], g[2], g[3]), cov;
     if (d2 >= g[5]) return;
     cov = gy__clampf(g[4] + 0.5f - gy__sqrtf(d2), 0, 1);
@@ -4815,6 +5005,9 @@ static void gy__imagexy(int img, gy__ir r, int smooth) {
     if (!in) return;
     in->a = (uint32_t)img; in->b = gy__c.img[img].gen;
     in->c |= smooth ? 1u : 0u;
+#ifdef GUICY_GPU
+    if (smooth) gy__c.g1.img_px += (int64_t)r.w * r.h;   /* the image class (plans/g1.md 3.1) */
+#endif
 }
 
 void gy_image(int img, int w, int h) {
@@ -8353,7 +8546,7 @@ static gy__ir gy__isect(gy__ir a, gy__ir b) {
 }
 
 /* coverage of the pixel at (px, py) (its centre) by a rounded box; 0..255 */
-static uint32_t gy__box_cov(float px, float py, float cx, float cy, float hx, float hy, float r) {
+GY__NOFMA static uint32_t gy__box_cov(float px, float py, float cx, float cy, float hx, float hy, float r) {
     float qx, qy, d, ox, oy;
     if (hx <= 0 || hy <= 0) return 0;
     r = gy__minf(r, gy__minf(hx, hy));
@@ -8366,7 +8559,7 @@ static uint32_t gy__box_cov(float px, float py, float cx, float cy, float hx, fl
 }
 
 /* a box pixel's colour from its two coverages: the box (co) and the inside of its border (ci) */
-static uint32_t gy__box_mix(const gy__inst *in, uint32_t co, uint32_t ci) {
+GY__NOFMA static uint32_t gy__box_mix(const gy__inst *in, uint32_t co, uint32_t ci) {
     uint32_t s;
     if (in->border <= 0) return gy__scale(in->col0, co);
     s = gy__scale(in->col0, ci);
@@ -8379,7 +8572,7 @@ static uint32_t gy__box_mix(const gy__inst *in, uint32_t co, uint32_t ci) {
     return s;
 }
 
-static uint32_t gy__box_px(const gy__inst *in, float px, float py, float cx, float cy, float hx, float hy) {
+GY__NOFMA static uint32_t gy__box_px(const gy__inst *in, float px, float py, float cx, float cy, float hx, float hy) {
     uint32_t co = gy__box_cov(px, py, cx, cy, hx, hy, in->radius), ci = 0;
     if (in->border > 0) ci = gy__box_cov(px, py, cx, cy, hx - in->border, hy - in->border, gy__maxf(in->radius - in->border, 0));
     return gy__box_mix(in, co, ci);
@@ -8400,7 +8593,7 @@ typedef struct gy__corner {
 } gy__corner;
 static gy__corner gy__corners[GY__CORNER_KEYS];
 
-static const gy__corner *gy__corner_get(const gy__inst *in, int band, int cw) {
+GY__NOFMA static const gy__corner *gy__corner_get(const gy__inst *in, int band, int cw) {
     int r4 = (int)(in->radius * 4.0f), b4 = (int)(in->border * 4.0f), i, j, k;
     gy__corner *c;
     float hx, hy, rr, ri, bb;
@@ -8434,7 +8627,7 @@ static const gy__corner *gy__corner_get(const gy__inst *in, int band, int cw) {
     return c;
 }
 
-static void gy__draw_box_cpu(const gy__inst *in, gy__ir clip) {
+GY__NOFMA static void gy__draw_box_cpu(const gy__inst *in, gy__ir clip) {
     int x0 = gy__maxi(in->x0, clip.x), y0 = gy__maxi(in->y0, clip.y);
     int x1 = gy__mini(in->x1, clip.x + clip.w), y1 = gy__mini(in->y1, clip.y + clip.h);
     int n = x1 - x0, x, y, band, cw, lx1, rx0;
@@ -8527,7 +8720,7 @@ static void gy__draw_glyph_cpu(const gy__inst *in, gy__ir clip) {
                       page + (size_t)(in->v + y - in->y0) * GY__ATLAS + in->u + (x0 - in->x0), x1 - x0, in->col0);
 }
 
-static void gy__draw_line_cpu(const gy__inst *in, gy__ir clip) {
+GY__NOFMA static void gy__draw_line_cpu(const gy__inst *in, gy__ir clip) {
     int x0 = gy__maxi(in->x0, clip.x), y0 = gy__maxi(in->y0, clip.y);
     int x1 = gy__mini(in->x1, clip.x + clip.w), y1 = gy__mini(in->y1, clip.y + clip.h), x, y;
     float ax = in->border, ay = in->soft, bx = gy__bitsf(in->a), by = gy__bitsf(in->b), hw = in->radius;
@@ -8559,7 +8752,7 @@ static void gy__draw_line_cpu(const gy__inst *in, gy__ir clip) {
     }
 }
 
-static void gy__draw_image_cpu(const gy__inst *in, gy__ir clip) {
+GY__NOFMA static void gy__draw_image_cpu(const gy__inst *in, gy__ir clip) {
     int x0 = gy__maxi(in->x0, clip.x), y0 = gy__maxi(in->y0, clip.y);
     int x1 = gy__mini(in->x1, clip.x + clip.w), y1 = gy__mini(in->y1, clip.y + clip.h), x, y;
     const gy__image *im = &gy__c.img[in->a < GY__IMAGES ? in->a : 0];
@@ -8628,7 +8821,7 @@ static void gy__draw_mask_cpu(const gy__inst *in, gy__ir clip) {
         gy__c.k_glyph(gy__c.px + (size_t)y * gy__c.w + x0, m->cov + (size_t)(y - in->y0) * m->w + (x0 - in->x0), x1 - x0, in->col0);
 }
 
-static void gy__draw_inst(const gy__inst *in, gy__ir clip) {
+GY__NOFMA_ENTRY static void gy__draw_inst(const gy__inst *in, gy__ir clip) {
     if (in->kind == GY__K_BOX) gy__draw_box_cpu(in, clip);
     else if (in->kind == GY__K_MASK) gy__draw_mask_cpu(in, clip);
     else if (in->kind == GY__K_GLYPH) gy__draw_glyph_cpu(in, clip);
@@ -8661,6 +8854,16 @@ static int gy__same_list(void) {
     return 1;
 }
 
+static void gy__draw_cpu(const int *ord, int full, int nt);
+#ifdef GUICY_GPU
+static void gy__g1_frame(const int *ord, int full, int nt);
+static void gy__g1_present_step(void);
+static void gy__g1_end(void);
+static void gy__g1_fresh_px(void);
+#ifdef GUICY_TESTS
+static void gy__g1_ev(char e);
+#endif
+#endif
 /* 1 when it finished with the tile tables in place (a same list, a full redraw or a dirty-tile
    frame): then the list can be compared with next frame's; 0 on every early return */
 static int gy__render(void) {
@@ -8685,13 +8888,11 @@ static int gy__render(void) {
     for (i = 0; i < gy__c.ninst; i++) cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1) + 1]++;
     for (L = 1; L <= GY__LAYERS; L++) cnt[L] += cnt[L - 1];
     for (i = 0; i < gy__c.ninst; i++) ord[cnt[gy__mini(gy__inst_layer(&gy__c.inst[i]), GY__LAYERS - 1)]++] = i;
-    if (full) {                                /* everything, the plain way */
-        gy_clear();
-        for (k = 0; k < gy__c.ninst; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
+    if (!gy__c.tile_prev) {                    /* no tile tables: everything, the plain way */
+        gy__draw_cpu(ord, 1, nt);
         gy__c.dirty_tiles = nt;
-        if (gy__c.tile_prev) gy__c.want_full = 0;   /* the next frame can compare */
+        return 0;
     }
-    if (!gy__c.tile_prev) return 0;
     seed = gy__mix(0xC0FFEEull, gy__c.theme.bg);
     for (t = 0; t < nt; t++) gy__c.tile_cur[t] = seed;
     for (k = 0; k < gy__c.ninst; k++) {
@@ -8707,35 +8908,53 @@ static int gy__render(void) {
                     gy__c.tile_cur[t] = gy__mix(gy__c.tile_cur[t], h);
                 }
         }
-    if (!full) {
+    if (!full) {                               /* the hash pass decides; the draw step below draws */
         gy__c.dirty_tiles = 0;
         for (t = 0; t < nt; t++) {
             gy__c.tile_dirty[t] = gy__c.tile_cur[t] != gy__c.tile_prev[t];
-            if (gy__c.tile_dirty[t]) {         /* clear the changed tile to the background */
-                int yy, ax = (t % gy__c.tiles_x) * GY__TILE, ay = (t / gy__c.tiles_x) * GY__TILE;
-                int aw = gy__mini(GY__TILE, gy__c.w - ax), ah = gy__mini(GY__TILE, gy__c.h - ay);
-                for (yy = ay; yy < ay + ah; yy++) gy__c.k_fill(gy__c.px + (size_t)yy * gy__c.w + ax, aw, gy__c.theme.bg);
-                gy__c.dirty_tiles++;
-            }
+            gy__c.dirty_tiles += gy__c.tile_dirty[t];
         }
-        if (gy__c.dirty_tiles * 2 > nt) {      /* most tiles changed: one plain full redraw is cheaper (same pixels) */
-            gy_clear();
-            for (k = 0; k < gy__c.ninst; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
-        } else if (gy__c.dirty_tiles)
-            for (k = 0; k < gy__c.ninst; k++) {
-                    const gy__inst *in = &gy__c.inst[ord[k]];
-                    gy__ir clip = gy__c.clips[in->clip], tr;
-                    if (!gy__inst_box(in, clip, &x0, &y0, &x1, &y1)) continue;
-                    for (ty = y0 / GY__TILE; ty <= (y1 - 1) / GY__TILE; ty++)
-                        for (tx = x0 / GY__TILE; tx <= (x1 - 1) / GY__TILE; tx++) {
-                            if (!gy__c.tile_dirty[ty * gy__c.tiles_x + tx]) continue;
-                            tr.x = tx * GY__TILE; tr.y = ty * GY__TILE; tr.w = GY__TILE; tr.h = GY__TILE;
-                            gy__draw_inst(in, gy__isect(clip, tr));
-                        }
-                }
-    } else for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
+    } else {
+        for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
+        gy__c.dirty_tiles = nt;
+        gy__c.want_full = 0;                   /* the next frame can compare */
+    }
+#ifdef GUICY_GPU
+    gy__g1_frame(ord, full, nt);               /* the path this frame's class uses (plans/g1.md 2.5) */
+#else
+    gy__draw_cpu(ord, full, nt);
+#endif
     for (t = 0; t < nt; t++) gy__c.tile_prev[t] = gy__c.tile_cur[t];
     return 1;
+}
+
+/* the CPU's draw step: everything (a full frame, or most tiles changed: the same pixels), or each
+   dirty tile cleared to the background and drawn again */
+static void gy__draw_cpu(const int *ord, int full, int nt) {
+    int k, t, tx, ty, x0, y0, x1, y1;
+    if (full || gy__c.dirty_tiles * 2 > nt) {
+        gy_clear();
+        for (k = 0; k < gy__c.ninst; k++) gy__draw_inst(&gy__c.inst[ord[k]], gy__c.clips[gy__c.inst[ord[k]].clip]);
+        return;
+    }
+    if (!gy__c.dirty_tiles) return;
+    for (t = 0; t < nt; t++)
+        if (gy__c.tile_dirty[t]) {             /* clear the changed tile to the background */
+            int yy, ax = (t % gy__c.tiles_x) * GY__TILE, ay = (t / gy__c.tiles_x) * GY__TILE;
+            int aw = gy__mini(GY__TILE, gy__c.w - ax), ah = gy__mini(GY__TILE, gy__c.h - ay);
+            for (yy = ay; yy < ay + ah; yy++) gy__c.k_fill(gy__c.px + (size_t)yy * gy__c.w + ax, aw, gy__c.theme.bg);
+        }
+    for (k = 0; k < gy__c.ninst; k++) {
+        const gy__inst *in = &gy__c.inst[ord[k]];
+        gy__ir clip = gy__c.clips[in->clip], tr;
+        if (!gy__inst_box(in, clip, &x0, &y0, &x1, &y1)) continue;
+        for (ty = y0 / GY__TILE; ty <= (y1 - 1) / GY__TILE; ty++)
+            for (tx = x0 / GY__TILE; tx <= (x1 - 1) / GY__TILE; tx++) {
+                if (!gy__c.tile_dirty[ty * gy__c.tiles_x + tx]) continue;
+                tr.x = tx * GY__TILE; tr.y = ty * GY__TILE; tr.w = GY__TILE; tr.h = GY__TILE;
+                gy__draw_inst(in, gy__isect(clip, tr));
+            }
+    }
 }
 
 void gy_tiles(int on) { gy__c.tiles_off = !on; gy__c.want_full = 1; }
@@ -8785,6 +9004,9 @@ void gy_again(void) { gy__c.again = 1; }
 void gy_end(void) {
     int i;
     if (!gy__c.ready || !gy__c.px) return;
+#if defined(GUICY_GPU) && defined(GUICY_TESTS)
+    gy__g1_ev('E');
+#endif
     if (gy__c.ir_open) gy__items_close("gy_end");   /* P1: a row, then docks and panes the app left open */
     while (gy__c.nlay > 1 && (GY__L.kind == GY__L_DOCK || GY__L.kind == GY__L_PANE_N)) {
         if (GY__L.kind == GY__L_DOCK) { gy_dock_end(); gy__set_error("gy_dock", "left open, no gy_dock_end"); }
@@ -8861,7 +9083,12 @@ void gy_end(void) {
             gy__c.w_prev = gy__c.w; gy__c.h_prev = gy__c.h; gy__c.bg_prev = gy__c.theme.bg;
         } else gy__c.inst_prev = NULL;
         gy__c.frames++;
+#ifdef GUICY_GPU
+        if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__g1_present_step(); }   /* the one place that presents */
+        gy__g1_end();
+#else
         if (gy__c.dirty_tiles) { gy__c.frames_drawn++; if (gy__c.hwnd) gy__present(); }
+#endif
     }
     if (gy__c.hit_w) gy__c.nhits[gy__c.hcur] = (int)(gy__c.hit_w - gy__c.hits[gy__c.hcur]);
     gy__c.hit_w = gy__c.hit_end = NULL;        /* no frame: nothing is recorded (a test outside a frame goes nowhere) */
@@ -8902,6 +9129,9 @@ static void gy__present(void) {
     ReleaseDC(gy__c.hwnd, wdc);
 }
 
+#ifdef GUICY_GPU
+static void gy__g1_resize(int w, int h);
+#endif
 GY__SMALL static int gy__dib(int w, int h) {
     BITMAPINFO bi;
     void *bits = NULL;
@@ -8918,8 +9148,3089 @@ GY__SMALL static int gy__dib(int w, int h) {
     if (gy__c.dib) DeleteObject(gy__c.dib);
     gy__c.dib = nb; gy__c.px = (uint32_t *)bits; gy__c.w = w; gy__c.h = h;
     gy__c.want_full = 1;
+#ifdef GUICY_GPU
+    gy__g1_resize(w, h);                       /* mode P: the child and its buffers (a loss here is only marked) */
+#endif
     return 1;
 }
+
+/* ================================================================================================
+   G1: the hybrid GPU renderer (GUICY_GPU; plans/g1.md). D3D11 at feature level 11.0, loaded at run
+   time (only d3d11.dll; every DXGI object comes from the device). The GPU draws GUICy's own 48-byte
+   instance list with one shader pair into F, a texture of the whole frame. Each changed frame is a
+   class (small, big, image); each class takes the path that measured faster here. Mode C: GDI still
+   presents (GPU frames are read back into the DIB); mode P: a flip swap chain on a child window
+   presents. Both paths give the CPU's pixels (shaders/guicy.hlsl redoes the CPU's maths; division,
+   square root and blending are checked on each device at start-up). No COBJMACROS: every call is
+   p->lpVtbl->Method(p, ...).
+   ================================================================================================ */
+#ifdef GUICY_GPU
+/* GY__SHADERS BEGIN (tools/gyshader.c writes this) */
+#define GY__G1_INST_STRIDE 48
+#define GY__G1_OFF_XY0 0
+#define GY__G1_OFF_XY1 4
+#define GY__G1_OFF_UV 8
+#define GY__G1_OFF_CKP 12
+#define GY__G1_OFF_COL0 16
+#define GY__G1_OFF_COL1 20
+#define GY__G1_OFF_RADIUS 24
+#define GY__G1_OFF_BORDER 28
+#define GY__G1_OFF_SOFT 32
+#define GY__G1_OFF_A 36
+#define GY__G1_OFF_B 40
+#define GY__G1_OFF_C 44
+static const unsigned char gy__g1_vs[1204] = {
+    68,88,66,67,3,18,240,97,7,249,194,166,175,11,10,253,142,160,11,71,1,0,0,0,
+    180,4,0,0,3,0,0,0,44,0,0,0,136,0,0,0,216,0,0,0,73,83,71,78,
+    84,0,0,0,2,0,0,0,8,0,0,0,56,0,0,0,0,0,0,0,6,0,0,0,
+    1,0,0,0,0,0,0,0,1,1,0,0,68,0,0,0,0,0,0,0,8,0,0,0,
+    1,0,0,0,1,0,0,0,1,1,0,0,83,86,95,86,101,114,116,101,120,73,68,0,
+    83,86,95,73,110,115,116,97,110,99,101,73,68,0,171,171,79,83,71,78,72,0,0,0,
+    2,0,0,0,8,0,0,0,56,0,0,0,0,0,0,0,1,0,0,0,3,0,0,0,
+    0,0,0,0,15,0,0,0,68,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,
+    1,0,0,0,1,14,0,0,83,86,95,80,111,115,105,116,105,111,110,0,73,68,0,171,
+    83,72,69,88,212,3,0,0,80,0,1,0,245,0,0,0,106,8,0,1,89,0,0,4,
+    70,142,32,0,0,0,0,0,1,0,0,0,162,0,0,4,0,112,16,0,0,0,0,0,
+    48,0,0,0,162,0,0,4,0,112,16,0,1,0,0,0,16,0,0,0,96,0,0,4,
+    18,16,16,0,0,0,0,0,6,0,0,0,96,0,0,4,18,16,16,0,1,0,0,0,
+    8,0,0,0,103,0,0,4,242,32,16,0,0,0,0,0,1,0,0,0,101,0,0,3,
+    18,32,16,0,1,0,0,0,104,0,0,2,4,0,0,0,167,0,8,139,2,131,1,128,
+    131,153,25,0,18,0,16,0,0,0,0,0,10,16,16,0,1,0,0,0,1,64,0,0,
+    12,0,0,0,6,112,16,0,0,0,0,0,138,0,16,9,34,0,16,0,0,0,0,0,
+    1,64,0,0,8,0,0,0,1,64,0,0,16,0,0,0,10,0,16,0,0,0,0,0,
+    1,0,8,7,18,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,
+    255,255,0,0,167,0,120,139,2,131,0,128,131,153,25,0,242,0,16,0,1,0,0,0,
+    10,0,16,0,0,0,0,0,1,64,0,0,0,0,0,0,70,126,16,0,1,0,0,0,
+    79,0,8,7,18,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,1,64,0,0,
+    6,0,0,0,30,0,48,7,98,0,16,0,0,0,0,0,166,11,16,0,1,0,0,0,
+    6,1,16,0,1,0,0,0,167,0,96,139,2,131,1,128,131,153,25,0,194,0,16,0,
+    1,0,0,0,10,16,16,0,1,0,0,0,1,64,0,0,0,0,0,0,6,116,16,0,
+    0,0,0,0,139,0,40,15,82,0,16,0,2,0,0,0,2,64,0,0,16,0,0,0,
+    0,0,0,0,16,0,0,0,0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,166,11,16,0,1,0,0,0,42,0,80,10,162,0,16,0,
+    2,0,0,0,166,14,16,0,1,0,0,0,2,64,0,0,0,0,0,0,16,0,0,0,
+    0,0,0,0,16,0,0,0,37,0,96,7,194,0,16,0,3,0,0,0,86,9,16,0,
+    0,0,0,0,166,14,16,0,2,0,0,0,36,0,24,7,50,0,16,0,3,0,0,0,
+    70,0,16,0,1,0,0,0,70,0,16,0,2,0,0,0,55,0,120,9,242,0,16,0,
+    0,0,0,0,6,0,16,0,0,0,0,0,70,14,16,0,3,0,0,0,70,14,16,0,
+    2,0,0,0,37,0,96,8,194,0,16,0,0,0,0,0,166,14,16,0,0,0,0,0,
+    166,142,32,0,0,0,0,0,0,0,0,0,36,0,24,10,50,0,16,0,0,0,0,0,
+    70,0,16,0,0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,33,0,24,7,50,0,16,0,1,0,0,0,70,0,16,0,0,0,0,0,
+    230,10,16,0,0,0,0,0,60,0,8,7,18,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,10,0,16,0,1,0,0,0,55,0,96,9,194,0,16,0,0,0,0,0,
+    6,0,16,0,1,0,0,0,6,4,16,0,0,0,0,0,166,14,16,0,0,0,0,0,
+    1,0,24,10,50,0,16,0,1,0,0,0,6,16,16,0,0,0,0,0,2,64,0,0,
+    1,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,55,0,24,9,50,0,16,0,
+    0,0,0,0,70,0,16,0,1,0,0,0,230,10,16,0,0,0,0,0,70,0,16,0,
+    0,0,0,0,43,0,24,5,50,0,16,0,0,0,0,0,70,0,16,0,0,0,0,0,
+    56,0,24,8,50,0,16,0,0,0,0,0,70,0,16,0,0,0,0,0,70,128,32,0,
+    0,0,0,0,0,0,0,0,0,0,8,7,18,32,16,0,0,0,0,0,10,0,16,0,
+    0,0,0,0,1,64,0,0,0,0,128,191,0,0,16,8,34,32,16,0,0,0,0,0,
+    26,0,16,128,65,0,0,0,0,0,0,0,1,64,0,0,0,0,128,63,54,0,96,8,
+    194,32,16,0,0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,128,63,54,0,8,5,18,32,16,0,1,0,0,0,10,16,16,0,1,0,0,0,
+    62,0,0,1
+};
+static const unsigned char gy__g1_ps[30856] = {
+    68,88,66,67,208,63,110,233,162,16,43,19,87,113,200,92,179,6,132,39,1,0,0,0,
+    136,120,0,0,3,0,0,0,44,0,0,0,124,0,0,0,176,0,0,0,73,83,71,78,
+    72,0,0,0,2,0,0,0,8,0,0,0,56,0,0,0,0,0,0,0,1,0,0,0,
+    3,0,0,0,0,0,0,0,15,3,0,0,68,0,0,0,0,0,0,0,0,0,0,0,
+    1,0,0,0,1,0,0,0,1,1,0,0,83,86,95,80,111,115,105,116,105,111,110,0,
+    73,68,0,171,79,83,71,78,44,0,0,0,1,0,0,0,8,0,0,0,32,0,0,0,
+    0,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,15,0,0,0,83,86,95,84,
+    97,114,103,101,116,0,171,171,83,72,69,88,208,119,0,0,80,0,0,0,244,29,0,0,
+    106,8,0,1,89,0,0,4,70,142,32,0,0,0,0,0,2,0,0,0,162,0,0,4,
+    0,112,16,0,0,0,0,0,48,0,0,0,88,64,0,4,0,112,16,0,2,0,0,0,
+    68,68,0,0,161,0,0,3,0,112,16,0,3,0,0,0,161,0,0,3,0,112,16,0,
+    4,0,0,0,100,32,0,4,50,16,16,0,0,0,0,0,1,0,0,0,98,8,0,3,
+    18,16,16,0,1,0,0,0,101,0,0,3,242,32,16,0,0,0,0,0,104,0,0,2,
+    12,0,0,0,105,0,0,4,0,0,0,0,2,0,0,0,4,0,0,0,167,0,120,139,
+    2,131,1,128,131,153,25,0,242,0,16,0,0,0,0,0,10,16,16,0,1,0,0,0,
+    1,64,0,0,0,0,0,0,70,126,16,0,0,0,0,0,167,0,120,139,2,131,1,128,
+    131,153,25,0,242,0,16,0,1,0,0,0,10,16,16,0,1,0,0,0,1,64,0,0,
+    16,0,0,0,70,126,16,0,0,0,0,0,27,0,24,5,50,0,16,0,2,0,0,0,
+    70,16,16,0,0,0,0,0,138,0,32,9,66,0,16,0,2,0,0,0,1,64,0,0,
+    8,0,0,0,1,64,0,0,16,0,0,0,58,0,16,0,0,0,0,0,32,0,64,7,
+    130,0,16,0,2,0,0,0,42,0,16,0,2,0,0,0,1,64,0,0,1,0,0,0,
+    31,0,4,3,58,0,16,0,2,0,0,0,29,0,24,10,50,0,16,0,3,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,230,10,16,0,
+    1,0,0,0,1,0,64,7,130,0,16,0,2,0,0,0,26,0,16,0,3,0,0,0,
+    10,0,16,0,3,0,0,0,31,0,0,3,58,0,16,0,2,0,0,0,139,0,40,15,
+    82,0,16,0,3,0,0,0,2,64,0,0,16,0,0,0,0,0,0,0,16,0,0,0,
+    0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    6,1,16,0,0,0,0,0,42,0,24,10,50,0,16,0,4,0,0,0,70,0,16,0,
+    0,0,0,0,2,64,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,
+    30,0,64,8,130,0,16,0,2,0,0,0,10,0,16,128,65,0,0,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,49,0,64,7,130,0,16,0,3,0,0,0,58,0,16,0,
+    1,0,0,0,42,0,16,0,1,0,0,0,1,0,32,7,66,0,16,0,4,0,0,0,
+    42,0,16,0,1,0,0,0,58,0,16,0,3,0,0,0,59,0,64,5,130,0,16,0,
+    3,0,0,0,58,0,16,0,3,0,0,0,1,0,64,7,130,0,16,0,3,0,0,0,
+    58,0,16,0,1,0,0,0,58,0,16,0,3,0,0,0,60,0,64,7,130,0,16,0,
+    3,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,0,0,64,7,
+    130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,1,64,0,0,0,0,128,63,
+    27,0,64,5,130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,0,0,32,7,
+    66,0,16,0,4,0,0,0,58,0,16,0,1,0,0,0,42,0,16,0,1,0,0,0,
+    27,0,32,5,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,30,0,32,7,
+    66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,3,0,0,0,
+    41,0,64,7,130,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,
+    1,0,0,0,33,0,64,7,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,
+    58,0,16,0,2,0,0,0,55,0,32,9,66,0,16,0,4,0,0,0,58,0,16,0,
+    4,0,0,0,58,0,16,0,2,0,0,0,42,0,16,0,4,0,0,0,30,0,64,7,
+    130,0,16,0,4,0,0,0,10,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    34,0,64,7,130,0,16,0,4,0,0,0,10,0,16,0,2,0,0,0,58,0,16,0,
+    4,0,0,0,30,0,32,8,66,0,16,0,4,0,0,0,42,0,16,0,3,0,0,0,
+    42,0,16,128,65,0,0,0,4,0,0,0,33,0,32,7,66,0,16,0,4,0,0,0,
+    10,0,16,0,2,0,0,0,42,0,16,0,4,0,0,0,60,0,32,7,66,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,30,0,64,7,
+    130,0,16,0,4,0,0,0,58,0,16,0,3,0,0,0,10,0,16,0,4,0,0,0,
+    33,0,64,7,130,0,16,0,4,0,0,0,26,0,16,0,2,0,0,0,58,0,16,0,
+    4,0,0,0,30,0,64,8,130,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,
+    3,0,0,0,26,0,16,0,4,0,0,0,34,0,64,7,130,0,16,0,3,0,0,0,
+    26,0,16,0,2,0,0,0,58,0,16,0,3,0,0,0,1,0,64,7,130,0,16,0,
+    3,0,0,0,58,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,59,0,64,5,
+    130,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,0,64,7,130,0,16,0,
+    4,0,0,0,58,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,31,0,0,3,
+    58,0,16,0,4,0,0,0,30,0,8,7,18,0,16,0,3,0,0,0,42,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,43,0,8,5,18,0,16,0,3,0,0,0,
+    10,0,16,0,3,0,0,0,30,0,32,7,66,0,16,0,3,0,0,0,26,0,16,0,
+    4,0,0,0,10,0,16,0,4,0,0,0,43,0,32,5,66,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,56,0,40,10,82,0,16,0,3,0,0,0,6,2,16,0,
+    3,0,0,0,2,64,0,0,0,0,0,63,0,0,0,0,0,0,0,63,0,0,0,0,
+    43,0,64,5,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,56,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,0,0,0,63,
+    30,0,8,8,18,0,16,0,4,0,0,0,10,0,16,128,65,0,0,0,4,0,0,0,
+    26,0,16,0,4,0,0,0,43,0,8,5,18,0,16,0,4,0,0,0,10,0,16,0,
+    4,0,0,0,56,0,8,7,18,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,63,43,0,80,5,162,0,16,0,4,0,0,0,6,4,16,0,
+    2,0,0,0,0,0,80,10,162,0,16,0,4,0,0,0,86,13,16,0,4,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,63,0,0,0,0,0,0,0,63,55,0,16,9,
+    34,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,
+    10,0,16,0,3,0,0,0,55,0,64,9,130,0,16,0,3,0,0,0,58,0,16,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,54,0,8,6,
+    18,48,32,0,0,0,0,0,0,0,0,0,1,64,0,0,0,0,0,0,54,0,8,6,
+    18,48,32,0,0,0,0,0,1,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,
+    66,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,1,0,0,0,
+    55,0,32,9,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,
+    2,0,0,0,1,64,0,0,1,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,
+    58,0,16,128,65,0,0,0,1,0,0,0,42,0,16,0,1,0,0,0,49,0,8,7,
+    18,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,4,0,0,0,
+    1,0,64,7,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,10,0,16,0,
+    5,0,0,0,0,0,8,8,18,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,
+    3,0,0,0,26,0,16,0,4,0,0,0,49,0,16,7,34,0,16,0,4,0,0,0,
+    10,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,54,0,8,6,18,0,16,0,
+    5,0,0,0,10,0,16,128,65,0,0,0,3,0,0,0,1,0,8,7,18,0,16,0,
+    5,0,0,0,26,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,59,0,16,5,
+    34,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,1,0,8,7,18,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,26,0,16,0,4,0,0,0,60,0,8,7,
+    18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,10,0,16,0,5,0,0,0,
+    0,0,32,8,66,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,49,0,64,7,130,0,16,0,3,0,0,0,42,0,16,0,
+    3,0,0,0,1,64,0,0,0,0,0,0,54,0,16,6,34,0,16,0,4,0,0,0,
+    42,0,16,128,65,0,0,0,3,0,0,0,1,0,16,7,34,0,16,0,4,0,0,0,
+    58,0,16,0,3,0,0,0,26,0,16,0,4,0,0,0,59,0,64,5,130,0,16,0,
+    3,0,0,0,58,0,16,0,3,0,0,0,1,0,32,7,66,0,16,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,60,0,32,7,66,0,16,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,26,0,16,0,4,0,0,0,55,0,64,10,
+    130,0,16,0,3,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,1,64,0,0,
+    2,0,0,0,1,64,0,0,1,0,0,0,54,0,16,5,34,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,48,0,0,1,80,0,8,7,18,0,16,0,5,0,0,0,
+    26,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,3,0,4,3,10,0,16,0,
+    5,0,0,0,55,0,8,10,18,0,16,0,5,0,0,0,26,0,16,0,4,0,0,0,
+    58,0,16,128,65,0,0,0,1,0,0,0,1,64,0,0,0,0,0,128,0,0,16,7,
+    34,0,16,0,5,0,0,0,58,0,16,0,2,0,0,0,10,0,16,0,5,0,0,0,
+    0,0,8,7,18,0,16,0,5,0,0,0,10,0,16,0,4,0,0,0,10,0,16,0,
+    5,0,0,0,29,0,96,10,194,0,16,0,5,0,0,0,2,64,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,86,1,16,0,5,0,0,0,60,0,32,7,
+    66,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,
+    31,0,0,3,42,0,16,0,5,0,0,0,55,0,32,9,66,0,16,0,5,0,0,0,
+    26,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,42,0,16,0,1,0,0,0,
+    49,0,64,7,130,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,1,0,8,7,18,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,59,0,64,5,130,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,1,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,60,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,10,0,16,0,6,0,0,0,49,0,8,7,18,0,16,0,6,0,0,0,
+    42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,1,0,32,7,66,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,10,0,16,0,6,0,0,0,59,0,8,5,
+    18,0,16,0,6,0,0,0,10,0,16,0,6,0,0,0,1,0,64,7,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,0,6,0,0,0,60,0,32,7,
+    66,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,
+    0,0,24,8,50,0,16,0,5,0,0,0,166,10,16,128,65,0,0,0,5,0,0,0,
+    70,0,16,0,5,0,0,0,0,0,24,8,50,0,16,0,5,0,0,0,38,10,16,0,
+    3,0,0,0,70,0,16,128,65,0,0,0,5,0,0,0,49,0,64,7,130,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,0,26,0,16,0,5,0,0,0,1,0,64,7,
+    130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    49,0,8,7,18,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,10,0,16,0,
+    5,0,0,0,1,0,8,7,18,0,16,0,6,0,0,0,10,0,16,0,5,0,0,0,
+    10,0,16,0,6,0,0,0,56,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,56,0,8,7,18,0,16,0,6,0,0,0,
+    10,0,16,0,6,0,0,0,10,0,16,0,6,0,0,0,0,0,64,7,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,0,6,0,0,0,1,0,8,7,
+    18,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,255,255,255,127,
+    60,0,16,7,34,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,64,0,80,0,64,7,130,0,16,0,6,0,0,0,1,64,0,0,0,0,128,127,
+    10,0,16,0,6,0,0,0,31,0,4,3,58,0,16,0,6,0,0,0,32,0,8,7,
+    18,0,16,0,6,0,0,0,10,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,
+    32,0,64,7,130,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,128,127,60,0,8,7,18,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,
+    10,0,16,0,6,0,0,0,55,0,16,9,34,0,16,0,6,0,0,0,10,0,16,0,
+    6,0,0,0,58,0,16,0,5,0,0,0,26,0,16,0,6,0,0,0,31,0,0,3,
+    10,0,16,0,6,0,0,0,1,0,8,7,18,0,16,0,6,0,0,0,58,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,128,31,0,0,3,10,0,16,0,6,0,0,0,
+    75,0,64,5,130,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,54,0,16,5,
+    34,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,54,0,8,5,18,0,16,0,
+    7,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,80,0,16,7,34,0,16,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,3,0,0,0,3,0,4,3,
+    26,0,16,0,7,0,0,0,30,0,16,8,34,0,16,0,7,0,0,0,26,0,16,0,
+    6,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,55,0,16,9,34,0,16,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,26,0,16,0,7,0,0,0,26,0,16,0,
+    6,0,0,0,54,0,16,5,34,0,16,0,6,0,0,0,26,0,16,0,7,0,0,0,
+    54,0,32,5,66,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,
+    80,0,32,7,66,0,16,0,7,0,0,0,42,0,16,0,6,0,0,0,1,64,0,0,
+    3,0,0,0,3,0,4,3,42,0,16,0,7,0,0,0,56,0,32,7,66,0,16,0,
+    7,0,0,0,26,0,16,0,6,0,0,0,26,0,16,0,6,0,0,0,56,0,64,7,
+    130,0,16,0,7,0,0,0,26,0,16,0,6,0,0,0,1,64,0,0,0,8,128,69,
+    0,0,8,8,18,0,16,0,8,0,0,0,26,0,16,128,65,0,0,0,6,0,0,0,
+    58,0,16,0,7,0,0,0,0,0,64,8,130,0,16,0,7,0,0,0,58,0,16,0,
+    7,0,0,0,10,0,16,128,65,0,0,0,8,0,0,0,0,0,8,8,18,0,16,0,
+    8,0,0,0,26,0,16,0,6,0,0,0,58,0,16,128,65,0,0,0,7,0,0,0,
+    56,0,16,7,34,0,16,0,8,0,0,0,58,0,16,0,7,0,0,0,58,0,16,0,
+    7,0,0,0,0,0,16,8,34,0,16,0,8,0,0,0,42,0,16,128,65,0,0,0,
+    7,0,0,0,26,0,16,0,8,0,0,0,56,0,64,7,130,0,16,0,7,0,0,0,
+    58,0,16,0,7,0,0,0,10,0,16,0,8,0,0,0,0,0,16,7,34,0,16,0,
+    8,0,0,0,58,0,16,0,7,0,0,0,26,0,16,0,8,0,0,0,0,0,64,7,
+    130,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,26,0,16,0,8,0,0,0,
+    56,0,8,7,18,0,16,0,8,0,0,0,10,0,16,0,8,0,0,0,10,0,16,0,
+    8,0,0,0,0,0,64,7,130,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,
+    10,0,16,0,8,0,0,0,30,0,8,7,18,0,16,0,8,0,0,0,26,0,16,0,
+    6,0,0,0,1,64,0,0,1,0,0,0,0,0,32,8,66,0,16,0,8,0,0,0,
+    26,0,16,128,65,0,0,0,6,0,0,0,10,0,16,0,8,0,0,0,56,0,64,7,
+    130,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,1,64,0,0,0,0,0,63,
+    56,0,32,7,66,0,16,0,8,0,0,0,26,0,16,0,6,0,0,0,42,0,16,0,
+    8,0,0,0,56,0,64,7,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,0,0,8,8,18,0,16,0,9,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,16,7,34,0,16,0,
+    9,0,0,0,42,0,16,0,7,0,0,0,10,0,16,0,9,0,0,0,0,0,32,8,
+    66,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,0,0,32,9,66,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,
+    7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,16,8,34,0,16,0,
+    9,0,0,0,58,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,
+    0,0,32,7,66,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,26,0,16,0,
+    9,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,42,0,16,0,7,0,0,0,
+    58,0,16,128,65,0,0,0,7,0,0,0,0,0,32,7,66,0,16,0,9,0,0,0,
+    58,0,16,0,7,0,0,0,26,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,
+    9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,26,0,16,0,9,0,0,0,
+    0,0,64,9,130,0,16,0,7,0,0,0,58,0,16,128,65,0,0,0,7,0,0,0,
+    58,0,16,128,65,0,0,0,9,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,
+    42,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,32,7,
+    66,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,
+    0,0,64,7,130,0,16,0,7,0,0,0,10,0,16,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,0,0,32,8,66,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,
+    9,0,0,0,58,0,16,0,7,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,
+    58,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,24,8,
+    50,0,16,0,9,0,0,0,230,10,16,128,65,0,0,0,9,0,0,0,70,0,16,0,
+    9,0,0,0,0,0,8,7,18,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,
+    26,0,16,0,9,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,42,0,16,0,
+    7,0,0,0,42,0,16,128,65,0,0,0,8,0,0,0,0,0,32,7,66,0,16,0,
+    9,0,0,0,42,0,16,0,8,0,0,0,26,0,16,0,9,0,0,0,0,0,64,8,
+    130,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,0,0,32,9,66,0,16,0,8,0,0,0,42,0,16,128,65,0,0,0,
+    8,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,0,0,32,8,66,0,16,0,
+    9,0,0,0,42,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,
+    0,0,32,7,66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,42,0,16,0,
+    9,0,0,0,0,0,32,7,66,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,
+    26,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,26,0,16,128,
+    65,0,0,0,9,0,0,0,42,0,16,0,9,0,0,0,0,0,8,8,18,0,16,0,
+    10,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,42,0,16,0,9,0,0,0,
+    0,0,16,8,34,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,10,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,58,0,16,128,
+    65,0,0,0,9,0,0,0,10,0,16,0,9,0,0,0,0,0,16,7,34,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,0,0,64,7,
+    130,0,16,0,9,0,0,0,58,0,16,0,7,0,0,0,42,0,16,0,9,0,0,0,
+    0,0,8,8,18,0,16,0,10,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,
+    58,0,16,0,9,0,0,0,0,0,16,8,34,0,16,0,10,0,0,0,58,0,16,0,
+    9,0,0,0,10,0,16,128,65,0,0,0,10,0,0,0,0,0,32,8,66,0,16,0,
+    9,0,0,0,42,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,10,0,0,0,
+    0,0,8,8,18,0,16,0,10,0,0,0,58,0,16,0,7,0,0,0,10,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,32,7,66,0,16,0,9,0,0,0,42,0,16,0,
+    9,0,0,0,10,0,16,0,10,0,0,0,0,0,8,8,18,0,16,0,10,0,0,0,
+    42,0,16,0,8,0,0,0,58,0,16,128,65,0,0,0,8,0,0,0,0,0,16,7,
+    34,0,16,0,10,0,0,0,58,0,16,0,8,0,0,0,10,0,16,0,10,0,0,0,
+    0,0,32,8,66,0,16,0,10,0,0,0,26,0,16,128,65,0,0,0,10,0,0,0,
+    10,0,16,0,10,0,0,0,0,0,64,9,130,0,16,0,8,0,0,0,58,0,16,128,
+    65,0,0,0,8,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,32,8,
+    66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,26,0,16,128,65,0,0,0,
+    10,0,0,0,0,0,32,7,66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,0,0,64,7,130,0,16,0,8,0,0,0,26,0,16,0,
+    9,0,0,0,10,0,16,0,10,0,0,0,0,0,16,8,34,0,16,0,10,0,0,0,
+    10,0,16,128,65,0,0,0,10,0,0,0,58,0,16,0,8,0,0,0,0,0,32,8,
+    66,0,16,0,10,0,0,0,58,0,16,0,8,0,0,0,26,0,16,128,65,0,0,0,
+    10,0,0,0,0,0,8,8,18,0,16,0,10,0,0,0,42,0,16,128,65,0,0,0,
+    10,0,0,0,10,0,16,0,10,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,
+    26,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,10,0,0,0,0,0,16,7,
+    34,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,10,0,16,0,10,0,0,0,
+    0,0,8,7,18,0,16,0,10,0,0,0,42,0,16,0,9,0,0,0,58,0,16,0,
+    8,0,0,0,0,0,16,8,34,0,16,0,10,0,0,0,58,0,16,128,65,0,0,0,
+    8,0,0,0,10,0,16,0,10,0,0,0,0,0,32,8,66,0,16,0,10,0,0,0,
+    26,0,16,128,65,0,0,0,10,0,0,0,10,0,16,0,10,0,0,0,0,0,64,8,
+    130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,42,0,16,128,65,0,0,0,
+    10,0,0,0,0,0,32,8,66,0,16,0,9,0,0,0,42,0,16,0,9,0,0,0,
+    26,0,16,128,65,0,0,0,10,0,0,0,0,0,64,7,130,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,42,0,16,0,9,0,0,0,0,0,32,7,66,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,10,0,16,0,10,0,0,0,0,0,16,8,
+    34,0,16,0,10,0,0,0,10,0,16,128,65,0,0,0,10,0,0,0,42,0,16,0,
+    9,0,0,0,0,0,32,8,66,0,16,0,10,0,0,0,42,0,16,0,9,0,0,0,
+    26,0,16,128,65,0,0,0,10,0,0,0,0,0,8,8,18,0,16,0,10,0,0,0,
+    42,0,16,128,65,0,0,0,10,0,0,0,10,0,16,0,10,0,0,0,0,0,64,8,
+    130,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,
+    10,0,0,0,0,0,64,7,130,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,
+    10,0,16,0,10,0,0,0,57,0,8,7,18,0,16,0,10,0,0,0,42,0,16,0,
+    8,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,0,42,0,16,0,8,0,0,0,55,0,32,9,66,0,16,0,
+    8,0,0,0,42,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,1,0,32,7,66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,
+    10,0,16,0,10,0,0,0,57,0,8,7,18,0,16,0,10,0,0,0,26,0,16,0,
+    9,0,0,0,1,64,0,0,0,0,0,0,49,0,16,7,34,0,16,0,9,0,0,0,
+    1,64,0,0,0,0,0,0,26,0,16,0,9,0,0,0,55,0,16,9,34,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,32,9,66,0,16,0,8,0,0,0,10,0,16,0,10,0,0,0,
+    26,0,16,0,9,0,0,0,42,0,16,0,8,0,0,0,57,0,16,7,34,0,16,0,
+    9,0,0,0,58,0,16,0,8,0,0,0,1,64,0,0,0,0,0,0,49,0,64,7,
+    130,0,16,0,8,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,8,0,0,0,
+    55,0,64,9,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,55,0,32,9,66,0,16,0,8,0,0,0,
+    26,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,
+    57,0,64,7,130,0,16,0,8,0,0,0,58,0,16,0,9,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,16,7,34,0,16,0,9,0,0,0,1,64,0,0,0,0,0,0,
+    58,0,16,0,9,0,0,0,55,0,16,9,34,0,16,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,32,9,
+    66,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,26,0,16,0,9,0,0,0,
+    42,0,16,0,8,0,0,0,57,0,64,7,130,0,16,0,8,0,0,0,42,0,16,0,
+    9,0,0,0,1,64,0,0,0,0,0,0,49,0,16,7,34,0,16,0,9,0,0,0,
+    1,64,0,0,0,0,0,0,42,0,16,0,9,0,0,0,55,0,16,9,34,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,32,9,66,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,
+    26,0,16,0,9,0,0,0,42,0,16,0,8,0,0,0,34,0,32,7,66,0,16,0,
+    8,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,8,0,0,0,31,0,4,3,
+    42,0,16,0,8,0,0,0,30,0,16,7,34,0,16,0,8,0,0,0,42,0,16,0,
+    6,0,0,0,1,64,0,0,1,0,0,0,54,0,48,5,98,0,16,0,6,0,0,0,
+    6,1,16,0,8,0,0,0,7,0,0,1,21,0,0,1,30,0,8,7,18,0,16,0,
+    8,0,0,0,26,0,16,0,6,0,0,0,1,64,0,0,255,255,255,255,0,0,32,8,
+    66,0,16,0,8,0,0,0,26,0,16,128,65,0,0,0,6,0,0,0,10,0,16,0,
+    8,0,0,0,56,0,64,7,130,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,63,56,0,32,7,66,0,16,0,8,0,0,0,26,0,16,0,
+    6,0,0,0,42,0,16,0,8,0,0,0,56,0,64,7,130,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,0,0,16,8,34,0,16,0,
+    9,0,0,0,42,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,8,0,0,0,
+    0,0,32,7,66,0,16,0,9,0,0,0,42,0,16,0,8,0,0,0,26,0,16,0,
+    9,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,0,0,32,9,66,0,16,0,8,0,0,0,
+    42,0,16,128,65,0,0,0,8,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,
+    0,0,32,8,66,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,42,0,16,128,
+    65,0,0,0,9,0,0,0,0,0,32,7,66,0,16,0,7,0,0,0,42,0,16,0,
+    7,0,0,0,42,0,16,0,8,0,0,0,0,0,32,7,66,0,16,0,8,0,0,0,
+    10,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,0,0,32,8,66,0,16,0,
+    9,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,42,0,16,0,8,0,0,0,
+    0,0,64,8,130,0,16,0,9,0,0,0,42,0,16,0,8,0,0,0,42,0,16,128,
+    65,0,0,0,9,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,58,0,16,128,
+    65,0,0,0,9,0,0,0,26,0,16,0,9,0,0,0,0,0,8,8,18,0,16,0,
+    9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,10,0,16,0,9,0,0,0,
+    0,0,8,7,18,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,0,0,16,7,34,0,16,0,9,0,0,0,58,0,16,0,7,0,0,0,
+    42,0,16,0,8,0,0,0,0,0,32,8,66,0,16,0,9,0,0,0,42,0,16,128,
+    65,0,0,0,8,0,0,0,26,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,
+    9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,26,0,16,0,9,0,0,0,
+    0,0,32,8,66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,58,0,16,128,
+    65,0,0,0,9,0,0,0,0,0,64,8,130,0,16,0,7,0,0,0,58,0,16,0,
+    7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,64,7,130,0,16,0,
+    7,0,0,0,58,0,16,0,7,0,0,0,42,0,16,0,8,0,0,0,0,0,32,8,
+    66,0,16,0,8,0,0,0,42,0,16,0,7,0,0,0,58,0,16,128,65,0,0,0,
+    8,0,0,0,0,0,32,7,66,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,
+    42,0,16,0,8,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,42,0,16,0,
+    8,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,64,9,130,0,16,0,
+    8,0,0,0,58,0,16,128,65,0,0,0,8,0,0,0,58,0,16,128,65,0,0,0,
+    9,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,
+    42,0,16,128,65,0,0,0,9,0,0,0,0,0,32,7,66,0,16,0,7,0,0,0,
+    42,0,16,0,7,0,0,0,58,0,16,0,8,0,0,0,0,0,64,7,130,0,16,0,
+    8,0,0,0,10,0,16,0,9,0,0,0,42,0,16,0,8,0,0,0,0,0,32,8,
+    66,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,8,0,0,0,58,0,16,0,
+    8,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,
+    42,0,16,128,65,0,0,0,9,0,0,0,0,0,32,8,66,0,16,0,8,0,0,0,
+    42,0,16,0,8,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,0,0,8,8,
+    18,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,0,0,32,7,66,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,
+    10,0,16,0,9,0,0,0,0,0,8,7,18,0,16,0,9,0,0,0,58,0,16,0,
+    7,0,0,0,58,0,16,0,8,0,0,0,0,0,32,8,66,0,16,0,9,0,0,0,
+    58,0,16,128,65,0,0,0,8,0,0,0,10,0,16,0,9,0,0,0,0,0,64,8,
+    130,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,0,0,64,8,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,
+    58,0,16,128,65,0,0,0,9,0,0,0,0,0,64,8,130,0,16,0,7,0,0,0,
+    58,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,64,7,
+    130,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,58,0,16,0,8,0,0,0,
+    0,0,64,7,130,0,16,0,8,0,0,0,26,0,16,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,0,0,32,8,66,0,16,0,9,0,0,0,10,0,16,128,65,0,0,0,
+    9,0,0,0,58,0,16,0,8,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,
+    58,0,16,0,8,0,0,0,42,0,16,128,65,0,0,0,9,0,0,0,0,0,24,8,
+    50,0,16,0,9,0,0,0,182,15,16,128,65,0,0,0,9,0,0,0,70,0,16,0,
+    9,0,0,0,0,0,8,7,18,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,
+    10,0,16,0,9,0,0,0,57,0,16,7,34,0,16,0,9,0,0,0,42,0,16,0,
+    7,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,7,0,0,0,
+    1,64,0,0,0,0,0,0,42,0,16,0,7,0,0,0,55,0,32,9,66,0,16,0,
+    7,0,0,0,42,0,16,0,7,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,1,0,32,7,66,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,
+    26,0,16,0,9,0,0,0,57,0,16,7,34,0,16,0,9,0,0,0,42,0,16,0,
+    8,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,0,42,0,16,0,8,0,0,0,55,0,32,9,66,0,16,0,
+    8,0,0,0,42,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,32,9,66,0,16,0,7,0,0,0,26,0,16,0,9,0,0,0,
+    42,0,16,0,8,0,0,0,42,0,16,0,7,0,0,0,57,0,32,7,66,0,16,0,
+    8,0,0,0,58,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,49,0,64,7,
+    130,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,7,0,0,0,
+    55,0,64,9,130,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,55,0,32,9,66,0,16,0,7,0,0,0,
+    42,0,16,0,8,0,0,0,58,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,
+    57,0,64,7,130,0,16,0,7,0,0,0,10,0,16,0,9,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,32,7,66,0,16,0,8,0,0,0,1,64,0,0,0,0,0,0,
+    10,0,16,0,9,0,0,0,55,0,32,9,66,0,16,0,8,0,0,0,42,0,16,0,
+    8,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,32,9,
+    66,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,42,0,16,0,8,0,0,0,
+    42,0,16,0,7,0,0,0,57,0,64,7,130,0,16,0,7,0,0,0,58,0,16,0,
+    8,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,0,58,0,16,0,8,0,0,0,55,0,32,9,66,0,16,0,
+    8,0,0,0,42,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,32,9,66,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,
+    42,0,16,0,8,0,0,0,42,0,16,0,7,0,0,0,34,0,32,7,66,0,16,0,
+    7,0,0,0,42,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,31,0,4,3,
+    42,0,16,0,7,0,0,0,30,0,16,7,34,0,16,0,8,0,0,0,42,0,16,0,
+    6,0,0,0,1,64,0,0,1,0,0,0,54,0,48,5,98,0,16,0,6,0,0,0,
+    6,1,16,0,8,0,0,0,7,0,0,1,21,0,0,1,2,0,0,1,22,0,0,1,
+    30,0,8,7,18,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,1,64,0,0,
+    1,0,0,0,22,0,0,1,18,0,0,1,55,0,16,9,34,0,16,0,6,0,0,0,
+    10,0,16,0,6,0,0,0,1,64,0,0,0,0,192,255,26,0,16,0,6,0,0,0,
+    21,0,0,1,21,0,0,1,21,0,0,1,49,0,64,7,130,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,1,0,16,7,34,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,59,0,64,5,
+    130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,1,0,8,7,18,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,60,0,8,7,
+    18,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    49,0,16,7,34,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,1,0,8,7,18,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,26,0,16,0,6,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,
+    42,0,16,128,65,0,0,0,5,0,0,0,10,0,16,0,5,0,0,0,0,0,8,8,
+    18,0,16,0,5,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,1,64,0,0,
+    0,0,0,63,29,0,16,7,34,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,
+    10,0,16,0,5,0,0,0,29,0,32,7,66,0,16,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,128,63,56,0,8,7,18,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,1,64,0,0,0,0,127,67,0,0,8,7,18,0,16,0,
+    5,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,0,0,0,63,28,0,8,5,
+    18,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,55,0,8,9,18,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,1,64,0,0,255,0,0,0,10,0,16,0,
+    5,0,0,0,55,0,8,9,18,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,10,0,16,0,5,0,0,0,18,0,0,1,54,0,8,5,
+    18,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,21,0,0,1,54,0,8,7,
+    18,48,32,4,0,0,0,0,26,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,
+    30,0,16,7,34,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,
+    1,0,0,0,22,0,0,1,54,0,64,6,130,0,16,0,2,0,0,0,10,48,32,0,
+    0,0,0,0,0,0,0,0,1,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,
+    1,0,0,0,1,64,0,0,255,0,0,0,138,0,96,15,194,0,16,0,3,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,8,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,8,0,0,0,16,0,0,0,6,0,16,0,1,0,0,0,
+    85,0,8,7,18,0,16,0,4,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,
+    24,0,0,0,31,0,0,3,26,0,16,0,3,0,0,0,54,0,16,6,34,0,16,0,
+    3,0,0,0,10,48,32,0,0,0,0,0,1,0,0,0,35,0,16,9,34,0,16,0,
+    4,0,0,0,10,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,
+    128,0,0,0,85,0,32,7,66,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,
+    1,64,0,0,8,0,0,0,30,0,16,7,34,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,85,0,16,7,34,0,16,0,4,0,0,0,
+    26,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,35,0,96,12,194,0,16,0,
+    4,0,0,0,166,14,16,0,3,0,0,0,86,5,16,0,3,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,128,0,0,0,128,0,0,0,85,0,24,10,50,0,16,0,
+    5,0,0,0,230,10,16,0,4,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,
+    0,0,0,0,0,0,0,0,30,0,96,7,194,0,16,0,4,0,0,0,166,14,16,0,
+    4,0,0,0,6,4,16,0,5,0,0,0,1,0,32,7,66,0,16,0,4,0,0,0,
+    42,0,16,0,4,0,0,0,1,64,0,0,0,255,255,255,60,0,16,7,34,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,85,0,32,7,
+    66,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,
+    41,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,
+    16,0,0,0,60,0,16,7,34,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,
+    26,0,16,0,4,0,0,0,35,0,32,9,66,0,16,0,4,0,0,0,10,0,16,0,
+    4,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,128,0,0,0,85,0,64,7,
+    130,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,
+    30,0,32,7,66,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,85,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,
+    1,64,0,0,8,0,0,0,41,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,1,64,0,0,24,0,0,0,60,0,8,7,18,0,16,0,1,0,0,0,
+    42,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,79,0,16,7,34,0,16,0,
+    4,0,0,0,26,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,31,0,4,3,
+    26,0,16,0,4,0,0,0,30,0,16,8,34,0,16,0,3,0,0,0,58,0,16,0,
+    2,0,0,0,26,0,16,128,65,0,0,0,3,0,0,0,1,0,16,7,34,0,16,0,
+    4,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,35,0,16,9,
+    34,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,
+    1,64,0,0,128,0,0,0,85,0,32,7,66,0,16,0,4,0,0,0,26,0,16,0,
+    4,0,0,0,1,64,0,0,8,0,0,0,30,0,16,7,34,0,16,0,4,0,0,0,
+    42,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,85,0,16,7,34,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,138,0,96,15,
+    194,0,16,0,4,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,
+    8,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,16,0,0,0,
+    86,5,16,0,1,0,0,0,35,0,96,12,194,0,16,0,4,0,0,0,166,14,16,0,
+    4,0,0,0,86,5,16,0,3,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,
+    128,0,0,0,128,0,0,0,85,0,24,10,50,0,16,0,5,0,0,0,230,10,16,0,
+    4,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,
+    30,0,96,7,194,0,16,0,4,0,0,0,166,14,16,0,4,0,0,0,6,4,16,0,
+    5,0,0,0,1,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,
+    1,64,0,0,0,255,255,255,60,0,16,7,34,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,85,0,32,7,66,0,16,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,41,0,32,7,66,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,16,0,0,0,60,0,16,7,
+    34,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,
+    85,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,
+    24,0,0,0,35,0,16,9,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,
+    26,0,16,0,3,0,0,0,1,64,0,0,128,0,0,0,85,0,16,7,34,0,16,0,
+    3,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,8,0,0,0,30,0,16,7,
+    34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,26,0,16,0,3,0,0,0,
+    85,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,
+    8,0,0,0,41,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,
+    1,64,0,0,24,0,0,0,60,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,26,0,16,0,4,0,0,0,1,0,16,7,34,0,16,0,3,0,0,0,
+    10,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,1,0,16,7,34,0,16,0,
+    4,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,30,0,16,7,
+    34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,26,0,16,0,4,0,0,0,
+    37,0,16,7,34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,
+    255,0,0,0,138,0,48,15,98,0,16,0,4,0,0,0,2,64,0,0,0,0,0,0,
+    8,0,0,0,8,0,0,0,0,0,0,0,2,64,0,0,0,0,0,0,8,0,0,0,
+    16,0,0,0,0,0,0,0,6,0,16,0,1,0,0,0,138,0,24,15,50,0,16,0,
+    5,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,
+    2,64,0,0,8,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,86,5,16,0,
+    1,0,0,0,30,0,48,7,98,0,16,0,4,0,0,0,86,6,16,0,4,0,0,0,
+    6,1,16,0,5,0,0,0,37,0,48,10,98,0,16,0,4,0,0,0,86,6,16,0,
+    4,0,0,0,2,64,0,0,0,0,0,0,255,0,0,0,255,0,0,0,0,0,0,0,
+    35,0,16,9,34,0,16,0,3,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,
+    0,1,0,0,26,0,16,0,3,0,0,0,35,0,16,9,34,0,16,0,3,0,0,0,
+    42,0,16,0,4,0,0,0,1,64,0,0,0,0,1,0,26,0,16,0,3,0,0,0,
+    85,0,16,7,34,0,16,0,4,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,
+    24,0,0,0,85,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,
+    1,64,0,0,24,0,0,0,30,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,26,0,16,0,4,0,0,0,37,0,16,7,34,0,16,0,1,0,0,0,
+    26,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,35,0,8,9,18,0,16,0,
+    1,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,0,0,0,1,26,0,16,0,
+    3,0,0,0,21,0,0,1,18,0,0,1,35,0,16,9,34,0,16,0,1,0,0,0,
+    10,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,128,0,0,0,
+    85,0,8,7,18,0,16,0,3,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,
+    8,0,0,0,30,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,
+    10,0,16,0,3,0,0,0,85,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,1,64,0,0,8,0,0,0,35,0,24,12,50,0,16,0,3,0,0,0,
+    230,10,16,0,3,0,0,0,246,15,16,0,2,0,0,0,2,64,0,0,128,0,0,0,
+    128,0,0,0,0,0,0,0,0,0,0,0,85,0,96,10,194,0,16,0,3,0,0,0,
+    6,4,16,0,3,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,
+    8,0,0,0,30,0,24,7,50,0,16,0,3,0,0,0,230,10,16,0,3,0,0,0,
+    70,0,16,0,3,0,0,0,1,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,
+    3,0,0,0,1,64,0,0,0,255,255,255,60,0,16,7,34,0,16,0,1,0,0,0,
+    26,0,16,0,1,0,0,0,10,0,16,0,3,0,0,0,85,0,8,7,18,0,16,0,
+    3,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,8,0,0,0,41,0,8,7,
+    18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,1,64,0,0,16,0,0,0,
+    60,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,10,0,16,0,
+    3,0,0,0,35,0,64,9,130,0,16,0,2,0,0,0,10,0,16,0,4,0,0,0,
+    58,0,16,0,2,0,0,0,1,64,0,0,128,0,0,0,85,0,8,7,18,0,16,0,
+    3,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,8,0,0,0,30,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,10,0,16,0,3,0,0,0,
+    85,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,
+    8,0,0,0,41,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    1,64,0,0,24,0,0,0,60,0,8,7,18,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,58,0,16,0,2,0,0,0,21,0,0,1,21,0,0,1,21,0,0,1,
+    18,0,0,1,32,0,16,7,34,0,16,0,1,0,0,0,42,0,16,0,2,0,0,0,
+    1,64,0,0,2,0,0,0,31,0,4,3,26,0,16,0,1,0,0,0,1,0,16,7,
+    34,0,16,0,1,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,255,255,0,0,
+    30,0,16,7,34,0,16,0,1,0,0,0,10,0,16,0,2,0,0,0,26,0,16,0,
+    1,0,0,0,139,0,64,9,130,0,16,0,2,0,0,0,1,64,0,0,16,0,0,0,
+    1,64,0,0,0,0,0,0,10,0,16,0,0,0,0,0,30,0,8,8,18,0,16,0,
+    3,0,0,0,26,0,16,0,1,0,0,0,58,0,16,128,65,0,0,0,2,0,0,0,
+    85,0,24,10,50,0,16,0,4,0,0,0,230,10,16,0,0,0,0,0,2,64,0,0,
+    16,0,0,0,24,0,0,0,0,0,0,0,0,0,0,0,30,0,64,7,130,0,16,0,
+    0,0,0,0,26,0,16,0,2,0,0,0,10,0,16,0,4,0,0,0,42,0,16,7,
+    34,0,16,0,1,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,16,0,0,0,
+    30,0,16,8,34,0,16,0,3,0,0,0,58,0,16,0,0,0,0,0,26,0,16,128,
+    65,0,0,0,1,0,0,0,54,0,32,5,66,0,16,0,3,0,0,0,26,0,16,0,
+    4,0,0,0,54,0,64,5,130,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,
+    45,0,64,137,2,2,0,128,3,17,17,0,130,0,16,0,0,0,0,0,70,14,16,0,
+    3,0,0,0,150,115,16,0,2,0,0,0,1,0,16,7,34,0,16,0,1,0,0,0,
+    10,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,35,0,16,9,34,0,16,0,
+    1,0,0,0,26,0,16,0,1,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,
+    128,0,0,0,85,0,64,7,130,0,16,0,2,0,0,0,26,0,16,0,1,0,0,0,
+    1,64,0,0,8,0,0,0,30,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,58,0,16,0,2,0,0,0,85,0,16,7,34,0,16,0,1,0,0,0,
+    26,0,16,0,1,0,0,0,1,64,0,0,8,0,0,0,138,0,24,15,50,0,16,0,
+    3,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,
+    2,64,0,0,8,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,6,0,16,0,
+    1,0,0,0,35,0,24,12,50,0,16,0,3,0,0,0,70,0,16,0,3,0,0,0,
+    246,15,16,0,0,0,0,0,2,64,0,0,128,0,0,0,128,0,0,0,0,0,0,0,
+    0,0,0,0,85,0,96,10,194,0,16,0,3,0,0,0,6,4,16,0,3,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,8,0,0,0,30,0,24,7,
+    50,0,16,0,3,0,0,0,230,10,16,0,3,0,0,0,70,0,16,0,3,0,0,0,
+    1,0,64,7,130,0,16,0,2,0,0,0,10,0,16,0,3,0,0,0,1,64,0,0,
+    0,255,255,255,60,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,
+    58,0,16,0,2,0,0,0,85,0,64,7,130,0,16,0,2,0,0,0,26,0,16,0,
+    3,0,0,0,1,64,0,0,8,0,0,0,41,0,64,7,130,0,16,0,2,0,0,0,
+    58,0,16,0,2,0,0,0,1,64,0,0,16,0,0,0,60,0,16,7,34,0,16,0,
+    1,0,0,0,26,0,16,0,1,0,0,0,58,0,16,0,2,0,0,0,85,0,64,7,
+    130,0,16,0,2,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,24,0,0,0,
+    35,0,64,9,130,0,16,0,0,0,0,0,58,0,16,0,2,0,0,0,58,0,16,0,
+    0,0,0,0,1,64,0,0,128,0,0,0,85,0,64,7,130,0,16,0,2,0,0,0,
+    58,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,30,0,64,7,130,0,16,0,
+    0,0,0,0,58,0,16,0,0,0,0,0,58,0,16,0,2,0,0,0,85,0,64,7,
+    130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,
+    41,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,
+    24,0,0,0,60,0,8,7,18,0,16,0,1,0,0,0,58,0,16,0,0,0,0,0,
+    26,0,16,0,1,0,0,0,18,0,0,1,167,0,120,139,2,131,1,128,131,153,25,0,
+    242,0,16,0,3,0,0,0,10,16,16,0,1,0,0,0,1,64,0,0,32,0,0,0,
+    70,126,16,0,0,0,0,0,32,0,64,7,130,0,16,0,0,0,0,0,42,0,16,0,
+    2,0,0,0,1,64,0,0,3,0,0,0,31,0,4,3,58,0,16,0,0,0,0,0,
+    0,0,64,7,130,0,16,0,0,0,0,0,42,0,16,0,1,0,0,0,1,64,0,0,
+    0,0,0,63,56,0,16,7,34,0,16,0,1,0,0,0,58,0,16,0,0,0,0,0,
+    58,0,16,0,0,0,0,0,43,0,24,5,50,0,16,0,4,0,0,0,70,0,16,0,
+    2,0,0,0,0,0,24,10,50,0,16,0,4,0,0,0,70,0,16,0,4,0,0,0,
+    2,64,0,0,0,0,0,63,0,0,0,63,0,0,0,0,0,0,0,0,0,0,64,8,
+    130,0,16,0,2,0,0,0,58,0,16,128,65,0,0,0,1,0,0,0,26,0,16,0,
+    3,0,0,0,0,0,32,8,66,0,16,0,4,0,0,0,10,0,16,128,65,0,0,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,0,0,8,8,18,0,16,0,4,0,0,0,
+    58,0,16,128,65,0,0,0,1,0,0,0,10,0,16,0,4,0,0,0,0,0,8,8,
+    18,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,3,0,0,0,26,0,16,0,
+    4,0,0,0,56,0,16,7,34,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,
+    10,0,16,0,4,0,0,0,56,0,64,7,130,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,10,0,16,0,3,0,0,0,0,0,16,7,34,0,16,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,1,0,64,7,130,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,255,255,255,127,80,0,8,7,
+    18,0,16,0,5,0,0,0,1,64,0,0,0,0,128,127,58,0,16,0,4,0,0,0,
+    31,0,4,3,10,0,16,0,5,0,0,0,56,0,8,7,18,0,16,0,5,0,0,0,
+    58,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,56,0,16,7,34,0,16,0,
+    5,0,0,0,42,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,0,0,8,7,
+    18,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,
+    1,0,16,7,34,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,
+    255,255,255,127,80,0,32,7,66,0,16,0,5,0,0,0,1,64,0,0,0,0,128,127,
+    26,0,16,0,5,0,0,0,31,0,4,3,42,0,16,0,5,0,0,0,87,0,32,7,
+    66,0,16,0,5,0,0,0,26,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,
+    1,0,32,7,66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,128,32,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,32,0,8,7,18,0,16,0,6,0,0,0,26,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,0,1,0,16,7,34,0,16,0,6,0,0,0,
+    26,0,16,0,4,0,0,0,1,64,0,0,0,0,128,127,1,0,32,7,66,0,16,0,
+    6,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,0,0,128,127,32,0,48,10,
+    98,0,16,0,6,0,0,0,86,6,16,0,6,0,0,0,2,64,0,0,0,0,0,0,
+    0,0,128,127,0,0,128,127,0,0,0,0,60,0,64,7,130,0,16,0,6,0,0,0,
+    42,0,16,0,6,0,0,0,26,0,16,0,6,0,0,0,60,0,64,7,130,0,16,0,
+    6,0,0,0,58,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,60,0,64,7,
+    130,0,16,0,6,0,0,0,10,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,
+    31,0,0,3,58,0,16,0,6,0,0,0,14,0,64,7,130,0,16,0,6,0,0,0,
+    58,0,16,0,4,0,0,0,26,0,16,0,5,0,0,0,55,0,8,10,18,0,16,0,
+    7,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,1,64,0,0,2,0,0,0,
+    1,64,0,0,1,0,0,0,56,0,16,7,34,0,16,0,7,0,0,0,26,0,16,0,
+    5,0,0,0,1,64,0,0,0,8,128,69,0,0,32,8,66,0,16,0,7,0,0,0,
+    26,0,16,128,65,0,0,0,5,0,0,0,26,0,16,0,7,0,0,0,0,0,16,8,
+    34,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,26,0,16,0,
+    7,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,
+    26,0,16,128,65,0,0,0,7,0,0,0,54,0,8,5,18,0,16,0,8,0,0,0,
+    58,0,16,0,6,0,0,0,54,0,64,5,130,0,16,0,7,0,0,0,1,64,0,0,
+    0,0,0,0,48,0,0,1,80,0,32,7,66,0,16,0,8,0,0,0,58,0,16,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,3,0,4,3,42,0,16,0,8,0,0,0,
+    30,0,32,8,66,0,16,0,8,0,0,0,10,0,16,0,8,0,0,0,10,128,32,0,
+    0,0,0,0,1,0,0,0,55,0,32,9,66,0,16,0,8,0,0,0,58,0,16,0,
+    7,0,0,0,42,0,16,0,8,0,0,0,10,0,16,0,8,0,0,0,54,0,8,5,
+    18,0,16,0,8,0,0,0,42,0,16,0,8,0,0,0,54,0,16,5,34,0,16,0,
+    8,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,80,0,64,7,130,0,16,0,
+    8,0,0,0,26,0,16,0,8,0,0,0,1,64,0,0,3,0,0,0,3,0,4,3,
+    58,0,16,0,8,0,0,0,56,0,64,7,130,0,16,0,8,0,0,0,26,0,16,0,
+    5,0,0,0,10,0,16,0,8,0,0,0,56,0,8,7,18,0,16,0,9,0,0,0,
+    10,0,16,0,8,0,0,0,1,64,0,0,0,8,128,69,0,0,16,8,34,0,16,0,
+    9,0,0,0,10,0,16,128,65,0,0,0,8,0,0,0,10,0,16,0,9,0,0,0,
+    0,0,8,8,18,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,
+    10,0,16,0,9,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,10,0,16,0,
+    8,0,0,0,10,0,16,128,65,0,0,0,9,0,0,0,56,0,32,7,66,0,16,0,
+    9,0,0,0,26,0,16,0,7,0,0,0,10,0,16,0,9,0,0,0,0,0,32,8,
+    66,0,16,0,9,0,0,0,58,0,16,128,65,0,0,0,8,0,0,0,42,0,16,0,
+    9,0,0,0,56,0,8,7,18,0,16,0,9,0,0,0,42,0,16,0,7,0,0,0,
+    10,0,16,0,9,0,0,0,0,0,8,7,18,0,16,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,42,0,16,0,9,0,0,0,56,0,32,7,66,0,16,0,9,0,0,0,
+    26,0,16,0,7,0,0,0,26,0,16,0,9,0,0,0,0,0,8,7,18,0,16,0,
+    9,0,0,0,42,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,56,0,16,7,
+    34,0,16,0,9,0,0,0,42,0,16,0,7,0,0,0,26,0,16,0,9,0,0,0,
+    0,0,8,7,18,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,30,0,8,7,18,0,16,0,10,0,0,0,10,0,16,0,8,0,0,0,
+    1,64,0,0,1,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,10,0,16,0,10,0,0,0,56,0,16,7,34,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,1,64,0,0,0,0,0,63,56,0,16,7,
+    34,0,16,0,9,0,0,0,26,0,16,0,5,0,0,0,26,0,16,0,9,0,0,0,
+    0,0,32,8,66,0,16,0,9,0,0,0,58,0,16,0,4,0,0,0,58,0,16,128,
+    65,0,0,0,8,0,0,0,0,0,64,7,130,0,16,0,9,0,0,0,58,0,16,0,
+    8,0,0,0,42,0,16,0,9,0,0,0,0,0,32,8,66,0,16,0,10,0,0,0,
+    58,0,16,128,65,0,0,0,9,0,0,0,42,0,16,0,9,0,0,0,0,0,64,9,
+    130,0,16,0,8,0,0,0,58,0,16,128,65,0,0,0,8,0,0,0,42,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,64,8,130,0,16,0,9,0,0,0,58,0,16,0,
+    4,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,0,0,64,7,130,0,16,0,
+    8,0,0,0,58,0,16,0,8,0,0,0,58,0,16,0,9,0,0,0,0,0,64,8,
+    130,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,10,0,16,128,65,0,0,0,
+    9,0,0,0,0,0,32,7,66,0,16,0,10,0,0,0,10,0,16,0,9,0,0,0,
+    58,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,10,0,0,0,58,0,16,0,
+    9,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,8,9,18,0,16,0,
+    9,0,0,0,10,0,16,128,65,0,0,0,9,0,0,0,58,0,16,128,65,0,0,0,
+    10,0,0,0,0,0,64,8,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,
+    42,0,16,128,65,0,0,0,10,0,0,0,0,0,64,7,130,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,10,0,16,0,9,0,0,0,0,0,8,7,18,0,16,0,
+    9,0,0,0,42,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,0,0,32,8,
+    66,0,16,0,10,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,10,0,16,0,
+    9,0,0,0,0,0,64,8,130,0,16,0,10,0,0,0,10,0,16,0,9,0,0,0,
+    42,0,16,128,65,0,0,0,10,0,0,0,0,0,96,8,194,0,16,0,9,0,0,0,
+    166,14,16,0,9,0,0,0,166,14,16,128,65,0,0,0,10,0,0,0,0,0,32,7,
+    66,0,16,0,9,0,0,0,42,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,
+    0,0,64,8,130,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,26,0,16,128,
+    65,0,0,0,9,0,0,0,0,0,32,7,66,0,16,0,10,0,0,0,26,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,10,0,0,0,
+    58,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,16,9,
+    34,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,58,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,32,8,66,0,16,0,10,0,0,0,58,0,16,0,
+    8,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,16,7,34,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,42,0,16,0,10,0,0,0,0,0,32,7,
+    66,0,16,0,10,0,0,0,42,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,
+    0,0,64,8,130,0,16,0,10,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,
+    42,0,16,0,10,0,0,0,0,0,8,8,18,0,16,0,11,0,0,0,58,0,16,128,
+    65,0,0,0,10,0,0,0,42,0,16,0,10,0,0,0,0,0,64,8,130,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,10,0,16,128,65,0,0,0,11,0,0,0,
+    0,0,64,8,130,0,16,0,10,0,0,0,42,0,16,0,9,0,0,0,58,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,64,7,130,0,16,0,9,0,0,0,58,0,16,0,
+    9,0,0,0,58,0,16,0,10,0,0,0,0,0,64,7,130,0,16,0,10,0,0,0,
+    10,0,16,0,9,0,0,0,42,0,16,0,10,0,0,0,0,0,8,8,18,0,16,0,
+    11,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,58,0,16,0,10,0,0,0,
+    0,0,16,8,34,0,16,0,11,0,0,0,58,0,16,0,10,0,0,0,10,0,16,128,
+    65,0,0,0,11,0,0,0,0,0,32,8,66,0,16,0,10,0,0,0,42,0,16,0,
+    10,0,0,0,26,0,16,128,65,0,0,0,11,0,0,0,0,0,8,8,18,0,16,0,
+    11,0,0,0,10,0,16,0,9,0,0,0,10,0,16,128,65,0,0,0,11,0,0,0,
+    0,0,32,7,66,0,16,0,10,0,0,0,42,0,16,0,10,0,0,0,10,0,16,0,
+    11,0,0,0,57,0,8,7,18,0,16,0,11,0,0,0,26,0,16,0,9,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,16,7,34,0,16,0,9,0,0,0,1,64,0,0,
+    0,0,0,0,26,0,16,0,9,0,0,0,55,0,16,9,34,0,16,0,9,0,0,0,
+    26,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    1,0,16,7,34,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,10,0,16,0,
+    11,0,0,0,57,0,8,7,18,0,16,0,11,0,0,0,58,0,16,0,9,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,9,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,9,0,0,0,55,0,64,9,130,0,16,0,9,0,0,0,
+    58,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,16,9,34,0,16,0,9,0,0,0,10,0,16,0,11,0,0,0,58,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,57,0,64,7,130,0,16,0,9,0,0,0,
+    42,0,16,0,10,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,
+    10,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,10,0,0,0,55,0,32,9,
+    66,0,16,0,10,0,0,0,42,0,16,0,10,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,9,0,0,0,58,0,16,0,
+    9,0,0,0,42,0,16,0,10,0,0,0,26,0,16,0,9,0,0,0,57,0,64,7,
+    130,0,16,0,9,0,0,0,58,0,16,0,10,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,32,7,66,0,16,0,10,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    10,0,0,0,55,0,32,9,66,0,16,0,10,0,0,0,42,0,16,0,10,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,42,0,16,0,10,0,0,0,26,0,16,0,
+    9,0,0,0,34,0,16,7,34,0,16,0,9,0,0,0,1,64,0,0,0,0,0,0,
+    26,0,16,0,9,0,0,0,31,0,4,3,26,0,16,0,9,0,0,0,30,0,16,7,
+    34,0,16,0,10,0,0,0,26,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,
+    54,0,24,5,50,0,16,0,8,0,0,0,70,0,16,0,10,0,0,0,7,0,0,1,
+    21,0,0,1,30,0,8,7,18,0,16,0,10,0,0,0,10,0,16,0,8,0,0,0,
+    1,64,0,0,255,255,255,255,0,0,16,8,34,0,16,0,9,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,10,0,16,0,10,0,0,0,56,0,16,7,34,0,16,0,
+    9,0,0,0,26,0,16,0,9,0,0,0,1,64,0,0,0,0,0,63,56,0,16,7,
+    34,0,16,0,9,0,0,0,26,0,16,0,5,0,0,0,26,0,16,0,9,0,0,0,
+    0,0,64,8,130,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,26,0,16,128,
+    65,0,0,0,9,0,0,0,0,0,32,7,66,0,16,0,10,0,0,0,26,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,10,0,0,0,
+    58,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,16,9,
+    34,0,16,0,9,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,58,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,64,8,130,0,16,0,8,0,0,0,58,0,16,0,
+    8,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,64,7,130,0,16,0,
+    8,0,0,0,58,0,16,0,8,0,0,0,26,0,16,0,9,0,0,0,0,0,16,7,
+    34,0,16,0,9,0,0,0,42,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,
+    0,0,32,8,66,0,16,0,10,0,0,0,58,0,16,128,65,0,0,0,9,0,0,0,
+    26,0,16,0,9,0,0,0,0,0,64,8,130,0,16,0,10,0,0,0,26,0,16,0,
+    9,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,0,0,64,8,130,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,58,0,16,128,65,0,0,0,10,0,0,0,
+    0,0,32,8,66,0,16,0,9,0,0,0,42,0,16,0,9,0,0,0,42,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,32,7,66,0,16,0,9,0,0,0,42,0,16,0,
+    9,0,0,0,58,0,16,0,9,0,0,0,0,0,64,7,130,0,16,0,9,0,0,0,
+    10,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,0,0,32,8,66,0,16,0,
+    10,0,0,0,26,0,16,128,65,0,0,0,9,0,0,0,58,0,16,0,9,0,0,0,
+    0,0,64,8,130,0,16,0,10,0,0,0,58,0,16,0,9,0,0,0,42,0,16,128,
+    65,0,0,0,10,0,0,0,0,0,16,8,34,0,16,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,58,0,16,128,65,0,0,0,10,0,0,0,0,0,8,8,18,0,16,0,
+    9,0,0,0,10,0,16,0,9,0,0,0,42,0,16,128,65,0,0,0,10,0,0,0,
+    0,0,8,7,18,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,26,0,16,0,
+    9,0,0,0,57,0,16,7,34,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,8,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,8,0,0,0,55,0,64,9,130,0,16,0,8,0,0,0,
+    58,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    1,0,64,7,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,26,0,16,0,
+    9,0,0,0,57,0,16,7,34,0,16,0,9,0,0,0,42,0,16,0,9,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,9,0,0,0,1,64,0,0,
+    0,0,0,0,42,0,16,0,9,0,0,0,55,0,32,9,66,0,16,0,9,0,0,0,
+    42,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,64,9,130,0,16,0,8,0,0,0,26,0,16,0,9,0,0,0,42,0,16,0,
+    9,0,0,0,58,0,16,0,8,0,0,0,57,0,16,7,34,0,16,0,9,0,0,0,
+    10,0,16,0,9,0,0,0,1,64,0,0,0,0,0,0,49,0,8,7,18,0,16,0,
+    9,0,0,0,1,64,0,0,0,0,0,0,10,0,16,0,9,0,0,0,55,0,8,9,
+    18,0,16,0,9,0,0,0,10,0,16,0,9,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,8,0,0,0,26,0,16,0,
+    9,0,0,0,10,0,16,0,9,0,0,0,58,0,16,0,8,0,0,0,57,0,8,7,
+    18,0,16,0,9,0,0,0,58,0,16,0,9,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,16,7,34,0,16,0,9,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    9,0,0,0,55,0,16,9,34,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,
+    8,0,0,0,10,0,16,0,9,0,0,0,26,0,16,0,9,0,0,0,58,0,16,0,
+    8,0,0,0,34,0,64,7,130,0,16,0,8,0,0,0,58,0,16,0,8,0,0,0,
+    1,64,0,0,0,0,0,0,31,0,4,3,58,0,16,0,8,0,0,0,30,0,16,7,
+    34,0,16,0,10,0,0,0,26,0,16,0,8,0,0,0,1,64,0,0,1,0,0,0,
+    54,0,24,5,50,0,16,0,8,0,0,0,70,0,16,0,10,0,0,0,7,0,0,1,
+    21,0,0,1,2,0,0,1,22,0,0,1,30,0,64,7,130,0,16,0,7,0,0,0,
+    58,0,16,0,7,0,0,0,1,64,0,0,1,0,0,0,22,0,0,1,60,0,64,7,
+    130,0,16,0,4,0,0,0,42,0,16,0,5,0,0,0,10,0,16,0,8,0,0,0,
+    18,0,0,1,1,0,16,7,34,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    10,0,16,0,6,0,0,0,1,0,64,7,130,0,16,0,5,0,0,0,42,0,16,0,
+    6,0,0,0,26,0,16,0,6,0,0,0,60,0,16,7,34,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,60,0,64,7,130,0,16,0,
+    5,0,0,0,10,0,16,0,6,0,0,0,26,0,16,0,6,0,0,0,30,0,8,7,
+    18,0,16,0,6,0,0,0,42,0,16,0,5,0,0,0,1,64,0,0,0,0,128,127,
+    55,0,32,9,66,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,0,
+    6,0,0,0,42,0,16,0,5,0,0,0,55,0,64,9,130,0,16,0,4,0,0,0,
+    26,0,16,0,5,0,0,0,1,64,0,0,0,0,192,255,42,0,16,0,5,0,0,0,
+    21,0,0,1,18,0,0,1,60,0,64,7,130,0,16,0,4,0,0,0,10,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,64,0,21,0,0,1,18,0,0,1,60,0,64,7,
+    130,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,0,0,64,0,
+    21,0,0,1,49,0,16,7,34,0,16,0,4,0,0,0,1,64,0,0,0,0,128,63,
+    58,0,16,0,4,0,0,0,1,0,8,7,18,0,16,0,5,0,0,0,26,0,16,0,
+    4,0,0,0,1,64,0,0,0,0,128,63,59,0,16,5,34,0,16,0,4,0,0,0,
+    26,0,16,0,4,0,0,0,1,0,16,7,34,0,16,0,4,0,0,0,26,0,16,0,
+    4,0,0,0,58,0,16,0,4,0,0,0,60,0,16,7,34,0,16,0,4,0,0,0,
+    26,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,49,0,64,7,130,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,59,0,64,5,
+    130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,1,0,16,7,34,0,16,0,
+    4,0,0,0,58,0,16,0,4,0,0,0,26,0,16,0,4,0,0,0,56,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,26,0,16,0,4,0,0,0,
+    0,0,64,8,130,0,16,0,2,0,0,0,58,0,16,128,65,0,0,0,2,0,0,0,
+    10,0,16,0,4,0,0,0,56,0,8,7,18,0,16,0,4,0,0,0,26,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,0,0,8,8,18,0,16,0,3,0,0,0,
+    10,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,4,0,0,0,56,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    56,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,10,0,16,0,
+    3,0,0,0,0,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    10,0,16,0,3,0,0,0,29,0,16,7,34,0,16,0,1,0,0,0,58,0,16,0,
+    2,0,0,0,26,0,16,0,1,0,0,0,31,0,0,3,26,0,16,0,1,0,0,0,
+    1,0,16,7,34,0,16,0,1,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,
+    255,255,255,127,60,0,8,7,18,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,
+    1,64,0,0,0,0,64,0,80,0,8,7,18,0,16,0,3,0,0,0,1,64,0,0,
+    0,0,128,127,26,0,16,0,1,0,0,0,31,0,4,3,10,0,16,0,3,0,0,0,
+    32,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,
+    0,0,0,0,32,0,8,7,18,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,
+    1,64,0,0,0,0,128,127,60,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,10,0,16,0,3,0,0,0,55,0,8,9,18,0,16,0,4,0,0,0,
+    26,0,16,0,1,0,0,0,58,0,16,0,2,0,0,0,10,0,16,0,4,0,0,0,
+    31,0,0,3,26,0,16,0,1,0,0,0,1,0,16,7,34,0,16,0,1,0,0,0,
+    58,0,16,0,2,0,0,0,1,64,0,0,0,0,0,128,31,0,0,3,26,0,16,0,
+    1,0,0,0,75,0,8,5,18,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,
+    55,0,32,10,66,0,16,0,4,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,
+    1,64,0,0,2,0,0,0,1,64,0,0,1,0,0,0,54,0,8,5,18,0,16,0,
+    4,0,0,0,10,0,16,0,3,0,0,0,54,0,64,5,130,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,48,0,0,1,80,0,8,7,18,0,16,0,5,0,0,0,
+    58,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,3,0,4,3,10,0,16,0,
+    5,0,0,0,30,0,8,8,18,0,16,0,5,0,0,0,10,0,16,0,4,0,0,0,
+    10,128,32,0,0,0,0,0,1,0,0,0,55,0,8,9,18,0,16,0,5,0,0,0,
+    58,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,10,0,16,0,4,0,0,0,
+    54,0,8,5,18,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,54,0,16,5,
+    34,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,80,0,16,7,
+    34,0,16,0,5,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,3,0,0,0,
+    3,0,4,3,26,0,16,0,5,0,0,0,56,0,16,7,34,0,16,0,5,0,0,0,
+    10,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,56,0,32,7,66,0,16,0,
+    5,0,0,0,10,0,16,0,4,0,0,0,1,64,0,0,0,8,128,69,0,0,64,8,
+    130,0,16,0,5,0,0,0,10,0,16,128,65,0,0,0,4,0,0,0,42,0,16,0,
+    5,0,0,0,0,0,32,8,66,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,
+    10,0,16,0,4,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,56,0,8,7,
+    18,0,16,0,6,0,0,0,42,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,
+    0,0,8,8,18,0,16,0,6,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    10,0,16,0,6,0,0,0,56,0,32,7,66,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,6,0,0,0,
+    42,0,16,0,5,0,0,0,10,0,16,0,6,0,0,0,0,0,32,7,66,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,10,0,16,0,6,0,0,0,56,0,64,7,
+    130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,32,7,66,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,42,0,16,0,
+    5,0,0,0,30,0,8,7,18,0,16,0,6,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,1,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,10,0,16,128,
+    65,0,0,0,4,0,0,0,10,0,16,0,6,0,0,0,56,0,32,7,66,0,16,0,
+    6,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,0,0,0,63,56,0,64,7,
+    130,0,16,0,5,0,0,0,10,0,16,0,4,0,0,0,58,0,16,0,5,0,0,0,
+    56,0,32,7,66,0,16,0,6,0,0,0,42,0,16,0,6,0,0,0,42,0,16,0,
+    6,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,2,0,0,0,
+    26,0,16,128,65,0,0,0,5,0,0,0,0,0,8,7,18,0,16,0,7,0,0,0,
+    26,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,0,0,16,8,34,0,16,0,
+    7,0,0,0,58,0,16,0,6,0,0,0,10,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,16,9,34,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    26,0,16,128,65,0,0,0,7,0,0,0,0,0,8,8,18,0,16,0,7,0,0,0,
+    58,0,16,0,2,0,0,0,10,0,16,128,65,0,0,0,7,0,0,0,0,0,16,7,
+    34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,8,8,18,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,42,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,16,7,34,0,16,0,7,0,0,0,42,0,16,0,
+    5,0,0,0,10,0,16,0,7,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,
+    26,0,16,128,65,0,0,0,7,0,0,0,10,0,16,0,7,0,0,0,0,0,32,9,
+    66,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,42,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,16,7,34,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,0,0,32,7,
+    66,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,16,8,34,0,16,0,7,0,0,0,10,0,16,128,65,0,0,0,7,0,0,0,
+    42,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,42,0,16,0,
+    5,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,8,8,18,0,16,0,
+    7,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,26,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,64,7,130,0,16,0,6,0,0,0,58,0,16,0,
+    6,0,0,0,10,0,16,0,7,0,0,0,0,0,8,8,18,0,16,0,7,0,0,0,
+    26,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,0,0,16,7,
+    34,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,32,8,66,0,16,0,7,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,
+    10,0,16,0,7,0,0,0,0,0,64,9,130,0,16,0,5,0,0,0,58,0,16,128,
+    65,0,0,0,5,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,16,8,
+    34,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,
+    7,0,0,0,0,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    26,0,16,0,7,0,0,0,0,0,16,7,34,0,16,0,7,0,0,0,58,0,16,0,
+    6,0,0,0,10,0,16,0,7,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,
+    10,0,16,128,65,0,0,0,7,0,0,0,26,0,16,0,7,0,0,0,0,0,64,8,
+    130,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,26,0,16,0,
+    7,0,0,0,0,0,8,8,18,0,16,0,7,0,0,0,58,0,16,128,65,0,0,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,
+    58,0,16,0,6,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,8,7,
+    18,0,16,0,7,0,0,0,42,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,32,7,66,0,16,0,7,0,0,0,42,0,16,0,5,0,0,0,26,0,16,0,
+    7,0,0,0,0,0,64,8,130,0,16,0,7,0,0,0,26,0,16,128,65,0,0,0,
+    7,0,0,0,42,0,16,0,7,0,0,0,0,0,8,8,18,0,16,0,8,0,0,0,
+    58,0,16,128,65,0,0,0,7,0,0,0,42,0,16,0,7,0,0,0,0,0,16,8,
+    34,0,16,0,7,0,0,0,26,0,16,0,7,0,0,0,10,0,16,128,65,0,0,0,
+    8,0,0,0,0,0,64,8,130,0,16,0,7,0,0,0,42,0,16,0,5,0,0,0,
+    58,0,16,128,65,0,0,0,7,0,0,0,0,0,16,7,34,0,16,0,7,0,0,0,
+    58,0,16,0,7,0,0,0,26,0,16,0,7,0,0,0,0,0,64,8,130,0,16,0,
+    7,0,0,0,58,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,
+    0,0,8,7,18,0,16,0,8,0,0,0,42,0,16,0,6,0,0,0,58,0,16,0,
+    7,0,0,0,0,0,16,8,34,0,16,0,8,0,0,0,58,0,16,0,7,0,0,0,
+    10,0,16,128,65,0,0,0,8,0,0,0,0,0,32,9,66,0,16,0,6,0,0,0,
+    42,0,16,128,65,0,0,0,6,0,0,0,26,0,16,128,65,0,0,0,8,0,0,0,
+    0,0,64,8,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,0,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,0,6,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,
+    10,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,0,0,8,8,18,0,16,0,
+    8,0,0,0,58,0,16,128,65,0,0,0,7,0,0,0,42,0,16,0,6,0,0,0,
+    0,0,16,8,34,0,16,0,8,0,0,0,42,0,16,0,6,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,0,0,72,8,146,0,16,0,7,0,0,0,6,12,16,0,
+    7,0,0,0,6,4,16,128,65,0,0,0,8,0,0,0,0,0,8,7,18,0,16,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,0,0,64,7,
+    130,0,16,0,7,0,0,0,26,0,16,0,7,0,0,0,42,0,16,0,6,0,0,0,
+    0,0,8,8,18,0,16,0,8,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,
+    58,0,16,0,7,0,0,0,0,0,16,8,34,0,16,0,8,0,0,0,58,0,16,0,
+    7,0,0,0,10,0,16,128,65,0,0,0,8,0,0,0,0,0,32,8,66,0,16,0,
+    6,0,0,0,42,0,16,0,6,0,0,0,26,0,16,128,65,0,0,0,8,0,0,0,
+    0,0,16,8,34,0,16,0,7,0,0,0,26,0,16,0,7,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,42,0,16,0,
+    6,0,0,0,26,0,16,0,7,0,0,0,0,0,16,7,34,0,16,0,7,0,0,0,
+    42,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,0,0,8,8,18,0,16,0,
+    8,0,0,0,58,0,16,128,65,0,0,0,7,0,0,0,26,0,16,0,7,0,0,0,
+    0,0,16,8,34,0,16,0,8,0,0,0,26,0,16,0,7,0,0,0,10,0,16,128,
+    65,0,0,0,8,0,0,0,0,0,96,8,194,0,16,0,7,0,0,0,166,14,16,0,
+    7,0,0,0,6,4,16,128,65,0,0,0,8,0,0,0,0,0,32,7,66,0,16,0,
+    7,0,0,0,42,0,16,0,7,0,0,0,58,0,16,0,7,0,0,0,57,0,64,7,
+    130,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    5,0,0,0,55,0,64,9,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,1,0,64,7,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,58,0,16,0,7,0,0,0,57,0,64,7,
+    130,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,8,7,18,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,10,0,16,0,
+    7,0,0,0,55,0,8,9,18,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,
+    5,0,0,0,58,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,
+    5,0,0,0,57,0,8,7,18,0,16,0,7,0,0,0,42,0,16,0,6,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,6,0,0,0,1,64,0,0,
+    0,0,0,0,42,0,16,0,6,0,0,0,55,0,32,9,66,0,16,0,6,0,0,0,
+    42,0,16,0,6,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,64,9,130,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,42,0,16,0,
+    6,0,0,0,58,0,16,0,5,0,0,0,57,0,32,7,66,0,16,0,6,0,0,0,
+    42,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,49,0,8,7,18,0,16,0,
+    7,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,7,0,0,0,55,0,8,9,
+    18,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,5,0,0,0,42,0,16,0,
+    6,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,57,0,32,7,
+    66,0,16,0,6,0,0,0,26,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,8,7,18,0,16,0,7,0,0,0,1,64,0,0,0,0,0,0,26,0,16,0,
+    7,0,0,0,55,0,8,9,18,0,16,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,
+    5,0,0,0,42,0,16,0,6,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,
+    5,0,0,0,34,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,
+    58,0,16,0,5,0,0,0,31,0,4,3,58,0,16,0,5,0,0,0,30,0,16,7,
+    34,0,16,0,6,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,
+    54,0,24,5,50,0,16,0,4,0,0,0,70,0,16,0,6,0,0,0,7,0,0,1,
+    21,0,0,1,30,0,8,7,18,0,16,0,6,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,255,255,255,255,0,0,64,8,130,0,16,0,5,0,0,0,10,0,16,128,
+    65,0,0,0,4,0,0,0,10,0,16,0,6,0,0,0,56,0,32,7,66,0,16,0,
+    6,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,0,0,0,63,56,0,64,7,
+    130,0,16,0,5,0,0,0,10,0,16,0,4,0,0,0,58,0,16,0,5,0,0,0,
+    56,0,32,7,66,0,16,0,6,0,0,0,42,0,16,0,6,0,0,0,42,0,16,0,
+    6,0,0,0,0,0,8,8,18,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,
+    58,0,16,128,65,0,0,0,5,0,0,0,0,0,16,7,34,0,16,0,7,0,0,0,
+    58,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,0,0,32,8,66,0,16,0,
+    7,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,64,9,130,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,
+    42,0,16,128,65,0,0,0,7,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,16,7,
+    34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,10,0,16,0,
+    7,0,0,0,0,0,16,8,34,0,16,0,7,0,0,0,10,0,16,128,65,0,0,0,
+    7,0,0,0,58,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,
+    58,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,8,8,
+    18,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,10,0,16,0,
+    7,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,
+    26,0,16,128,65,0,0,0,7,0,0,0,0,0,64,7,130,0,16,0,6,0,0,0,
+    58,0,16,0,6,0,0,0,10,0,16,0,7,0,0,0,0,0,8,7,18,0,16,0,
+    7,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,0,0,16,8,
+    34,0,16,0,7,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,10,0,16,0,
+    7,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,26,0,16,128,65,0,0,0,
+    7,0,0,0,10,0,16,0,7,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,32,8,
+    66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,
+    7,0,0,0,0,0,32,7,66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,16,7,34,0,16,0,
+    7,0,0,0,42,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,0,0,32,8,
+    66,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,
+    7,0,0,0,0,0,32,9,66,0,16,0,6,0,0,0,42,0,16,128,65,0,0,0,
+    6,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,16,8,34,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,16,7,34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,42,0,16,0,
+    6,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,
+    58,0,16,0,5,0,0,0,0,0,16,8,34,0,16,0,7,0,0,0,58,0,16,128,
+    65,0,0,0,5,0,0,0,42,0,16,0,6,0,0,0,0,0,32,8,66,0,16,0,
+    7,0,0,0,42,0,16,0,6,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,64,8,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,42,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,
+    6,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,64,7,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,0,0,64,7,
+    130,0,16,0,6,0,0,0,42,0,16,0,5,0,0,0,42,0,16,0,6,0,0,0,
+    0,0,16,8,34,0,16,0,7,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,
+    58,0,16,0,6,0,0,0,0,0,32,8,66,0,16,0,7,0,0,0,58,0,16,0,
+    6,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,32,8,66,0,16,0,
+    6,0,0,0,42,0,16,0,6,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,32,8,66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,26,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,32,7,66,0,16,0,5,0,0,0,42,0,16,0,
+    5,0,0,0,42,0,16,0,6,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,
+    10,0,16,0,7,0,0,0,58,0,16,0,6,0,0,0,0,0,16,8,34,0,16,0,
+    7,0,0,0,58,0,16,128,65,0,0,0,6,0,0,0,42,0,16,0,6,0,0,0,
+    0,0,32,8,66,0,16,0,7,0,0,0,42,0,16,0,6,0,0,0,26,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,
+    6,0,0,0,42,0,16,128,65,0,0,0,7,0,0,0,0,0,8,8,18,0,16,0,
+    7,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,10,0,16,0,7,0,0,0,
+    0,0,64,7,130,0,16,0,6,0,0,0,58,0,16,0,6,0,0,0,10,0,16,0,
+    7,0,0,0,57,0,8,7,18,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,16,7,34,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,26,0,16,0,5,0,0,0,55,0,16,9,34,0,16,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    1,0,16,7,34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,
+    7,0,0,0,57,0,8,7,18,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,5,0,0,0,55,0,64,9,130,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,16,9,34,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,57,0,64,7,130,0,16,0,5,0,0,0,
+    42,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,5,0,0,0,55,0,32,9,
+    66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,57,0,32,7,
+    66,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    6,0,0,0,55,0,64,9,130,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,57,0,32,7,66,0,16,0,5,0,0,0,42,0,16,0,6,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,42,0,16,0,6,0,0,0,55,0,64,9,130,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,16,9,34,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,34,0,16,7,34,0,16,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,31,0,4,3,26,0,16,0,
+    5,0,0,0,30,0,16,7,34,0,16,0,6,0,0,0,26,0,16,0,4,0,0,0,
+    1,64,0,0,1,0,0,0,54,0,24,5,50,0,16,0,4,0,0,0,70,0,16,0,
+    6,0,0,0,7,0,0,1,21,0,0,1,2,0,0,1,22,0,0,1,30,0,64,7,
+    130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,
+    22,0,0,1,18,0,0,1,55,0,8,9,18,0,16,0,4,0,0,0,26,0,16,0,
+    1,0,0,0,1,64,0,0,0,0,192,255,10,0,16,0,4,0,0,0,21,0,0,1,
+    21,0,0,1,21,0,0,1,0,0,64,8,130,0,16,0,0,0,0,0,58,0,16,0,
+    0,0,0,0,10,0,16,128,65,0,0,0,4,0,0,0,49,0,16,7,34,0,16,0,
+    1,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,0,0,0,0,49,0,64,7,
+    130,0,16,0,2,0,0,0,1,64,0,0,0,0,128,63,58,0,16,0,0,0,0,0,
+    1,0,8,7,18,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,
+    0,0,128,63,59,0,64,5,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    1,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,58,0,16,0,
+    2,0,0,0,60,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    10,0,16,0,3,0,0,0,59,0,16,5,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,1,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    26,0,16,0,1,0,0,0,49,0,16,7,34,0,16,0,1,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,0,0,0,0,56,0,64,7,130,0,16,0,0,0,0,0,
+    58,0,16,0,0,0,0,0,1,64,0,0,0,0,127,67,0,0,64,7,130,0,16,0,
+    0,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,0,0,0,63,28,0,64,5,
+    130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,1,0,64,7,130,0,16,0,
+    2,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,35,0,64,9,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,58,0,16,0,0,0,0,0,
+    1,64,0,0,128,0,0,0,85,0,8,7,18,0,16,0,3,0,0,0,58,0,16,0,
+    2,0,0,0,1,64,0,0,8,0,0,0,30,0,64,7,130,0,16,0,2,0,0,0,
+    58,0,16,0,2,0,0,0,10,0,16,0,3,0,0,0,85,0,64,7,130,0,16,0,
+    2,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,8,0,0,0,138,0,24,15,
+    50,0,16,0,4,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,
+    0,0,0,0,2,64,0,0,8,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,
+    6,0,16,0,1,0,0,0,35,0,24,12,50,0,16,0,4,0,0,0,70,0,16,0,
+    4,0,0,0,246,15,16,0,0,0,0,0,2,64,0,0,128,0,0,0,128,0,0,0,
+    0,0,0,0,0,0,0,0,85,0,96,10,194,0,16,0,4,0,0,0,6,4,16,0,
+    4,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,8,0,0,0,
+    30,0,24,7,50,0,16,0,4,0,0,0,230,10,16,0,4,0,0,0,70,0,16,0,
+    4,0,0,0,1,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,0,255,255,255,60,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,10,0,16,0,3,0,0,0,85,0,8,7,18,0,16,0,3,0,0,0,
+    26,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,41,0,8,7,18,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,1,64,0,0,16,0,0,0,60,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,10,0,16,0,3,0,0,0,
+    85,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,
+    24,0,0,0,35,0,64,9,130,0,16,0,0,0,0,0,10,0,16,0,3,0,0,0,
+    58,0,16,0,0,0,0,0,1,64,0,0,128,0,0,0,85,0,8,7,18,0,16,0,
+    3,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,30,0,64,7,
+    130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,10,0,16,0,3,0,0,0,
+    85,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,1,64,0,0,
+    8,0,0,0,41,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    1,64,0,0,24,0,0,0,60,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,
+    0,0,0,0,58,0,16,0,2,0,0,0,1,0,8,7,18,0,16,0,1,0,0,0,
+    58,0,16,0,0,0,0,0,26,0,16,0,1,0,0,0,18,0,0,1,54,0,8,5,
+    18,0,16,0,1,0,0,0,1,64,0,0,0,0,0,0,21,0,0,1,18,0,0,1,
+    32,0,64,7,130,0,16,0,0,0,0,0,42,0,16,0,2,0,0,0,1,64,0,0,
+    4,0,0,0,31,0,4,3,58,0,16,0,0,0,0,0,1,0,64,7,130,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,255,255,0,0,85,0,32,7,
+    66,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,16,0,0,0,
+    30,0,96,8,194,0,16,0,0,0,0,0,166,14,16,128,65,0,0,0,0,0,0,0,
+    86,1,16,0,2,0,0,0,41,0,96,10,194,0,16,0,0,0,0,0,166,14,16,0,
+    0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,
+    30,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,42,0,16,0,
+    3,0,0,0,41,0,16,7,34,0,16,0,1,0,0,0,58,0,16,0,1,0,0,0,
+    1,64,0,0,1,0,0,0,30,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,
+    1,0,0,0,42,0,16,0,3,0,0,0,30,0,32,7,66,0,16,0,0,0,0,0,
+    42,0,16,0,0,0,0,0,26,0,16,0,1,0,0,0,41,0,96,10,194,0,16,0,
+    0,0,0,0,166,14,16,0,0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,
+    2,0,0,0,2,0,0,0,165,0,16,137,194,2,0,128,131,153,25,0,34,0,16,0,
+    1,0,0,0,58,0,16,0,0,0,0,0,6,112,16,0,3,0,0,0,165,0,64,137,
+    194,2,0,128,131,153,25,0,130,0,16,0,1,0,0,0,42,0,16,0,0,0,0,0,
+    6,112,16,0,3,0,0,0,1,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,
+    3,0,0,0,1,64,0,0,1,0,0,0,31,0,4,3,58,0,16,0,2,0,0,0,
+    30,0,96,10,194,0,16,0,0,0,0,0,166,14,16,0,0,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,4,0,0,0,4,0,0,0,165,0,64,137,194,2,0,128,
+    131,153,25,0,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,6,112,16,0,
+    3,0,0,0,165,0,32,137,194,2,0,128,131,153,25,0,66,0,16,0,0,0,0,0,
+    42,0,16,0,0,0,0,0,6,112,16,0,3,0,0,0,1,0,64,7,130,0,16,0,
+    2,0,0,0,26,0,16,0,1,0,0,0,1,64,0,0,255,255,0,0,1,0,32,7,
+    66,0,16,0,3,0,0,0,58,0,16,0,1,0,0,0,1,64,0,0,255,255,0,0,
+    85,0,72,10,146,0,16,0,3,0,0,0,86,13,16,0,1,0,0,0,2,64,0,0,
+    16,0,0,0,0,0,0,0,0,0,0,0,16,0,0,0,35,0,32,9,66,0,16,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,42,0,16,0,1,0,0,0,26,0,16,0,
+    3,0,0,0,30,0,8,7,18,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,
+    42,0,16,0,3,0,0,0,41,0,8,7,18,0,16,0,4,0,0,0,10,0,16,0,
+    4,0,0,0,1,64,0,0,2,0,0,0,165,0,8,137,194,2,0,128,131,153,25,0,
+    18,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,6,112,16,0,4,0,0,0,
+    30,0,32,7,66,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,42,0,16,0,
+    3,0,0,0,41,0,32,7,66,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,
+    1,64,0,0,2,0,0,0,165,0,32,137,194,2,0,128,131,153,25,0,66,0,16,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,6,112,16,0,4,0,0,0,35,0,64,9,
+    130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,1,0,0,0,
+    26,0,16,0,3,0,0,0,30,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,58,0,16,0,3,0,0,0,41,0,64,7,130,0,16,0,2,0,0,0,
+    58,0,16,0,2,0,0,0,1,64,0,0,2,0,0,0,165,0,64,137,194,2,0,128,
+    131,153,25,0,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,6,112,16,0,
+    4,0,0,0,30,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,41,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,
+    3,0,0,0,1,64,0,0,2,0,0,0,165,0,8,137,194,2,0,128,131,153,25,0,
+    18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,6,112,16,0,4,0,0,0,
+    30,0,64,8,130,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,0,0,0,0,
+    1,64,0,0,0,1,0,0,30,0,16,8,34,0,16,0,4,0,0,0,42,0,16,128,
+    65,0,0,0,0,0,0,0,1,64,0,0,0,1,0,0,1,0,32,7,66,0,16,0,
+    4,0,0,0,10,0,16,0,4,0,0,0,1,64,0,0,255,0,0,0,1,0,64,7,
+    130,0,16,0,4,0,0,0,42,0,16,0,3,0,0,0,1,64,0,0,255,0,0,0,
+    38,0,64,8,0,208,0,0,130,0,16,0,4,0,0,0,58,0,16,0,0,0,0,0,
+    58,0,16,0,4,0,0,0,35,0,32,9,66,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,58,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,1,0,64,7,
+    130,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,255,0,0,0,
+    1,0,8,7,18,0,16,0,5,0,0,0,10,0,16,0,3,0,0,0,1,64,0,0,
+    255,0,0,0,38,0,8,8,0,208,0,0,18,0,16,0,5,0,0,0,58,0,16,0,
+    0,0,0,0,10,0,16,0,5,0,0,0,35,0,64,9,130,0,16,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,58,0,16,0,3,0,0,0,10,0,16,0,5,0,0,0,
+    38,0,64,8,0,208,0,0,130,0,16,0,4,0,0,0,42,0,16,0,0,0,0,0,
+    58,0,16,0,4,0,0,0,35,0,32,9,66,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,30,0,32,7,
+    66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,0,128,0,0,
+    138,0,32,9,66,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,1,64,0,0,
+    16,0,0,0,42,0,16,0,4,0,0,0,138,0,24,15,50,0,16,0,5,0,0,0,
+    2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,2,64,0,0,
+    8,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,6,0,16,0,4,0,0,0,
+    138,0,96,15,194,0,16,0,5,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,
+    8,0,0,0,8,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,
+    16,0,0,0,166,10,16,0,3,0,0,0,38,0,96,8,0,208,0,0,194,0,16,0,
+    5,0,0,0,246,15,16,0,0,0,0,0,166,14,16,0,5,0,0,0,35,0,24,9,
+    50,0,16,0,5,0,0,0,70,0,16,0,5,0,0,0,246,15,16,0,3,0,0,0,
+    230,10,16,0,5,0,0,0,138,0,96,15,194,0,16,0,5,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,8,0,0,0,8,0,0,0,2,64,0,0,0,0,0,0,
+    0,0,0,0,8,0,0,0,16,0,0,0,246,15,16,0,2,0,0,0,138,0,24,15,
+    50,0,16,0,6,0,0,0,2,64,0,0,8,0,0,0,8,0,0,0,0,0,0,0,
+    0,0,0,0,2,64,0,0,8,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,
+    6,0,16,0,3,0,0,0,38,0,24,8,0,208,0,0,50,0,16,0,6,0,0,0,
+    246,15,16,0,0,0,0,0,70,0,16,0,6,0,0,0,35,0,96,9,194,0,16,0,
+    5,0,0,0,166,14,16,0,5,0,0,0,246,15,16,0,3,0,0,0,6,4,16,0,
+    6,0,0,0,38,0,96,8,0,208,0,0,194,0,16,0,5,0,0,0,166,10,16,0,
+    0,0,0,0,166,14,16,0,5,0,0,0,35,0,24,9,50,0,16,0,5,0,0,0,
+    70,0,16,0,5,0,0,0,86,5,16,0,4,0,0,0,230,10,16,0,5,0,0,0,
+    30,0,24,10,50,0,16,0,5,0,0,0,70,0,16,0,5,0,0,0,2,64,0,0,
+    0,128,0,0,0,128,0,0,0,0,0,0,0,0,0,0,85,0,64,7,130,0,16,0,
+    4,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,16,0,0,0,140,0,64,11,
+    130,0,16,0,4,0,0,0,1,64,0,0,8,0,0,0,1,64,0,0,8,0,0,0,
+    58,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,30,0,32,7,66,0,16,0,
+    4,0,0,0,58,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,0,64,7,
+    130,0,16,0,4,0,0,0,26,0,16,0,5,0,0,0,1,64,0,0,0,0,255,0,
+    30,0,32,7,66,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,85,0,8,7,18,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,24,0,0,0,85,0,40,10,82,0,16,0,3,0,0,0,6,2,16,0,
+    3,0,0,0,2,64,0,0,24,0,0,0,0,0,0,0,24,0,0,0,0,0,0,0,
+    38,0,32,8,0,208,0,0,66,0,16,0,3,0,0,0,58,0,16,0,0,0,0,0,
+    42,0,16,0,3,0,0,0,35,0,32,9,66,0,16,0,3,0,0,0,10,0,16,0,
+    4,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,85,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,24,0,0,0,
+    38,0,64,8,0,208,0,0,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    10,0,16,0,3,0,0,0,35,0,64,9,130,0,16,0,0,0,0,0,58,0,16,0,
+    2,0,0,0,58,0,16,0,3,0,0,0,58,0,16,0,0,0,0,0,38,0,32,8,
+    0,208,0,0,66,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,58,0,16,0,
+    0,0,0,0,35,0,32,9,66,0,16,0,0,0,0,0,42,0,16,0,3,0,0,0,
+    26,0,16,0,4,0,0,0,42,0,16,0,0,0,0,0,30,0,32,7,66,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,0,128,0,0,85,0,32,7,
+    66,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,16,0,0,0,
+    140,0,8,11,18,0,16,0,1,0,0,0,1,64,0,0,8,0,0,0,1,64,0,0,
+    24,0,0,0,42,0,16,0,0,0,0,0,42,0,16,0,4,0,0,0,18,0,0,1,
+    35,0,32,9,66,0,16,0,0,0,0,0,58,0,16,0,1,0,0,0,42,0,16,0,
+    1,0,0,0,26,0,16,0,3,0,0,0,30,0,32,7,66,0,16,0,0,0,0,0,
+    26,0,16,0,1,0,0,0,42,0,16,0,0,0,0,0,41,0,32,7,66,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,2,0,0,0,165,0,8,137,
+    194,2,0,128,131,153,25,0,18,0,16,0,1,0,0,0,42,0,16,0,0,0,0,0,
+    6,112,16,0,4,0,0,0,21,0,0,1,18,0,0,1,32,0,32,7,66,0,16,0,
+    0,0,0,0,42,0,16,0,2,0,0,0,1,64,0,0,5,0,0,0,31,0,4,3,
+    42,0,16,0,0,0,0,0,42,0,32,7,66,0,16,0,0,0,0,0,10,0,16,0,
+    0,0,0,0,1,64,0,0,16,0,0,0,139,0,24,15,50,0,16,0,0,0,0,0,
+    2,64,0,0,16,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,22,5,16,0,0,0,0,0,
+    30,0,8,8,18,0,16,0,0,0,0,0,26,0,16,128,65,0,0,0,0,0,0,0,
+    10,0,16,0,0,0,0,0,30,0,48,8,98,0,16,0,0,0,0,0,86,6,16,128,
+    65,0,0,0,0,0,0,0,6,1,16,0,2,0,0,0,35,0,8,9,18,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,30,0,8,7,18,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,
+    26,0,16,0,3,0,0,0,1,0,16,7,34,0,16,0,0,0,0,0,10,0,16,0,
+    0,0,0,0,1,64,0,0,252,255,255,255,165,0,16,137,194,2,0,128,131,153,25,0,
+    34,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,6,112,16,0,3,0,0,0,
+    140,0,8,11,18,0,16,0,0,0,0,0,1,64,0,0,2,0,0,0,1,64,0,0,
+    3,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,0,0,0,0,85,0,8,7,
+    18,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,
+    1,0,8,7,18,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,
+    255,0,0,0,1,0,16,7,34,0,16,0,0,0,0,0,10,0,16,0,1,0,0,0,
+    1,64,0,0,255,0,0,0,35,0,16,9,34,0,16,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,128,0,0,0,85,0,32,7,
+    66,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,
+    30,0,16,7,34,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,85,0,16,7,34,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,
+    1,64,0,0,8,0,0,0,138,0,96,15,194,0,16,0,0,0,0,0,2,64,0,0,
+    0,0,0,0,0,0,0,0,8,0,0,0,8,0,0,0,2,64,0,0,0,0,0,0,
+    0,0,0,0,8,0,0,0,16,0,0,0,6,0,16,0,1,0,0,0,35,0,96,12,
+    194,0,16,0,0,0,0,0,166,14,16,0,0,0,0,0,6,0,16,0,0,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,0,128,0,0,0,128,0,0,0,85,0,48,10,
+    98,0,16,0,1,0,0,0,166,11,16,0,0,0,0,0,2,64,0,0,0,0,0,0,
+    8,0,0,0,8,0,0,0,0,0,0,0,30,0,96,7,194,0,16,0,0,0,0,0,
+    166,14,16,0,0,0,0,0,86,9,16,0,1,0,0,0,140,0,16,11,34,0,16,0,
+    0,0,0,0,1,64,0,0,8,0,0,0,1,64,0,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,85,0,32,7,66,0,16,0,0,0,0,0,
+    58,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,35,0,16,9,34,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,0,0,1,0,26,0,16,0,
+    0,0,0,0,85,0,32,7,66,0,16,0,0,0,0,0,10,0,16,0,1,0,0,0,
+    1,64,0,0,24,0,0,0,35,0,8,9,18,0,16,0,0,0,0,0,42,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,128,0,0,0,85,0,32,7,
+    66,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,8,0,0,0,
+    30,0,8,7,18,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,10,0,16,0,
+    0,0,0,0,85,0,8,7,18,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,
+    1,64,0,0,8,0,0,0,35,0,8,9,18,0,16,0,1,0,0,0,10,0,16,0,
+    0,0,0,0,1,64,0,0,0,0,0,1,26,0,16,0,0,0,0,0,18,0,0,1,
+    32,0,8,7,18,0,16,0,0,0,0,0,42,0,16,0,2,0,0,0,1,64,0,0,
+    6,0,0,0,31,0,0,3,10,0,16,0,0,0,0,0,32,0,8,7,18,0,16,0,
+    0,0,0,0,42,0,16,0,2,0,0,0,1,64,0,0,7,0,0,0,31,0,4,3,
+    10,0,16,0,0,0,0,0,34,0,24,10,50,0,16,0,0,0,0,0,22,5,16,0,
+    2,0,0,0,2,64,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,
+    31,0,4,3,10,0,16,0,0,0,0,0,85,0,96,10,194,0,16,0,0,0,0,0,
+    6,4,16,0,2,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,8,0,0,0,
+    1,0,0,0,41,0,16,7,34,0,16,0,1,0,0,0,26,0,16,0,2,0,0,0,
+    1,64,0,0,24,0,0,0,32,0,96,10,194,0,16,0,1,0,0,0,166,10,16,0,
+    0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,1,0,0,0,2,0,0,0,
+    38,0,96,11,0,208,0,0,194,0,16,0,2,0,0,0,6,4,16,0,2,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,0,0,177,121,55,158,119,202,235,133,87,0,32,7,
+    66,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,42,0,16,0,2,0,0,0,
+    87,0,56,10,114,0,16,0,3,0,0,0,166,10,16,0,2,0,0,0,2,64,0,0,
+    0,0,0,0,61,174,178,194,122,92,101,133,0,0,0,0,85,0,56,10,114,0,16,0,
+    4,0,0,0,70,2,16,0,3,0,0,0,2,64,0,0,15,0,0,0,15,0,0,0,
+    15,0,0,0,0,0,0,0,87,0,56,7,114,0,16,0,3,0,0,0,70,2,16,0,
+    3,0,0,0,70,2,16,0,4,0,0,0,38,0,56,11,0,208,0,0,114,0,16,0,
+    3,0,0,0,70,2,16,0,3,0,0,0,2,64,0,0,109,60,27,44,109,60,27,44,
+    109,60,27,44,0,0,0,0,85,0,56,10,114,0,16,0,4,0,0,0,70,2,16,0,
+    3,0,0,0,2,64,0,0,12,0,0,0,12,0,0,0,12,0,0,0,0,0,0,0,
+    87,0,56,7,114,0,16,0,3,0,0,0,70,2,16,0,3,0,0,0,70,2,16,0,
+    4,0,0,0,30,0,32,7,66,0,16,0,2,0,0,0,26,0,16,0,2,0,0,0,
+    1,64,0,0,1,0,0,0,78,0,56,8,0,208,0,0,114,0,16,0,3,0,0,0,
+    70,2,16,0,3,0,0,0,166,10,16,0,2,0,0,0,55,0,56,12,114,0,16,0,
+    3,0,0,0,246,15,16,0,1,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,70,2,16,0,3,0,0,0,55,0,56,9,114,0,16,0,
+    3,0,0,0,166,10,16,0,1,0,0,0,246,15,16,0,0,0,0,0,70,2,16,0,
+    3,0,0,0,55,0,112,9,226,0,16,0,2,0,0,0,166,10,16,0,0,0,0,0,
+    6,9,16,0,3,0,0,0,86,5,16,0,2,0,0,0,60,0,32,7,66,0,16,0,
+    0,0,0,0,26,0,16,0,1,0,0,0,26,0,16,0,2,0,0,0,41,0,48,10,
+    98,0,16,0,1,0,0,0,166,11,16,0,2,0,0,0,2,64,0,0,0,0,0,0,
+    8,0,0,0,16,0,0,0,0,0,0,0,60,0,32,7,66,0,16,0,0,0,0,0,
+    42,0,16,0,0,0,0,0,26,0,16,0,1,0,0,0,60,0,32,7,66,0,16,0,
+    0,0,0,0,42,0,16,0,1,0,0,0,42,0,16,0,0,0,0,0,21,0,0,1,
+    60,0,64,7,130,0,16,0,0,0,0,0,10,0,16,0,2,0,0,0,1,64,0,0,
+    0,0,0,255,41,0,48,10,98,0,16,0,1,0,0,0,6,0,16,0,2,0,0,0,
+    2,64,0,0,0,0,0,0,8,0,0,0,16,0,0,0,0,0,0,0,30,0,48,10,
+    98,0,16,0,1,0,0,0,86,6,16,0,1,0,0,0,2,64,0,0,0,0,0,0,
+    0,64,0,0,0,0,128,0,0,0,0,0,1,0,48,10,98,0,16,0,1,0,0,0,
+    86,6,16,0,1,0,0,0,2,64,0,0,0,0,0,0,0,255,0,0,0,0,255,0,
+    0,0,0,0,60,0,64,7,130,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    26,0,16,0,1,0,0,0,60,0,64,7,130,0,16,0,0,0,0,0,42,0,16,0,
+    1,0,0,0,58,0,16,0,0,0,0,0,1,0,16,7,34,0,16,0,0,0,0,0,
+    58,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,55,0,8,9,18,0,16,0,
+    1,0,0,0,10,0,16,0,0,0,0,0,42,0,16,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,18,0,0,1,54,0,8,5,18,0,16,0,1,0,0,0,1,64,0,0,
+    0,0,0,0,21,0,0,1,21,0,0,1,21,0,0,1,21,0,0,1,21,0,0,1,
+    21,0,0,1,21,0,0,1,138,0,24,15,50,0,16,0,0,0,0,0,2,64,0,0,
+    8,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,2,64,0,0,16,0,0,0,
+    8,0,0,0,0,0,0,0,0,0,0,0,6,0,16,0,1,0,0,0,86,0,24,5,
+    50,0,16,0,0,0,0,0,70,0,16,0,0,0,0,0,1,0,16,7,34,0,16,0,
+    1,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,255,0,0,0,85,0,8,7,
+    18,0,16,0,1,0,0,0,10,0,16,0,1,0,0,0,1,64,0,0,24,0,0,0,
+    86,0,96,5,194,0,16,0,0,0,0,0,86,1,16,0,1,0,0,0,56,0,120,10,
+    242,32,16,0,0,0,0,0,70,14,16,0,0,0,0,0,2,64,0,0,129,128,128,59,
+    129,128,128,59,129,128,128,59,129,128,128,59,62,0,0,1
+};
+static const unsigned char gy__g1_vs_full[344] = {
+    68,88,66,67,204,6,98,135,148,224,52,88,109,231,119,80,199,57,215,229,1,0,0,0,
+    88,1,0,0,3,0,0,0,44,0,0,0,96,0,0,0,148,0,0,0,73,83,71,78,
+    44,0,0,0,1,0,0,0,8,0,0,0,32,0,0,0,0,0,0,0,6,0,0,0,
+    1,0,0,0,0,0,0,0,1,1,0,0,83,86,95,86,101,114,116,101,120,73,68,0,
+    79,83,71,78,44,0,0,0,1,0,0,0,8,0,0,0,32,0,0,0,0,0,0,0,
+    1,0,0,0,3,0,0,0,0,0,0,0,15,0,0,0,83,86,95,80,111,115,105,116,
+    105,111,110,0,83,72,69,88,188,0,0,0,80,0,1,0,47,0,0,0,106,8,0,1,
+    96,0,0,4,18,16,16,0,0,0,0,0,6,0,0,0,103,0,0,4,242,32,16,0,
+    0,0,0,0,1,0,0,0,104,0,0,2,1,0,0,0,1,0,24,10,50,0,16,0,
+    0,0,0,0,6,16,16,0,0,0,0,0,2,64,0,0,1,0,0,0,2,0,0,0,
+    0,0,0,0,0,0,0,0,55,0,24,15,50,32,16,0,0,0,0,0,70,0,16,0,
+    0,0,0,0,2,64,0,0,0,0,128,63,0,0,128,191,0,0,0,0,0,0,0,0,
+    2,64,0,0,0,0,128,191,0,0,128,63,0,0,0,0,0,0,0,0,54,0,96,8,
+    194,32,16,0,0,0,0,0,2,64,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,128,63,62,0,0,1
+};
+static const unsigned char gy__g1_ps_kit[10828] = {
+    68,88,66,67,185,24,83,10,160,25,53,70,92,147,144,215,90,172,122,36,1,0,0,0,
+    76,42,0,0,3,0,0,0,44,0,0,0,96,0,0,0,148,0,0,0,73,83,71,78,
+    44,0,0,0,1,0,0,0,8,0,0,0,32,0,0,0,0,0,0,0,1,0,0,0,
+    3,0,0,0,0,0,0,0,15,3,0,0,83,86,95,80,111,115,105,116,105,111,110,0,
+    79,83,71,78,44,0,0,0,1,0,0,0,8,0,0,0,32,0,0,0,0,0,0,0,
+    0,0,0,0,1,0,0,0,0,0,0,0,3,12,0,0,83,86,95,84,97,114,103,101,
+    116,0,171,171,83,72,69,88,176,41,0,0,80,0,0,0,108,10,0,0,106,8,0,1,
+    89,0,0,4,70,142,32,0,0,0,0,0,2,0,0,0,162,0,0,4,0,112,16,0,
+    5,0,0,0,8,0,0,0,100,32,0,4,50,16,16,0,0,0,0,0,1,0,0,0,
+    101,0,0,3,50,32,16,0,0,0,0,0,104,0,0,2,8,0,0,0,28,0,24,5,
+    50,0,16,0,0,0,0,0,22,21,16,0,0,0,0,0,35,0,8,10,18,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,26,128,32,0,0,0,0,0,1,0,0,0,
+    26,0,16,0,0,0,0,0,167,0,24,139,2,67,0,128,131,153,25,0,50,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,0,0,0,0,70,112,16,0,
+    5,0,0,0,1,0,32,7,66,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,
+    1,64,0,0,255,255,255,127,60,0,24,10,50,0,16,0,1,0,0,0,6,0,16,0,
+    0,0,0,0,2,64,0,0,0,0,64,0,0,0,64,0,0,0,0,0,0,0,0,0,
+    80,0,64,7,130,0,16,0,0,0,0,0,1,64,0,0,0,0,128,127,42,0,16,0,
+    0,0,0,0,31,0,4,3,58,0,16,0,0,0,0,0,32,0,64,7,130,0,16,0,
+    0,0,0,0,42,0,16,0,0,0,0,0,1,64,0,0,0,0,0,0,1,0,32,7,
+    66,0,16,0,1,0,0,0,26,0,16,0,0,0,0,0,1,64,0,0,255,255,255,127,
+    80,0,64,7,130,0,16,0,1,0,0,0,1,64,0,0,0,0,128,127,42,0,16,0,
+    1,0,0,0,31,0,4,3,58,0,16,0,1,0,0,0,87,0,64,7,130,0,16,0,
+    1,0,0,0,26,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,1,0,64,7,
+    130,0,16,0,1,0,0,0,58,0,16,0,1,0,0,0,1,64,0,0,0,0,0,128,
+    32,0,8,7,18,0,16,0,2,0,0,0,42,0,16,0,1,0,0,0,1,64,0,0,
+    0,0,0,0,1,0,48,10,98,0,16,0,2,0,0,0,6,1,16,0,0,0,0,0,
+    2,64,0,0,0,0,0,0,0,0,128,127,0,0,128,127,0,0,0,0,32,0,48,10,
+    98,0,16,0,2,0,0,0,86,6,16,0,2,0,0,0,2,64,0,0,0,0,0,0,
+    0,0,128,127,0,0,128,127,0,0,0,0,60,0,64,7,130,0,16,0,2,0,0,0,
+    42,0,16,0,2,0,0,0,26,0,16,0,2,0,0,0,60,0,64,7,130,0,16,0,
+    2,0,0,0,58,0,16,0,0,0,0,0,58,0,16,0,2,0,0,0,60,0,64,7,
+    130,0,16,0,2,0,0,0,10,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    31,0,0,3,58,0,16,0,2,0,0,0,14,0,64,7,130,0,16,0,2,0,0,0,
+    42,0,16,0,0,0,0,0,42,0,16,0,1,0,0,0,55,0,8,10,18,0,16,0,
+    3,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,1,64,0,0,2,0,0,0,
+    1,64,0,0,1,0,0,0,56,0,16,7,34,0,16,0,3,0,0,0,42,0,16,0,
+    1,0,0,0,1,64,0,0,0,8,128,69,0,0,32,8,66,0,16,0,3,0,0,0,
+    42,0,16,128,65,0,0,0,1,0,0,0,26,0,16,0,3,0,0,0,0,0,16,8,
+    34,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,0,0,32,8,66,0,16,0,3,0,0,0,42,0,16,0,1,0,0,0,
+    26,0,16,128,65,0,0,0,3,0,0,0,54,0,8,5,18,0,16,0,4,0,0,0,
+    58,0,16,0,2,0,0,0,54,0,64,5,130,0,16,0,3,0,0,0,1,64,0,0,
+    0,0,0,0,48,0,0,1,80,0,32,7,66,0,16,0,4,0,0,0,58,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,3,0,4,3,42,0,16,0,4,0,0,0,
+    30,0,32,8,66,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,10,128,32,0,
+    0,0,0,0,1,0,0,0,55,0,32,9,66,0,16,0,4,0,0,0,58,0,16,0,
+    3,0,0,0,42,0,16,0,4,0,0,0,10,0,16,0,4,0,0,0,54,0,8,5,
+    18,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,54,0,16,5,34,0,16,0,
+    4,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,80,0,64,7,130,0,16,0,
+    4,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,3,0,0,0,3,0,4,3,
+    58,0,16,0,4,0,0,0,56,0,64,7,130,0,16,0,4,0,0,0,42,0,16,0,
+    1,0,0,0,10,0,16,0,4,0,0,0,56,0,8,7,18,0,16,0,5,0,0,0,
+    10,0,16,0,4,0,0,0,1,64,0,0,0,8,128,69,0,0,16,8,34,0,16,0,
+    5,0,0,0,10,0,16,128,65,0,0,0,4,0,0,0,10,0,16,0,5,0,0,0,
+    0,0,8,8,18,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,10,0,16,0,
+    4,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,56,0,32,7,66,0,16,0,
+    5,0,0,0,26,0,16,0,3,0,0,0,10,0,16,0,5,0,0,0,0,0,32,8,
+    66,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,42,0,16,0,
+    5,0,0,0,56,0,8,7,18,0,16,0,5,0,0,0,42,0,16,0,3,0,0,0,
+    10,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,56,0,32,7,66,0,16,0,5,0,0,0,
+    26,0,16,0,3,0,0,0,26,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,56,0,16,7,
+    34,0,16,0,5,0,0,0,42,0,16,0,3,0,0,0,26,0,16,0,5,0,0,0,
+    0,0,8,7,18,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,30,0,8,7,18,0,16,0,6,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,1,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,10,0,16,128,
+    65,0,0,0,4,0,0,0,10,0,16,0,6,0,0,0,56,0,16,7,34,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,1,64,0,0,0,0,0,63,56,0,16,7,
+    34,0,16,0,5,0,0,0,42,0,16,0,1,0,0,0,26,0,16,0,5,0,0,0,
+    0,0,32,8,66,0,16,0,5,0,0,0,42,0,16,0,0,0,0,0,58,0,16,128,
+    65,0,0,0,4,0,0,0,0,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,
+    4,0,0,0,42,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,6,0,0,0,
+    58,0,16,128,65,0,0,0,5,0,0,0,42,0,16,0,5,0,0,0,0,0,64,9,
+    130,0,16,0,4,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,42,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,42,0,16,0,
+    0,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,0,0,64,7,130,0,16,0,
+    4,0,0,0,58,0,16,0,4,0,0,0,58,0,16,0,5,0,0,0,0,0,64,8,
+    130,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,10,0,16,128,65,0,0,0,
+    5,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,10,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,8,9,18,0,16,0,
+    5,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,58,0,16,128,65,0,0,0,
+    6,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,
+    42,0,16,128,65,0,0,0,6,0,0,0,0,0,64,7,130,0,16,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,10,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,
+    5,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,0,0,32,8,
+    66,0,16,0,6,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,10,0,16,0,
+    5,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,10,0,16,0,5,0,0,0,
+    42,0,16,128,65,0,0,0,6,0,0,0,0,0,96,8,194,0,16,0,5,0,0,0,
+    166,14,16,0,5,0,0,0,166,14,16,128,65,0,0,0,6,0,0,0,0,0,32,7,
+    66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,64,8,130,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,26,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,26,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,
+    58,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,16,9,
+    34,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,58,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,32,8,66,0,16,0,6,0,0,0,58,0,16,0,
+    4,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,16,7,34,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,42,0,16,0,6,0,0,0,0,0,32,7,
+    66,0,16,0,6,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,
+    42,0,16,0,6,0,0,0,0,0,8,8,18,0,16,0,7,0,0,0,58,0,16,128,
+    65,0,0,0,6,0,0,0,42,0,16,0,6,0,0,0,0,0,64,8,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,10,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,64,8,130,0,16,0,6,0,0,0,42,0,16,0,5,0,0,0,58,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,64,7,130,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,58,0,16,0,6,0,0,0,0,0,64,7,130,0,16,0,6,0,0,0,
+    10,0,16,0,5,0,0,0,42,0,16,0,6,0,0,0,0,0,8,8,18,0,16,0,
+    7,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,58,0,16,0,6,0,0,0,
+    0,0,16,8,34,0,16,0,7,0,0,0,58,0,16,0,6,0,0,0,10,0,16,128,
+    65,0,0,0,7,0,0,0,0,0,32,8,66,0,16,0,6,0,0,0,42,0,16,0,
+    6,0,0,0,26,0,16,128,65,0,0,0,7,0,0,0,0,0,8,8,18,0,16,0,
+    7,0,0,0,10,0,16,0,5,0,0,0,10,0,16,128,65,0,0,0,7,0,0,0,
+    0,0,32,7,66,0,16,0,6,0,0,0,42,0,16,0,6,0,0,0,10,0,16,0,
+    7,0,0,0,57,0,8,7,18,0,16,0,7,0,0,0,26,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,16,7,34,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,26,0,16,0,5,0,0,0,55,0,16,9,34,0,16,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    1,0,16,7,34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,10,0,16,0,
+    7,0,0,0,57,0,8,7,18,0,16,0,7,0,0,0,58,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,5,0,0,0,55,0,64,9,130,0,16,0,5,0,0,0,
+    58,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,16,9,34,0,16,0,5,0,0,0,10,0,16,0,7,0,0,0,58,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,57,0,64,7,130,0,16,0,5,0,0,0,
+    42,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,
+    6,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,6,0,0,0,55,0,32,9,
+    66,0,16,0,6,0,0,0,42,0,16,0,6,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,5,0,0,0,58,0,16,0,
+    5,0,0,0,42,0,16,0,6,0,0,0,26,0,16,0,5,0,0,0,57,0,64,7,
+    130,0,16,0,5,0,0,0,58,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,32,7,66,0,16,0,6,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    6,0,0,0,55,0,32,9,66,0,16,0,6,0,0,0,42,0,16,0,6,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,42,0,16,0,6,0,0,0,26,0,16,0,
+    5,0,0,0,34,0,16,7,34,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,
+    26,0,16,0,5,0,0,0,31,0,4,3,26,0,16,0,5,0,0,0,30,0,16,7,
+    34,0,16,0,6,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,
+    54,0,24,5,50,0,16,0,4,0,0,0,70,0,16,0,6,0,0,0,7,0,0,1,
+    21,0,0,1,30,0,8,7,18,0,16,0,6,0,0,0,10,0,16,0,4,0,0,0,
+    1,64,0,0,255,255,255,255,0,0,16,8,34,0,16,0,5,0,0,0,10,0,16,128,
+    65,0,0,0,4,0,0,0,10,0,16,0,6,0,0,0,56,0,16,7,34,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,1,64,0,0,0,0,0,63,56,0,16,7,
+    34,0,16,0,5,0,0,0,42,0,16,0,1,0,0,0,26,0,16,0,5,0,0,0,
+    0,0,64,8,130,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,26,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,32,7,66,0,16,0,6,0,0,0,26,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,
+    58,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,16,9,
+    34,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,58,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,58,0,16,0,
+    4,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,64,7,130,0,16,0,
+    4,0,0,0,58,0,16,0,4,0,0,0,26,0,16,0,5,0,0,0,0,0,16,7,
+    34,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,32,8,66,0,16,0,6,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,
+    26,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,6,0,0,0,26,0,16,0,
+    5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,0,0,64,8,130,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,6,0,0,0,
+    0,0,32,8,66,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,42,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,32,7,66,0,16,0,5,0,0,0,42,0,16,0,
+    5,0,0,0,58,0,16,0,5,0,0,0,0,0,64,7,130,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,
+    6,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,58,0,16,0,5,0,0,0,
+    0,0,64,8,130,0,16,0,6,0,0,0,58,0,16,0,5,0,0,0,42,0,16,128,
+    65,0,0,0,6,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,58,0,16,128,65,0,0,0,6,0,0,0,0,0,8,8,18,0,16,0,
+    5,0,0,0,10,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,6,0,0,0,
+    0,0,8,7,18,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,57,0,16,7,34,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,64,7,130,0,16,0,4,0,0,0,1,64,0,0,
+    0,0,0,0,58,0,16,0,4,0,0,0,55,0,64,9,130,0,16,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    1,0,64,7,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,26,0,16,0,
+    5,0,0,0,57,0,16,7,34,0,16,0,5,0,0,0,42,0,16,0,5,0,0,0,
+    1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,5,0,0,0,1,64,0,0,
+    0,0,0,0,42,0,16,0,5,0,0,0,55,0,32,9,66,0,16,0,5,0,0,0,
+    42,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,
+    55,0,64,9,130,0,16,0,4,0,0,0,26,0,16,0,5,0,0,0,42,0,16,0,
+    5,0,0,0,58,0,16,0,4,0,0,0,57,0,16,7,34,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,49,0,8,7,18,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,0,10,0,16,0,5,0,0,0,55,0,8,9,
+    18,0,16,0,5,0,0,0,10,0,16,0,5,0,0,0,1,64,0,0,1,0,0,0,
+    1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,4,0,0,0,26,0,16,0,
+    5,0,0,0,10,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,57,0,8,7,
+    18,0,16,0,5,0,0,0,58,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,
+    49,0,16,7,34,0,16,0,5,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,
+    5,0,0,0,55,0,16,9,34,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,
+    4,0,0,0,10,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,58,0,16,0,
+    4,0,0,0,34,0,64,7,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,31,0,4,3,58,0,16,0,4,0,0,0,30,0,16,7,
+    34,0,16,0,6,0,0,0,26,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,
+    54,0,24,5,50,0,16,0,4,0,0,0,70,0,16,0,6,0,0,0,7,0,0,1,
+    21,0,0,1,2,0,0,1,22,0,0,1,30,0,64,7,130,0,16,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,1,64,0,0,1,0,0,0,22,0,0,1,60,0,8,7,
+    18,32,16,0,0,0,0,0,58,0,16,0,1,0,0,0,10,0,16,0,4,0,0,0,
+    18,0,0,1,1,0,32,7,66,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    10,0,16,0,2,0,0,0,1,0,32,7,66,0,16,0,1,0,0,0,42,0,16,0,
+    2,0,0,0,26,0,16,0,2,0,0,0,60,0,32,7,66,0,16,0,0,0,0,0,
+    42,0,16,0,0,0,0,0,42,0,16,0,1,0,0,0,60,0,32,7,66,0,16,0,
+    1,0,0,0,10,0,16,0,2,0,0,0,26,0,16,0,2,0,0,0,30,0,8,7,
+    18,0,16,0,2,0,0,0,58,0,16,0,1,0,0,0,1,64,0,0,0,0,128,127,
+    55,0,32,9,66,0,16,0,1,0,0,0,42,0,16,0,1,0,0,0,10,0,16,0,
+    2,0,0,0,58,0,16,0,1,0,0,0,55,0,8,9,18,32,16,0,0,0,0,0,
+    42,0,16,0,0,0,0,0,1,64,0,0,0,0,192,255,42,0,16,0,1,0,0,0,
+    21,0,0,1,18,0,0,1,60,0,8,7,18,32,16,0,0,0,0,0,26,0,16,0,
+    0,0,0,0,1,64,0,0,0,0,64,0,21,0,0,1,32,0,16,7,34,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,0,0,128,127,60,0,16,7,
+    34,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,58,0,16,0,0,0,0,0,
+    55,0,32,9,66,0,16,0,0,0,0,0,26,0,16,0,0,0,0,0,10,0,16,0,
+    0,0,0,0,26,0,16,0,1,0,0,0,31,0,0,3,26,0,16,0,0,0,0,0,
+    1,0,16,7,34,0,16,0,0,0,0,0,10,0,16,0,0,0,0,0,1,64,0,0,
+    0,0,0,128,31,0,0,3,26,0,16,0,0,0,0,0,75,0,64,5,130,0,16,0,
+    0,0,0,0,10,0,16,0,0,0,0,0,55,0,32,10,66,0,16,0,1,0,0,0,
+    10,128,32,0,0,0,0,0,1,0,0,0,1,64,0,0,2,0,0,0,1,64,0,0,
+    1,0,0,0,54,0,8,5,18,0,16,0,2,0,0,0,58,0,16,0,0,0,0,0,
+    54,0,64,5,130,0,16,0,1,0,0,0,1,64,0,0,0,0,0,0,48,0,0,1,
+    80,0,32,7,66,0,16,0,2,0,0,0,58,0,16,0,1,0,0,0,42,0,16,0,
+    1,0,0,0,3,0,4,3,42,0,16,0,2,0,0,0,30,0,32,8,66,0,16,0,
+    2,0,0,0,10,0,16,0,2,0,0,0,10,128,32,0,0,0,0,0,1,0,0,0,
+    55,0,32,9,66,0,16,0,2,0,0,0,58,0,16,0,1,0,0,0,42,0,16,0,
+    2,0,0,0,10,0,16,0,2,0,0,0,54,0,8,5,18,0,16,0,2,0,0,0,
+    42,0,16,0,2,0,0,0,54,0,16,5,34,0,16,0,2,0,0,0,1,64,0,0,
+    0,0,0,0,48,0,0,1,80,0,64,7,130,0,16,0,2,0,0,0,26,0,16,0,
+    2,0,0,0,1,64,0,0,3,0,0,0,3,0,4,3,58,0,16,0,2,0,0,0,
+    56,0,64,7,130,0,16,0,2,0,0,0,10,0,16,0,2,0,0,0,10,0,16,0,
+    2,0,0,0,56,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,2,0,0,0,
+    1,64,0,0,0,8,128,69,0,0,16,8,34,0,16,0,3,0,0,0,10,0,16,128,
+    65,0,0,0,2,0,0,0,10,0,16,0,3,0,0,0,0,0,8,8,18,0,16,0,
+    3,0,0,0,26,0,16,128,65,0,0,0,3,0,0,0,10,0,16,0,3,0,0,0,
+    0,0,16,8,34,0,16,0,3,0,0,0,10,0,16,0,2,0,0,0,10,0,16,128,
+    65,0,0,0,3,0,0,0,56,0,32,7,66,0,16,0,3,0,0,0,10,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,0,0,32,8,66,0,16,0,3,0,0,0,
+    58,0,16,128,65,0,0,0,2,0,0,0,42,0,16,0,3,0,0,0,56,0,8,7,
+    18,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,
+    0,0,32,7,66,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,42,0,16,0,
+    3,0,0,0,0,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,56,0,16,7,34,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,26,0,16,0,3,0,0,0,0,0,8,7,18,0,16,0,3,0,0,0,
+    26,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,30,0,8,7,18,0,16,0,
+    4,0,0,0,10,0,16,0,2,0,0,0,1,64,0,0,1,0,0,0,0,0,16,8,
+    34,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,2,0,0,0,10,0,16,0,
+    4,0,0,0,56,0,32,7,66,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,
+    1,64,0,0,0,0,0,63,56,0,16,7,34,0,16,0,3,0,0,0,10,0,16,0,
+    2,0,0,0,26,0,16,0,3,0,0,0,56,0,32,7,66,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,0,0,64,8,130,0,16,0,
+    3,0,0,0,10,0,16,0,0,0,0,0,58,0,16,128,65,0,0,0,2,0,0,0,
+    0,0,32,7,66,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,58,0,16,0,
+    3,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,58,0,16,0,3,0,0,0,
+    42,0,16,128,65,0,0,0,4,0,0,0,0,0,64,9,130,0,16,0,2,0,0,0,
+    58,0,16,128,65,0,0,0,2,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,
+    0,0,32,8,66,0,16,0,4,0,0,0,10,0,16,0,0,0,0,0,42,0,16,128,
+    65,0,0,0,4,0,0,0,0,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,42,0,16,0,4,0,0,0,0,0,32,8,66,0,16,0,4,0,0,0,
+    58,0,16,0,2,0,0,0,10,0,16,128,65,0,0,0,3,0,0,0,0,0,64,7,
+    130,0,16,0,4,0,0,0,10,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    0,0,8,8,18,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,
+    42,0,16,0,4,0,0,0,0,0,8,9,18,0,16,0,3,0,0,0,10,0,16,128,
+    65,0,0,0,3,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,0,0,64,8,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,58,0,16,128,65,0,0,0,
+    4,0,0,0,0,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,
+    10,0,16,0,3,0,0,0,0,0,8,7,18,0,16,0,3,0,0,0,58,0,16,0,
+    3,0,0,0,42,0,16,0,4,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,
+    42,0,16,128,65,0,0,0,4,0,0,0,10,0,16,0,3,0,0,0,0,0,8,8,
+    18,0,16,0,5,0,0,0,10,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,
+    4,0,0,0,0,0,32,8,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,
+    10,0,16,128,65,0,0,0,5,0,0,0,0,0,64,8,130,0,16,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,64,7,
+    130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    0,0,32,8,66,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,26,0,16,128,
+    65,0,0,0,3,0,0,0,0,0,64,7,130,0,16,0,4,0,0,0,26,0,16,0,
+    3,0,0,0,42,0,16,0,4,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,
+    58,0,16,128,65,0,0,0,4,0,0,0,42,0,16,0,4,0,0,0,0,0,16,9,
+    34,0,16,0,3,0,0,0,26,0,16,128,65,0,0,0,3,0,0,0,10,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,58,0,16,0,
+    2,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,16,7,34,0,16,0,
+    3,0,0,0,26,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,0,0,64,7,
+    130,0,16,0,4,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    0,0,8,8,18,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,4,0,0,0,
+    58,0,16,0,4,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,58,0,16,0,
+    4,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,0,0,32,8,66,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    0,0,8,8,18,0,16,0,5,0,0,0,58,0,16,0,3,0,0,0,10,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,
+    4,0,0,0,10,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,5,0,0,0,
+    10,0,16,0,3,0,0,0,58,0,16,0,4,0,0,0,0,0,16,8,34,0,16,0,
+    5,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,10,0,16,0,5,0,0,0,
+    0,0,32,8,66,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,58,0,16,0,
+    4,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,0,0,16,8,34,0,16,0,
+    5,0,0,0,10,0,16,0,3,0,0,0,26,0,16,128,65,0,0,0,5,0,0,0,
+    0,0,64,7,130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,26,0,16,0,
+    5,0,0,0,0,0,16,8,34,0,16,0,5,0,0,0,26,0,16,0,3,0,0,0,
+    42,0,16,128,65,0,0,0,3,0,0,0,0,0,32,7,66,0,16,0,5,0,0,0,
+    42,0,16,0,3,0,0,0,26,0,16,0,5,0,0,0,0,0,64,8,130,0,16,0,
+    5,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,26,0,16,0,5,0,0,0,
+    0,0,32,9,66,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,
+    58,0,16,128,65,0,0,0,5,0,0,0,0,0,16,8,34,0,16,0,3,0,0,0,
+    26,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,0,0,16,7,
+    34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,
+    0,0,32,7,66,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,
+    5,0,0,0,0,0,32,8,66,0,16,0,5,0,0,0,26,0,16,128,65,0,0,0,
+    5,0,0,0,42,0,16,0,3,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,
+    42,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,5,0,0,0,0,0,16,8,
+    34,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,26,0,16,0,
+    5,0,0,0,0,0,32,8,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,
+    42,0,16,128,65,0,0,0,5,0,0,0,0,0,32,7,66,0,16,0,4,0,0,0,
+    42,0,16,0,4,0,0,0,26,0,16,0,5,0,0,0,0,0,16,7,34,0,16,0,
+    5,0,0,0,58,0,16,0,4,0,0,0,42,0,16,0,3,0,0,0,0,0,32,8,
+    66,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,26,0,16,0,
+    5,0,0,0,0,0,64,8,130,0,16,0,5,0,0,0,42,0,16,128,65,0,0,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,5,0,0,0,0,0,64,8,
+    130,0,16,0,4,0,0,0,58,0,16,0,4,0,0,0,42,0,16,128,65,0,0,0,
+    5,0,0,0,0,0,32,7,66,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,
+    58,0,16,0,4,0,0,0,0,0,64,7,130,0,16,0,4,0,0,0,10,0,16,0,
+    5,0,0,0,26,0,16,0,5,0,0,0,0,0,32,8,66,0,16,0,5,0,0,0,
+    26,0,16,128,65,0,0,0,5,0,0,0,58,0,16,0,4,0,0,0,0,0,64,8,
+    130,0,16,0,5,0,0,0,58,0,16,0,4,0,0,0,42,0,16,128,65,0,0,0,
+    5,0,0,0,0,0,24,8,50,0,16,0,5,0,0,0,230,10,16,128,65,0,0,0,
+    5,0,0,0,70,0,16,0,5,0,0,0,0,0,8,7,18,0,16,0,5,0,0,0,
+    10,0,16,0,5,0,0,0,26,0,16,0,5,0,0,0,57,0,16,7,34,0,16,0,
+    5,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,49,0,16,7,
+    34,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,26,0,16,0,3,0,0,0,
+    55,0,16,9,34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,1,0,16,7,34,0,16,0,3,0,0,0,
+    26,0,16,0,3,0,0,0,26,0,16,0,5,0,0,0,57,0,16,7,34,0,16,0,
+    5,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,
+    66,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,42,0,16,0,4,0,0,0,
+    55,0,32,9,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,3,0,0,0,
+    26,0,16,0,5,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,
+    57,0,32,7,66,0,16,0,4,0,0,0,42,0,16,0,3,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,32,7,66,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,
+    42,0,16,0,3,0,0,0,55,0,32,9,66,0,16,0,3,0,0,0,42,0,16,0,
+    3,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,
+    34,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,42,0,16,0,3,0,0,0,
+    26,0,16,0,3,0,0,0,57,0,32,7,66,0,16,0,3,0,0,0,10,0,16,0,
+    5,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,66,0,16,0,4,0,0,0,
+    1,64,0,0,0,0,0,0,10,0,16,0,5,0,0,0,55,0,32,9,66,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,16,9,34,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,
+    42,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,57,0,32,7,66,0,16,0,
+    3,0,0,0,58,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,49,0,32,7,
+    66,0,16,0,4,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,4,0,0,0,
+    55,0,32,9,66,0,16,0,4,0,0,0,42,0,16,0,4,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,55,0,16,9,34,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,
+    34,0,16,7,34,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,26,0,16,0,
+    3,0,0,0,31,0,4,3,26,0,16,0,3,0,0,0,30,0,16,7,34,0,16,0,
+    4,0,0,0,26,0,16,0,2,0,0,0,1,64,0,0,1,0,0,0,54,0,24,5,
+    50,0,16,0,2,0,0,0,70,0,16,0,4,0,0,0,7,0,0,1,21,0,0,1,
+    30,0,8,7,18,0,16,0,4,0,0,0,10,0,16,0,2,0,0,0,1,64,0,0,
+    255,255,255,255,0,0,16,8,34,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,
+    2,0,0,0,10,0,16,0,4,0,0,0,56,0,32,7,66,0,16,0,3,0,0,0,
+    26,0,16,0,3,0,0,0,1,64,0,0,0,0,0,63,56,0,16,7,34,0,16,0,
+    3,0,0,0,10,0,16,0,2,0,0,0,26,0,16,0,3,0,0,0,56,0,32,7,
+    66,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,
+    0,0,32,8,66,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,26,0,16,128,
+    65,0,0,0,3,0,0,0,0,0,64,7,130,0,16,0,4,0,0,0,26,0,16,0,
+    3,0,0,0,42,0,16,0,4,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,
+    58,0,16,128,65,0,0,0,4,0,0,0,42,0,16,0,4,0,0,0,0,0,16,9,
+    34,0,16,0,3,0,0,0,26,0,16,128,65,0,0,0,3,0,0,0,10,0,16,128,
+    65,0,0,0,5,0,0,0,0,0,64,8,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,64,7,130,0,16,0,
+    2,0,0,0,58,0,16,0,2,0,0,0,26,0,16,0,3,0,0,0,0,0,16,7,
+    34,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    0,0,64,8,130,0,16,0,4,0,0,0,42,0,16,128,65,0,0,0,4,0,0,0,
+    26,0,16,0,3,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,26,0,16,0,
+    3,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,32,8,66,0,16,0,
+    4,0,0,0,42,0,16,0,4,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,
+    0,0,64,8,130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,58,0,16,128,
+    65,0,0,0,4,0,0,0,0,0,64,7,130,0,16,0,3,0,0,0,58,0,16,0,
+    3,0,0,0,42,0,16,0,4,0,0,0,0,0,32,7,66,0,16,0,4,0,0,0,
+    10,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,0,0,64,8,130,0,16,0,
+    4,0,0,0,26,0,16,128,65,0,0,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    0,0,8,8,18,0,16,0,5,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,
+    42,0,16,0,4,0,0,0,0,0,16,8,34,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,0,0,8,8,18,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,
+    0,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,0,0,16,8,34,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,
+    42,0,16,128,65,0,0,0,3,0,0,0,0,0,64,7,130,0,16,0,4,0,0,0,
+    42,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,0,0,8,8,18,0,16,0,
+    5,0,0,0,26,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,
+    0,0,32,9,66,0,16,0,3,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,
+    10,0,16,128,65,0,0,0,5,0,0,0,0,0,64,8,130,0,16,0,2,0,0,0,
+    58,0,16,0,2,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,42,0,16,0,3,0,0,0,
+    0,0,32,7,66,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,26,0,16,128,65,0,0,0,
+    3,0,0,0,42,0,16,0,3,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,
+    42,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,4,0,0,0,0,0,16,8,
+    34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,
+    5,0,0,0,0,0,64,8,130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,
+    58,0,16,128,65,0,0,0,4,0,0,0,0,0,16,7,34,0,16,0,3,0,0,0,
+    58,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,0,0,64,7,130,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,0,0,64,8,
+    130,0,16,0,4,0,0,0,42,0,16,128,65,0,0,0,3,0,0,0,58,0,16,0,
+    3,0,0,0,0,0,8,8,18,0,16,0,5,0,0,0,58,0,16,0,3,0,0,0,
+    58,0,16,128,65,0,0,0,4,0,0,0,0,0,32,8,66,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,10,0,16,128,65,0,0,0,5,0,0,0,0,0,8,8,
+    18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,
+    4,0,0,0,0,0,8,7,18,0,16,0,3,0,0,0,10,0,16,0,3,0,0,0,
+    42,0,16,0,3,0,0,0,0,0,32,7,66,0,16,0,3,0,0,0,42,0,16,0,
+    4,0,0,0,58,0,16,0,3,0,0,0,0,0,64,8,130,0,16,0,4,0,0,0,
+    58,0,16,128,65,0,0,0,3,0,0,0,42,0,16,0,3,0,0,0,0,0,8,8,
+    18,0,16,0,5,0,0,0,42,0,16,0,3,0,0,0,58,0,16,128,65,0,0,0,
+    4,0,0,0,0,0,64,8,130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,
+    10,0,16,128,65,0,0,0,5,0,0,0,0,0,32,8,66,0,16,0,4,0,0,0,
+    58,0,16,128,65,0,0,0,4,0,0,0,42,0,16,0,4,0,0,0,0,0,64,7,
+    130,0,16,0,3,0,0,0,58,0,16,0,3,0,0,0,42,0,16,0,4,0,0,0,
+    57,0,32,7,66,0,16,0,4,0,0,0,58,0,16,0,2,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,64,7,130,0,16,0,2,0,0,0,1,64,0,0,0,0,0,0,
+    58,0,16,0,2,0,0,0,55,0,64,9,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,1,0,64,7,
+    130,0,16,0,2,0,0,0,58,0,16,0,2,0,0,0,42,0,16,0,4,0,0,0,
+    57,0,32,7,66,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,16,7,34,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,
+    26,0,16,0,3,0,0,0,55,0,16,9,34,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,
+    130,0,16,0,2,0,0,0,42,0,16,0,4,0,0,0,26,0,16,0,3,0,0,0,
+    58,0,16,0,2,0,0,0,57,0,16,7,34,0,16,0,3,0,0,0,10,0,16,0,
+    3,0,0,0,1,64,0,0,0,0,0,0,49,0,8,7,18,0,16,0,3,0,0,0,
+    1,64,0,0,0,0,0,0,10,0,16,0,3,0,0,0,55,0,8,9,18,0,16,0,
+    3,0,0,0,10,0,16,0,3,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,
+    255,255,255,255,55,0,64,9,130,0,16,0,2,0,0,0,26,0,16,0,3,0,0,0,
+    10,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,57,0,8,7,18,0,16,0,
+    3,0,0,0,58,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,49,0,16,7,
+    34,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,58,0,16,0,3,0,0,0,
+    55,0,16,9,34,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,1,64,0,0,
+    1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,130,0,16,0,2,0,0,0,
+    10,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,58,0,16,0,2,0,0,0,
+    57,0,8,7,18,0,16,0,3,0,0,0,42,0,16,0,3,0,0,0,1,64,0,0,
+    0,0,0,0,49,0,16,7,34,0,16,0,3,0,0,0,1,64,0,0,0,0,0,0,
+    42,0,16,0,3,0,0,0,55,0,16,9,34,0,16,0,3,0,0,0,26,0,16,0,
+    3,0,0,0,1,64,0,0,1,0,0,0,1,64,0,0,255,255,255,255,55,0,64,9,
+    130,0,16,0,2,0,0,0,10,0,16,0,3,0,0,0,26,0,16,0,3,0,0,0,
+    58,0,16,0,2,0,0,0,34,0,64,7,130,0,16,0,2,0,0,0,58,0,16,0,
+    2,0,0,0,1,64,0,0,0,0,0,0,31,0,4,3,58,0,16,0,2,0,0,0,
+    30,0,16,7,34,0,16,0,4,0,0,0,26,0,16,0,2,0,0,0,1,64,0,0,
+    1,0,0,0,54,0,24,5,50,0,16,0,2,0,0,0,70,0,16,0,4,0,0,0,
+    7,0,0,1,21,0,0,1,2,0,0,1,22,0,0,1,30,0,64,7,130,0,16,0,
+    1,0,0,0,58,0,16,0,1,0,0,0,1,64,0,0,1,0,0,0,22,0,0,1,
+    54,0,16,5,34,32,16,0,0,0,0,0,10,0,16,0,2,0,0,0,18,0,0,1,
+    55,0,16,9,34,32,16,0,0,0,0,0,26,0,16,0,0,0,0,0,1,64,0,0,
+    0,0,192,255,42,0,16,0,0,0,0,0,21,0,0,1,18,0,0,1,54,0,16,5,
+    34,32,16,0,0,0,0,0,42,0,16,0,0,0,0,0,21,0,0,1,18,0,0,1,
+    54,0,24,5,50,32,16,0,0,0,0,0,70,0,16,0,1,0,0,0,21,0,0,1,
+    62,0,0,1
+};
+/* GY__SHADERS END */
+/* the HLSL instance struct is gy__inst: its stride and offsets, read from the shader's reflection */
+typedef char gy__g1_stride_ok[sizeof(gy__inst) == GY__G1_INST_STRIDE ? 1 : -1];
+typedef char gy__g1_off_xy0_ok[offsetof(gy__inst, x0) == GY__G1_OFF_XY0 ? 1 : -1];
+typedef char gy__g1_off_xy1_ok[offsetof(gy__inst, x1) == GY__G1_OFF_XY1 ? 1 : -1];
+typedef char gy__g1_off_uv_ok[offsetof(gy__inst, u) == GY__G1_OFF_UV ? 1 : -1];
+typedef char gy__g1_off_ckp_ok[offsetof(gy__inst, clip) == GY__G1_OFF_CKP && offsetof(gy__inst, kind) == GY__G1_OFF_CKP + 2
+                               && offsetof(gy__inst, page) == GY__G1_OFF_CKP + 3 ? 1 : -1];
+typedef char gy__g1_off_col0_ok[offsetof(gy__inst, col0) == GY__G1_OFF_COL0 ? 1 : -1];
+typedef char gy__g1_off_col1_ok[offsetof(gy__inst, col1) == GY__G1_OFF_COL1 ? 1 : -1];
+typedef char gy__g1_off_radius_ok[offsetof(gy__inst, radius) == GY__G1_OFF_RADIUS ? 1 : -1];
+typedef char gy__g1_off_border_ok[offsetof(gy__inst, border) == GY__G1_OFF_BORDER ? 1 : -1];
+typedef char gy__g1_off_soft_ok[offsetof(gy__inst, soft) == GY__G1_OFF_SOFT ? 1 : -1];
+typedef char gy__g1_off_a_ok[offsetof(gy__inst, a) == GY__G1_OFF_A ? 1 : -1];
+typedef char gy__g1_off_b_ok[offsetof(gy__inst, b) == GY__G1_OFF_B ? 1 : -1];
+typedef char gy__g1_off_c_ok[offsetof(gy__inst, c) == GY__G1_OFF_C ? 1 : -1];
+
+static const GUID gy__iid_dxgi_device = { 0x54ec77fa, 0x1377, 0x44e6, { 0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c } };
+static const GUID gy__iid_dxgi_device1 = { 0x77db970f, 0x6276, 0x48ba, { 0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c } };
+static const GUID gy__iid_dxgi_adapter1 = { 0x29038f61, 0x3839, 0x4626, { 0x91, 0xfd, 0x08, 0x68, 0x79, 0x01, 0x1a, 0x05 } };
+static const GUID gy__iid_dxgi_factory2 = { 0x50c83a1c, 0xe072, 0x4c48, { 0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0 } };
+static const GUID gy__iid_swapchain2 = { 0xa8be2ac4, 0x199f, 0x4946, { 0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7 } };
+static const GUID gy__iid_tex2d = { 0x6f15aaf2, 0xd208, 0x4e89, { 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c } };
+
+#define GY__G1_REL(p) do { if (p) { (p)->lpVtbl->Release(p); (p) = NULL; } } while (0)
+#define GY__G1_IMG_MAX_WORDS ((int)(64 << 20))   /* the image store's limit: 256 MB of pixels */
+#define GY__G1_K_CLEAR 6
+#define GY__G1_K_TBLEND 7
+#ifdef GUICY_TESTS
+static void gy__g1_ev(char e) { gy__g1_t *g = &gy__c.g1; if (g->nev < 63) { g->ev[g->nev++] = e; g->ev[g->nev] = 0; } }
+#define GY__G1_EV(e) gy__g1_ev(e)
+/* the device-loss hook: the Nth call of the named kind returns fail_hr instead of being made */
+static int gy__g1_fake(const char *name) {
+    gy__g1_t *g = &gy__c.g1;
+    if (!g->fail_name || !gy__streq(g->fail_name, name)) return 0;
+    if (--g->fail_after) return 0;
+    g->fail_name = NULL;
+    return 1;
+}
+#define GY__G1_CALL(name, expr) (gy__g1_fake(name) ? gy__c.g1.fail_hr : (expr))
+#else
+#define GY__G1_EV(e) ((void)0)
+#define GY__G1_CALL(name, expr) (expr)
+#endif
+
+static int64_t gy__qpc(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+static float gy__qpc_ms(int64_t t0) {          /* ms since t0; the worker thread's own clock (it reads no gy__c field) */
+    LARGE_INTEGER f; QueryPerformanceFrequency(&f);
+    return (float)((double)(gy__qpc() - t0) * 1000.0 / (double)f.QuadPart);
+}
+static float gy__g1_ms(int64_t t0, int64_t t1) { return (float)((double)(t1 - t0) * 1000.0 / (double)gy__c.g1.qpf); }
+static UINT gy__g1_msg(void) {               /* the worker's "the device is made" message */
+    static volatile UINT m;
+    if (!m) m = RegisterWindowMessageW(L"GUICy.gpu");
+    return m;
+}
+
+/* --- the log: one plain line per call, to gy_on_log's function or OutputDebugStringA ------------- */
+GY__SMALL static void gy__g1_log(const char *f, ...) {
+    char line[400];
+    va_list ap;
+    va_start(ap, f); gy__vfmt(line, sizeof line, f, ap); va_end(ap);
+    if (gy__log_fn) gy__log_fn(line, gy__log_user);
+    else OutputDebugStringA(line);
+}
+static int gy__g1_env(int r);
+/* gy_renderer_name's line */
+GY__SMALL static void gy__g1_name(void) {
+    gy__g1_t *g = &gy__c.g1;
+    static const char *cls[GY__G1_CLASSES] = { "small frames", "big frames", "image jobs" };
+    int i, n;
+    if (g->state == GY__G1_READY && !g->to_c) {
+        if (g->want == GY_RENDER_GPU || g->want == GY_RENDER_WARP) {
+            gy__fmt(g->name, sizeof g->name, "GPU, mode %c (%s): every changed frame on the GPU", g->mode ? g->mode : 'C', g->d.adapter);
+            return;
+        }
+        n = 0;
+        gy__fmt(g->name, sizeof g->name, "hybrid, mode %c (%s):", g->mode ? g->mode : 'C', g->d.adapter);
+        for (i = 0; i < GY__G1_CLASSES; i++) {
+            n = gy__strlen(g->name);
+            gy__fmt(g->name + n, (int)sizeof g->name - n, "%s %s %s", i ? "," : "", cls[i], g->cost[i].path ? "GPU" : "CPU");
+        }
+        return;
+    }
+    if (g->state == GY__G1_STARTING) { gy__fmt(g->name, sizeof g->name, "the CPU draws for now; the GPU is being set up"); return; }
+    if (g->want == GY_RENDER_CPU && !g->why[0]) {
+        gy__fmt(g->name, sizeof g->name, gy__g1_env(-1) == GY_RENDER_CPU ? "CPU only: GUICY_RENDER=cpu" : "CPU only: the app asked for the CPU");
+        return;
+    }
+    gy__fmt(g->name, sizeof g->name, "%s", g->why[0] ? g->why : "CPU only: no GPU device yet");
+}
+/* GUICY_RENDER in the environment wins over the app's choice */
+GY__SMALL static int gy__g1_env(int r) {
+    char v[16];
+    DWORD n = GetEnvironmentVariableA("GUICY_RENDER", v, sizeof v);
+    if (!n || n >= sizeof v) return r;
+    if (gy__streq(v, "cpu")) return GY_RENDER_CPU;
+    if (gy__streq(v, "gpu")) return GY_RENDER_GPU;
+    if (gy__streq(v, "warp")) return GY_RENDER_WARP;
+    if (gy__streq(v, "hybrid-p")) return GY_RENDER_HYBRID_P;
+    if (gy__streq(v, "hybrid-c")) return GY_RENDER_HYBRID_C;
+    if (gy__streq(v, "auto") || gy__streq(v, "hybrid")) return GY_RENDER_AUTO;
+    return r;
+}
+
+/* --- device loss: every HRESULT goes through here -------------------------------------------------- */
+static int gy__g1_is_loss(HRESULT hr) {
+    return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG
+        || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
+/* only marks the loss, wherever it is found (3.12): no GPU call follows but the release step's; the
+   frame is drawn by the CPU inside gy_end and the P to C order runs there */
+GY__SMALL static void gy__g1_lose(const char *call, HRESULT hr) {
+    gy__g1_t *g = &gy__c.g1;
+    HRESULT why = hr;
+    if (g->dev_dead) return;
+    if (g->d.dev && !g->dev_dead) why = g->d.dev->lpVtbl->GetDeviceRemovedReason(g->d.dev);
+    gy__fmt(g->lost_why, sizeof g->lost_why, "%s: 0x%x, reason 0x%x", call, (unsigned)hr, (unsigned)why);
+    g->dev_dead = 1; g->to_c = GY__G1_TOC_LOST; g->lost++;
+    gy__c.want_full = 1; gy__ask(1);
+}
+/* 1 good; 0 a loss (marked); -1 out of memory (not a loss: 3.12) */
+static int gy__g1_hr(HRESULT hr, const char *call) {
+    if (SUCCEEDED(hr)) return 1;
+    if (hr == E_OUTOFMEMORY) return -1;
+    gy__g1_lose(call, hr);                     /* any other failure of a frame call can't be gone on from */
+    return 0;
+}
+
+/* --- making a device (the worker thread, or at once off screen) ----------------------------------- */
+GY__SMALL static void gy__g1_dev_release(gy__g1_dev *m) {
+    if (m->ctx) { m->ctx->lpVtbl->ClearState(m->ctx); m->ctx->lpVtbl->Flush(m->ctx); }
+    GY__G1_REL(m->atlas_srv); GY__G1_REL(m->atlas); GY__G1_REL(m->cb); GY__G1_REL(m->rs); GY__G1_REL(m->blend);
+    GY__G1_REL(m->ps_kit); GY__G1_REL(m->vs_full); GY__G1_REL(m->ps); GY__G1_REL(m->vs);
+    GY__G1_REL(m->fac); GY__G1_REL(m->ctx); GY__G1_REL(m->dev);
+    if (m->d3d11) { FreeLibrary(m->d3d11); m->d3d11 = NULL; }
+    m->ok = 0;
+}
+static uint32_t gy__g1_hash(uint32_t x) { x ^= x >> 16; x *= 0x7FEB352Du; x ^= x >> 15; x *= 0x846CA68Bu; x ^= x >> 16; return x; }
+static uint32_t gy__g1_tbhash(uint32_t x, uint32_t y, uint32_t ch) {   /* = tb_hash in guicy.hlsl */
+    uint32_t h = x * 0x9E3779B1u ^ y * 0x85EBCA77u ^ ch * 0xC2B2AE3Du;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
+    return h;
+}
+static float gy__g1_f(uint32_t u) { float f; gy__memcpy(&f, &u, 4); return f; }
+static uint32_t gy__g1_u(float f) { uint32_t u; gy__memcpy(&u, &f, 4); return u; }
+/* the exact kit's inputs: a quarter random, a quarter division midpoints (a = m * b, m half way between
+   two floats), a quarter square root midpoints (a = m * m), a quarter wide random; the special cases first */
+GY__SMALL static void gy__g1_kit_inputs(uint32_t *ab, int n, uint32_t seed) {
+    static const uint32_t sp[][2] = { { 0, 0x3F800000 }, { 0x7FC00000, 0x3F800000 }, { 0x7F800000, 0x40000000 },
+        { 0x3F800000, 0 }, { 0, 0 }, { 0x3F800000, 0x7F800000 }, { 0xC0400000, 0x40000000 }, { 0x40000000, 0x80000000 },
+        { 0x7F800000, 0x7F800000 }, { 0x80000000, 0x3F800000 }, { 0x3F800000, 0x7FC00000 }, { 0xBF800000, 0x3F800000 } };
+    int i;
+    for (i = 0; i < n; i++) {
+        uint32_t h = gy__g1_hash((uint32_t)i * 2654435761u ^ seed), h2 = gy__g1_hash(h ^ 0x5bd1e995u), h3 = gy__g1_hash(h2 + 0x68e31da4u);
+        float b = 0.5f + (float)(h & 0xFFFFF) / 256.0f, a;
+        if (i < (int)(sizeof sp / sizeof sp[0])) { ab[2 * i] = sp[i][0]; ab[2 * i + 1] = sp[i][1]; continue; }
+        if ((i & 3) == 0) a = 0.5f + (float)(h2 & 0xFFFFFF) / 4096.0f;
+        else if ((i & 3) == 1) {               /* a / b next to a midpoint */
+            double q = (double)gy__g1_f(0x3F800000u | (h2 & 0x7FFFFFu)) * (double)(1 << (h3 & 7));   /* a float */
+            double m = q + (double)(1 << (h3 & 7)) / 16777216.0;      /* half an ULP above it */
+            a = (float)(m * (double)b);
+        } else if ((i & 3) == 2) {             /* sqrt(a) next to a midpoint */
+            double q = (double)gy__g1_f(0x3F800000u | (h2 & 0x7FFFFFu)), m = q + 1.0 / 16777216.0;
+            a = (float)(m * m) * (float)(1 << (2 * (h3 & 7)));
+            if (h3 & 8) a /= 4096.0f;
+        } else a = gy__g1_f(0x30000000u + (h2 % 0x1E000000u));
+        ab[2 * i] = gy__g1_u(a); ab[2 * i + 1] = gy__g1_u((h3 & 16) ? -b : b);
+    }
+}
+/* runs the kit pixel shader over n inputs (a multiple of 65536), 256 x 256 at a time */
+GY__SMALL static int gy__g1_kit_run(gy__g1_dev *m, const uint32_t *ab, int n, int bias, uint32_t *out) {
+    ID3D11Device *dv = m->dev;
+    ID3D11DeviceContext *cx = m->ctx;
+    ID3D11Buffer *in = NULL; ID3D11ShaderResourceView *srv = NULL;
+    ID3D11Texture2D *t = NULL, *st = NULL; ID3D11RenderTargetView *rtv = NULL;
+    D3D11_BUFFER_DESC bd; D3D11_TEXTURE2D_DESC td; D3D11_VIEWPORT vp; D3D11_MAPPED_SUBRESOURCE ms;
+    int ok = 0, c, y;
+    int32_t cbv[8];
+    gy__memset(&bd, 0, sizeof bd); gy__memset(&td, 0, sizeof td);
+    bd.ByteWidth = 65536 * 8; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride = 8;
+    td.Width = td.Height = 256; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R32G32_UINT; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(dv->lpVtbl->CreateBuffer(dv, &bd, NULL, &in)) || FAILED(dv->lpVtbl->CreateShaderResourceView(dv, (ID3D11Resource *)in, NULL, &srv))
+        || FAILED(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &t)) || FAILED(dv->lpVtbl->CreateRenderTargetView(dv, (ID3D11Resource *)t, NULL, &rtv)))
+        goto done;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &st))) goto done;
+    gy__memset(cbv, 0, sizeof cbv); cbv[4] = bias; cbv[5] = 256;
+    cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)m->cb, 0, NULL, cbv, 0, 0);
+    vp.TopLeftX = vp.TopLeftY = 0; vp.Width = vp.Height = 256; vp.MinDepth = 0; vp.MaxDepth = 1;
+    for (c = 0; c < n / 65536; c++) {
+        cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)in, 0, NULL, ab + (size_t)c * 65536 * 2, 0, 0);
+        cx->lpVtbl->IASetPrimitiveTopology(cx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        cx->lpVtbl->IASetInputLayout(cx, NULL);
+        cx->lpVtbl->VSSetShader(cx, m->vs_full, NULL, 0);
+        cx->lpVtbl->PSSetShader(cx, m->ps_kit, NULL, 0);
+        cx->lpVtbl->PSSetShaderResources(cx, 5, 1, &srv);
+        cx->lpVtbl->PSSetConstantBuffers(cx, 0, 1, &m->cb);
+        cx->lpVtbl->OMSetRenderTargets(cx, 1, &rtv, NULL);
+        cx->lpVtbl->OMSetBlendState(cx, NULL, NULL, 0xFFFFFFFFu);
+        cx->lpVtbl->RSSetState(cx, m->rs);
+        cx->lpVtbl->RSSetViewports(cx, 1, &vp);
+        cx->lpVtbl->Draw(cx, 4, 0);
+        cx->lpVtbl->CopyResource(cx, (ID3D11Resource *)st, (ID3D11Resource *)t);
+        if (FAILED(cx->lpVtbl->Map(cx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &ms))) goto done;
+        for (y = 0; y < 256; y++) gy__memcpy(out + ((size_t)c * 65536 + (size_t)y * 256) * 2, (const unsigned char *)ms.pData + (size_t)y * ms.RowPitch, 256 * 8);
+        cx->lpVtbl->Unmap(cx, (ID3D11Resource *)st, 0);
+    }
+    ok = 1;
+done:
+    cx->lpVtbl->ClearState(cx);
+    GY__G1_REL(st); GY__G1_REL(rtv); GY__G1_REL(t); GY__G1_REL(srv); GY__G1_REL(in);
+    return ok;
+}
+/* the CPU's answers: divss and sqrtss */
+static void gy__g1_kit_cpu(const uint32_t *ab, int n, uint32_t *out) {
+    int i;
+    for (i = 0; i < n; i++) {
+        float a = gy__g1_f(ab[2 * i]), b = gy__g1_f(ab[2 * i + 1]);
+        out[2 * i] = gy__g1_u(a / b); out[2 * i + 1] = gy__g1_u(gy__sqrtf(a));
+    }
+}
+
+/* the start-up check (2.3): part 1 the exact kit against divss / sqrtss on 65,536 inputs; part 2 the
+   blend state and the UNORM output write against gy__over on every (D, a) pair, 4 sources, and every
+   level 0..255 of every channel over 0 */
+GY__SMALL static int gy__g1_selftest(gy__g1_dev *m) {
+    ID3D11Device *dv = m->dev;
+    ID3D11DeviceContext *cx = m->ctx;
+    uint32_t *mem = (uint32_t *)HeapAlloc(GetProcessHeap(), 0, 65536 * 8 * 3 + 1024 * 257 * 4 * 2);
+    uint32_t *ab = mem, *gpu = mem + 65536 * 2, *cpu = mem + 65536 * 4, *D = mem + 65536 * 6, *R = D + 1024 * 257;
+    ID3D11Buffer *ib = NULL; ID3D11ShaderResourceView *isrv = NULL;
+    ID3D11Texture2D *t = NULL, *st = NULL; ID3D11RenderTargetView *rtv = NULL;
+    D3D11_BUFFER_DESC bd; D3D11_TEXTURE2D_DESC td; D3D11_SUBRESOURCE_DATA sd; D3D11_VIEWPORT vp; D3D11_MAPPED_SUBRESOURCE ms;
+    gy__inst tb;
+    int i, x, y, bias = 0, ok = 0;
+    float cbv[8];
+    int64_t t0 = gy__qpc();
+    if (!mem) { gy__strcpy(m->why, "CPU only: no memory for the GPU's start-up check", sizeof m->why); return 0; }
+#ifdef GUICY_TESTS
+    if (m->selftest_bad == 1) bias = 4;        /* the start values 4 ULP off: outside the kit's reach */
+#endif
+    gy__g1_kit_inputs(ab, 65536, 0x6A09E667u);
+    gy__g1_kit_cpu(ab, 65536, cpu);
+    if (!gy__g1_kit_run(m, ab, 65536, bias, gpu)) { gy__strcpy(m->why, "CPU only: the GPU's start-up check could not run", sizeof m->why); goto done; }
+    m->kit_diff = 0;
+    for (i = 0; i < 65536 * 2; i++) m->kit_diff += gpu[i] != cpu[i];
+    if (m->kit_diff) { gy__strcpy(m->why, "CPU only: this GPU's division or square root is outside what GUICy can correct", sizeof m->why); goto done; }
+    /* part 2: the destination D, then one TBLEND quad through the real blend state */
+    for (y = 0; y < 257; y++) for (x = 0; x < 1024; x++) D[y * 1024 + x] = y < 256 ? (uint32_t)(x & 255) * 0x01010101u : 0;
+    gy__memset(&bd, 0, sizeof bd); gy__memset(&td, 0, sizeof td); gy__memset(&tb, 0, sizeof tb);
+    tb.x0 = 0; tb.y0 = 0; tb.x1 = 1024; tb.y1 = 257; tb.kind = GY__G1_K_TBLEND;
+    bd.ByteWidth = sizeof tb; bd.Usage = D3D11_USAGE_IMMUTABLE; bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride = sizeof tb;
+    sd.pSysMem = &tb; sd.SysMemPitch = sd.SysMemSlicePitch = 0;
+    td.Width = 1024; td.Height = 257; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(dv->lpVtbl->CreateBuffer(dv, &bd, &sd, &ib)) || FAILED(dv->lpVtbl->CreateShaderResourceView(dv, (ID3D11Resource *)ib, NULL, &isrv))
+        || FAILED(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &t)) || FAILED(dv->lpVtbl->CreateRenderTargetView(dv, (ID3D11Resource *)t, NULL, &rtv))) {
+        gy__strcpy(m->why, "CPU only: the GPU's start-up check could not run", sizeof m->why); goto done;
+    }
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &st))) { gy__strcpy(m->why, "CPU only: the GPU's start-up check could not run", sizeof m->why); goto done; }
+    cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)t, 0, NULL, D, 1024 * 4, 0);
+    gy__memset(cbv, 0, sizeof cbv);
+    cbv[0] = 2.0f / 1024.0f; cbv[1] = 2.0f / 257.0f;
+    { uint32_t sz[2] = { 1024, 257 }; gy__memcpy(cbv + 2, sz, 8); }
+    cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)m->cb, 0, NULL, cbv, 0, 0);
+    vp.TopLeftX = vp.TopLeftY = 0; vp.Width = 1024; vp.Height = 257; vp.MinDepth = 0; vp.MaxDepth = 1;
+    cx->lpVtbl->IASetPrimitiveTopology(cx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    cx->lpVtbl->IASetInputLayout(cx, NULL);
+    cx->lpVtbl->VSSetShader(cx, m->vs, NULL, 0);
+    cx->lpVtbl->PSSetShader(cx, m->ps, NULL, 0);
+    cx->lpVtbl->VSSetShaderResources(cx, 0, 1, &isrv);
+    cx->lpVtbl->PSSetShaderResources(cx, 0, 1, &isrv);
+    cx->lpVtbl->VSSetConstantBuffers(cx, 0, 1, &m->cb);
+    cx->lpVtbl->PSSetConstantBuffers(cx, 0, 1, &m->cb);
+    cx->lpVtbl->OMSetRenderTargets(cx, 1, &rtv, NULL);
+    cx->lpVtbl->OMSetBlendState(cx, m->blend, NULL, 0xFFFFFFFFu);
+    cx->lpVtbl->RSSetState(cx, m->rs);
+    cx->lpVtbl->RSSetViewports(cx, 1, &vp);
+    cx->lpVtbl->DrawInstanced(cx, 4, 1, 0, 0);
+    cx->lpVtbl->CopyResource(cx, (ID3D11Resource *)st, (ID3D11Resource *)t);
+    if (FAILED(cx->lpVtbl->Map(cx, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &ms))) { gy__strcpy(m->why, "CPU only: the GPU's start-up check could not run", sizeof m->why); goto done; }
+    for (y = 0; y < 257; y++) gy__memcpy(R + y * 1024, (const unsigned char *)ms.pData + (size_t)y * ms.RowPitch, 1024 * 4);
+    cx->lpVtbl->Unmap(cx, (ID3D11Resource *)st, 0);
+    m->blend_diff = 0;
+    for (y = 0; y < 257; y++)
+        for (x = 0; x < 1024; x++) {
+            uint32_t s = 0, want, got = R[y * 1024 + x];
+            int ch;
+            if (y < 256) {
+                uint32_t a = (uint32_t)y, blk = (uint32_t)x >> 8;
+                s = a << 24;
+                for (ch = 0; ch < 3; ch++)
+                    s |= (blk == 0 ? a : blk == 1 ? a >> 1 : blk == 2 ? 0 : gy__g1_tbhash((uint32_t)x, (uint32_t)y, (uint32_t)ch) % (a + 1)) << (8 * ch);
+            } else if (x < 256) s = 0xFF000000u | (uint32_t)x | (((uint32_t)x + 64) & 255) << 8 | (((uint32_t)x + 128) & 255) << 16;
+            want = gy__over(D[y * 1024 + x], s);
+#ifdef GUICY_TESTS
+            if (m->selftest_bad == 2 && x == 700 && y == 99) want ^= 0x00000100u;   /* one reference cell moved by 1 */
+#endif
+            for (ch = 0; ch < 32; ch += 8) m->blend_diff += ((want >> ch) & 255) != ((got >> ch) & 255);
+#ifdef GUICY_TESTS
+            if (want != got && gy__test_blend_bad) gy__test_blend_bad(x, y, D[y * 1024 + x], s, want, got);
+#endif
+        }
+    if (m->blend_diff) {
+        gy__fmt(m->why, sizeof m->why, "CPU only: this GPU's blending does not round like GUICy's (%d of 1,052,672 bytes differ)", m->blend_diff);
+        goto done;
+    }
+    ok = 1;
+done:
+    if (cx) cx->lpVtbl->ClearState(cx);
+    GY__G1_REL(st); GY__G1_REL(rtv); GY__G1_REL(t); GY__G1_REL(isrv); GY__G1_REL(ib);
+    HeapFree(GetProcessHeap(), 0, mem);
+    m->selftest_ms = gy__qpc_ms(t0);
+    return ok;
+}
+
+GY__SMALL static int gy__g1_make(gy__g1_dev *m) {
+    typedef HRESULT (WINAPI *create_t)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT, UINT,
+                                       ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
+    create_t create;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0, got = D3D_FEATURE_LEVEL_11_0;
+    IDXGIDevice *xd = NULL; IDXGIAdapter *ad = NULL; IDXGIAdapter1 *ad1 = NULL;
+    DXGI_ADAPTER_DESC1 desc;
+    D3D11_BLEND_DESC bl; D3D11_RASTERIZER_DESC rd; D3D11_BUFFER_DESC bd; D3D11_TEXTURE2D_DESC td;
+    ID3D11Device *dv;
+    HRESULT hr;
+    int64_t t0 = gy__qpc();
+    m->ok = 0;
+    m->d3d11 = LoadLibraryExW(L"d3d11.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    create = m->d3d11 ? (create_t)(void *)GetProcAddress(m->d3d11, "D3D11CreateDevice") : NULL;
+    if (!create) { gy__strcpy(m->why, "CPU only: this Windows has no Direct3D 11", sizeof m->why); goto fail; }
+    hr = create(NULL, m->warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, &fl, 1,
+                D3D11_SDK_VERSION, &m->dev, &got, &m->ctx);
+    if (FAILED(hr)) { gy__fmt(m->why, sizeof m->why, "CPU only: no Direct3D 11.0 device here (D3D11CreateDevice: 0x%x)", (unsigned)hr); goto fail; }
+    dv = m->dev;
+    gy__strcpy(m->adapter, m->warp ? "WARP" : "?", sizeof m->adapter);
+    if (SUCCEEDED(dv->lpVtbl->QueryInterface(dv, &gy__iid_dxgi_device, (void **)&xd)) && SUCCEEDED(xd->lpVtbl->GetAdapter(xd, &ad))
+        && SUCCEEDED(ad->lpVtbl->QueryInterface(ad, &gy__iid_dxgi_adapter1, (void **)&ad1))) {
+        if (SUCCEEDED(gy__os.adapter_desc(ad1, &desc))) {
+            WideCharToMultiByte(CP_UTF8, 0, desc.Description, -1, m->adapter, sizeof m->adapter, NULL, NULL);
+            if (!m->warp && ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (desc.VendorId == 0x1414 && (desc.DeviceId == 0x8C || desc.DeviceId == 0x8D)))) {
+                gy__strcpy(m->why, "CPU only: the only adapter is Microsoft Basic Render Driver", sizeof m->why);
+                GY__G1_REL(ad1); GY__G1_REL(ad); GY__G1_REL(xd);
+                goto fail;
+            }
+        }
+        if (FAILED(ad1->lpVtbl->GetParent(ad1, &gy__iid_dxgi_factory2, (void **)&m->fac))) { m->fac = NULL; m->no_flip = 1; }
+    } else m->no_flip = 1;
+    GY__G1_REL(ad1); GY__G1_REL(ad); GY__G1_REL(xd);
+    gy__memset(&bl, 0, sizeof bl); gy__memset(&rd, 0, sizeof rd); gy__memset(&bd, 0, sizeof bd); gy__memset(&td, 0, sizeof td);
+    bl.RenderTarget[0].BlendEnable = TRUE;     /* premultiplied over: gy__over */
+    bl.RenderTarget[0].SrcBlend = bl.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    bl.RenderTarget[0].DestBlend = bl.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    bl.RenderTarget[0].BlendOp = bl.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    bl.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+    bd.ByteWidth = 32; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    td.Width = td.Height = GY__ATLAS; td.MipLevels = 1; td.ArraySize = GY__MAX_PAGES; td.Format = DXGI_FORMAT_R8_UINT;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(dv->lpVtbl->CreateVertexShader(dv, gy__g1_vs, sizeof gy__g1_vs, NULL, &m->vs))
+        || FAILED(dv->lpVtbl->CreatePixelShader(dv, gy__g1_ps, sizeof gy__g1_ps, NULL, &m->ps))
+        || FAILED(dv->lpVtbl->CreateVertexShader(dv, gy__g1_vs_full, sizeof gy__g1_vs_full, NULL, &m->vs_full))
+        || FAILED(dv->lpVtbl->CreatePixelShader(dv, gy__g1_ps_kit, sizeof gy__g1_ps_kit, NULL, &m->ps_kit))
+        || FAILED(dv->lpVtbl->CreateBlendState(dv, &bl, &m->blend)) || FAILED(dv->lpVtbl->CreateRasterizerState(dv, &rd, &m->rs))
+        || FAILED(dv->lpVtbl->CreateBuffer(dv, &bd, NULL, &m->cb)) || FAILED(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &m->atlas))
+        || FAILED(dv->lpVtbl->CreateShaderResourceView(dv, (ID3D11Resource *)m->atlas, NULL, &m->atlas_srv))) {
+        gy__strcpy(m->why, "CPU only: the GPU could not make GUICy's shaders and buffers", sizeof m->why); goto fail;
+    }
+    m->setup_ms = gy__qpc_ms(t0);
+#ifdef GUICY_TESTS
+    if (m->selftest_bad == 9) { m->ok = 1; return 1; }   /* tests only: no start-up check (the kit's own test, --warp) */
+#endif
+    if (!gy__g1_selftest(m)) goto fail;
+    m->ok = 1;
+    return 1;
+fail:
+    gy__g1_dev_release(m);
+    return 0;
+}
+
+static DWORD WINAPI gy__g1_worker(LPVOID p) {
+    gy__g1_dev *m = (gy__g1_dev *)p;          /* writes only its own gy__g1_dev (2.2) */
+    gy__g1_make(m);
+#ifdef GUICY_TESTS
+    if (m->worker_hold_ms) Sleep((DWORD)m->worker_hold_ms);
+#endif
+    PostMessageW(m->post_to, gy__g1_msg(), 0, 0);
+    return 0;
+}
+
+/* --- the upload records of one device: a new device starts with nothing uploaded (2.4 step 1) ---- */
+GY__SMALL static void gy__g1_reset_uploads(void) {
+    gy__g1_t *g = &gy__c.g1;
+    int p, i;
+    for (p = 0; p < GY__MAX_PAGES; p++) { g->atlas_lo[p] = p < gy__c.npages ? 0 : GY__ATLAS; g->atlas_hi[p] = p < gy__c.npages ? GY__ATLAS : 0; }
+    for (i = 0; i < GY__IMAGES; i++) { g->img_at[i].gen = 0; g->img_at[i].state = -2; g->img_at[i].off = g->img_at[i].words = 0; }
+    g->img_used = 0;
+}
+GY__SMALL static void gy__g1_chooser_reset(void) {
+    gy__g1_t *g = &gy__c.g1;
+    int c;
+    for (c = 0; c < GY__G1_CLASSES; c++) {   /* a mode switch: the rings empty, warm-up again; mode C's c_ms stays */
+        gy__g1_cost *k = &g->cost[c];
+        k->n[0] = k->n[1] = k->at[0] = k->at[1] = 0; k->g_n = k->g_at = 0; k->wins = 0; k->seen = 0;
+    }
+}
+/* releases everything of the live device (the child and its swap chain first) */
+GY__SMALL static void gy__g1_release(void) {
+    gy__g1_t *g = &gy__c.g1;
+    GY__G1_REL(g->bb);
+    if (g->sc) { GY__G1_REL(g->sc); GY__G1_EV('r'); }
+    if (g->child) { DestroyWindow(g->child); g->child = NULL; GY__G1_EV('D'); }
+    g->waitable = NULL; g->presented = 0; g->occl = 0; g->need_wait = 0;
+    GY__G1_REL(g->frame_rtv); GY__G1_REL(g->frame); GY__G1_REL(g->staging);
+    GY__G1_REL(g->ib_srv); GY__G1_REL(g->ib); GY__G1_REL(g->clip_srv); GY__G1_REL(g->clipb);
+    GY__G1_REL(g->fd_srv); GY__G1_REL(g->fdb); GY__G1_REL(g->img_srv); GY__G1_REL(g->imgb);
+    g->ib_cap = g->clip_cap = g->fd_cap = g->img_cap = 0; g->fw = g->fh = 0; g->cbw = g->cbh = 0;
+    if ((g->d.dev || g->d.d3d11) && !g->rel_noted) GY__G1_EV('r');   /* 'r' once per switch: the swap chain's, else the device's */
+    g->rel_noted = 0;
+    gy__g1_dev_release(&g->d);
+    g->state = GY__G1_OFF; g->mode = 0; g->dev_dead = 0; g->px_stale = 0;
+    gy__g1_reset_uploads();
+}
+
+static void gy__g1_start(void);
+/* the worker's device arrives (UI thread): taken over, or released when the CPU is wanted now */
+GY__SMALL static void gy__g1_ready(void) {
+    gy__g1_t *g = &gy__c.g1;
+    int c;
+    if (g->worker) { WaitForSingleObject(g->worker, INFINITE); CloseHandle(g->worker); g->worker = NULL; }
+    if (g->state != GY__G1_STARTING) return;
+    if (g->want == GY_RENDER_CPU) { gy__g1_dev_release(&g->made); g->state = GY__G1_OFF; gy__g1_name(); return; }
+    if (!g->made.ok) {
+        gy__strcpy(g->why, g->made.why, sizeof g->why);
+        gy__memset(&g->made, 0, sizeof g->made);
+        g->state = GY__G1_DEAD;
+        gy__g1_log("GUICy renderer: %s", g->why);
+        gy__g1_name();
+        return;
+    }
+    g->d = g->made;
+    gy__memset(&g->made, 0, sizeof g->made);
+    g->state = GY__G1_READY; g->mode = 'C'; g->dev_dead = 0; g->to_c = 0; g->why[0] = 0;
+    g->no_flip = g->d.no_flip;
+    gy__g1_reset_uploads();
+    for (c = 0; c < GY__G1_CLASSES; c++) { gy__memset(&g->cost[c], 0, sizeof g->cost[c]); }
+    g->trial.on = 0;
+    gy__g1_log("GUICy renderer: GPU ready (%s, FL 11.0, %.0f ms, exact maths and blending checked in %.1f ms); every frame class starts on the CPU%s",
+               g->d.adapter, (double)g->d.setup_ms, (double)g->d.selftest_ms, g->no_flip ? "; mode C only: this Windows has no DXGI 1.2 flip swap chain" : "");
+    gy__c.want_full = 1;                        /* the first GPU frame is whole */
+    gy__g1_name();
+}
+
+/* starts the device: on a worker thread in a window (the CPU draws meanwhile), at once off screen */
+GY__SMALL static void gy__g1_start(void) {
+    gy__g1_t *g = &gy__c.g1;
+    gy__g1_dev *m = &g->made;
+    if (!g->qpf) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g->qpf = f.QuadPart; }
+    if (g->want == GY_RENDER_CPU || g->state != GY__G1_OFF || g->worker) { gy__g1_name(); return; }
+#ifdef __FAST_MATH__
+    gy__strcpy(g->why, "CPU only: built with fast-math, so the GPU cannot match the CPU's maths", sizeof g->why);
+    g->state = GY__G1_DEAD; gy__g1_log("GUICy renderer: %s", g->why); gy__g1_name(); return;
+#endif
+    if (gy__os.remote()) {
+        gy__strcpy(g->why, "CPU only: this is a remote desktop session", sizeof g->why);
+        g->remote_off = 1; gy__g1_log("GUICy renderer: %s", g->why); gy__g1_name(); return;
+    }
+    gy__memset(m, 0, sizeof *m);
+    m->want = g->want; m->warp = g->want == GY_RENDER_WARP; m->post_to = gy__c.hwnd;
+#ifdef GUICY_TESTS
+    m->selftest_bad = g->selftest_bad; m->worker_hold_ms = g->worker_hold_ms; m->kit_bias = g->kit_bias;
+#endif
+    g->state = GY__G1_STARTING;
+    if (gy__c.hwnd) {
+        DWORD tid;
+        gy__g1_log("GUICy renderer: the CPU draws for now; the GPU is being set up");
+        g->worker = CreateThread(NULL, 0, gy__g1_worker, m, 0, &tid);
+#ifdef GUICY_TESTS
+        g->threads++;
+#endif
+        if (!g->worker) { gy__strcpy(g->why, "CPU only: no thread for the GPU's setup", sizeof g->why); g->state = GY__G1_DEAD; }
+        gy__g1_name();
+        return;
+    }
+    gy__g1_make(m);
+    gy__g1_ready();
+}
+
+/* --- resources of the live device, made as they are needed ------------------------------------------ */
+/* a buffer of at least need elements: kind 0 structured dynamic (stride elem), 1 raw dynamic (bytes),
+   2 raw default (words, UpdateSubresource). 1 good, 0 loss, -1 out of memory (the old one is kept) */
+static int gy__g1_buf(ID3D11Buffer **b, ID3D11ShaderResourceView **v, int *cap, int need, int elem, int kind, const char *call) {
+    ID3D11Device *dv = gy__c.g1.d.dev;
+    D3D11_BUFFER_DESC bd; D3D11_SHADER_RESOURCE_VIEW_DESC vd;
+    ID3D11Buffer *nb = NULL; ID3D11ShaderResourceView *nv = NULL;
+    int n = 256, r;
+    if (need <= *cap && *b) return 1;
+    while (n < need) n *= 2;
+    gy__memset(&bd, 0, sizeof bd); gy__memset(&vd, 0, sizeof vd);
+    bd.ByteWidth = (UINT)(n * elem); bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    bd.Usage = kind == 2 ? D3D11_USAGE_DEFAULT : D3D11_USAGE_DYNAMIC; bd.CPUAccessFlags = kind == 2 ? 0 : D3D11_CPU_ACCESS_WRITE;
+    if (kind == 0) { bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride = (UINT)elem; }
+    else {
+        bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+        vd.Format = DXGI_FORMAT_R32_TYPELESS; vd.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+        vd.BufferEx.FirstElement = 0; vd.BufferEx.NumElements = (UINT)(n * elem / 4); vd.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+    }
+    if ((r = gy__g1_hr(GY__G1_CALL(call, dv->lpVtbl->CreateBuffer(dv, &bd, NULL, &nb)), call)) != 1) return r;
+    if ((r = gy__g1_hr(dv->lpVtbl->CreateShaderResourceView(dv, (ID3D11Resource *)nb, kind ? &vd : NULL, &nv), "CreateShaderResourceView")) != 1) {
+        GY__G1_REL(nb); return r;
+    }
+    GY__G1_REL(*v); GY__G1_REL(*b);
+    *b = nb; *v = nv; *cap = n;
+    return 1;
+}
+/* F and its staging copy at the frame's size; the constants */
+static int gy__g1_frame_tex(void) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11Device *dv = g->d.dev;
+    D3D11_TEXTURE2D_DESC td;
+    int r;
+    if (g->frame && g->fw == gy__c.w && g->fh == gy__c.h) return 1;
+    GY__G1_REL(g->frame_rtv); GY__G1_REL(g->frame); GY__G1_REL(g->staging);
+    g->fw = g->fh = 0;
+    gy__memset(&td, 0, sizeof td);
+    td.Width = (UINT)gy__c.w; td.Height = (UINT)gy__c.h; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if ((r = gy__g1_hr(GY__G1_CALL("CreateTexture2D", dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &g->frame)), "CreateTexture2D")) != 1) return r;
+    if ((r = gy__g1_hr(dv->lpVtbl->CreateRenderTargetView(dv, (ID3D11Resource *)g->frame, NULL, &g->frame_rtv), "CreateRenderTargetView")) != 1) return r;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if ((r = gy__g1_hr(dv->lpVtbl->CreateTexture2D(dv, &td, NULL, &g->staging), "CreateTexture2D")) != 1) return r;
+    g->fw = gy__c.w; g->fh = gy__c.h;
+    return 1;
+}
+
+/* --- per frame -------------------------------------------------------------------------------------- */
+/* the image map (2.4 step 5): per visible column and row the CPU's source indexes and weights, the
+   same integer maths as gy__draw_image_cpu (in the set S of 2.1) */
+GY__NOFMA static void gy__g1_imap(const gy__inst *in, uint32_t *o, int xs, int xe, int ys, int ye) {
+    const gy__image *im = &gy__c.img[in->a < GY__IMAGES ? in->a : 0];
+    int dw = in->x1 - in->x0, dh = in->y1 - in->y0, smooth = (int)(in->c & 1u), x, y;
+    for (x = xs; x < xe; x++, o += 2) {
+        if (!smooth) { o[0] = (uint32_t)(((int64_t)(x - in->x0) * 2 + 1) * im->w / (2 * dw)); o[1] = 0; }
+        else {
+            int64_t fx = (((int64_t)(x - in->x0) * 2 + 1) * im->w * 32768) / dw - 32768;
+            int s0, s1;
+            if (fx < 0) fx = 0;
+            s0 = (int)(fx >> 16); s1 = gy__mini(s0 + 1, im->w - 1); s0 = gy__mini(s0, im->w - 1);
+            o[0] = (uint32_t)s0 | (uint32_t)s1 << 16; o[1] = (uint32_t)((fx >> 8) & 255);
+        }
+    }
+    for (y = ys; y < ye; y++, o += 2) {
+        if (!smooth) { o[0] = (uint32_t)(((int64_t)(y - in->y0) * 2 + 1) * im->h / (2 * dh)); o[1] = 0; }
+        else {
+            int64_t fy = (((int64_t)(y - in->y0) * 2 + 1) * im->h * 32768) / dh - 32768;
+            int s0, s1;
+            if (fy < 0) fy = 0;
+            s0 = (int)(fy >> 16); s1 = gy__mini(s0 + 1, im->h - 1); s0 = gy__mini(s0, im->h - 1);
+            o[0] = (uint32_t)s0 | (uint32_t)s1 << 16; o[1] = (uint32_t)((fy >> 8) & 255);
+        }
+    }
+}
+/* the visible part of an instance (clip and frame), as the vertex shader cuts it */
+static int gy__g1_vis(const gy__inst *in, int *xs, int *xe, int *ys, int *ye) {
+    gy__ir cl = gy__c.clips[in->clip];
+    *xs = gy__maxi(gy__maxi(in->x0, cl.x), 0); *ys = gy__maxi(gy__maxi(in->y0, cl.y), 0);
+    *xe = gy__mini(gy__mini(in->x1, cl.x + cl.w), gy__c.w); *ye = gy__mini(gy__mini(in->y1, cl.y + cl.h), gy__c.h);
+    return *xe > *xs && *ye > *ys;
+}
+/* the images this frame draws, into the image store (2.4 step 2): changed ones only, never per pixel.
+   1 good, 0 loss, -1 the frame needs the CPU (no GPU memory for them) */
+static int gy__g1_images(const int *ord, int n) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11DeviceContext *cx = g->d.ctx;
+    int k, need = 0, r, again;
+    for (again = 0; again < 2; again++) {
+        need = 0;
+        for (k = 0; k < n; k++) {
+            const gy__inst *in = &gy__c.inst[ord[k]];
+            gy__g1_img *rec;
+            const gy__image *im;
+            int words;
+            if (in->kind != GY__K_IMAGE || in->a == 0 || in->a >= GY__IMAGES) continue;
+            im = &gy__c.img[in->a]; rec = &g->img_at[in->a];
+            if (!im->px) continue;
+            words = im->w * im->h;
+            if (rec->state == -3 && rec->gen == im->gen) return -1;
+            if (rec->state == 1 && rec->gen == im->gen) continue;
+            if (rec->state != 1 || rec->words != words) {   /* a new place at the end of the store */
+                if (g->img_used + words > g->img_cap) { need += words; continue; }
+                rec->off = g->img_used; rec->words = words; g->img_used += words;
+            }
+            {   D3D11_BOX bx;
+                bx.left = (UINT)rec->off * 4; bx.right = (UINT)(rec->off + words) * 4; bx.top = 0; bx.bottom = 1; bx.front = 0; bx.back = 1;
+                cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->imgb, 0, &bx, im->px, 0, 0);
+            }
+            rec->gen = im->gen; rec->state = 1;
+        }
+        if (!need) return 1;
+        {   /* the store is full: a bigger one, and every image goes up again as it is drawn */
+            int live = need, i;
+            for (i = 0; i < GY__IMAGES; i++) if (g->img_at[i].state == 1) live += g->img_at[i].words;
+            if (live > GY__G1_IMG_MAX_WORDS || (r = gy__g1_buf(&g->imgb, &g->img_srv, &g->img_cap, live + live / 2 + 65536, 4, 2, "CreateImage")) == -1) {
+                for (k = 0; k < n; k++) {
+                    const gy__inst *in = &gy__c.inst[ord[k]];
+                    if (in->kind == GY__K_IMAGE && in->a && in->a < GY__IMAGES && gy__c.img[in->a].px && g->img_at[in->a].state != 1) {
+                        g->img_at[in->a].state = -3; g->img_at[in->a].gen = gy__c.img[in->a].gen;
+                    }
+                }
+                if (!g->oom_logged) { g->oom_logged = 1; gy__g1_log("GUICy renderer: the GPU ran out of memory (the image store, %d MB); frames that need it are drawn by the CPU", (int)((int64_t)live * 4 >> 20)); }
+                return -1;
+            }
+            if (r == 0) return 0;
+            for (i = 0; i < GY__IMAGES; i++) if (g->img_at[i].state == 1) g->img_at[i].state = -2;
+            g->img_used = 0;
+        }
+    }
+    return -1;
+}
+
+/* the whole frame into F (2.4); in mode C and off screen, its dirty tiles read back into px.
+   1 good, 0 loss (marked), -1 this frame must be drawn by the CPU (out of GPU memory, a kind the shader lacks) */
+static int gy__g1_readback(int all);
+static int gy__g1_draw(const int *ord, int n, int readback) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11DeviceContext *cx = g->d.ctx;
+    D3D11_MAPPED_SUBRESOURCE ms;
+    D3D11_VIEWPORT vp;
+    ID3D11ShaderResourceView *srv[5];
+    int k, p, r, fdbytes = 0, at;
+    int64_t t0 = gy__qpc();
+    gy__inst *o;
+    uint32_t *fd;
+    float clear[4] = { 0, 0, 0, 0 };
+    /* 1. the glyph atlas: each page's rows written since the last upload */
+    for (p = 0; p < gy__c.npages && p < GY__MAX_PAGES; p++)
+        if (g->atlas_lo[p] < g->atlas_hi[p]) {
+            D3D11_BOX bx;
+            bx.left = 0; bx.right = GY__ATLAS; bx.top = (UINT)g->atlas_lo[p]; bx.bottom = (UINT)g->atlas_hi[p]; bx.front = 0; bx.back = 1;
+            cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->d.atlas, (UINT)p, &bx, gy__c.pages[p] + (size_t)g->atlas_lo[p] * GY__ATLAS, GY__ATLAS, 0);
+            g->atlas_lo[p] = GY__ATLAS; g->atlas_hi[p] = 0;
+        }
+    /* 2. images (the store is made with the first frame that draws one) */
+    if ((r = gy__g1_images(ord, n)) != 1) return r;
+    /* the frame data's size: masks (whole, 4-byte aligned) and image maps */
+    for (k = 0; k < n; k++) {
+        const gy__inst *in = &gy__c.inst[ord[k]];
+        int xs, xe, ys, ye;
+        if (in->kind > GY__K_MASK) {
+            if (!g->kind_logged) { g->kind_logged = 1; gy__g1_log("GUICy renderer: a kind of shape the GPU does not draw yet; such frames are drawn by the CPU"); }
+            return -1;
+        }
+        if (in->kind == GY__K_MASK) fdbytes += ((in->x1 - in->x0) * (in->y1 - in->y0) + 3) & ~3;
+        else if (in->kind == GY__K_IMAGE && gy__g1_vis(in, &xs, &xe, &ys, &ye)) fdbytes += 8 * ((xe - xs) + (ye - ys));
+    }
+    if ((r = gy__g1_buf(&g->ib, &g->ib_srv, &g->ib_cap, n + 1, sizeof(gy__inst), 0, "Map")) != 1
+        || (r = gy__g1_buf(&g->clipb, &g->clip_srv, &g->clip_cap, gy__maxi(gy__c.nclips, 1), sizeof(gy__ir), 0, "Map")) != 1
+        || (r = gy__g1_buf(&g->fdb, &g->fd_srv, &g->fd_cap, fdbytes + 4, 1, 1, "Map")) != 1) return r;
+    /* 3.-5. the frame data, then the instances in draw order (the GPU's copy: masks and images get
+       their places; the CPU's list is not changed) */
+    if (!gy__g1_hr(GY__G1_CALL("Map", cx->lpVtbl->Map(cx, (ID3D11Resource *)g->fdb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms)), "Map")) return 0;
+    fd = (uint32_t *)ms.pData; at = 0;
+    for (k = 0; k < n; k++) {
+        const gy__inst *in = &gy__c.inst[ord[k]];
+        int xs, xe, ys, ye;
+        if (in->kind == GY__K_MASK) {
+            int bytes = (in->x1 - in->x0) * (in->y1 - in->y0);
+            gy__memcpy((unsigned char *)fd + at, gy__c.masks[in->u].cov, (size_t)bytes);
+            at += (bytes + 3) & ~3;
+        } else if (in->kind == GY__K_IMAGE && gy__g1_vis(in, &xs, &xe, &ys, &ye)) {
+            gy__g1_imap(in, (uint32_t *)((unsigned char *)fd + at), xs, xe, ys, ye);
+            at += 8 * ((xe - xs) + (ye - ys));
+        }
+    }
+    cx->lpVtbl->Unmap(cx, (ID3D11Resource *)g->fdb, 0);
+    if (!gy__g1_hr(GY__G1_CALL("Map", cx->lpVtbl->Map(cx, (ID3D11Resource *)g->ib, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms)), "Map")) return 0;
+    o = (gy__inst *)ms.pData;
+    gy__memset(o, 0, sizeof *o);               /* the clear instance: theme.bg over the zero clear */
+    o->x1 = (int16_t)gy__c.w; o->y1 = (int16_t)gy__c.h; o->kind = GY__G1_K_CLEAR; o->col0 = gy__c.theme.bg;
+    at = 0;
+    for (k = 0; k < n; k++) {
+        const gy__inst *in = &gy__c.inst[ord[k]];
+        gy__inst *q = &o[k + 1];
+        int xs, xe, ys, ye;
+        *q = *in;
+        if (in->kind == GY__K_MASK) {
+            q->a = (uint32_t)at;
+            at += ((in->x1 - in->x0) * (in->y1 - in->y0) + 3) & ~3;
+        } else if (in->kind == GY__K_IMAGE) {
+            const gy__image *im = &gy__c.img[in->a < GY__IMAGES ? in->a : 0];
+            if (!im->px || in->x1 <= in->x0 || in->y1 <= in->y0 || !gy__g1_vis(in, &xs, &xe, &ys, &ye)) { q->kind = 0; continue; }
+            q->a = (uint32_t)g->img_at[in->a].off; q->b = (uint32_t)at / 4;
+            q->radius = gy__g1_f((uint32_t)im->w); q->border = gy__g1_f((uint32_t)(xe - xs));
+            q->u = (uint16_t)xs; q->v = (uint16_t)ys;
+            at += 8 * ((xe - xs) + (ye - ys));
+        }
+    }
+    cx->lpVtbl->Unmap(cx, (ID3D11Resource *)g->ib, 0);
+    /* 6. clips */
+    if (!gy__g1_hr(GY__G1_CALL("Map", cx->lpVtbl->Map(cx, (ID3D11Resource *)g->clipb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms)), "Map")) return 0;
+    gy__memcpy(ms.pData, gy__c.clips, sizeof(gy__ir) * (size_t)gy__c.nclips);
+    cx->lpVtbl->Unmap(cx, (ID3D11Resource *)g->clipb, 0);
+    /* 7. draw: F cleared to 0 (exact), then the list, one draw call */
+    if (g->cbw != gy__c.w || g->cbh != gy__c.h) {
+        float cbv[8];
+        uint32_t sz[2];
+        gy__memset(cbv, 0, sizeof cbv);
+        cbv[0] = 2.0f / (float)gy__c.w; cbv[1] = 2.0f / (float)gy__c.h;
+        sz[0] = (uint32_t)gy__c.w; sz[1] = (uint32_t)gy__c.h; gy__memcpy(cbv + 2, sz, 8);
+#ifdef GUICY_TESTS
+        { int32_t b = g->kit_bias; gy__memcpy(cbv + 4, &b, 4); }
+#endif
+        cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->d.cb, 0, NULL, cbv, 0, 0);
+        g->cbw = gy__c.w; g->cbh = gy__c.h;
+    }
+    vp.TopLeftX = vp.TopLeftY = 0; vp.Width = (float)gy__c.w; vp.Height = (float)gy__c.h; vp.MinDepth = 0; vp.MaxDepth = 1;
+    srv[0] = g->ib_srv; srv[1] = g->clip_srv; srv[2] = g->d.atlas_srv; srv[3] = g->fd_srv; srv[4] = g->img_srv;
+    cx->lpVtbl->IASetPrimitiveTopology(cx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    cx->lpVtbl->IASetInputLayout(cx, NULL);
+    cx->lpVtbl->VSSetShader(cx, g->d.vs, NULL, 0);
+    cx->lpVtbl->PSSetShader(cx, g->d.ps, NULL, 0);
+    cx->lpVtbl->VSSetShaderResources(cx, 0, 2, srv);
+    cx->lpVtbl->PSSetShaderResources(cx, 0, 5, srv);
+    cx->lpVtbl->VSSetConstantBuffers(cx, 0, 1, &g->d.cb);
+    cx->lpVtbl->PSSetConstantBuffers(cx, 0, 1, &g->d.cb);
+    cx->lpVtbl->OMSetRenderTargets(cx, 1, &g->frame_rtv, NULL);
+    cx->lpVtbl->OMSetBlendState(cx, g->d.blend, NULL, 0xFFFFFFFFu);
+    cx->lpVtbl->RSSetState(cx, g->d.rs);
+    cx->lpVtbl->RSSetViewports(cx, 1, &vp);
+    cx->lpVtbl->ClearRenderTargetView(cx, g->frame_rtv, clear);
+    cx->lpVtbl->DrawInstanced(cx, 4, (UINT)n + 1, 0, 0);
+    g->draws = 1;
+    g->issue_ms = gy__g1_ms(t0, gy__qpc());
+    /* 8. mode C and off screen: the dirty tiles back into px (this waits for the GPU) */
+    return readback ? gy__g1_readback(0) : 1;
+}
+/* runs of dirty tiles, one tile row at a time: fn(x0, y0, x1, y1) */
+#define GY__G1_RUNS(body) do { int ty_, tx_; for (ty_ = 0; ty_ < gy__c.tiles_y; ty_++) for (tx_ = 0; tx_ < gy__c.tiles_x; tx_++) { \
+        int run_, rx0, ry0, rx1, ry1; if (!gy__c.tile_dirty[ty_ * gy__c.tiles_x + tx_]) continue; \
+        for (run_ = tx_; run_ + 1 < gy__c.tiles_x && gy__c.tile_dirty[ty_ * gy__c.tiles_x + run_ + 1]; run_++) {} \
+        rx0 = tx_ * GY__TILE; ry0 = ty_ * GY__TILE; rx1 = gy__mini((run_ + 1) * GY__TILE, gy__c.w); ry1 = gy__mini(ry0 + GY__TILE, gy__c.h); \
+        body; tx_ = run_; } } while (0)
+/* F's dirty tiles (all: the whole frame) into px; 1 good, 0 loss */
+static int gy__g1_readback(int all) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11DeviceContext *cx = g->d.ctx;
+    D3D11_MAPPED_SUBRESOURCE ms;
+    int64_t t0;
+    float wait;
+    int y, whole = all || gy__c.dirty_tiles >= gy__c.tiles_x * gy__c.tiles_y;
+    if (whole) cx->lpVtbl->CopyResource(cx, (ID3D11Resource *)g->staging, (ID3D11Resource *)g->frame);
+    else GY__G1_RUNS({ D3D11_BOX bx; bx.left = (UINT)rx0; bx.right = (UINT)rx1; bx.top = (UINT)ry0; bx.bottom = (UINT)ry1; bx.front = 0; bx.back = 1;
+                       cx->lpVtbl->CopySubresourceRegion(cx, (ID3D11Resource *)g->staging, 0, (UINT)rx0, (UINT)ry0, 0, (ID3D11Resource *)g->frame, 0, &bx); });
+    t0 = gy__qpc();
+    if (!gy__g1_hr(GY__G1_CALL("MapRead", cx->lpVtbl->Map(cx, (ID3D11Resource *)g->staging, 0, D3D11_MAP_READ, 0, &ms)), "Map")) return 0;
+    wait = gy__g1_ms(t0, gy__qpc());
+    if (wait > g->stall_max_ms) g->stall_max_ms = wait;
+    if (whole) for (y = 0; y < gy__c.h; y++) gy__memcpy(gy__c.px + (size_t)y * gy__c.w, (const unsigned char *)ms.pData + (size_t)y * ms.RowPitch, (size_t)gy__c.w * 4);
+    else GY__G1_RUNS({ for (y = ry0; y < ry1; y++) gy__memcpy(gy__c.px + (size_t)y * gy__c.w + rx0, (const unsigned char *)ms.pData + (size_t)y * ms.RowPitch + (size_t)rx0 * 4, (size_t)(rx1 - rx0) * 4); });
+    cx->lpVtbl->Unmap(cx, (ID3D11Resource *)g->staging, 0);
+    return 1;
+}
+/* mode P: a CPU frame's dirty tiles into F (all: the whole of px) */
+static void gy__g1_upload_tiles(int all) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11DeviceContext *cx = g->d.ctx;
+    if (all || gy__c.dirty_tiles >= gy__c.tiles_x * gy__c.tiles_y) { cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->frame, 0, NULL, gy__c.px, (UINT)gy__c.w * 4, 0); return; }
+    GY__G1_RUNS({ D3D11_BOX bx; bx.left = (UINT)rx0; bx.right = (UINT)rx1; bx.top = (UINT)ry0; bx.bottom = (UINT)ry1; bx.front = 0; bx.back = 1;
+                  cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->frame, 0, &bx, gy__c.px + (size_t)ry0 * gy__c.w + rx0, (UINT)gy__c.w * 4, 0); });
+}
+
+/* --- the chooser (3.6) ------------------------------------------------------------------------------- */
+static float gy__g1_med(const float *ring, int n, float *spread) {
+    float s[GY__G1_SAMPLES];
+    int i, j, q1, q3;
+    for (i = 0; i < n; i++) {                  /* insertion sort of at most 15 */
+        float v = ring[i];
+        for (j = i; j > 0 && s[j - 1] > v; j--) s[j] = s[j - 1];
+        s[j] = v;
+    }
+    q1 = gy__maxi(n * 4 / 15 - 1, 0); q3 = gy__maxi(n * 12 / 15 - 1, 0);
+    if (spread) *spread = s[q3] - s[q1];
+    return s[n / 2];
+}
+static void gy__g1_ring(float *ring, int *n, int *at, float v) {
+    ring[*at] = v; *at = (*at + 1) % GY__G1_SAMPLES; if (*n < GY__G1_SAMPLES) (*n)++;
+}
+/* files a timed frame's samples and decides the class's path: ties go to the CPU both ways */
+static void gy__g1_judge(int cls) {
+    gy__g1_t *g = &gy__c.g1;
+    gy__g1_cost *c = &g->cost[cls];
+    static const char *names[GY__G1_CLASSES] = { "small frames", "big frames", "image jobs" };
+    float sc, sg, mc, mg, sp;
+    if (!c->n[0] || !c->n[1]) return;
+    mc = gy__g1_med(c->ms[0], c->n[0], &sc); mg = gy__g1_med(c->ms[1], c->n[1], &sg);
+    sp = gy__maxf(sc, sg);
+    if (!c->path) {                            /* on the CPU: the GPU must win by more than the spread 8 times in a row */
+        c->wins = mg + sp < mc ? c->wins + 1 : 0;
+        if (c->wins >= 8) {
+            c->path = 1; c->wins = 0; g->switches++;
+            gy__g1_log("GUICy renderer: %s now on the GPU (%.2f ms against %.2f ms on the CPU, 8 checks in a row)", names[cls], (double)mg, (double)mc);
+            gy__g1_name();
+        }
+    } else {                                   /* on the GPU: a tie, a small lead or a CPU win counts against it */
+        c->wins = mg + sp >= mc ? c->wins + 1 : 0;
+        if (c->wins >= 8) {
+            c->path = 0; c->wins = 0; g->switches++;
+            gy__g1_log("GUICy renderer: %s now on the CPU (%.2f ms against %.2f ms on the GPU, 8 checks in a row)", names[cls], (double)mc, (double)mg);
+            gy__g1_name();
+        }
+    }
+}
+
+/* the class of a changed frame (3.1) */
+static int gy__g1_class(int full, int nt) {
+    if (gy__c.g1.img_px >= 262144) return GY__G1_IMAGE;
+    return full || gy__c.dirty_tiles * 2 > nt ? GY__G1_BIG : GY__G1_SMALL;
+}
+static void gy__draw_cpu(const int *ord, int full, int nt);
+/* the CPU's whole frame when a GPU frame failed in gy__render: every tile dirty */
+static void gy__g1_cpu_frame(const int *ord, int nt) {
+    int t;
+    for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
+    gy__c.dirty_tiles = nt;
+    gy__draw_cpu(ord, 1, nt);
+    GY__G1_EV('F');
+}
+/* the draw step of gy__render under GUICY_GPU: which path draws this changed frame, the shadow draw on
+   timed frames, the samples */
+static void gy__g1_frame(const int *ord, int full, int nt) {
+    gy__g1_t *g = &gy__c.g1;
+    int cls, path, forced, r = 1, p_mode;
+    int64_t t0, t1;
+    float ms[2] = { -1, -1 };
+    g->ord = ord; g->nord = gy__c.ninst; g->ord_w = gy__c.w; g->ord_h = gy__c.h; g->ord_frame = gy__c.frames;
+    g->cls = -1; g->timed = 0; g->draw_ms = 0;
+    if (!gy__c.dirty_tiles) return;            /* class none: nothing timed, drawn or uploaded */
+    if (g->state == GY__G1_OFF && g->want != GY_RENDER_CPU && !gy__c.hwnd && g->lost && g->lost < 2 && !g->remote_off) gy__g1_start();   /* off screen, after a loss */
+    if (g->state != GY__G1_READY || g->to_c || g->dev_dead) {   /* no device, or a switch pending: the CPU */
+        if (g->to_c || g->dev_dead) { gy__g1_cpu_frame(ord, nt); return; }
+        gy__draw_cpu(ord, full, nt);
+        return;
+    }
+    p_mode = g->mode == 'P';
+    if ((r = gy__g1_frame_tex()) != 1) {       /* no F at this size: like a loss outside a frame, but not counted (3.12) */
+        if (r == -1) { g->to_c = GY__G1_TOC_OOM; gy__c.want_full = 1; }
+        gy__g1_cpu_frame(ord, nt);
+        return;
+    }
+    cls = g->cls = gy__g1_class(full, nt);
+    forced = g->want == GY_RENDER_GPU || g->want == GY_RENDER_WARP;
+    path = forced ? 1 : g->cost[cls].path;
+#ifdef GUICY_TESTS
+    if (g->force_path >= 0 && g->force_path <= 2) path = g->force_path == 2 ? (gy__c.frames & 1) : g->force_path;
+#endif
+    if ((gy__c.theme.bg >> 24) != 255) {       /* gy_clear stores bg; a translucent one would blend over the old px */
+        if (!g->bg_logged) { g->bg_logged = 1; gy__g1_log("GUICy renderer: the theme's background is not opaque; such frames are drawn by the CPU"); }
+        path = 0; forced = 1;
+    }
+    g->cost[cls].seen++;
+    g->timed = !forced && (g->cost[cls].seen <= 16 || g->cost[cls].seen % 64 == 0);
+#ifdef GUICY_TESTS
+    if (g->force_path >= 0) g->timed = 0;
+#endif
+    if (g->timed) {                            /* the shadow: the other path draws the same frame first */
+        t0 = gy__qpc();
+        if (path) gy__draw_cpu(ord, full, nt);
+        else r = gy__g1_draw(ord, gy__c.ninst, !p_mode);
+        t1 = gy__qpc();
+        ms[!path] = gy__g1_ms(t0, t1);
+        if (!path && r == 1 && !p_mode) gy__g1_ring(g->cost[cls].g_ms, &g->cost[cls].g_n, &g->cost[cls].g_at, g->issue_ms);
+        if (r == 0) { gy__g1_cpu_frame(ord, nt); return; }
+        if (r != 1) ms[!path] = -1;            /* the GPU shadow could not run: only the CPU's frame, no sample */
+    }
+    t0 = gy__qpc();
+    if (path) {
+        r = gy__g1_draw(ord, gy__c.ninst, !p_mode);
+        if (r == 1) { g->gpu_frames++; if (p_mode) g->px_stale = 1; }
+        else if (r == 0) { gy__g1_cpu_frame(ord, nt); return; }
+        else {                                 /* out of GPU memory or a kind it lacks: the CPU draws (and in mode P uploads) it whole */
+            if (p_mode) { gy__g1_cpu_frame(ord, nt); gy__g1_upload_tiles(1); g->px_stale = 0; }
+            else gy__draw_cpu(ord, full, nt);
+            path = 0;
+        }
+    } else {
+        gy__draw_cpu(ord, full, nt);
+        if (p_mode) gy__g1_upload_tiles(0);
+    }
+    t1 = gy__qpc();
+    g->path = path;
+    g->draw_ms = gy__g1_ms(t0, t1);
+    if (g->timed && ms[!path] >= 0) {
+        ms[path] = g->draw_ms;
+#ifdef GUICY_TESTS
+        if (g->fake_ms) { ms[0] = g->fake_ms(cls, 0); ms[1] = g->fake_ms(cls, 1); g->draw_ms = ms[path]; }
+#endif
+        gy__g1_ring(g->cost[cls].ms[0], &g->cost[cls].n[0], &g->cost[cls].at[0], ms[0]);
+        gy__g1_ring(g->cost[cls].ms[1], &g->cost[cls].n[1], &g->cost[cls].at[1], ms[1]);
+        gy__g1_judge(cls);
+    }
+#ifdef GUICY_TESTS
+    else if (g->fake_ms) g->draw_ms = g->fake_ms(cls, path);
+#endif
+}
+
+/* --- mode P: the child window, the swap chain, the present (3.9) ---------------------------------- */
+static LRESULT CALLBACK gy__g1_childproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_NCHITTEST: return HTTRANSPARENT;  /* every click and drag reaches the parent */
+    case WM_SETFOCUS: SetFocus(GetParent(hw)); return 0;   /* keys never stop at the child */
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: ValidateRect(hw, NULL); return 0;
+    }
+    return DefWindowProcW(hw, msg, wp, lp);
+}
+/* one Present of F: 1 shown (or occluded), 0 failed (a loss, marked) */
+static int gy__g1_present(int count) {
+    gy__g1_t *g = &gy__c.g1;
+    ID3D11DeviceContext *cx = g->d.ctx;
+    HRESULT hr;
+    if (g->need_wait && g->waitable) {         /* at most once per Present that the compositor took */
+        int64_t t0 = gy__qpc();
+        DWORD w = WaitForSingleObjectEx(g->waitable, 50, TRUE);
+        g->need_wait = 0;
+#ifdef GUICY_TESTS
+        g->waits++; g->wait_qpc += gy__qpc() - t0;
+        if (!gy__c.dirty_tiles) g->waits_idle++;
+        if (w == WAIT_TIMEOUT) g->wait_timeouts++;
+#else
+        (void)t0;
+#endif
+        if (w == WAIT_TIMEOUT) gy__g1_log("GUICy renderer: the swap chain's latency wait timed out (50 ms)");
+    }
+    cx->lpVtbl->CopyResource(cx, (ID3D11Resource *)g->bb, (ID3D11Resource *)g->frame);
+    hr = GY__G1_CALL("Present", g->sc->lpVtbl->Present(g->sc, 1, 0));
+#ifdef GUICY_TESTS
+    if (hr == S_OK && g->force_occl) hr = DXGI_STATUS_OCCLUDED;
+#endif
+    if (hr == S_OK) { g->occl = 0; g->need_wait = g->waitable != NULL; GY__G1_EV('p'); }
+    else if (hr == DXGI_STATUS_OCCLUDED) { g->occl = 1; GY__G1_EV('o'); }
+    else { GY__G1_EV('f'); gy__g1_lose("Present", hr); return 0; }
+    if (count) gy__c.presents++;
+    return 1;
+}
+/* C to P (a trial, or the GPU wanted in a window): the child, its swap chain, px whole into F, one
+   Present; only after it is shown does the parent get WS_CLIPCHILDREN */
+GY__SMALL static int gy__g1_to_p(void) {
+    gy__g1_t *g = &gy__c.g1;
+    static int registered;
+    DXGI_SWAP_CHAIN_DESC1 sd;
+    IDXGISwapChain2 *s2 = NULL;
+    IDXGIDevice1 *xd1 = NULL;
+    HRESULT hr;
+    if (g->no_flip || !g->d.fac || g->child || g->dev_dead) return 0;
+    if (gy__g1_frame_tex() != 1) return 0;
+    if (!registered) {
+        WNDCLASSEXW wc;
+        gy__memset(&wc, 0, sizeof wc);
+        wc.cbSize = sizeof wc; wc.lpfnWndProc = gy__g1_childproc; wc.hInstance = GetModuleHandleW(NULL);
+        wc.hCursor = NULL; wc.hbrBackground = NULL; wc.lpszClassName = L"GUICy.gpu";
+        RegisterClassExW(&wc); registered = 1;
+    }
+    g->child = CreateWindowExW(0, L"GUICy.gpu", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, gy__c.w, gy__c.h,
+                               gy__c.hwnd, NULL, GetModuleHandleW(NULL), NULL);
+    if (!g->child) return 0;
+    SetWindowPos(g->child, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    GY__G1_EV('c');
+    gy__memset(&sd, 0, sizeof sd);
+    sd.Width = (UINT)gy__c.w; sd.Height = (UINT)gy__c.h; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.Scaling = DXGI_SCALING_NONE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD; sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    sd.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    hr = GY__G1_CALL("CreateSwapChainForHwnd", g->d.fac->lpVtbl->CreateSwapChainForHwnd(g->d.fac, (IUnknown *)g->d.dev, g->child, &sd, NULL, NULL, &g->sc));
+    if (FAILED(hr) && !gy__g1_is_loss(hr)) { sd.Flags = 0; hr = g->d.fac->lpVtbl->CreateSwapChainForHwnd(g->d.fac, (IUnknown *)g->d.dev, g->child, &sd, NULL, NULL, &g->sc); }
+    if (FAILED(hr)) {
+        DestroyWindow(g->child); g->child = NULL; GY__G1_EV('D');
+        if (gy__g1_is_loss(hr)) { gy__g1_lose("CreateSwapChainForHwnd", hr); return 0; }
+        g->no_flip = 1;
+        gy__g1_log("GUICy renderer: mode C only: a flip swap chain could not be made here (CreateSwapChainForHwnd: 0x%x)", (unsigned)hr);
+        return 0;
+    }
+    GY__G1_EV('s');
+    g->sc_flags = (int)sd.Flags;
+    g->d.fac->lpVtbl->MakeWindowAssociation(g->d.fac, g->child, DXGI_MWA_NO_ALT_ENTER);
+    if (sd.Flags && SUCCEEDED(g->sc->lpVtbl->QueryInterface(g->sc, &gy__iid_swapchain2, (void **)&s2))) {
+        s2->lpVtbl->SetMaximumFrameLatency(s2, 1);
+        g->waitable = s2->lpVtbl->GetFrameLatencyWaitableObject(s2);
+        GY__G1_REL(s2);
+    } else if (SUCCEEDED(g->d.dev->lpVtbl->QueryInterface(g->d.dev, &gy__iid_dxgi_device1, (void **)&xd1))) {
+        xd1->lpVtbl->SetMaximumFrameLatency(xd1, 1);
+        GY__G1_REL(xd1);
+    }
+    g->need_wait = g->waitable != NULL;        /* the first count is already there */
+    if (FAILED(g->sc->lpVtbl->GetBuffer(g->sc, 0, &gy__iid_tex2d, (void **)&g->bb))) { gy__g1_lose("GetBuffer", DXGI_ERROR_DEVICE_REMOVED); return 0; }
+    g->d.ctx->lpVtbl->UpdateSubresource(g->d.ctx, (ID3D11Resource *)g->frame, 0, NULL, gy__c.px, (UINT)gy__c.w * 4, 0);
+    if (!gy__g1_present(0)) {                  /* the first Present failed: the child goes, the parent's style was never touched */
+        GY__G1_REL(g->bb); GY__G1_REL(g->sc); GY__G1_EV('r');
+        DestroyWindow(g->child); g->child = NULL; GY__G1_EV('D');
+        g->waitable = NULL; g->need_wait = 0;
+        return 0;
+    }
+    g->parent_style = GetWindowLongPtrW(gy__c.hwnd, GWL_STYLE);
+    SetWindowLongPtrW(gy__c.hwnd, GWL_STYLE, g->parent_style | WS_CLIPCHILDREN);
+    GY__G1_EV('S');
+    g->presented = 1; g->mode = 'P'; g->px_stale = 0;
+    gy__g1_chooser_reset();
+    gy__g1_name();
+    return 1;
+}
+/* P to C, the binding order (3.9): the CPU frame is in px (step 1, done by the caller), clear the clip
+   style, BitBlt the whole frame to the parent and flush, only then the swap chain and the child go */
+GY__SMALL static void gy__g1_to_c(void) {
+    gy__g1_t *g = &gy__c.g1;
+    if (g->child) {
+        if (g->presented) { SetWindowLongPtrW(gy__c.hwnd, GWL_STYLE, g->parent_style); GY__G1_EV('u'); }
+        if (gy__c.hwnd) { gy__present(); GdiFlush(); GY__G1_EV('B'); }
+        GY__G1_REL(g->bb);
+        if (g->sc) { GY__G1_REL(g->sc); GY__G1_EV('r'); g->rel_noted = 1; }
+        DestroyWindow(g->child); g->child = NULL; GY__G1_EV('D');
+        g->presented = 0; g->occl = 0; g->waitable = NULL; g->need_wait = 0;
+    } else if (gy__c.hwnd) { gy__present(); GdiFlush(); GY__G1_EV('B'); }
+    if (g->mode == 'P') { g->mode = 'C'; gy__g1_chooser_reset(); }
+    g->px_stale = 0;
+}
+/* the whole frame into px from the kept draw order, only for this finished frame at this size */
+GY__SMALL static int gy__g1_cpu_full(int record) {
+    gy__g1_t *g = &gy__c.g1;
+    int t, nt = gy__c.tiles_x * gy__c.tiles_y;
+    if (!g->ord || gy__c.in_frame || g->ord_w != gy__c.w || g->ord_h != gy__c.h || g->ord_frame + 1 != gy__c.frames) {
+#ifdef GUICY_TESTS
+        g->cpu_full_refused++;
+#endif
+        return 0;
+    }
+    gy_clear();
+    for (t = 0; t < g->nord; t++) gy__draw_inst(&gy__c.inst[g->ord[t]], gy__c.clips[gy__c.inst[g->ord[t]].clip]);
+    if (record) {
+        for (t = 0; t < nt; t++) gy__c.tile_dirty[t] = 1;
+        gy__c.dirty_tiles = nt;
+        GY__G1_EV('F');
+    }
+    g->px_stale = 0;
+    return 1;
+}
+/* gy_end's present step under GUICY_GPU: the one place that presents, in every mode */
+static void gy__g1_present_step(void) {
+    gy__g1_t *g = &gy__c.g1;
+    int64_t t0 = gy__qpc();
+    if (g->to_c) gy__g1_to_c();               /* a pending switch: px holds the CPU's whole frame */
+    else if (g->mode == 'P' && g->sc) {
+        if (IsIconic(gy__c.hwnd)) { /* minimized: nothing is shown */ }
+        else if (!gy__g1_present(1)) { gy__g1_cpu_full(1); gy__g1_to_c(); }
+    } else gy__present();
+    g->present_ms = gy__g1_ms(t0, gy__qpc());
+#ifdef GUICY_TESTS
+    if (g->fake_ms && g->mode == 'P') g->present_ms = g->fake_present;
+#endif
+    if (g->cls >= 0 && g->timed && g->mode == 'C' && !g->trial.on)
+        gy__g1_ring(g->cost[g->cls].c_ms, &g->cost[g->cls].c_n, &g->cost[g->cls].c_at, g->draw_ms + g->present_ms);
+}
+/* the end of gy_end: a finished switch's release and log, the mode race */
+static void gy__g1_end(void) {
+    gy__g1_t *g = &gy__c.g1;
+    int c, toc = g->to_c;
+    g->img_px = 0;
+    if (toc && (gy__c.dirty_tiles || !gy__c.hwnd)) {
+        if (!gy__c.hwnd) gy__g1_to_c();
+        g->to_c = 0;
+        if (toc == GY__G1_TOC_TRIAL) {
+            g->trial.on = 0;
+        } else {
+            gy__g1_release();
+            if (toc == GY__G1_TOC_LOST) {
+                if (g->lost >= 2) {
+                    g->state = GY__G1_DEAD;
+                    gy__strcpy(g->why, "CPU only: the GPU was lost twice", sizeof g->why);
+                    gy__g1_log("GUICy renderer: the GPU was lost again; the CPU draws everything from now on");
+                } else {
+                    gy__g1_log("GUICy renderer: the GPU was lost (%s); the CPU drew this frame; trying the GPU once more", g->lost_why);
+                    if (gy__c.hwnd) gy__g1_start();
+                }
+            } else if (toc == GY__G1_TOC_REMOTE) {
+                g->remote_off = 1;
+                gy__strcpy(g->why, "CPU only: this is a remote desktop session", sizeof g->why);
+                gy__g1_log("GUICy renderer: a remote desktop session started; the CPU draws until it ends");
+            } else if (toc == GY__G1_TOC_OOM) {
+                gy__g1_log("GUICy renderer: the GPU ran out of memory for the frame (CreateTexture2D, %d x %d); the GPU is being set up again", gy__c.w, gy__c.h);
+                gy__g1_start();
+            } else g->why[0] = 0;
+        }
+        gy__g1_name();
+        return;
+    }
+    if (g->state != GY__G1_READY || g->dev_dead || !gy__c.hwnd) return;
+    if (g->mode == 'C' && g->cls >= 0 && g->trial_backoff > 0) g->trial_backoff--;
+    if (g->trial.on && g->mode == 'P' && g->cls >= 0) {   /* the trial: its real cost against mode C's snapshot */
+        g->trial.frames++;
+        if (g->trial.c_med[g->cls] < 0) g->trial.skipped++;
+        else { g->trial.cost_p += g->draw_ms + g->present_ms; g->trial.cost_c += g->trial.c_med[g->cls]; }
+        if (g->trial.frames >= 256) {
+            if (g->trial.skipped * 2 > g->trial.frames) {
+                gy__g1_log("GUICy renderer: mode P trial void: %d of %d frames were of a kind not yet measured in mode C", g->trial.skipped, g->trial.frames);
+                g->trial_backoff = 1024; g->to_c = GY__G1_TOC_TRIAL; gy__c.want_full = 1; gy__ask(1);
+            } else if (g->trial.cost_p + g->trial.spread < g->trial.cost_c) {
+                gy__g1_log("GUICy renderer: mode P (the GPU presents): over %d frames it cost %.0f ms against %.0f ms with GDI", g->trial.frames, (double)g->trial.cost_p, (double)g->trial.cost_c);
+                g->trial.on = 0;
+            } else {
+                gy__g1_log("GUICy renderer: staying in mode C (GDI presents): mode P cost %.0f ms against %.0f ms over %d frames", (double)g->trial.cost_p, (double)g->trial.cost_c, g->trial.frames);
+                g->trial_backoff = 4096; g->to_c = GY__G1_TOC_TRIAL; gy__c.want_full = 1; gy__ask(1);
+            }
+        }
+        return;
+    }
+    if (g->mode != 'C' || g->no_flip || g->want == GY_RENDER_HYBRID_C || g->want == GY_RENDER_CPU || IsIconic(gy__c.hwnd)) return;
+    if (g->want == GY_RENDER_GPU || g->want == GY_RENDER_WARP || g->want == GY_RENDER_HYBRID_P) { gy__g1_to_p(); return; }
+    /* AUTO: does a trial of mode P start? (3.7) */
+    if (g->trial_backoff || g->cls < 0) return;
+    for (c = 0; c < GY__G1_CLASSES; c++) if (g->cost[c].seen >= 8 && g->cost[c].c_n < 8) return;   /* (a class seen under 8 times, like the first big frame, does not block) */
+    for (c = GY__G1_SMALL; c <= GY__G1_IMAGE; c++) {   /* any class (the spec: big or image; gyrace: small-only apps never tried P) */
+        gy__g1_cost *k = &g->cost[c];
+        float sg, sc, mg, mc;
+        if (k->seen < 32 || !k->g_n || !k->c_n) continue;
+        mg = gy__g1_med(k->g_ms, k->g_n, &sg); mc = gy__g1_med(k->c_ms, k->c_n, &sc);
+#ifdef GUICY_TESTS
+        if (g->fake_ms) mg = g->fake_ms(c, 1);
+#endif
+        if (mg + gy__maxf(sg, sc) < mc) break;
+    }
+    if (c > GY__G1_IMAGE) return;
+    gy__memset(&g->trial, 0, sizeof g->trial);
+    for (c = 0; c < GY__G1_CLASSES; c++) {
+        float sp = 0;
+        g->trial.c_med[c] = g->cost[c].c_n ? gy__g1_med(g->cost[c].c_ms, g->cost[c].c_n, &sp) : -1;
+        g->trial.spread += sp;
+    }
+    if (gy__g1_to_p()) g->trial.on = 1;
+}
+
+/* the window's own messages for G1 (from gy__handle); 1 = taken */
+GY__SMALL static int gy__g1_handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
+    gy__g1_t *g = &gy__c.g1;
+    (void)lp;
+    if (msg >= 0xC000 && msg == gy__g1_msg()) { gy__g1_ready(); return 1; }   /* adds no pass, draws nothing */
+    switch (msg) {
+    case WM_SIZE:
+        if (wp == SIZE_MINIMIZED) g->iconic = 1;
+        else if (g->iconic) { g->iconic = 0; gy__c.want_full = 1; gy__ask(1); }
+        else if (g->occl) { gy__c.want_full = 1; gy__ask(1); }
+        return 0;
+    case WM_ACTIVATE: if (g->occl && LOWORD(wp) != WA_INACTIVE) { gy__c.want_full = 1; gy__ask(1); } return 0;
+    case WM_WINDOWPOSCHANGED: {
+        const WINDOWPOS *p = (const WINDOWPOS *)lp;
+        if (g->occl && p && ((p->flags & SWP_SHOWWINDOW) || !(p->flags & SWP_NOZORDER))) { gy__c.want_full = 1; gy__ask(1); }
+        return 0;
+    }
+    case WM_PAINT:
+        if (g->occl) { gy__c.want_full = 1; gy__ask(1); }
+        if (g->presented && g->child) {       /* the child shows the frame: validate, no BitBlt (px may be stale) */
+            PAINTSTRUCT ps;
+            BeginPaint(hw, &ps); EndPaint(hw, &ps);
+            *res = 0;
+            return 1;
+        }
+        return 0;
+    case WM_DISPLAYCHANGE:                     /* a remote session starting or ending changes the display */
+        if (g->state == GY__G1_READY && !g->to_c && gy__os.remote()) { g->to_c = GY__G1_TOC_REMOTE; gy__c.want_full = 1; gy__ask(1); }
+        else if (g->remote_off && !gy__os.remote() && g->state == GY__G1_OFF && g->want != GY_RENDER_CPU) {
+            g->remote_off = 0; g->why[0] = 0;
+            gy__g1_log("GUICy renderer: back on the local screen; the GPU is being set up again");
+            gy__g1_start();
+        }
+        return 0;
+    }
+    return 0;
+}
+/* the frame was resized (gy__dib, at the top of gy_begin): the child moves first, then its buffers */
+GY__SMALL static void gy__g1_resize(int w, int h) {
+    gy__g1_t *g = &gy__c.g1;
+    HRESULT hr;
+    int64_t px = (int64_t)w * h;
+    if (g->race_px && (px >= 2 * g->race_px || 2 * px <= g->race_px)) {   /* twice or half the pixels: mode C's costs were for another size (3.7) */
+        int c;
+        g->trial_backoff = 0;
+        for (c = 0; c < GY__G1_CLASSES; c++) g->cost[c].c_n = g->cost[c].c_at = 0;
+    }
+    if (!g->race_px || px >= 2 * g->race_px || 2 * px <= g->race_px) g->race_px = px;
+    if (!g->child) return;
+    MoveWindow(g->child, 0, 0, w, h, FALSE);
+    if (!g->sc || g->dev_dead) return;
+    GY__G1_REL(g->bb);
+    hr = GY__G1_CALL("ResizeBuffers", g->sc->lpVtbl->ResizeBuffers(g->sc, 2, (UINT)w, (UINT)h, DXGI_FORMAT_UNKNOWN, (UINT)g->sc_flags));
+    if (FAILED(hr)) { if (gy__g1_is_loss(hr)) gy__g1_lose("ResizeBuffers", hr); else { g->to_c = GY__G1_TOC_OOM; gy__ask(1); } return; }
+    if (FAILED(g->sc->lpVtbl->GetBuffer(g->sc, 0, &gy__iid_tex2d, (void **)&g->bb))) gy__g1_lose("GetBuffer", DXGI_ERROR_DEVICE_REMOVED);
+}
+/* gy_pixels / gy_shot in mode P: F read back into px first */
+GY__SMALL static void gy__g1_fresh_px(void) {
+    gy__g1_t *g = &gy__c.g1;
+    if (!g->px_stale || !gy__c.px) return;
+    if (g->dev_dead || !gy__g1_readback(1)) { gy__g1_cpu_full(0); return; }   /* a loss outside a frame: marked; the stamp-checked redraw */
+    g->px_stale = 0;
+}
+/* gy_shutdown: the worker waited for, the child gone, everything released */
+GY__SMALL static void gy__g1_shutdown(void) {
+    gy__g1_t *g = &gy__c.g1;
+    if (g->worker) { WaitForSingleObject(g->worker, INFINITE); CloseHandle(g->worker); g->worker = NULL; gy__g1_dev_release(&g->made); }
+    if (g->child && gy__c.attached && IsWindow(gy__c.hwnd)) {   /* the app's window lives on: give it a current picture */
+        if (g->px_stale && !g->dev_dead && gy__g1_readback(1)) g->px_stale = 0;
+        if (!g->px_stale) gy__g1_to_c();
+        else { SetWindowLongPtrW(gy__c.hwnd, GWL_STYLE, g->parent_style); InvalidateRect(gy__c.hwnd, NULL, FALSE); }
+    }
+    gy__g1_release();
+}
+
+int gy_render_set(int render) {
+    gy__g1_t *g;
+    if (!gy__init()) return GY_RENDER_CPU;
+    g = &gy__c.g1;
+    g->want = gy__g1_env(render);
+    if (g->want == GY_RENDER_CPU) {
+        if (g->state == GY__G1_READY && !g->to_c) { g->to_c = GY__G1_TOC_USER; gy__c.want_full = 1; gy__ask(1); }
+        gy__g1_name();
+        return GY_RENDER_CPU;
+    }
+    if (g->state == GY__G1_READY && g->to_c == GY__G1_TOC_USER) g->to_c = 0;   /* the GPU wanted again before the switch ran */
+    if (g->state == GY__G1_READY && (g->want == GY_RENDER_WARP) != g->d.warp && !g->child) { gy__g1_release(); gy__c.want_full = 1; }
+    if (g->state == GY__G1_OFF && gy__c.px) gy__g1_start();
+    gy__g1_name();
+    return g->state == GY__G1_READY || g->state == GY__G1_STARTING || (g->state == GY__G1_OFF && !gy__c.px) ? g->want : GY_RENDER_CPU;
+}
+const char *gy_renderer_name(void) {
+    if (!gy__c.ready) return "CPU only: GUICy has not started";
+    gy__g1_name();
+    return gy__c.g1.name;
+}
+#endif /* GUICY_GPU */
 
 /* every message GUICy cares about, for its own window and for an app's (gy_event); 1 = taken */
 #ifndef GUICY_NO_IME
@@ -9045,6 +12356,9 @@ static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
     *res = 0;
     if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__ask(1); return 1; }   /* gy_wake */
+#ifdef GUICY_GPU
+    if (gy__g1_handle(hw, msg, wp, lp, res)) return 1;
+#endif
     switch (msg) {
     case WM_MOUSELEAVE:                        /* the mouse left the window; while a click is being handled it waits for the frame's end */
         gy__c.leaves++;
@@ -9176,6 +12490,9 @@ GY__SMALL int gy_attach(void *hwnd) {
     gy__c.hwnd = (HWND)hwnd; gy__c.attached = 1;
     gy__monitor_update();
     gy__ask(2);
+#ifdef GUICY_GPU
+    gy__g1_start();                            /* a worker makes the device; the CPU draws until it is ready */
+#endif
     return 1;
 }
 
@@ -9228,6 +12545,10 @@ GY__SMALL int gy_open(const gy_desc *d) {
     gy__monitor_update();                      /* the monitor it really opened on */
     ShowWindow(gy__c.hwnd, SW_SHOWDEFAULT);
     gy__ask(2);
+#ifdef GUICY_GPU
+    if (d->render) gy__c.g1.want = gy__g1_env(d->render);
+    gy__g1_start();
+#endif
     return 1;
 }
 
@@ -9271,6 +12592,9 @@ GY__SMALL int gy_shot(const char *path) {
     DWORD wrote = 0;
     BOOL ok;
     if (!gy__c.px) { gy__set_error("gy_shot", "there is no frame yet"); return 0; }
+#ifdef GUICY_GPU
+    if (gy__c.g1.px_stale) gy__g1_fresh_px();
+#endif
     gy__memset(hdr, 0, sizeof hdr);
     hdr[0] = 'B'; hdr[1] = 'M';
     gy__put32(hdr + 2, 54 + img);
@@ -9292,6 +12616,9 @@ GY__SMALL int gy_shot(const char *path) {
 
 GY__SMALL void gy_shutdown(void) {
     int i;
+#ifdef GUICY_GPU
+    gy__g1_shutdown();
+#endif
     for (i = 0; i < gy__c.nfonts; i++) {
         int k;
         if (gy__c.fonts[i].hf) DeleteObject(gy__c.fonts[i].hf);
@@ -9569,5 +12896,8 @@ void gy_split(const char *id, int dir, float *pos, float def) {   /* *pos and de
     *pos = p / gy__c.scale;
 }
 
+#if defined(__clang__)
+#pragma float_control(pop)
+#endif
 #endif /* GUICY_IMPLEMENTED */
 #endif /* GUICY_IMPLEMENTATION */
