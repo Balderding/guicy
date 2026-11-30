@@ -65,7 +65,7 @@ static void m_flip(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, 'F'); }
 static void m_close(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, 'W'); }
 static void m_stack(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_drag(x, y, l.x + l.w / 2, l.y + l.h / 2); }
 static void m_stack_into(void) { gy__ir m = l1_r("Main"); int x, y; fu_title_xy("Log", &x, &y); fu_drag(x, y, m.x + m.w / 2, m.y + m.h / 2); }
-static void m_drag_out(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_drag(x, y, l.x + 10, l.y + l.h - 10); }
+static void m_drag_out(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_drag(x, y, l.x + 10, l.y + l.h - 30); }   /* T1: Log's LEFT zone (30 px up: clear of the bottom strip) */
 static void m_tabclick(const char *nm) { int x, y; fu_title_xy(nm, &x, &y); fu_press(x, y); fu_release(); }
 static void m_lost_drag(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_press(x, y); fu_move(l.x + l.w / 2, l.y + l.h / 2); fu_lost(); }
 static void m_lost_div(void) { int x, y; fu_div_xy("Main", &x, &y); fu_press(x, y); fu_move(x + 30, y); fu_move(x + 60, y); fu_lost(); }
@@ -630,7 +630,7 @@ static int t_full_undo_quiet(void) {
     fu_key(GY_MOD_ALT, 'Z'); fu_key(GY_MOD_ALT, 'Z'); fu_key(GY_MOD_ALT, 'T');
     CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0, "focus, zoom and next tab: count %d", fu_count());
     m_lost_drag();
-    CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0 && gy__c.tdrag < 0, "a lost title drag: count %d, ubefore_ok %d", fu_count(), gy__c.ubefore_ok);
+    CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0 && gy__c.td.tile < 0, "a lost title drag: count %d, ubefore_ok %d", fu_count(), gy__c.ubefore_ok);
     gy_tile_close("Log"); fu_scene(); gy_tile_open("Log"); fu_scene();
     CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0, "the app's open and close: count %d", fu_count());
     gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_CLOSE }); fu_scene();
@@ -663,7 +663,7 @@ static int t_full_undo_quiet(void) {
     CHECK(fu_count() == 1 && gy__c.active == 0 && gy__c.udiv_n == -1, "a lost divider drag: count %d, active %x, udiv_n %d", fu_count(), gy__c.active, gy__c.udiv_n);
     fu_save(FL[1]);
     {   gy__ir l = l1_r("Log");
-        fu_title_xy("Main", &x, &y); fu_press(x, y); fu_move(l.x + 10, l.y + l.h - 30); fu_move(l.x + 10, l.y + l.h - 10);
+        fu_title_xy("Main", &x, &y); fu_press(x, y); fu_move(l.x + 10, l.y + l.h - 40); fu_move(l.x + 10, l.y + l.h - 30);   /* T1: Log's LEFT zone */
         fu_focus("Main");
         gy_input_key(GY_KEY_ALT, 1); gy_input_key(GY_KEY_PLUS, 1); fu_scene(); gy_input_key(GY_KEY_PLUS, 0); gy_input_key(GY_KEY_ALT, 0); fu_scene();
         CHECK(fu_msg("Let go of the drag first") && fu_count() == 1, "Alt+= mid title drag: %s, count %d", gy__c.lock_msg, fu_count());
@@ -759,7 +759,7 @@ static int t_full_undo_gate(void) {
     /* an undo while a drag is held */
     if (!full_open(0)) return 0;
     {   gy__ir l = l1_r("Log"); int x, y;
-        fu_title_xy("Main", &x, &y); fu_press(x, y); fu_move(l.x + 10, l.y + l.h - 30); fu_move(l.x + 10, l.y + l.h - 10);
+        fu_title_xy("Main", &x, &y); fu_press(x, y); fu_move(l.x + 10, l.y + l.h - 40); fu_move(l.x + 10, l.y + l.h - 30);   /* T1: Log's LEFT zone */
         fu_focus("Main"); gy_input_key(GY_KEY_ALT, 1); gy_input_key(GY_KEY_BACK, 1); fu_scene(); gy_input_key(GY_KEY_BACK, 0); gy_input_key(GY_KEY_ALT, 0); fu_scene();
         CHECK(fu_msg("Let go of the drag first") && fu_count() == 0, "an undo mid-drag: %s", gy__c.lock_msg);
         fu_release();
