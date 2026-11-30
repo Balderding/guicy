@@ -97,3 +97,8 @@ g2_more_idle 97bca6976bcd16e5
 full_user_padlock 55f49abdad72034e
 full_nary_pinned d4686276f5aeadc7
 full_menu 1dc323b1dda6c2a1
+p1_units f89f6ec090117c57
+p1_minmax_align da254a9449616a12
+p1_toolbar_narrow 08ec1eebce77b2ba
+p1_toolbar_mid 24ff45606f1177be
+p1_toolbar_wide 7e2b5ea42f930dcc

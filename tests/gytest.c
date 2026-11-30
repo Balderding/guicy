@@ -148,6 +148,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "a1_tests.inc"
 #include "l1_tests.inc"
 #include "g2_tests.inc"
+#include "p1_tests.inc"
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
 #endif
@@ -256,6 +257,12 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "g2_more_locks", t_g2_more_locks, 0 },
     { "g2_more_dirty", t_g2_more_dirty, 0 },
     { "g2_more_idle", t_g2_more_idle, 0 },
+    { "p1_units", t_p1_units, 0 },
+    { "p1_minmax_align", t_p1_minmax_align, 0 },
+    { "p1_sweep", t_p1_sweep, 1 },
+    { "p1_toolbar_narrow", t_p1_toolbar_narrow, 0 },
+    { "p1_toolbar_mid", t_p1_toolbar_mid, 0 },
+    { "p1_toolbar_wide", t_p1_toolbar_wide, 0 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
