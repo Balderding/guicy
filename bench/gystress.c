@@ -381,6 +381,68 @@ static void scene_buttons(void) {
 }
 
 /* =================================================================================================
+   W3: a panel of 200 W3 widgets, and a 1 MB text box (plans/w3.md 3.7)
+   ================================================================================================= */
+static struct { int sw[40], c3[40], rad[40], tog[40]; float sl[40], kn[20], sp[20]; char f[20][32]; } G3;
+static gy_textdoc g3_doc;
+static float g3_pos = 700;
+static char *g3_buf;
+static gy_rect g3_hover, g3_tb;
+static void w3_body(void) {
+    static const char *const r3[3] = { "One", "Two", "Three" };
+    int i;
+    gy_split("w3s", GY_H, &g3_pos, 700);
+    gy_scroll_begin("w3panel", 0);
+    gy_grid(160);
+    for (i = 0; i < 20; i++) {                 /* 10 widgets a turn, 20 turns: 200 */
+        gy_id_push(i);
+        gy_switch("Switch", &G3.sw[i]);
+        if (i == 2) g3_hover = gy_last_rect();
+        gy_check3("Some", &G3.c3[i]);
+        gy_radio("Pick", &G3.rad[i], 1);
+        gy_button_toggle("Toggle", &G3.tog[i]);
+        gy_button_icon("Add##g", GY_ICON_PLUS);
+        gy_slider_ex("Level", &G3.sl[i], 0, 1, 0.05f, "%.2f", GY_SLIDER_TICKS);
+        gy_knob("Knob", &G3.kn[i], 0, 1, 0.5f, NULL);
+        gy_spin("Spin", &G3.sp[i], 1, 0, 100, "%.0f");
+        gy_field("Field", G3.f[i], 32, GY_FIELD_SEARCH, "Search");
+        gy_link("A link");
+        gy_id_pop();
+    }
+    (void)r3;
+    gy_scroll_end();
+    gy_pane();
+    gy_textbox("big", &g3_doc, 0, GY_TEXT_WRAP);
+    g3_tb = gy_last_rect();
+    gy_split_end();
+}
+static void st_w3_still(int i) { (void)i; gy_input_mouse(2, 1078); }
+static void st_w3_hover(int i) { if (i & 1) gy_input_mouse(cx(g3_hover), cy(g3_hover)); else gy_input_mouse(2, 1078); }
+static void st_w3_type(int i) { gy_input_char((uint32_t)('a' + i % 26)); }
+static void st_w3_wheel(int i) { gy_input_mouse(cx(g3_tb), cy(g3_tb)); gy_input_wheel((i & 1) ? 1.0f : -1.0f); }
+static void scene_w3(void) {
+    int i, n = 1 << 20;
+    double t0;
+    head("W3. 200 W3 widgets in a scroll region and a 1 MB text box (WRAP) at 1920x1080");
+    if (!g3_buf) g3_buf = (char *)malloc((size_t)n + 4096);
+    if (!g3_buf || !open_frame(1920, 1080)) return;
+    for (i = 0; i < n; i++) g3_buf[i] = i % 71 == 70 ? '\n' : i % 7 == 6 ? ' ' : (char)('a' + i % 26);
+    g3_buf[n] = 0;
+    memset(&g3_doc, 0, sizeof g3_doc); g3_doc.buf = g3_buf; g3_doc.cap = n + 4096; g3_doc.len = n; g3_doc.rev = 1;
+    gy_input_mouse(2, 1078);
+    t0 = now_ms(); frame(w3_body); printf("\nThe first frame (the 1 MB text wrapped whole): %.1f ms\n", now_ms() - t0);
+    frame(w3_body);
+    run(w3_body, st_w3_still, 3, 100); row("unchanged", 0, 'u', "");
+    run(w3_body, st_w3_hover, 4, 100); row("hover on/off a switch", 0, 't', "");
+    gy_input_mouse(cx(g3_tb), cy(g3_tb)); gy_input_button(0, 1); frame(w3_body); gy_input_button(0, 0); frame(w3_body);
+    run(w3_body, st_w3_type, 4, 100); row("typing in the 1 MB text box", 0, 't', "");
+    run(w3_body, st_w3_wheel, 4, 100); row("the wheel over the text box", 0, 't', "");
+    gy_tiles(0);
+    run(w3_body, st_w3_still, 2, 50); row("full redraw", 0, 't', "");
+    gy_tiles(1);
+}
+
+/* =================================================================================================
    5. Tiling
    ================================================================================================= */
 static int g_ntiles;
@@ -806,6 +868,7 @@ int main(int argc, char **argv) {
     if (want(argc, argv, "text")) scene_text();
     if (want(argc, argv, "buttons")) scene_buttons();
     if (want(argc, argv, "tiling")) scene_tiling();
+    if (want(argc, argv, "w3")) scene_w3();
     if (want(argc, argv, "resize")) scene_resize();
     if (want(argc, argv, "kernels")) scene_kernels();
     if (want(argc, argv, "input")) scene_input();
