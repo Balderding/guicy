@@ -131,3 +131,6 @@ Each spec builds its stated default unless the user picks otherwise.
 
 32. Should dragging tiles between windows (drag a title out to pop it out, drag the window back in to dock it) be built as a follow-up on T1's drop zones (about +2 kB), or should pop-out stay key, code and close button only?
    **Built unless you say otherwise:** key, code and close button only.
+
+33. (t4, 2026-11-30) Float back records can grow the saved layout line by up to 13,696 bytes. Should the caps go up (GY__LINE_MAX 32,768, GY_TILES_LINE 49,152; about +196 kB of static memory for full's undo ring, no exe growth), or should share vectors be saved only for parents of up to 16 children (smaller caps, but an exact round trip only up to 16 siblings)?
+   **MCP pick (2026-11-30, the user handed decisions to MCP):** raise the caps. An exact round trip of any layout matters more than the memory. A line that would still pass its cap is REFUSED loudly (gy_last_error names the size needed) and never cut short.
