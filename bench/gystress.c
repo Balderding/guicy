@@ -211,6 +211,48 @@ static int open_frame(int w, int h) {
     return 1;
 }
 
+#ifndef GUICY_NO_OVERLAY
+/* --- W5 core (w5core.md 3): the typical screen with 0 overlays, 4 shown windows, an open modal --- */
+static int w5_mode;
+static gy_rect w5_r[4];
+static void w5_body(void) {
+    int k;
+    typ_body();
+    if (w5_mode == 1) for (k = 0; k < 4; k++) {
+        static const char *const nm[4] = { "One", "Two", "Three", "Four" };
+        if (gy_window_begin(nm[k], NULL, &w5_r[k], 0)) { gy_text("Window %d", k + 1); gy_button("A button"); gy_slider("A slider", &V.sl, 8, 512); gy_window_end(); }
+    }
+    if (w5_mode == 2) {
+        gy_modal_open("w5");
+        if (gy_modal_begin("w5", "A dialog", 0, 0)) { gy_text("Over the screen"); gy_button("Cancel"); gy_button_accent("OK"); gy_modal_end(); }
+    }
+}
+static void scene_w5(void) {
+    static const char *const what[3] = { "0 overlays", "4 shown windows", "an open modal" };
+    int m, k;
+    head("W5 core: the typical screen, 1540x950, with 0 overlays, 4 windows, a modal");
+    for (m = 0; m < 3; m++) {
+        char nm[96];
+        w5_mode = m;
+        for (k = 0; k < 4; k++) w5_r[k] = (gy_rect){ 700 + 150 * (float)(k % 2), 120 + 330 * (float)(k / 2), 300, 200 };
+        v_reset();
+        if (!open_frame(1540, 950)) return;
+        make_image();
+        gy_input_mouse(-100, -100);
+        frame(w5_body); frame(w5_body); frame(w5_body);
+        run(w5_body, st_hover, 4, 300);
+        snprintf(nm, sizeof nm, "hover over one button, %s", what[m]);
+        row(nm, 0, 't', "");
+        gy_tiles(0);
+        run(w5_body, st_still, 3, 200);
+        snprintf(nm, sizeof nm, "full redraw, warm, %s", what[m]);
+        row(nm, 0, 't', "");
+        gy_tiles(1);
+    }
+    w5_mode = 0;
+}
+#endif
+
 static void scene_typical(void) {
     static const int sizes[3][2] = { { 1540, 950 }, { 1920, 1080 }, { 2560, 1440 } };
     int k;
@@ -869,6 +911,9 @@ int main(int argc, char **argv) {
     if (want(argc, argv, "buttons")) scene_buttons();
     if (want(argc, argv, "tiling")) scene_tiling();
     if (want(argc, argv, "w3")) scene_w3();
+#ifndef GUICY_NO_OVERLAY
+    if (want(argc, argv, "w5")) scene_w5();
+#endif
     if (want(argc, argv, "resize")) scene_resize();
     if (want(argc, argv, "kernels")) scene_kernels();
     if (want(argc, argv, "input")) scene_input();

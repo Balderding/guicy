@@ -160,6 +160,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "p1_tests.inc"
 #include "w3_tests.inc"
 #include "w1_tests.inc"
+#include "w5_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -435,6 +436,28 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w3_focus_walk", t_w3_focus_walk, 1 },
     { "w3_idle", t_w3_idle, 1 },
     { "w3_contrast", t_w3_contrast, 1 },
+#ifndef GUICY_NO_OVERLAY                       /* W5 core (plans/w5core.md 4) */
+    { "w3_modal", t_w3_modal, 1 },
+    { "w5_layers_neutral", t_w5_layers_neutral, 1 },
+    { "w5_window_basic", t_w5_window_basic, 0 },
+    { "w5_window_locks", t_w5_window_locks, 1 },
+    { "w5_window_z", t_w5_window_z, 1 },
+    { "w5_rank_frame", t_w5_rank_frame, 1 },
+    { "w5_cover_hit", t_w5_cover_hit, 1 },
+    { "w5_keys", t_w5_keys, 1 },
+    { "w5_modal", t_w5_modal, 0 },
+    { "w5_modal_midframe", t_w5_modal_midframe, 1 },
+    { "w5_modal_nested", t_w5_modal_nested, 1 },
+    { "w5_modal_cancels", t_w5_modal_cancels, 1 },
+    { "w5_hc", t_w5_hc, 0 },
+    { "w5_dirty", t_w5_dirty, 1 },
+    { "w5_scale", t_w5_scale, 1 },
+    { "w5_125", t_w5_125, 0 },
+    { "w5_200", t_w5_200, 0 },
+    { "w5_clamp", t_w5_clamp, 1 },
+    { "w5_speed", t_w5_speed, 1 },
+    { "w5_lock_fuzz", t_w5_lock_fuzz, 1 },
+#endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -480,6 +503,10 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
     { "w_w1_idle", t_w_w1_idle, 1 },
     { "w_t1_drag", t_w_t1_drag, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "w_w5_idle", t_w_w5_idle, 1 },
+    { "w_w5_capture", t_w_w5_capture, 1 },
+#endif
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif
@@ -512,16 +539,20 @@ static uint64_t fnv64(const uint32_t *px, int n, int w, int h) {
     return x;
 }
 
-static char g_names[256][32];
-static uint64_t g_hash[256];
-static int g_nh;
+#define GT_MAXGOLD 1024                        /* golden lines at most (w5core 4: was 256, and names past it were dropped) */
+static char g_names[GT_MAXGOLD][32];
+static uint64_t g_hash[GT_MAXGOLD];
+static int g_nh, g_gold_full;                  /* g_gold_full: a line was left unread or a name could not be added */
 
 static void load_hashes(const char *path) {
     FILE *f = fopen(path, "r");
     char name[64];
     unsigned long long h;
     if (!f) return;
-    while (g_nh < 256 && fscanf(f, "%63s %llx", name, &h) == 2) { strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h; }
+    while (fscanf(f, "%63s %llx", name, &h) == 2) {
+        if (g_nh >= GT_MAXGOLD) { printf("FAIL golden table full at %s\n", name); g_gold_full = 1; break; }
+        strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h;
+    }
     fclose(f);
 }
 
@@ -716,6 +747,7 @@ int main(int argc, char **argv) {
         if (TESTS[i].counts_only) {
             printf("PASS %s %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, md, g_log);
         } else if (update) {
+            if (k < 0 && g_nh >= GT_MAXGOLD) { printf("FAIL golden table full at %s\n", TESTS[i].name); g_gold_full = 1; fails++; continue; }
             if (k < 0) { k = g_nh++; strncpy(g_names[k], TESTS[i].name, 31); }
             g_hash[k] = h[2];
             printf("UPDATED %s %016llx %s\n", TESTS[i].name, (unsigned long long)h[2], g_log);
@@ -726,6 +758,7 @@ int main(int argc, char **argv) {
         } else printf("PASS %s %s (3 kernels equal) %s\n", TESTS[i].name, md, g_log);
     }
     if (counts) fclose(counts);
+    if (g_gold_full && !fails) fails = 1;      /* a golden table that could not hold every line fails the run */
     if (update) save_hashes(hashes);
     if (skipped) printf("%d test(s), %d failed, %d skipped\n", ran, fails, skipped);
     else printf("%d test(s), %d failed\n", ran, fails);

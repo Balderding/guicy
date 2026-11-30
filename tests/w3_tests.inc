@@ -2121,3 +2121,60 @@ out:
     gy__os = keep;
     return ok;
 }
+
+#ifndef GUICY_NO_OVERLAY
+/* --- w3_modal (w3.md 703, built by W5 core): under a modal nothing W3 has acts --------------------- */
+static int wm_open;
+static char wm_edit[64];
+static void wm_ui(void) {
+    w3_body();
+    if (wm_open) { wm_open = 0; gy_modal_open("w3m"); }
+    if (gy_modal_begin("w3m", "Over W3", 300, 0)) { gy_edit("Here##wm", wm_edit, sizeof wm_edit); gy_modal_end(); }
+}
+#define WM_VALUES ((size_t)((char *)&W.doc - (char *)&W))   /* every value of the scene (ints, floats, the texts) */
+static int t_w3_modal(void) {
+    static unsigned char before[sizeof W];
+    int k, n0, fires;
+    uint32_t fid;
+    if (!w3_open_at(1)) return 0;
+    W3RUN(wm_ui); wm_edit[0] = 0; frames(w3_run, 2);
+    w3_click(W.r[R_F1].x + W.r[R_F1].w - 10, w3_cy(W.r[R_F1]));   /* a field focused before the open */
+    fid = gy__c.focus;
+    CHECK(fid != 0, "the Name field did not take the keys");
+    wm_open = 1; w3_run(); w3_run();
+    CHECK(gy__c.focus != fid && gy__c.nmodal == 1, "after the open the field still has the keys (focus %x)", gy__c.focus);
+    memcpy(before, &W, WM_VALUES);
+    gy_input_char('q'); gy_input_char('z'); w3_run(); w3_run();
+    CHECK(!strcmp(wm_edit, "qz") && !memcmp(before, &W, WM_VALUES), "typed text went to \"%s\" in the modal; the scene changed %d", wm_edit, memcmp(before, &W, WM_VALUES) != 0);
+    for (k = 0; k < R_N; k++) {                /* clicks, right-clicks, drags and the wheel on every W3 widget */
+        gy__ir r = W.r[k];
+        w3_click(w3_cx(r), w3_cy(r));
+        w3_rclick(w3_cx(r), w3_cy(r));
+        gy_input_mouse(r.x + 2, w3_cy(r)); w3_run(); gy_input_button(0, 1); w3_run();
+        gy_input_mouse(r.x + r.w - 2, w3_cy(r) - 20); w3_run(); gy_input_button(0, 0); w3_run();
+        gy_input_mouse(w3_cx(r), w3_cy(r)); w3_run(); gy_input_wheel(1); w3_run(); gy_input_wheel(-2); w3_run();
+        if (gy__c.popup_id) { LOG("widget %d opened a popup under the modal; ", k); return 0; }
+    }
+    {   static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_ENTER, GY_KEY_SPACE, GY_KEY_HOME, GY_KEY_END, GY_KEY_PGUP, GY_KEY_PGDN, GY_KEY_DELETE, GY_KEY_BACK };
+        int i;
+        for (i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) { w3_key(0, keys[i]); w3_key(GY_MOD_CTRL, keys[i]); w3_key(GY_MOD_SHIFT, keys[i]); }
+        for (i = 0; i < 6; i++) w3_key(0, GY_KEY_TAB);
+        gy__c.ime_commit = 1; gy_input_char(0x4E2D); w3_run(); w3_run();   /* an IME commit */
+    }
+    CHECK(!memcmp(before, &W, WM_VALUES), "a click, drag, key or the wheel changed the W3 scene under the modal");
+    CHECK(gy__c.popup_id == 0 && gy__c.nmodal == 1, "a popup open (%x) or the modal closed (%d)", gy__c.popup_id, gy__c.nmodal);
+    gy_modal_close(); frames(w3_run, 2);
+    gy_input_mouse(w3_cx(W.r[R_REP]), w3_cy(W.r[R_REP])); w3_run();   /* a repeat held when the modal opens */
+    gy_input_button(0, 1); w3_run();
+    for (k = 0; k < 40; k++) { tick(20); w3_run(); }
+    fires = W.rep;
+    CHECK(fires > 1, "the repeat did not fire while held (%d)", fires);
+    wm_open = 1; w3_run(); n0 = W.rep;
+    for (k = 0; k < 40; k++) { tick(20); w3_run(); }
+    CHECK(W.rep == n0, "the repeat fired %d more under the modal", W.rep - n0);
+    gy_input_button(0, 0); w3_run();
+    gy_modal_close(); gy_input_mouse(-100, -100); frames(w3_run, 2);
+    LOG("the field let the keys go, the typing reached the modal; %d widgets clicked, dragged, wheeled, %d keys: nothing changed; the repeat stopped at the open; ", R_N, 12 * 3 + 6);
+    return 1;
+}
+#endif

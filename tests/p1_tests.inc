@@ -484,7 +484,7 @@ static int t_p1_fold_menu(void) {
     n = gy_test_texts(&tx);
     for (k = 0; k < 4; k++)
         for (i = 0; i < n; i++) if (!strcmp(tx[i].s, want[k])) {
-            CHECK((gy__c.inst[tx[i].inst].c >> 24) == 1, "%s in the menu is not on layer 1", want[k]);
+            CHECK((gy__c.inst[tx[i].inst].c >> 24) == GY__LAY_POP, "%s in the menu is not on the popup layer", want[k]);
             CHECK((int)tx[i].r.y > prev_y, "%s is not below the row before it", want[k]);
             prev_y = (int)tx[i].r.y; found++; break;
         }
@@ -628,7 +628,7 @@ static int t_p1_fold_refuse(void) {
         CHECK(P1R.ir_after == 1 && gy_last_error()[0] == 0, "%s end: the row open %d, error [%s]", m ? "gy_popup_end" : "gy_context_end", P1R.ir_after, gy_last_error());
         CHECK(!memcmp(closed, P1R.cell, sizeof closed), "%s open moved the row's cells", m ? "the popup" : "the context menu");
         CHECK(p1_inside(P1R.item[0], P1R.pop_area) && p1_inside(P1R.item[1], P1R.pop_area) && P1R.item[1].y > P1R.item[0].y, "the menu items are not inside the popup, one under the other");
-        CHECK(P1R.items_layer == 1 && P1R.layer_after == 0, "the menu items on layer %d, the next cell on %d", P1R.items_layer, P1R.layer_after);
+        CHECK(P1R.items_layer == GY__LAY_POP && P1R.layer_after == GY__LAY_WIN, "the menu items on layer %d, the next cell on %d", P1R.items_layer, P1R.layer_after);
     }
     /* a row opened inside a context menu still closes at its end */
     gy_shutdown();
@@ -670,11 +670,11 @@ static int t_p1_fold_layers(void) {
     frames(fl_scene, 3);
     gy_input_mouse(20, 20); fl_scene(); gy_input_button(1, 1); fl_scene();
     P1L.nest = 1; gy_input_button(1, 0); fl_scene(); P1L.nest = 0;
-    CHECK(P1L.ctx && P1L.sel_layer == 1 && P1L.next_layer == 0, "a select after a popup inside a context menu is on layer %d, the widget after the menu on %d", P1L.sel_layer, P1L.next_layer);
+    CHECK(P1L.ctx && P1L.sel_layer == GY__LAY_POP && P1L.next_layer == GY__LAY_WIN, "a select after a popup inside a context menu is on layer %d, the widget after the menu on %d", P1L.sel_layer, P1L.next_layer);
     gy_input_mouse(-100, -100); frames(fl_scene, 2);
     click_at(fl_scene, P1L.r->more.x + 4, P1L.r->more.y + 4); gy_input_mouse(-100, -100); fl_scene();
     CHECK(P1L.r->fold_open && P1L.r->folded == 5, "the menu did not open (open %d, folded %x)", P1L.r->fold_open, P1L.r->folded);
-    CHECK(P1L.p_layer == 1 && P1L.q_layer == 1 && P1L.v_layer == 0 && P1L.after_layer == 0, "layers: P %d, V %d, Q %d, after %d", P1L.p_layer, P1L.v_layer, P1L.q_layer, P1L.after_layer);
+    CHECK(P1L.p_layer == GY__LAY_POP && P1L.q_layer == GY__LAY_POP && P1L.v_layer == GY__LAY_WIN && P1L.after_layer == GY__LAY_WIN, "layers: P %d, V %d, Q %d, after %d", P1L.p_layer, P1L.v_layer, P1L.q_layer, P1L.after_layer);
     CHECK(P1L.q.y == P1L.p.y + P1L.p.h + gy__c.rs.gap && P1L.q.x == P1L.p.x, "the menu's second visit put Q at %d, P at %d", P1L.q.y, P1L.p.y);
     LOG("nested popup back to layer 1, then 0; the menu's lay pushed twice, its rows in order; ");
     return 1;
@@ -853,7 +853,7 @@ static int t_p1_items_containers(void) {
             P1C.ended = 0;
             ic_end_scene();
             CHECK(P1C.ir_after == 0 && P1C.mlay_after == 0, "%s (menu %s): the row open %d, the menu lay %d", ic_end_name[w], m ? "open" : "closed", P1C.ir_after, P1C.mlay_after);
-            CHECK(P1C.layer_after == 0, "%s (menu %s): layer %d after it", ic_end_name[w], m ? "open" : "closed", P1C.layer_after);
+            CHECK(P1C.layer_after == GY__LAY_WIN, "%s (menu %s): layer %d after it", ic_end_name[w], m ? "open" : "closed", P1C.layer_after);
             CHECK(strstr(P1C.err, ic_end_name[w]) != NULL, "%s (menu %s): the error is [%s]", ic_end_name[w], m ? "open" : "closed", P1C.err);
             CHECK(P1C.nlay_after == ref_nlay && p1_req(P1C.after, ref_after) && p1_req(P1C.panel_btn, ref_panel),
                   "%s (menu %s): nlay %d (ended %d), after %d,%d (ended %d,%d), panel %d,%d (ended %d,%d)", ic_end_name[w], m ? "open" : "closed",
@@ -954,7 +954,7 @@ static int t_p1_items_more(void) {
     P1N.mode = 1;
     frames(in_tiles_scene, 2);
     click_at(in_tiles_scene, P1N.r->more.x + 4, P1N.r->more.y + 4); gy_input_mouse(-100, -100); in_tiles_scene();
-    CHECK(P1N.r->fold_open && gy__c.layer == 0 && gy__c.ir_mlay == 0 && !gy__c.ir_open, "a row and a dock left open at gy_end: open %d, layer %d, mlay %d, row %d", P1N.r->fold_open, gy__c.layer, gy__c.ir_mlay, gy__c.ir_open);
+    CHECK(P1N.r->fold_open && gy__c.layer == GY__LAY_WIN && gy__c.ir_mlay == 0 && !gy__c.ir_open, "a row and a dock left open at gy_end: open %d, layer %d, mlay %d, row %d", P1N.r->fold_open, gy__c.layer, gy__c.ir_mlay, gy__c.ir_open);
     LOG("more than n closes the row, fewer than n takes 8 em and no menu row; leftovers dropped by gy_tile and gy_end; ");
     return 1;
 }

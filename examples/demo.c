@@ -7,7 +7,8 @@
             Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
             toolbar's » menu open; "+w3": the Inputs page, the text box typed in; "+w1": the Table
             page with its column list open; "+t1": the Drop zones page with a title drag held over a
-            zone; "+g1": every frame drawn by the GPU, when built with GUICY_GPU)
+            zone; "+w5": the Windows page with the Find window and the dialog open; "+g1": every
+            frame drawn by the GPU, when built with GUICY_GPU)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
@@ -44,11 +45,11 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
-static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void);
+static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void);
 /* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
 static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Inputs", page_inputs },
-    { "Table", page_table }, { "Drop zones", page_drops },
+    { "Table", page_table }, { "Drop zones", page_drops }, { "Windows", page_windows },
 };
 #define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
@@ -269,6 +270,7 @@ static void page_set(int p) {                  /* every page's own tiles close, 
     gy_tile_close("Layout");
     gy_tile_close("Inputs");
     gy_tile_close("Table");
+    gy_tile_close("Windows");
     for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
     for (i = 0; i < 4; i++) gy_tile_close(drop_names[i]);
     if (pages[p].open) pages[p].open(); else gy_tiles_reset();
@@ -295,6 +297,10 @@ static void page_containers(void) {            /* the tiles of the page, then it
     for (i = 0; i < 12; i++) gy_tile_open(notes[i]);
     gy_tiles_load(line);
     group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
+}
+static void page_windows(void) {               /* inner windows and a modal dialog (W5 core) */
+    gy_tile_open("Windows");
+    gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Windows],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
 }
 static void page_drops(void) {                 /* four tiles to drag about (T1) */
     int i;
@@ -810,6 +816,68 @@ static void pictures_tile(void) {
     caption(a.x + 3 * (s + 16), a.y + s + 4, s + 16, "Updated");
 }
 
+/* --- the Windows page (W5 core): a movable Find window, a locked Note, a modal dialog ---------------- */
+static int win_find = 1, win_find_open = 1, win_note = 1, win_deleted;
+static gy_rect win_find_r, win_note_r;
+static char win_what[64] = "needle", win_name[64] = "sunset.png";
+/* the key bound to a tile action, as gy_tile_keys_save writes it ("Alt+F3"), so the hints follow a rebinding */
+static const char *key_of(const char *action) {
+    static char line[1024], out[4][32];
+    static int n;
+    char want[40], *p, *o = out[n = (n + 1) & 3];
+    int k = 0;
+    snprintf(want, sizeof want, "%s=", action);
+    o[0] = 0;
+    if (!gy_tile_keys_save(line, sizeof line)) return o;
+    for (p = line; (p = strstr(p, want)) != NULL; p++) if (p == line || p[-1] == ';') break;
+    if (!p) return o;
+    for (p += strlen(want); *p && *p != ';' && k < 31; ) o[k++] = *p++;
+    o[k] = 0;
+    return o;
+}
+static void windows_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    gy_section("Inner windows and dialogs");
+    gy_text_wrap("Windows of your own float over the tiles: drag a title to move one, an edge or a corner to size it. "
+                 "A click brings one to the front. The Note is locked by the code: it can't be moved or closed (its padlock).");
+    if (gy_check("Show the Find window", &win_find_open)) win_find = win_find_open;
+    gy_check("Show the Note", &win_note);
+    if (gy_button("Delete the picture...")) gy_modal_open("delete");
+    if (win_deleted) gy_text_col(t->text_dim, "Deleted: %s", win_name);
+    gy_section("Keys");
+    gy_text_col(t->text_dim, "%s: step through the windows", key_of("window_focus"));
+    gy_text_col(t->text_dim, "%s and the other arrows move the focused window, %s / %s size it", key_of("swap_right"), key_of("grow"), key_of("shrink"));
+    gy_text_col(t->text_dim, "Esc closes the dialog, Enter presses its green button");
+}
+static void windows_draw(void) {               /* after the tiles: the windows and the dialog sit above them */
+    static const float half[2] = { 0.5f, -1 };
+    if (win_find_r.w <= 0) win_find_r = (gy_rect){ 360, 600, 340, 170 };
+    if (win_note_r.w <= 0) win_note_r = (gy_rect){ 980, 520, 300, 150 };
+    win_find_open = win_find;
+    if (win_find && gy_window_begin("Find", &win_find, &win_find_r, 0)) {
+        gy_edit("What", win_what, sizeof win_what);
+        gy_row(2, half);
+        gy_button("Find next");
+        if (gy_button("Close##find")) win_find = 0;
+        gy_row(0, NULL);
+        gy_window_end();
+    }
+    if (win_note && gy_window_begin("Note", NULL, &win_note_r, GY_LOCK_MOVE | GY_LOCK_CLOSE)) {
+        gy_text_wrap("Locked by the code: it stays here and has no close button. Its edges still size it.");
+        gy_window_end();
+    }
+    if (gy_modal_begin("delete", "Delete the picture?", 380, 0)) {
+        static const float two[2] = { 0.5f, -1 };
+        gy_text_wrap("The file goes to the recycle bin. Nothing else under this dialog takes a click or a key.");
+        gy_edit("Name", win_name, sizeof win_name);
+        gy_row(2, two);
+        if (gy_button("Cancel")) gy_modal_close();
+        if (gy_button_accent("Delete")) { win_deleted = 1; gy_modal_close(); }
+        gy_row(0, NULL);
+        gy_modal_end();
+    }
+}
+
 /* --- one frame of the whole UI --------------------------------------------------------------------- */
 static void ui(void) {
     if (gy_key_pressed('A')) animate = !animate;   /* the app's own key (not while typing) */
@@ -822,11 +890,13 @@ static void ui(void) {
     if (page == 3 && gy_tile("Inputs")) inputs_tile();
     if (page == 4 && gy_tile("Table")) table_tile();
     if (page == 5) { int i; for (i = 0; i < 4; i++) if (gy_tile(drop_names[i])) drop_tile(i); }
+    if (page == 6 && gy_tile("Windows")) windows_tile();
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
         for (i = 0; i < 12; i++) if (gy_tile(notes[i])) note_tile(i);
     }
+    if (page == 6) windows_draw();
 }
 
 static void setup(void) {
@@ -928,7 +998,8 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows */
+            if (i == 2 && argc >= 6 && !strcmp(argv[5], "+w5")) gy_modal_open("delete");   /* the Find window and the dialog open */
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w3")) {   /* the text box typed in: a click, a few words */
                 gy_rect r;
                 if (gy_tile_rect("Inputs", &r)) {
