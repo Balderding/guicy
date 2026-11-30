@@ -1066,6 +1066,10 @@ log line; two 19 kB tree copies, two line saves, two layouts of a 4-tile tree). 
 ### Deviations from the spec
 
 - Q25 (W2 3.4a): `move` is Alt+Shift+M and `equal` Alt+Shift+E, not Alt+M / Alt+E.
+- MID is also refused onto a leaf holding a MOVE or SIZE tile (today's rule, the old drop block's
+  "never onto a MOVE or SIZE tile: a tab joining its stack could hide it"). The spec's step 1 left it
+  out and test 10 allowed it; G2's g2_lock_fuzz (`--long`, event 7009) caught Log stacked over a locked
+  Side, so today's rule stays and g2_lock_fuzz is unchanged.
 - The zone tests (3, 5, 13, 14, 18, 18a's later parts) run `t1_scene` (t_scene's four tiles with click
   and key counters) at 1400 x 900, `t1_preview_exact` at 1100 x 700: at 720 x 460 a 173 px tile has no
   room for a side split (each half under the 160 px minimum), so LEFT / RIGHT on Picker are closed

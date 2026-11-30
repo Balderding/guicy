@@ -5578,7 +5578,7 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
         int ls = gy__sub_lock(L), W = L, p = gy__c.tn[L].parent, dir = zone == GY__Z_LEFT || zone == GY__Z_RIGHT ? GY_H : GY_V;
         if (ls & GY_LOCK_SPLIT) { *owner = L; return GY__DV_LOCKED; }
         if (zone == GY__Z_MID) {
-            if (ls & GY_LOCK_TABS) { *owner = L; return GY__DV_LOCKED; }
+            if (ls & (GY_LOCK_TABS | GY_LOCK_MOVE | GY_LOCK_SIZE)) { *owner = L; return GY__DV_LOCKED; }   /* as before T1: a tab joining a MOVE or SIZE tile's stack would hide it */
             if ((lk & GY_LOCK_TABS) || ((lk & GY__NO_HIDER) && gy__tn_under_hider(L))) { *owner = from; return GY__DV_LOCKED; }
         } else {
             if (ls & GY_LOCK_MOVE) { *owner = L; return GY__DV_LOCKED; }
