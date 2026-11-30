@@ -311,6 +311,12 @@ static void sd_fault_ui(void) {                /* the planted fault: the caret p
     gy_end();
 }
 static int sd_set_fault(void) { if (!open_at(420, 250)) return 0; gy_input_mouse(-100, -100); frames(sd_fault_ui, 2); return 1; }
+/* T1: a title drag held over Picker's middle guide; the move mode on; (full) a preselection shown */
+static int sd_set_t1drag(void) { if (!t1_open_at(720, 460)) return 0; t1_drag_to("Log", 90, 115); return gy__c.td.on; }
+static int sd_set_t1move(void) { if (!t1_open_at(720, 460)) return 0; gy_tile_focus("Log"); t1_scene(); key(t1_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'M'); return gy__c.td.keys; }
+#ifdef GUICY_TILING_FULL
+static int sd_set_t1presel(void) { if (!t1_open_at(720, 460)) return 0; return gy_tile_presel("Preview", GY_SIDE_RIGHT); }
+#endif
 static const sd_scene SD_SCENES[] = {
     { "widgets", sd_set_widgets, scene, &s_check_a, sizeof s_check_a, 420, 250 },
     { "v1", sd_set_v1, v_scene, &V, sizeof V, 640, 520 },
@@ -326,6 +332,11 @@ static const sd_scene SD_SCENES[] = {
     { "p1_row", sdp_set_row, sdp_row_ui, &SDP, sizeof SDP, 260, 250 },   /* P1 (p1.md 6): a folding items row, its » menu open */
     { "p1_docks", sdp_set_dock, sdp_dock_ui, &SDP, sizeof SDP, 420, 250 }, /* the toolbar dock, a free and a locked handle */
     { "p1_splitn", sdp_set_split, sdp_split_ui, &SDP, sizeof SDP, 420, 250 }, /* a 3-way gy_splitn */
+    { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
+    { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
+#ifdef GUICY_TILING_FULL
+    { "t1_presel", sd_set_t1presel, t1_scene, &T1, sizeof T1, 720, 460 },   /* a preselection's preview */
+#endif
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
     { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */
@@ -348,6 +359,7 @@ static void sd_prewarm(void) {
 
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
+static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
    for 3 moves (a drag), and the clock moved 0-3,000 ms between steps */
 static void sd_walk_make(unsigned seed, int w, int h, int n) {
@@ -358,6 +370,7 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         unsigned r = sd_rand() % 100, dt = r < 50 ? sd_rand() % 50 : r < 90 ? 50 + sd_rand() % 550 : 600 + sd_rand() % 2401;
         sd_ev e;
         now += dt;
+        if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         r = sd_rand() % 100;
@@ -419,7 +432,9 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
         for (f = 0; f < 3; f++)
             for (l = 0; l < 2; l++) {
                 sd_res r;
+                if (!strncmp(SD_SCENES[s].name, "t1_", 3)) { sd_ty0 = 18; sd_ty1 = 245; }   /* T1: the walk presses t_scene's two title rows */
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
+                sd_ty0 = sd_ty1 = 0;
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }

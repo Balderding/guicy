@@ -148,6 +148,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "a1_tests.inc"
 #include "l1_tests.inc"
 #include "g2_tests.inc"
+#include "t1_tests.inc"
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
 #endif
@@ -288,6 +289,30 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_scales", t_p1_scales, 0 },
     { "p1_dirty_exact", t_p1_dirty_exact, 1 },
     { "p1_contrast", t_p1_contrast, 1 },
+    { "t1_threshold", t_t1_threshold, 1 },     /* T1 (plans/t1.md 4): drop zones for title drags */
+    { "t1_zone_geom", t_t1_zone_geom, 1 },
+    { "t1_zone_left", t_t1_zone_left, 0 },
+    { "t1_zone_right", t_t1_zone_right, 0 },
+    { "t1_zone_top", t_t1_zone_top, 0 },
+    { "t1_zone_bottom", t_t1_zone_bottom, 0 },
+    { "t1_zone_mid", t_t1_zone_mid, 0 },
+    { "t1_preview_exact", t_t1_preview_exact, 1 },
+    { "t1_round_trip", t_t1_round_trip, 1 },
+    { "t1_cancel", t_t1_cancel, 1 },
+    { "t1_locks", t_t1_locks, 1 },
+    { "t1_side_panel", t_t1_side_panel, 1 },
+    { "t1_min_size", t_t1_min_size, 1 },
+    { "t1_fuzz", t_t1_fuzz, 1 },
+    { "t1_dirty", t_t1_dirty, 1 },
+    { "t1_idle", t_t1_idle, 1 },
+    { "t1_keys_move", t_t1_keys_move, 1 },
+    { "t1_scale", t_t1_scale, 1 },
+    { "t1_zone_mid_150", t_t1_zone_mid_150, 0 },
+    { "t1_rest_neutral", t_t1_rest_neutral, 1 },
+    { "t1_tabs16", t_t1_tabs16, 1 },
+    { "t1_fit_edge", t_t1_fit_edge, 0 },
+    { "t1_stale", t_t1_stale, 1 },
+    { "t1_ctrl_swap", t_t1_ctrl_swap, 0 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },
@@ -319,6 +344,13 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1f_wrap", t_p1f_wrap, 0 },
     { "p1f_sticky", t_p1f_sticky, 0 },
     { "p1f_sticky_many", t_p1f_sticky_many, 1 },
+    { "t1f_neutral", t_t1f_neutral, 1 },       /* T1 full: strips, Alt+drags, the preselection, the divider menu */
+    { "t1f_alt_drag", t_t1f_alt_drag, 1 },
+    { "t1f_alt_resize", t_t1f_alt_resize, 1 },
+    { "t1f_edges", t_t1f_edges, 0 },
+    { "t1f_presel", t_t1f_presel, 0 },
+    { "t1f_divider_menu", t_t1f_divider_menu, 0 },
+    { "t1f_fuzz", t_t1f_fuzz, 1 },
 #endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
@@ -343,6 +375,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
     { "w_p1_idle", t_w_p1_idle, 1 },
+    { "w_t1_drag", t_w_t1_drag, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif

@@ -5563,6 +5563,9 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
     float f, g, fz = gy__c.fitz > 0 ? gy__c.fitz : 1, gz = gy__c.giveway > 0 ? gy__c.giveway : 1;
     unsigned char pc[GY__TDEPTH + 2];
     *owner = -1;
+#ifdef GUICY_TESTS
+    gy__test_drop_sims++;                      /* every call counts, the quick refusals too */
+#endif
     if (zone <= GY__Z_NONE || zone >= GY__Z_COUNT || gy__c.troot < 0) return GY__DV_NOROOM;
     if (zone < GY__Z_EDGE_L && (L < 0 || L >= GY__TNODES || !gy__c.tn[L].used || !gy__c.tn[L].leaf || !gy__tn_shown(L))) return GY__DV_NOROOM;
     if (gy__c.layout_lock) return GY__DV_LOCKED;   /* 1. the locks no try is needed for */
@@ -5585,9 +5588,6 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
         if (L == from && gy__c.tn[L].ntabs == 1) return GY__DV_NOROOM;
     } else if (gy__shown_leaves() < 2) return GY__DV_NOROOM;
     if (zone != GY__Z_MID && gy__tn_free_count() < 2) return GY__DV_NOROOM;
-#ifdef GUICY_TESTS
-    gy__test_drop_sims++;
-#endif
     gy__tsim_in();                             /* 3. stage A */
     before = gy__tiles_short();
     if (!gy_tiles_save(gy__tsim_la, GY__LINE_MAX)) gy__tsim_la[0] = 0;
@@ -7262,7 +7262,7 @@ void gy_begin(void) {
     if (!gy__c.td.keys) gy__zoom_keys();       /* T1: in the move mode Ctrl+= and the rest are its "other keys" */
     if (gy__c.fit_want > 0 && gy__c.fit_want != gy__c.fitz) { gy__c.fitz = gy__c.fit_want; gy__scale_apply(); }   /* locks: too small */
     if (gy__c.td.keys) gy__drop_keys();        /* T1: every key of the frame, before the Tab walk and any app code */
-    else if (GY__DRAG_ON() && gy__take_key(GY_KEY_ESC, 0)) gy__drop_cancel();   /* T1: Esc ends a mouse drag */
+    else if (GY__DRAG_ON() && (gy__take_key(GY_KEY_ESC, 0) || gy__take_key(GY_KEY_ESC, GY_MOD_ALT))) gy__drop_cancel();   /* T1: Esc ends a mouse drag (Alt may be held: an Alt+drag) */
     gy__c.ktabbed = 0;
     gy__c.nkf_prev = gy__c.nkf;
     if (gy__c.nkf) {                           /* Tab / Shift+Tab: the next or previous widget of last frame */
