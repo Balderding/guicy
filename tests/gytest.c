@@ -445,7 +445,7 @@ static int relaunch_on_test_desktop(void) {
     si.hStdInput = GetStdHandle(STD_INPUT_HANDLE); si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE); si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     fflush(stdout);
     if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) { printf("FAIL --windowed: CreateProcess failed (%lu)\n", GetLastError()); CloseDesktop(desk); return 1; }
-    WaitForSingleObject(pi.hProcess, 300000);
+    WaitForSingleObject(pi.hProcess, 600000);   /* 10 min: the GPU build adds about 60 s of w_g1 rows */
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); CloseDesktop(desk);
     return (int)code;

@@ -3,6 +3,9 @@ rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW targe
 rem   build.cmd          gytest.exe, gytest_full.exe and probe_dwrite.exe, plus build\guicy.o and guicy_full.o (the library alone)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
 rem   build.cmd examples examples\hello.c, fifteen.c and docks.c from a bare folder, with clang and with MinGW gcc
+rem   build.cmd native   G1's contraction-pin proofs (plans/g1.md 2.1, 4.3): -march=native builds with clang and gcc,
+rem                      the FMA scan, the closure of the set S, the gcc pin's disassembly diff; then run the
+rem                      gytest_native*.exe it lists (tools\fmascan.py does the object checks here)
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -16,6 +19,7 @@ set W=-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
 set D=
 if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
+if /i "%1"=="native" goto native
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -77,3 +81,30 @@ for %%F in (hello fifteen docks) do "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=
 popd
 echo built work\exbuild\clang and work\exbuild\gcc: hello.exe fifteen.exe docks.exe hello_full.exe
 echo built (G1) the same with GUICY_GPU (_gpu, hello_gpu_full), C99 (hello_c99, hello_gpu_c99), the drop (hello_nogpu)
+exit /b 0
+
+:native
+rem G1's contraction-pin proofs. clang: the pragma covers the whole implementation, so no function may hold an FMA and
+rem every golden holds; clang with -ffp-contract=fast ignores the pragma (reported only); gcc: GY__NOFMA on the set S
+set GCC="%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe"
+set GW=-std=c11 -O2 -Wall -Wextra -Werror
+rem (the gcc test hosts below are built without -Werror: gytest.c has format-truncation warnings under gcc; the library objects keep it;
+rem and with -Wa,-muse-unaligned-vector-move: MinGW gcc does not align the stack to 32 bytes for AVX locals on Win64)
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -DGUICY_TESTS -static -o build\gytest_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native_fast.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -march=native -ffp-contract=fast -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu_native_fast.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+%GCC% %GW% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gcc_native.o guicy.h || exit /b 1
+%GCC% %GW% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGY__NOFMA_OFF -c -o build\guicy_gcc_native_nopin.o guicy.h || exit /b 1
+%GCC% %GW% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gcc.o guicy.h || exit /b 1
+%GCC% %GW% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGY__NOFMA_OFF -c -o build\guicy_gcc_nopin.o guicy.h || exit /b 1
+%GCC% -std=c11 -O2 -Wall -Wno-format-truncation -march=native -ffp-contract=fast -Wa,-muse-unaligned-vector-move -DGUICY_TESTS -static -o build\gytest_gcc_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+%GCC% -std=c11 -O2 -Wall -Wno-format-truncation -march=native -ffp-contract=fast -Wa,-muse-unaligned-vector-move -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu_gcc_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+python -I tools\fmascan.py scan build\guicy_native.o --all || exit /b 1
+python -I tools\fmascan.py scan build\guicy_native_fast.o
+python -I tools\fmascan.py scan build\guicy_gcc_native.o || exit /b 1
+python -I tools\fmascan.py closed || exit /b 1
+python -I tools\fmascan.py diff build\guicy_gcc.o build\guicy_gcc_nopin.o || exit /b 1
+python -I tools\fmascan.py diff build\guicy_gcc_native.o build\guicy_gcc_native_nopin.o || exit /b 1
+echo built (native) build\gytest_native.exe build\gytest_gpu_native_fast.exe build\gytest_gcc_native.exe build\gytest_gpu_gcc_native.exe
+exit /b 0

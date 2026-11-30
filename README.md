@@ -124,6 +124,28 @@ off). Two things do change for apps:
 An app that feeds its own input through `gy_input_mouse` (not through `gy_event` or `gy_open`'s
 window) bypasses the move filter, as before: it decides itself when to run frames.
 
+## GPU renderer (optional, `GUICY_GPU`)
+
+`#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
+build (`gy_desc.render` = 0 = `GY_RENDER_AUTO`), with no other change to the app. Direct3D 11 is
+loaded at run time (only `d3d11.dll`; the import table stays kernel32, user32, gdi32). Each kind of
+changed frame (small, big, an image job) goes to whichever of the CPU and the GPU measured faster on
+that machine, and a live race picks who presents (GDI, or a flip swap chain on a child window). Ties
+go to the CPU. `gy_renderer_name()` says what draws and why; `gy_on_log` gets the same lines.
+
+- `GUICY_RENDER=cpu` in the environment, or `gy_render_set(GY_RENDER_CPU)`, always gives today's CPU
+  renderer back. `GUICY_NO_GPU` drops the GPU part even where `GUICY_GPU` is defined.
+- The implementation must be compiled as C (the D3D calls use the C interfaces).
+- **The pixels are the CPU's.** The shaders redo the CPU's maths exactly; division and square root are
+  corrected to the correctly rounded result, and on each new device GUICy itself checks division,
+  square root and blending against the CPU at start-up and logs it. A GPU that fails is not used
+  (Windows' software WARP device, for one, is refused here: its blending does not round to nearest).
+- **Build the implementation without fast-math contraction.** clang ignores GUICy's
+  `#pragma clang fp contract(off)` under `-ffp-contract=fast` (and so under `-ffast-math`), and gcc's
+  `-ffast-math` also drops the NaN handling a zero-length line relies on. A build with `-ffast-math`
+  (`__FAST_MATH__`) gets the CPU renderer only, and says so. clang's `-ffp-contract=fast` on its own
+  cannot be seen from the code: do not use it for the file that holds the implementation.
+
 ## Building and testing
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
@@ -137,8 +159,8 @@ window) bypasses the move filter, as before: it decides itself when to run frame
 
 ## Not in this version
 
-- A GPU renderer. The plan is a mixed one, where each kind of frame goes to whichever of the GPU and
-  the CPU measures faster on that machine; it is being built.
+- The GPU renderer in a default build: it is built in only with `GUICY_GPU` (above), and its picture on a
+  shown window (the switch, live resizing, presents that are not occluded) has not been seen by a person yet.
 - A second top-level window.
 - Colour emoji, and right-to-left or complex-script shaping.
 - Anything but Windows.

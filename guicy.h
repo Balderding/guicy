@@ -547,7 +547,7 @@ const char *gy_last_error(void);              /* "" when there is none */
 #pragma float_control(push)
 #pragma clang fp contract(off)
 #endif
-#if defined(__GNUC__) && !defined(__clang__) && defined(__FMA__)
+#if defined(__GNUC__) && !defined(__clang__) && defined(__FMA__) && !defined(GY__NOFMA_OFF)   /* (OFF: the proof's twin) */
 #define GY__NOFMA __attribute__((optimize("fp-contract=off")))
 #define GY__NOFMA_ENTRY __attribute__((optimize("fp-contract=off"), noinline))
 #else
