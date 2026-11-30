@@ -713,7 +713,24 @@ static void *gy__arena_push(gy__arena *a, size_t n) {
 /* --- the draw list: one 48-byte instance for everything that is drawn --------------------------- */
 enum { GY__K_BOX = 1, GY__K_GLYPH = 2, GY__K_LINE = 3, GY__K_IMAGE = 4, GY__K_MASK = 5 };   /* MASK: u = this
                                                   frame's mask, a/b = a hash of its bytes */
-enum { GY__LAYERS = 3 };                       /* 0 the window, 1 popups and menus, 2 tooltips and banners */
+/* the layers, in fixed bands (W5 core, plans/w5core.md 2.1): a modal's layer never depends on how many
+   windows there are, and a new window never shifts anyone's layer */
+#ifndef GUICY_NO_OVERLAY
+#define GY__OVL 32                             /* overlay slots for windows (T4: floats, scratchpad, auto-hide) */
+#define GY__MODALS 4                           /* modal slots, kept apart: the pool is GY__OVL + GY__MODALS */
+#define GY__BLOCKS (GY__OVL + 8)               /* block list entries: popups' and overlays' rects */
+enum { GY__LAY_WIN   = 0,                      /* the window, the tiles (T4: the auto-hide strips) */
+                                               /* 1 .. GY__OVL: windows (T4: and floats), one layer per rank (1 + z) */
+       GY__LAY_AUTO  = GY__OVL + 1,            /* T4's one shown auto-hide panel (unused until T4) */
+       GY__LAY_MODAL = GY__OVL + 2,            /* modal i of the stack (0 = bottom) draws on GY__LAY_MODAL + i */
+       GY__LAY_POP   = GY__OVL + 2 + GY__MODALS,   /* popups and menus (was 1) */
+       GY__LAY_TIP   = GY__LAY_POP + 1,        /* tooltips, banners, lock notes, drop tints (was 2) */
+       GY__LAYERS    = GY__LAY_POP + 2 };      /* 40 */
+#else
+#define GY__OVL 0
+#define GY__BLOCKS 8
+enum { GY__LAY_WIN = 0, GY__LAY_POP = 1, GY__LAY_TIP = 2, GY__LAYERS = 3 };   /* 0 the window, 1 popups and menus, 2 tips */
+#endif
 
 typedef struct gy__inst {
     int16_t x0, y0, x1, y1;                    /* pixel-snapped rect, x1/y1 exclusive */
@@ -2457,7 +2474,7 @@ static int gy__myr(void) { gy__c.hit_raw[gy__c.hcur] = 1; return gy__c.my; }
 GY__HOT int gy__mouse_in(gy__ir r) {
     int i;
     if (!gy__at(r) || !gy__at(gy__c.clips[GY__L.clip])) return 0;
-    if (gy__c.layer == 0)
+    if (gy__c.layer < GY__LAY_POP)
         for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 0;
     return 1;
 }
@@ -2481,7 +2498,7 @@ GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
 static int gy__kfocus(uint32_t id, gy__ir r) {
     int g;
     if (gy__c.disabled || gy__c.fold_hide) return 0;
-    if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer != 0) return 0;   /* P1: a » menu opened by keys traps the walk */
+    if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer >= GY__LAY_POP) return 0;   /* P1: a » menu opened by keys traps the walk */
     if (gy__c.nkf < 256) gy__c.kf[gy__c.nkf++] = id;
     if (gy__c.fold_first && gy__c.fold_in) { gy__c.kfocus = id; gy__c.kvis = 1; gy__c.fold_first = 0; }
     if (gy__c.pressed[0] && gy__mouse_in(r)) { gy__c.kfocus = id; gy__c.kvis = 0; }
@@ -2629,7 +2646,7 @@ int gy_select(const char *label, int on) {
     uint32_t id = gy__id(label);
     int hot, held, clicked;
     gy_color bg;
-    int flat = gy__c.layer > 0 GY__FLAT_TEST, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);   /* flat: a row of a popup list */
+    int flat = gy__c.layer >= GY__LAY_POP GY__FLAT_TEST, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);   /* flat: a row of a popup list */
     GY__NAT(tw + 2 * GY__S.gap, tw + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
     if (gy__kfocus(id, r)) clicked = 1;
@@ -3230,7 +3247,7 @@ GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
     if (y + h > gy__c.h) y = gy__myr() - h - GY__S.radius;
     {
         int saved_layer = gy__c.layer, saved_clip = GY__L.clip;
-        gy__c.layer = 2; GY__L.clip = 0;
+        gy__c.layer = GY__LAY_TIP; GY__L.clip = 0;
         gy__box((gy__ir){ x + 2 * GY__S.line, y + 3 * GY__S.line, w, h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
         gy__box((gy__ir){ x, y, w, h }, GY__T.tip, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
         gy__textxy(x + pad, y + pad, text, GY__T.text);
@@ -3249,7 +3266,7 @@ static void gy__block(gy__ir r) { if (gy__c.nblock_cur < 8) gy__c.block_cur[gy__
 static gy__lay *gy__popup_lay(gy__ir r) {
     gy__lay *l;
     int from = gy__c.layer;
-    gy__c.layer = 1;
+    gy__c.layer = GY__LAY_POP;
     gy__block(r);
     gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
     l = gy__lay_push(GY__L_POPUP, (gy__ir){ r.x + GY__S.radius, r.y + GY__S.radius, r.w - 2 * GY__S.radius, r.h - 2 * GY__S.radius }, 0);
@@ -3262,7 +3279,7 @@ static gy__lay *gy__popup_lay(gy__ir r) {
 
 static void gy__popup_lay_end(void) {
     if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) { gy__c.layer = GY__L.prev_layer; gy__c.nlay--; }
-    else gy__c.layer = 0;
+    else gy__c.layer = GY__LAY_WIN;
 }
 
 /* the one » button (G2's tab strips, P1's folded rows): a button box, the accent outline while its list is
@@ -5248,7 +5265,7 @@ GY__SMALL static void gy__fold_enter(gy__irow *r) {
     } else {
         l = gy__lay_push(GY__L_POPUP, (gy__ir){ r->menu.x + GY__S.radius, r->menu.y + GY__S.radius, r->menu.w - 2 * GY__S.radius, r->menu.h - 2 * GY__S.radius }, r->mclip);
         l->cur_y = r->mcur_y;
-        gy__c.layer = 1;
+        gy__c.layer = GY__LAY_POP;
     }
     l->prev_layer = from;
     gy__c.popup_used = pu;
@@ -5304,7 +5321,7 @@ GY__SMALL static void gy__items_finish(void) {
             else {
                 r->fold_open = 1; gy__c.fold_row = r->id;
                 gy__ask(2);                    /* drawn from the next pass on: its block rect one pass after that */
-                if (!gy__c.layer) gy__c.popup_id = 0;   /* a row inside a popup keeps that popup open */
+                if (gy__c.layer < GY__LAY_POP) gy__c.popup_id = 0;   /* a row inside a popup keeps that popup open */
                 gy__c.fold_popup = gy__c.popup_id;
                 gy__c.fold_kf = gy__c.fold_first = kb;
             }
@@ -7393,14 +7410,15 @@ static void gy__tile_chrome(void) {
         for (n = 0; n < GY__TNODES && from >= 0; n++) {
             gy__tnode *t = &gy__c.tn[n];
             gy__ir mid;
+            int tint_layer = gy__c.layer;
             if (!t->used || !t->leaf || n == from || !gy__tn_shown(n) || !gy__at(t->r)) continue;
             mid.x = t->r.x + t->r.w * 3 / 10; mid.y = t->r.y + t->r.h * 3 / 10; mid.w = t->r.w * 4 / 10; mid.h = t->r.h * 4 / 10;
-            gy__c.layer = 2;
+            gy__c.layer = GY__LAY_TIP;
             {   uint32_t ac = GY__T.accent;     /* the accent at a quarter, premultiplied */
                 gy_color tint = 0x40000000u | gy__div255(((ac >> 16) & 255) * 64) << 16 | gy__div255(((ac >> 8) & 255) * 64) << 8 | gy__div255((ac & 255) * 64);
                 gy__box(gy__at(mid) ? mid : t->r, tint, GY__T.accent, (float)GY__S.radius, (float)(2 * GY__S.line));
             }
-            gy__c.layer = 0;
+            gy__c.layer = tint_layer;
             if (gy__c.released[0]) {
                 int dl = GY__TLK(&gy__c.tl[gy__c.tdrag]) | (gy__c.layout_lock ? GY_LOCK_ALL : 0);
                 if (gy__at(mid) ? !gy__may(n, GY_LOCK_TABS | GY_LOCK_SPLIT) || ((gy__sub_lock(n) & (GY_LOCK_MOVE | GY_LOCK_SIZE)) && !gy__refuse(n)) || (dl & GY_LOCK_TABS && !gy__refuse(from)) || ((dl & GY__NO_HIDER) && gy__tn_under_hider(n) && !gy__refuse(from))
@@ -8288,7 +8306,7 @@ void gy_begin(void) {
     gy__c.frame.used = 0;
     gy__c.inst = NULL; gy__c.ninst = gy__c.cap_inst = 0;
     gy__c.masks = NULL; gy__c.nmasks = 0; gy__c.cut_tip_id = 0;
-    gy__c.nclips = 1; gy__c.layer = 0;
+    gy__c.nclips = 1; gy__c.layer = GY__LAY_WIN;
     gy__c.clips[0].x = 0; gy__c.clips[0].y = 0; gy__c.clips[0].w = gy__c.w; gy__c.clips[0].h = gy__c.h;
     gy__c.nlay = 0;
     l = gy__lay_push(GY__L_ROOT, (gy__ir){ GY__S.pad, GY__S.pad, gy__c.w - 2 * GY__S.pad, gy__c.h - 2 * GY__S.pad }, 0);
@@ -8815,18 +8833,18 @@ void gy_end(void) {
     if (gy__c.lock_msg[0] || (gy__c.giveway > 0 && gy__c.giveway < 1) || gy__c.sn_give) {   /* "Locked: <name>" for 2 s; the gold note while sizes give way */
 #endif
         const char *m = gy__c.lock_msg[0] ? gy__c.lock_msg : "The window is too small: the locked sizes give way until it grows";
-        int w = gy__text_w(m, NULL) + 2 * GY__S.pad, h = gy__lineh() + 2 * GY__S.inset, x = (gy__c.w - w) / 2;
-        gy__c.layer = 2;
+        int w = gy__text_w(m, NULL) + 2 * GY__S.pad, h = gy__lineh() + 2 * GY__S.inset, x = (gy__c.w - w) / 2, sl = gy__c.layer;
+        gy__c.layer = GY__LAY_TIP;
         gy__box((gy__ir){ x, GY__S.pad, w, h }, GY__T.tip, gy__c.lock_msg[0] ? GY__T.accent : GY__T.warn, (float)GY__S.radius, (float)GY__S.line);
         gy__textxy(x + GY__S.pad, GY__S.pad + GY__S.inset, m, gy__c.lock_msg[0] ? GY__T.text : GY__T.warn);
-        gy__c.layer = 0;
+        gy__c.layer = sl;
     }
     if (gy__c.banner[0]) {                     /* an error banner, on the top layer */
-        int h = gy__lineh() + 2 * GY__S.inset;
-        gy__c.layer = 2;
+        int h = gy__lineh() + 2 * GY__S.inset, sl = gy__c.layer;
+        gy__c.layer = GY__LAY_TIP;
         gy__box((gy__ir){ 0, gy__c.h - h, gy__c.w, h }, GY__T.card, GY__T.warn, 0, (float)GY__S.line);
         gy__textxy(GY__S.pad, gy__c.h - h + GY__S.inset, gy__c.banner, GY__T.warn);
-        gy__c.layer = 0;
+        gy__c.layer = sl;
     }
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__c.popup_id && gy__c.pressed[0] | gy__c.pressed[1]) {

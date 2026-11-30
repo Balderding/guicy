@@ -409,16 +409,20 @@ static uint64_t fnv64(const uint32_t *px, int n, int w, int h) {
     return x;
 }
 
-static char g_names[256][32];
-static uint64_t g_hash[256];
-static int g_nh;
+#define GT_MAXGOLD 1024                        /* golden lines at most (w5core 4: was 256, and names past it were dropped) */
+static char g_names[GT_MAXGOLD][32];
+static uint64_t g_hash[GT_MAXGOLD];
+static int g_nh, g_gold_full;                  /* g_gold_full: a line was left unread or a name could not be added */
 
 static void load_hashes(const char *path) {
     FILE *f = fopen(path, "r");
     char name[64];
     unsigned long long h;
     if (!f) return;
-    while (g_nh < 256 && fscanf(f, "%63s %llx", name, &h) == 2) { strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h; }
+    while (fscanf(f, "%63s %llx", name, &h) == 2) {
+        if (g_nh >= GT_MAXGOLD) { printf("FAIL golden table full at %s\n", name); g_gold_full = 1; break; }
+        strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h;
+    }
     fclose(f);
 }
 
@@ -564,6 +568,7 @@ int main(int argc, char **argv) {
         if (TESTS[i].counts_only) {
             printf("PASS %s %s (3 kernels equal; counts, no picture golden) %s\n", TESTS[i].name, md, g_log);
         } else if (update) {
+            if (k < 0 && g_nh >= GT_MAXGOLD) { printf("FAIL golden table full at %s\n", TESTS[i].name); g_gold_full = 1; fails++; continue; }
             if (k < 0) { k = g_nh++; strncpy(g_names[k], TESTS[i].name, 31); }
             g_hash[k] = h[2];
             printf("UPDATED %s %016llx %s\n", TESTS[i].name, (unsigned long long)h[2], g_log);
@@ -574,6 +579,7 @@ int main(int argc, char **argv) {
         } else printf("PASS %s %s (3 kernels equal) %s\n", TESTS[i].name, md, g_log);
     }
     if (counts) fclose(counts);
+    if (g_gold_full && !fails) fails = 1;      /* a golden table that could not hold every line fails the run */
     if (update) save_hashes(hashes);
     if (skipped) printf("%d test(s), %d failed, %d skipped\n", ran, fails, skipped);
     else printf("%d test(s), %d failed\n", ran, fails);
