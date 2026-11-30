@@ -910,12 +910,14 @@ static int t_speed_carry_fields(void) {
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
+    sum += sizeof(unsigned) + sizeof(int);    /* T2: lay_mask, ncrules */
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
     sum += 4 * sizeof(int) + sizeof(gy__ir);   /* T1 full: presel_leaf, presel_side, rdrag_c, dmenu; presel_r */
 #endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
+    sum += sizeof(unsigned short) + 4 + 2;    /* T2: mpm; nmaster, mirror, manual, fb; tspare[2] */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
     sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
 #ifdef GUICY_TILING_FULL
@@ -939,6 +941,8 @@ static int t_speed_carry_fields(void) {
     v = gy__c.td.zone; CF("td.zone", gy__c.td.zone = v + 1, gy__c.td.zone = v);
     v = gy__c.td.open; CF("td.open", gy__c.td.open = v ^ 4, gy__c.td.open = v);
     v = (int)gy__c.tgen; CF("tgen", gy__c.tgen = (unsigned)v + 1, gy__c.tgen = (unsigned)v);
+    v = (int)gy__c.lay_mask; CF("lay_mask", gy__c.lay_mask = (unsigned)v ^ 2, gy__c.lay_mask = (unsigned)v);   /* T2 */
+    v = gy__c.tn[0].mpm; CF("a node's mpm", gy__c.tn[0].mpm = (unsigned short)(v + 50), gy__c.tn[0].mpm = (unsigned short)v);
     r0 = gy__c.td.prev; CF("td.prev", gy__c.td.prev.w++, gy__c.td.prev = r0);
     t0 = gy__c.tl[0];
     CF("a tile's name", gy__c.tl[0].name[3] ^= 1, gy__c.tl[0] = t0);
