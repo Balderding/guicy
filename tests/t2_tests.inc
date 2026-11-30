@@ -688,13 +688,14 @@ static int t_t2_locked_fuzz(void) {
                 char fn[64];
                 int f = gy__c.tfocus;
                 strcpy(fn, f >= 0 ? gy__c.tl[gy__c.tn[f].tabs[gy__c.tn[f].active]].name : "A");
-                int last = gy__tn_kid(t2_root(), gy__c.tn[t2_root()].nkids - 1) == t2_leaf("Side");
+                int last = gy__tn_kid(t2_root(), gy__c.tn[t2_root()].nkids - 1) == t2_leaf("Side") && gy__c.tn[t2_root()].nkids > 2;   /* with one free tile
+                                                  the loader's re-place of Side meets a lone leaf and splits it (G2): an H line */
                 gy__ir s0 = t2_r("Side");
                 t2_save(a, sizeof a);
                 if (!gy_tiles_load(a)) { LOG("event %d: the saved line did not load: %s; ", ev, a); bad = 1; break; }
                 gy_tile_focus(fn); t2_scene(); t2_save(b, sizeof b);
                 if (!last && strcmp(a, b)) {   /* Side not last: the loader places it again at the end once (locks are never read from a line) */
-                    renorm++;
+                    renorm++; s0 = t2_r("Side");
                     strcpy(a, b);
                     if (!gy_tiles_load(a)) { LOG("event %d: the saved line did not load: %s; ", ev, a); bad = 1; break; }
                     gy_tile_focus(fn); t2_scene(); t2_save(b, sizeof b);
@@ -927,6 +928,7 @@ static int t_t2_monocle_step(void) {
         t2_key(GY_MOD_ALT, 'T');
         CHECK(gy__tn_shown(t2_leaf(nm)) && gy__c.tfocus == t2_leaf(nm) && t2_req(s0, t2_r("Side")), "Alt+T %d: %s not shown and focused", i, nm);
     }
+    if (gy__test_no_more) { gy_tile_focus("C"); t2_scene(); goto picked; }   /* --no-more: no tile list (the same end state by focus) */
     t2_key(GY_MOD_ALT | GY_MOD_SHIFT, 'T');
     CHECK(gy__more_is_open(), "the list did not open");
     CHECK(gy__tlist_rows(gy__c.tmore_leaf) == 1 + 1 + 4, "the list has %d rows, want 6", gy__tlist_rows(gy__c.tmore_leaf));
@@ -935,6 +937,8 @@ static int t_t2_monocle_step(void) {
         CHECK(pick >= 0, "no row for child 2");
         for (r = 1; r <= pick; r++) if (gy__tlist_map(gy__c.tmore_leaf, r, &a) != -2) t2_key(0, GY_KEY_DOWN);   /* Down skips the divider */
         t2_key(0, GY_KEY_ENTER); }
+picked:
+    t2_scene();
     CHECK(gy__tn_shown(t2_leaf("C")) && t2_text_on("3/4") && t2_req(s0, t2_r("Side")), "the pick: C shown %d, title 3/4 %d", gy__tn_shown(t2_leaf("C")), t2_text_on("3/4"));
     {   gy__ir A = gy__tile_area(); CHECK(t2_req(s0, ((gy__ir){ A.x, A.y, 200, A.h })) && t2_req(t2_r("C"), gy__c.tn[p].body), "Side or C not where they belong"); }
     T2_TREE("monocle");

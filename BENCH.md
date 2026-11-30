@@ -1120,3 +1120,152 @@ log line; two 19 kB tree copies, two line saves, two layouts of a 4-tile tree). 
   rows should rest 5 s or split the run.
 - T2, T4, T5 and T3 put their gates into `gy__drop_sim` and `gy__swap_gate_q` (the hook comment) and
   take `gy__tn_check` numbers from their own ranges.
+
+## t2: layout types (plans/t2.md and its Master Control wave B review, wave B, 2026-11-30)
+
+### What was built (branch wave-b/t2, cut from wave-b/t1 d08542f)
+
+- **Every build:** Alt+Space (`layout`) and Alt+Shift+Space (`layout_back`) step the focused tile's container
+  through the arrangements the build has (H, V, TABBED, STACKED; full: also the five below), skipping the ones the
+  gate refuses; `gy_tile_layouts(mask)` picks them (fewer than 2: the keys are the app's). The gate
+  `gy__may_arrange` (with `gy__psnap`, `gy__pin_snap` / `_same` / `_restore`) replaces G2's `gy__may(p, MOVE | SIZE)`
+  for every arrangement change, `gy_tile_arrange` included: it lays the tree out before and after, and refuses
+  when a leaf holding a MOVE or SIZE tile, or a pinned child of an automatic container (before or after), gets
+  another rect, a tile goes under its minimum, or T1's `gy__tiles_fit_calc` (P1's dock terms, FULL's udrop) gives
+  another zoom, give-way or udrop. G2's hider rule stays in it. The line reads and writes `M G P C O` nodes with
+  `/nmaster/mfact[/f][/m]` and `*` (the shown free child, `gy__act_free`); the default build lays them out as H,
+  keeps them byte-equal, eats the flip / grow / shrink keys on them and keeps `active` in range
+  (`GY__KEEPS_ACTIVE`, the "by shares" unlink). `GY_KEY_COMMA` / `GY_KEY_PERIOD`, the names Comma / Period, and a
+  key-line saver that writes `none` for a key it cannot write so that it loads back the same. One file-scope
+  default table `gy__tkey_def` (W2 3.4a's shape). `gy__tn_check`: arr 0..8, check 22 (nmaster 0..63, mpm
+  100..900), check 23 (an automatic container's shown child is free; only automatic containers draw the fallback).
+- **GUICY_TILING_FULL:** `GY_ARR_MASTER`, `GRID`, `SPIRAL`, `CENTRED`, `MONOCLE` as pure functions
+  (`gy__lay_auto`, `gy__cut`); tiles locked MOVE, SIZE or TABS are pinned: cut off the container's edge first
+  (the side rule, else left / top by the locked axis) at their locked size or G2's own span (`gy__tspan`); the
+  fallback (a free child under its minimum: the free part drawn tabbed, the strip lists the free children only);
+  `gy__focus_sync` before every layout and the counted focus net after the last; make-master (a rotation through
+  the free slots, shares stay with the slot), `master_more` / `master_less`, grow / shrink snapping mfact to the
+  next 50 per mille, flip mirroring; the master gaps drag (one undo step through FULL's divider drag, a
+  double-click puts 550 back); monocle's "i/q" on the title; `gy_tile_master`; count rules
+  (`gy_tile_count_rules`, `gy__count_apply` after the first layout, the refusal cache keyed by want, tgen, area
+  and k) and the insert into an automatic or rule container (the rule applied at once). The five new keys join
+  FULL's mid-drag refusal and undo lists; `gy__umenu_run` / `gy__dmenu_run` stay right after `gy__tile_keys`.
+- **T1's gates:** `gy__drop_place` links a side drop on a leaf of an automatic container before / after it in
+  the child order (1/(m+1)); `gy__drop_sim` lays the tried tree out with T2's layout (so the preview is exact) and
+  refuses a drop that changes the rect of any tile in a pinned place, before or after (matched by tile);
+  `gy__may_swap_q` (so `gy__swap_gate_q` and the swap keys) refuses a swap that moves a MOVE, SIZE or TABS tile
+  into or out of an automatic container.
+- The demo's **Auto layouts** page (T1's page table; `demo.exe --shot out.png 1540 950 +t2`), and
+  `build\demo_full.exe` (`-DGUICY_TILING_FULL`; demo.c keeps its own define behind `#ifndef`).
+- README: a Layout types bullet; the header comment above `gy_tile_keys_save` names the new keys.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| d08542f (wave-b/t1, before), default build | 193,595 | 16,598 | **210.2** | 406,920 |
+| wave-b/t2, default build | 197,819 | 17,072 | **214.9** | 410,024 |
+| d08542f, GUICY_TILING_FULL | 216,139 | 18,332 | **234.5** | 1,083,528 |
+| wave-b/t2, GUICY_TILING_FULL | 236,315 | 19,856 | **256.2** | 1,087,000 |
+
++4.7 kB default and +21.7 kB full against the spec's about 1.75 and 6.5 (report only, no cap). The default
+build carries the every-build part: the gate with its snapshot (`gy__may_arrange`, `gy__pin_*`), the cycle and
+mask, the line letters and options, the key-line rules, `gy__act_free` / `gy__hides_now` / the walks over
+automatic hiders. The full build adds the five pure functions, pinned carving and `gy__tspan`, the fallback strip,
+make-master, the master gaps, count rules and the insert. `sizeof(gy__tnode)` 148 -> 156 bytes (+6, plus two named
+spare bytes), `sizeof gy__c` 1,053,672 bytes in gytest_full (t2_bench's log). The default key line is 577 bytes in
+the full build (t2_keys_line logs it).
+The default key line is 365 bytes in the default build.
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 161 (155 + 6), 0 failed | 218 (192 + 26), 0 failed |
+| `--old-theme` | 161, 0 failed | 218, 0 failed |
+| `--speed-off` | 161, 0 failed | 218, 0 failed |
+| `--no-more` | 140, 0 failed, fix_tile_many SKIP | 197, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 13, 0 failed, 195 s | 15 (+ `w_t2_idle`), 0 failed, 246 s |
+| `--long` | | 218, 0 failed, 1,616 s |
+
+(The final matrix, on the last commit with a clean tree, is in `work\t2\matrix.txt`.) `--windowed` stays under
+270 s, so it is not split. New rows, both builds: t2_mask, t2_line, t2_keys_owned, t2_keys_line, t2_old; default
+only: t2_cycle_default; full only: t2_pure, t2_master, t2_grid, t2_spiral, t2_centred, t2_monocle, t2_one,
+t2_cycle, t2_master_keys, t2_master_drag, t2_flip, t2_locked, t2_locked_fuzz, t2_fallback, t2_count_rules,
+t2_insert, t2_monocle_step, t2_scale, t2_dirty, t2_bench, t2_move_mode; windowed w_t2_idle (full).
+
+**Goldens (new lines only; every older line of both files is unchanged, the diff adds 9 lines to each).** All
+eighteen pictures were looked at, in their own theme, before the lines were kept (a contact sheet per theme):
+- t2_master (looked at): A as the master on the left (55 %), B..F stacked on the right, equal heights.
+- t2_grid (looked at): 3 + 3 cells, no hole. t2_spiral (looked at): A left, B top right, C right, D bottom,
+  E and F in the last corner.
+- t2_centred (looked at): A in the middle, B / D / F on the right, C / E on the left.
+- t2_monocle (looked at): only A, the whole area, "1/6" at the title's right end. t2_one (looked at): one tile,
+  the whole area.
+- t2_cycle (looked at): the GRID of four after the cycle. t2_locked (looked at): Side (padlock) 200 px on the
+  left, A the master, B..D stacked.
+- t2_fallback (looked at): at 320 x 220 the strip A..F over the free part with C picked, C's own title and text.
+- Old theme (all nine looked at): the same layouts in the 11-23 colours (the old focus outline), nothing else.
+
+**Changed existing rows (no golden moved):** `t_tile_clash` saves the key line into 1024 bytes and checks the
+save; `t1_keys_move` and `t1f_divider_menu` likewise (k[512] -> 1024: the full line is 577 bytes);
+`g2_api`'s out-of-range probe is `GY__ARR_TOP + 1` (4 in gytest, 9 in gytest_full); `speed_carry_fields`'
+sums grow by the node's 8 bytes and the carry's `lay_mask` / `ncrules`, with two more field checks. Run in both
+executables, unchanged: `g2_api`'s MOVE row (0 and "Locked: <name>"), `g2_tabbed_locks` (f), `g2_keys_nary`'s
+flip, `t1_rest_neutral` (t_scene at rest: the pre-T1 instance list), all inside `t2_old`.
+
+**Proofs.** t2_pure: five hand tables (MASTER m 3, GRID m 5, SPIRAL m 4, CENTRED m 5, MONOCLE m 3) and 13,200
+cases (m 0..8, 16, 64 x mirror x nmaster 0..3 x mpm 100/550/900 x 5 areas x s 4, 9): inside, no overlap, pure,
+mirror = transpose. The layout rows: 2..6 tiles get the pure rects exactly. t2_locked: Side's rect at 9 sizes x
+scales in every arrangement the cycle reaches (5, 6, 7, 8, 4), the zoomed 700 x 400 x 2 too; Pad first allowed,
+second "Locked: Pad"; make-master past Side keeps its path, rect and the shares; Fix "Locked: Fix" by place.
+t2_locked_fuzz (10,000 events `--long`, 1,000 quick, 4 seeds): gy__tn_check 0, the focus net 0, Side at
+`200 x scale x giveway` on the left, its path kept, the gate's restored copy equals a fresh layout, the line round
+trips. t2_count_rules: a refused rule runs the gate once per resize and lock change, never on 100 mouse moves.
+Speed's audits walk two T2 scenes (MASTER with a pinned Side; the GRID fallback) with Alt+Space every 50 moves
+and title presses: 0 mismatches quick and `--long`; moves skipped 96-97 %.
+
+**Timing (t2_bench, one forced frame of 64 tiles, offscreen 1540 x 950, AVX2):** H 68 us, MASTER 30 us, MONOCLE
+15 us, GRID in the fallback 31 us: no cost over H, so the per-layout pinned bit (2.7) was not built. The 60-frame
+resize sequence (4 px a frame): 1,211 us a frame with no rules, 1,500 us with 8 refused rule sets (472 gate runs,
+about 8 a frame as 2.5 predicts): +0.3 ms a resize frame.
+
+### Deviations from the spec
+
+- No raw `passes` write: G2's `gy__tile_ensure` already asks `gy__ask(1)` for an insert after the chrome.
+- The node gains 8 bytes: the six fields and `tspare[2]`, so `speed_carry_fields` sees no hole.
+- The fit test compares `gy__tiles_fit_calc` of the after tree with the before tree (not with the live fitz):
+  equal by construction when the zoom has settled, and a pending zoom never decides a refusal.
+- The swap rule sits in `gy__may_swap_q` (the swap keys and T1's Ctrl swap): a MOVE, SIZE or TABS tile never
+  swaps into or out of an automatic container, without the "unless both rects stay" exception of the review.
+- The loader's re-place in an automatic container gives the tile back its share (while the loader takes locked
+  tiles out, an automatic parent spreads their share over all children), so a saved line reloads byte-equal. A
+  pinned tile that is not last is placed last once, and a container of one free tile and one pinned tile becomes
+  G2's H split (the insert meets a lone leaf); both are stable from then on, and t2_locked_fuzz checks that.
+- After the loader's re-place, a focus on a monocle child it hid moves to the shown one (else check 16).
+- t2_fallback's "cycle into a fallback" runs at 480 x 500 (at 800 x 500 a GRID of 6 fits); t2_master_drag at
+  1920 x 1200 (at 1540 x 950 mpm 900 falls back and the gap goes away); t2_locked (f) at 900 x 500 x 1.5 is
+  zoomed, where H to MASTER changes the need and the gate refuses it (2.4's own rule), and Pad / Fix keep their H
+  rects; the row compares after an even number of frames (L1's zoom there swings 80 / 85 % a frame, see below).
+- t2_count_rules does not compare E's picture with `t2_flat(5, G)`; it checks the asked pass and the arrangement.
+  t2_fallback does not type into a text field (the scene has none); it checks focus and shown. t2_dirty compares
+  the cycle with dirty tiles on and off. t1_keys_move is not extended: t2_move_mode covers Alt+Enter in the mode.
+  g2_lock_fuzz gets no T2 events (t2_locked_fuzz is its T2 twin). Under `--no-more` t2_monocle_step focuses C
+  instead of picking it in the tile list.
+- The fallback needs two free children. The list of a monocle or fallback (Alt+Shift+T) lists its free children
+  only. A master-gap drag is one undo step through FULL's divider drag (`udiv`). `gy_tile_master` on an H/V/T/S
+  container stores the values (refused only by the layout lock).
+- Check 23 also catches `fb` on a container that is not automatic. Check numbers: 22 and 23 (free on main and
+  T1, outside T4 18-21, T5 30-38, T3 40-49).
+- `build\demo_full.exe` equals `demo.exe` (demo.c sets GUICY_TILING_FULL itself, now behind `#ifndef`).
+- Section 8 (where the five live) is undecided: the spec's default, option A (GUICY_TILING_FULL only), is built.
+
+### Open follow-ups
+
+- Size: +4.7 kB default and +21.7 kB full against about 1.75 and 6.5.
+- The resize sequence with 8 refused rule sets costs +0.3 ms a frame (472 gate runs over 60 frames). 2.5's
+  proposal stands: drop w and h from the cache key for sets whose free part is far from its minimum (not built).
+- L1 (pre-T2): with Pad (MOVE), Fix (SIZE 200), A, B at 900 x 500 x 1.5 the window zoom swings between 80 and
+  85 % every frame (the pad rounds differently at the two zooms, so each zoom asks for the other).
+- A swap that keeps both pinned rects is still refused (see deviations).
+- The fallback strip's tabs have no keyboard step of their own beyond Alt+T and the tile list.
