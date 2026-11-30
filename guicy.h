@@ -149,12 +149,15 @@ void gy_input_key(int key, int down);         /* GY_KEY_* or 'A'..'Z', '0'..'9' 
 void gy_input_char(uint32_t codepoint);       /* typed text */
 void gy_input_time(unsigned ms);              /* the clock, for tests; a window uses GetTickCount */
 int  gy_key_pressed(int key);                 /* the app's own keys: 1 if pressed this frame and GUICy
-                                                 didn't use it (an edit box has focus, or a tile key) */
+                                                 didn't use it (an edit box has focus, or a tile key); while a
+                                                 modal is open, 0 unless asked inside the top modal's body */
 int  gy_mods(void);                           /* GY_MOD_* held now */
 enum { GY_KEY_BACK = 0x08, GY_KEY_TAB = 0x09, GY_KEY_ENTER = 0x0D, GY_KEY_SHIFT = 0x10, GY_KEY_CTRL = 0x11,
        GY_KEY_ALT = 0x12, GY_KEY_ESC = 0x1B, GY_KEY_SPACE = 0x20, GY_KEY_PGUP = 0x21, GY_KEY_PGDN = 0x22,
        GY_KEY_END = 0x23, GY_KEY_HOME = 0x24, GY_KEY_LEFT = 0x25, GY_KEY_UP = 0x26, GY_KEY_RIGHT = 0x27,
-       GY_KEY_DOWN = 0x28, GY_KEY_DELETE = 0x2E, GY_KEY_F1 = 0x70, GY_KEY_PLUS = 0xBB, GY_KEY_MINUS = 0xBD,
+       GY_KEY_DOWN = 0x28, GY_KEY_DELETE = 0x2E, GY_KEY_F1 = 0x70, GY_KEY_F2 = 0x71, GY_KEY_F3 = 0x72, GY_KEY_F4 = 0x73,
+       GY_KEY_F5 = 0x74, GY_KEY_F6 = 0x75, GY_KEY_F7 = 0x76, GY_KEY_F8 = 0x77, GY_KEY_F9 = 0x78, GY_KEY_F10 = 0x79,
+       GY_KEY_F11 = 0x7A, GY_KEY_F12 = 0x7B, GY_KEY_PLUS = 0xBB, GY_KEY_MINUS = 0xBD,
        GY_KEY_NUM0 = 0x60, GY_KEY_ADD = 0x6B, GY_KEY_SUBTRACT = 0x6D, GY_KEY_WHEEL = 0xFF /* the mouse wheel, for gy_keys_owned */ };
 enum { GY_MOD_SHIFT = 1, GY_MOD_CTRL = 2, GY_MOD_ALT = 4 };
 #define GY_KEYCODE(mods, key) ((mods) << 16 | (key))   /* a key with its modifiers, for gy_keys_owned */
@@ -421,6 +424,44 @@ int  gy_popup_begin(const char *id, gy_rect r);   /* a layer of your own at r, o
 void gy_popup_end(void);
 void gy_popup_open(const char *id);
 void gy_popup_close(void);
+
+#ifndef GUICY_NO_OVERLAY                       /* W5 core (plans/w5core.md): inner windows and in-app modal dialogs */
+enum { GY_WIN_AUTO_H = 0x1000 };   /* the window's height follows its contents (measured last frame) */
+/* an inner window: a card with a title bar, above the layout, in a z order of its own. title is its
+   id too ("Find##2" for a second one). open: NULL for no close button; else the window shows only
+   while *open is 1, and a click on its close button (or the close key while it has the focus) sets
+   *open = 0. r: the window's outer rect in DIPs, owned by the app; a user move or resize writes it;
+   r->w <= 0 means "pick one": 320 x 240 DIPs centred. flags: GY_LOCK_MOVE, GY_LOCK_SIZE,
+   GY_LOCK_CLOSE (the user can't move, size or close it: final, as tile locks are) and GY_WIN_AUTO_H.
+   Returns 1 when it is shown: put its widgets next, then call gy_window_end. Returns 0 when *open is
+   0, and the window then holds no slot, no rank and no Tab stop; do not call gy_window_end. A window
+   that is not begun in a frame is gone (as a popup nobody draws); begun again (or *open set to 1
+   again), it opens at the front. It may be begun anywhere in the frame, inside a tile's code too: it
+   is never clipped by the tile. 32 windows at most; never inside a modal's body (nest a modal). */
+int  gy_window_begin(const char *title, int *open, gy_rect *r, int flags);
+void gy_window_end(void);
+void gy_window_raise(const char *title);   /* bring it to the front by code (takes effect next frame) */
+
+/* in-app modal dialogs. gy_modal_open(id) opens one (on top of any open modal: they stack, 4 deep).
+   From that call on, in the same frame too, nothing under it takes the mouse or a key.
+   gy_modal_begin returns 1 while it is open: put its widgets next, then gy_modal_end. It is centred,
+   w DIPs wide (0: 360), as high as its contents; the window under it is dimmed and Tab stays inside
+   the top modal. The first widget gets the keyboard focus when it opens, as if Tabbed to. Esc, or
+   its close button, closes it; Enter that no widget took presses its gy_button_accent. A text field
+   in the top modal lets Enter and Esc through (it still reports GY_EDIT_ENTER), so Enter in the
+   field presses the accent button and Esc closes; a focused button keeps Enter, a number box being
+   typed in keeps Enter and Esc, and a multi-line text box keeps Enter (a new line). flags:
+   GY_LOCK_CLOSE (no Esc, no close button: only your code closes it), GY_LOCK_MOVE (its title can't
+   be dragged). Closed by the user, gy_modal_begin returns 0 from the next frame on: treat that as
+   Cancel. A modal not begun in a frame is closed (as a popup); gy_modal_open counts as a begin for
+   the frame it is called in, so gy_modal_begin may come before gy_modal_open in a frame (it starts
+   returning 1 on the next frame) and the modal still lives. While a modal is open, gy_key_pressed
+   returns 0 unless it is called between that modal's gy_modal_begin and gy_modal_end. */
+void gy_modal_open(const char *id);
+int  gy_modal_begin(const char *id, const char *title, float w, int flags);
+void gy_modal_end(void);
+void gy_modal_close(void);                 /* close the top modal (your OK / Cancel buttons) */
+#endif
 
 /* --- tiling: each part of a tool in its own tile; the tiles always fill the window -------------- */
 int  gy_tile(const char *name);               /* 1 when shown: then put the tile's widgets here. The whole label
@@ -817,6 +858,9 @@ typedef struct gy__carry {
     uint64_t keys;                             /* a hash of tkeys[], zkeys[], owned[0..nowned) */
     uint64_t images;                           /* a hash of every img[].gen */
     uint64_t banner;                           /* a hash of banner[] and error[] */
+#ifndef GUICY_NO_OVERLAY
+    uint64_t ovl;                              /* W5 core: a hash of ovl[] (seen zeroed), the band, the ranks, the modal stack */
+#endif
     uint32_t active, focus, kfocus, popup_id, popup_owner, tip_id, last_id;
     int kvis, popup_x, popup_y, popup_kind, nblock, drag_x, drag_y;
     int tfocus, tzoom, tdrag, troot, ntl, tloaded, layout_lock, nowned, high_contrast, want_full;
@@ -824,11 +868,14 @@ typedef struct gy__carry {
 #ifdef GUICY_TILING_FULL
     int user_lock_ok, uring_n, udrop, umenu, umact, uspare;   /* full: read while drawing (the title menu, the layout); uspare: no tail hole */
 #endif
+#ifndef GUICY_NO_OVERLAY
+    int ofocus, ofirst, kgate, nmodal, modal_first, odrag, odrag_edge, odrag_on, nblk_ovl, ocycle, ospare[2];   /* W5 core: 12, an even count */
+#endif
     unsigned tip_since, lock_t;
     float drag_v, fitz, fit_want, giveway;
     gy__ir last;                               /* the last widget's rect: gy_hovered, gy_tip, gy_context_begin
                                                   read it before a widget of this frame sets it */
-    gy__ir block[8];                           /* P1: 8 (a » menu can be open with a combo and a context menu) */
+    gy__ir block[GY__BLOCKS];                  /* P1: 8 (a » menu can be open with a combo and a context menu); W5 core: + 32 windows */
 #ifdef GUICY_TILING_FULL
     gy__ir umenu_r;                            /* full: the title menu's rect */
     char lock_msg[96];
@@ -836,6 +883,7 @@ typedef struct gy__carry {
     char lock_msg[48];
 #endif
     unsigned char more_keys[16];               /* G2: the open list's key queue */
+    signed char block_own[GY__BLOCKS];         /* W5 core: each block's overlay slot, -1 a popup's */
 } gy__carry;
 typedef struct gy__hit { gy__ir r; } gy__hit;   /* a rect the mouse was tested against; the answer is gy__inside at
                                                   the frame's mouse place (hit_mx, hit_my), so it is not stored */
@@ -861,7 +909,31 @@ typedef struct gy__lay {
 #endif
 } gy__lay;
 enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PANE_B, GY__L_TILE, GY__L_POPUP,
-       GY__L_DOCK, GY__L_PANE_N };            /* P1: a dock's strip, a pane of gy_splitn */
+       GY__L_DOCK, GY__L_PANE_N,              /* P1: a dock's strip, a pane of gy_splitn */
+       GY__L_WIN };                           /* W5 core: an inner window's or a modal's body (prev_layer, id: its
+                                                  slot's id, tail: the slot, top: id_depth before its id was pushed) */
+
+#ifndef GUICY_NO_OVERLAY
+/* --- overlays (W5 core; T4 adds the tile kinds) ---------------------------------------------------- */
+enum { GY__O_FREE, GY__O_WIN, GY__O_MODAL };   /* T4 appends GY__O_FLOAT, GY__O_AUTO */
+typedef struct gy__ovl {
+    int kind;                                  /* GY__O_* */
+    int z;                                     /* WIN (T4: FLOAT): rank in the band, 0 = bottom, -1 pending; layer = 1 + z.
+                                                  MODAL: its stack index (layer GY__LAY_MODAL + z) */
+    uint32_t id;                               /* gy__hash(title or id, 0x0E1Au) */
+    char title[64];                            /* the shown part of this frame's title, cut to 63 bytes on a UTF-8
+                                                  boundary, for refusal notes */
+    float x, y, w, h;                          /* the outer rect in DIPs as stored (never clamped) */
+    int shown;                                 /* drawn now: 1 for WIN and MODAL (T4's hidden kinds use 0) */
+    int lock, flags;                           /* the GY_LOCK_* and GY_WIN_* of this frame's begin */
+    int seen;                                  /* the frame it was last begun (MODAL: or opened) */
+    int kq;                                    /* WIN: requests for the next begin: 1 close (the key), 2 put back odrag_r0 */
+    float kdx, kdy, kdw, kdh;                  /* WIN: key moves and sizes waiting for the next begin, DIPs */
+    int content_h;                             /* AUTO_H windows and modals: the content height measured last frame, px */
+    gy__ir r, body;                            /* this frame, px: the clamped outer rect, and the area under the title */
+    /* T4 appends its tile-kind fields here (t4.md 2.2); everything above stays as it is */
+} gy__ovl;
+#endif
 
 /* --- P1: items rows, N-way splits, sticky headings -------------------------------------------- */
 #define GY__IROWS 128                          /* item rows remembered between frames */
@@ -960,6 +1032,9 @@ typedef struct gy__tile {
 enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SWAP_L, GY__TA_SWAP_R, GY__TA_SWAP_U,
        GY__TA_SWAP_D, GY__TA_GROW, GY__TA_SHRINK, GY__TA_FLIP, GY__TA_ZOOM, GY__TA_CLOSE, GY__TA_TAB, GY__TA_RESET,
        GY__TA_TABMENU,
+#ifndef GUICY_NO_OVERLAY
+       GY__TA_WINDOW_FOCUS,                    /* W5 core: Alt+F3, the focus through the shown windows */
+#endif
 #ifdef GUICY_TILING_FULL
        GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+L, Alt+Backspace */
 #endif
@@ -968,6 +1043,9 @@ enum { GY__MORE_LOCKED = 1,                    /* the generic list: a padlock af
        GY__MORE_DIVIDER = 2,                   /* a divider line: no text, never highlighted or picked */
        GY__MORE_SHOWN = 4 };                   /* the item shown now: select (navy) behind it */
 enum { GY__K_LSTRIP = 0x6201, GY__K_TSTRIP, GY__K_TTAB, GY__K_SROW, GY__K_MORE, GY__K_DIV, GY__K_MROW };   /* id kinds (gy__id3) */
+#ifndef GUICY_NO_OVERLAY
+enum { GY__K_ODRAG = 0x6230, GY__K_WCLOSE, GY__K_WGRIP };   /* 0x6230..0x623F: overlays (W5 core 0x6230-0x6232, T4 from 0x6238) */
+#endif
 #ifdef GUICY_TILING_FULL
 enum { GY__K_TMENU = 0x6220 };                 /* full: the title menu (0x6208.. left for T1's kinds) */
 #define GY__ULINE GY_TILES_LINE                /* one undo step's line */
@@ -1082,12 +1160,41 @@ typedef struct gy__ctx {
     /* layers: open popups and the rects that block the window under them */
     uint32_t popup_id, popup_owner;
     int popup_x, popup_y, popup_kind;          /* 1 combo, 2 context menu, 3 user popup */
-    gy__ir block_prev[8], block_cur[8];        /* P1: 8 (was 4) */
+    gy__ir block_prev[GY__BLOCKS], block_cur[GY__BLOCKS];   /* P1: 8 (was 4); W5 core: GY__OVL + 8 (8 with NO_OVERLAY) */
+    signed char block_own_prev[GY__BLOCKS], block_own_cur[GY__BLOCKS];   /* each entry's overlay slot, or -1: a popup's */
     int nblock_prev, nblock_cur;
     int popup_used;                            /* a popup was drawn this frame */
     uint32_t tip_id;
     unsigned tip_since;
     int tip_shown;
+#ifndef GUICY_NO_OVERLAY
+    /* --- overlays (W5 core; T4 adds the tile kinds) */
+    gy__ovl ovl[GY__OVL + GY__MODALS];         /* windows take the first GY__OVL slots, modals only the last GY__MODALS */
+    int novl;                                  /* used slots (per-frame tests only, never per widget) */
+    int nblk_ovl_prev, nblk_ovl_cur;           /* overlay-owned entries of block_prev / block_cur: the hit test's fast path */
+    int nband;                                 /* band slots (WIN; T4: FLOAT), shown or not: ranks 0..nband-1 after gy_end */
+    int ztop;                                  /* 1 + the highest rank in use now (holes below it allowed mid-frame) */
+    int ofocus;                                /* the overlay with the focus, -1: the layout has it */
+    int ofirst;                                /* o + 1: the first widget drawn on slot o's layer takes the key focus */
+    int ocycle;                                /* window_focus: the steps since the layout had the focus */
+    int raise_q[4], nraise;                    /* raises asked for after gy_begin, applied in gy_end */
+    int rank_holes;                            /* a band slot was freed after gy_begin: gy_end closes the gap */
+    int pend[GY__OVL], npend;                  /* band slots made pending (the band was full mid-frame), in order */
+    int odrag, odrag_edge;                     /* the overlay being moved or sized (-1), and how: 0 move, else bits
+                                                  1 left 2 right 4 top 8 bottom */
+    int odrag_x0, odrag_y0, odrag_on;          /* the press point, px (read with gy__mxr/gy__myr); 1 once past 4 DIPs */
+    float odrag_r0[4];                         /* its rect when the drag started (DIPs), for Esc and capture loss */
+    uint32_t modal[GY__MODALS]; int nmodal;    /* the open modals, bottom to top */
+    uint32_t modal_kf[GY__MODALS];             /* the keyboard focus before each opened, given back when it closes */
+    unsigned char modal_kvis[GY__MODALS];      /* kvis then */
+    int modal_first, kgate;                    /* the top modal's first widget takes the focus; the lowest layer that
+                                                  may take keys and the mouse (0, or GY__LAY_MODAL + nmodal - 1) */
+    uint32_t modal_enter;                      /* the accent button that Enter presses on the next pass (0: none) */
+    uint32_t modal_accent;                     /* the top modal's accent button seen this frame */
+#ifdef GUICY_TESTS
+    int t_hit_slow, t_cover;                   /* test counters: gy__hit_slow calls, cover rule loops */
+#endif
+#endif
 
     /* layout */
     gy__lay lay[24];
@@ -1246,6 +1353,7 @@ typedef struct gy__ctx {
     HBITMAP dib;
     HDC memdc;
     int closed, passes, in_frame, attached, leave_pending, resize_w, resize_h, min_w, min_h, tracking;
+    int own_release;                           /* 1 while gy__handle releases its own capture (T1's flag) */
     unsigned anim_at;
     int anim_on;
     WCHAR surrogate;
@@ -1259,6 +1367,13 @@ typedef struct gy__ctx {
 
 static gy__ctx gy__c;
 static void gy__ask(int n);                    /* ask for n frames (the input path, below gy__handle) */
+#ifndef GUICY_NO_OVERLAY
+#define GY__KGATE gy__c.kgate                  /* the lowest layer that may take keys and the mouse */
+#define GY__IN_TOP_MODAL (gy__c.kgate && gy__c.layer == gy__c.kgate)   /* drawing inside the top modal */
+#else
+#define GY__KGATE 0
+#define GY__IN_TOP_MODAL 0
+#endif
 #ifndef GUICY_NO_IME
 static int gy__ime_load(void);
 #endif
@@ -1565,6 +1680,9 @@ GY__SMALL static int gy__init(void) {
     if (n && n < sizeof isa) gy_isa_set(isa[0] == 's' && isa[1] == 'c' ? GY_ISA_SCALAR : isa[0] == 's' ? GY_ISA_SSE2 : GY_ISA_AVX2);
     else gy_isa_set(GY_ISA_AVX2);
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = gy__c.tdrag = -1;
+#ifndef GUICY_NO_OVERLAY
+    gy__c.ofocus = gy__c.odrag = -1;
+#endif
     gy__c.tversion = 1; gy__c.tleaf_stale = 1; gy__c.tmore_leaf = gy__c.tmore_from = -1;
 #ifdef GUICY_TILING_FULL
     gy__c.udiv_n = gy__c.uplace = -1;
@@ -1662,16 +1780,22 @@ void gy_input_key(int key, int down) {
 void gy_input_char(uint32_t cp) { gy__c.edge = 1; gy__c.input_gen++; if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
 int gy_mods(void) { return gy__c.mods; }
 
-/* take a key event (key with exactly these modifiers) if nobody used it yet */
-static int gy__take_key(int key, int mods) {
+/* take a key event (key with exactly these modifiers) if nobody used it yet; _raw: under a modal too
+   (gy_begin's own reads: Tab, the zoom keys, the window keys) */
+static int gy__take_key_raw(int key, int mods) {
     int i;
     for (i = 0; i < gy__c.nkev; i++)
         if (!gy__c.kev[i].used && gy__c.kev[i].key == key && gy__c.kev[i].mods == mods) { gy__c.kev[i].used = 1; return 1; }
     return 0;
 }
+static int gy__take_key(int key, int mods) {
+    if (gy__c.layer < GY__KGATE) return 0;     /* W5 core: nothing under the top modal takes a key */
+    return gy__take_key_raw(key, mods);
+}
 int gy_key_pressed(int key) {
     int i;
     if (gy__c.focus) return 0;                 /* an edit box has the keys */
+    if (gy__c.layer < GY__KGATE) return 0;     /* a modal is open: only its own body asks */
     for (i = 0; i < gy__c.nkev; i++) if (!gy__c.kev[i].used && gy__c.kev[i].key == (key & 0xFFFF) && gy__c.kev[i].mods == (key >> 16)) return 1;
     return 0;
 }
@@ -2470,14 +2594,26 @@ static void gy__hits_begin(void) {
 static int gy__mxr(void) { gy__c.hit_raw[gy__c.hcur] = 1; return gy__c.mx; }
 static int gy__myr(void) { gy__c.hit_raw[gy__c.hcur] = 1; return gy__c.my; }
 
-/* the mouse is over r, inside the current clip, and no popup from a higher layer covers it */
-GY__HOT int gy__mouse_in(gy__ir r) {
+#ifndef GUICY_NO_OVERLAY
+GY__SMALL static int gy__hit_slow(void);       /* the gate and the owner layers: only with an overlay block or a modal */
+static int gy__blk_layer(int o);
+GY__SMALL static int gy__covered(gy__ir r);
+static int gy__ovl_first(void);
+#endif
+/* nothing on a higher layer covers the mouse (the caller tested r, and the clip if it has one) */
+GY__HOT int gy__unblocked(void) {
     int i;
-    if (!gy__at(r) || !gy__at(gy__c.clips[GY__L.clip])) return 0;
-    if (gy__c.layer < GY__LAY_POP)
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.nblk_ovl_prev | gy__c.kgate) return gy__hit_slow();
+#endif
+    if (gy__c.layer < GY__LAY_POP)             /* every block is a popup's: today's rule */
         for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 0;
     return 1;
 }
+/* the mouse is over r and nothing above covers it; no clip test (the tile chrome, the window title) */
+GY__HOT int gy__hit_ok(gy__ir r) { return gy__at(r) && gy__unblocked(); }
+/* the mouse is over r, inside the current clip, and nothing from a higher layer covers it */
+GY__HOT int gy__mouse_in(gy__ir r) { return gy__at(r) && gy__at(gy__c.clips[GY__L.clip]) && gy__unblocked(); }
 
 /* the press-and-release behaviour every clickable widget shares */
 GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
@@ -2499,7 +2635,13 @@ static int gy__kfocus(uint32_t id, gy__ir r) {
     int g;
     if (gy__c.disabled || gy__c.fold_hide) return 0;
     if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer >= GY__LAY_POP) return 0;   /* P1: a » menu opened by keys traps the walk */
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.layer < gy__c.kgate || (gy__c.nblk_ovl_prev && gy__covered(r))) return 0;   /* under a modal; wholly under a window */
+#endif
     if (gy__c.nkf < 256) gy__c.kf[gy__c.nkf++] = id;
+#ifndef GUICY_NO_OVERLAY
+    if ((gy__c.modal_first | gy__c.ofirst) && gy__ovl_first()) { gy__c.kfocus = gy__c.ktabbed = id; gy__c.kvis = 1; gy__ask(1); }
+#endif
     if (gy__c.fold_first && gy__c.fold_in) { gy__c.kfocus = id; gy__c.kvis = 1; gy__c.fold_first = 0; }
     if (gy__c.pressed[0] && gy__mouse_in(r)) { gy__c.kfocus = id; gy__c.kvis = 0; }
     if (id != gy__c.kfocus || !gy__c.kvis) return 0;
@@ -2513,8 +2655,11 @@ static int gy__kfocus(uint32_t id, gy__ir r) {
 static int gy__wheel_ok(uint32_t id) {
     int i;
     if (id == gy__c.kfocus) return 1;
-    for (i = gy__c.nlay - 1; i > 0; i--)
-        if (gy__c.lay[i].kind == GY__L_SCROLL) { gy__st *st = gy__state(gy__c.lay[i].id); if (st->f1 > st->f2 + 0.5f) return 0; }
+    for (i = gy__c.nlay - 1; i > 0; i--) {
+        int k = gy__c.lay[i].kind;
+        if (k == GY__L_WIN || k == GY__L_POPUP) break;   /* W5 core: a scroll region under it is not ours */
+        if (k == GY__L_SCROLL) { gy__st *st = gy__state(gy__c.lay[i].id); if (st->f1 > st->f2 + 0.5f) return 0; }
+    }
     return 1;
 }
 /* Left / Right on the focused slider or number: -1, 0 or +1 */
@@ -2597,6 +2742,12 @@ static int gy__button_impl(const char *label, int accent, int key) {
     gy_color bg;
     GY__NAT(gy__text_w(label, end) + 2 * GY__S.gap, gy__text_w(label, end) + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
+#ifndef GUICY_NO_OVERLAY
+    if (accent && GY__IN_TOP_MODAL) {          /* W5 core: Enter that no widget took presses the top modal's accent button */
+        gy__c.modal_accent = id;
+        if (gy__c.modal_enter == id && !gy__c.disabled) { clicked = 1; gy__c.modal_enter = 0; }
+    }
+#endif
     if (gy__kfocus(id, r)) clicked = 1;
     if (key && !gy__c.disabled && !gy__c.focus && gy__take_key(key, 0)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;   /* P1: a click in the » menu closes it */
@@ -3121,6 +3272,7 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
     (void)gy__button_logic(id, r, &hot, &held);
     if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
     if (!(flags & GY__FIELD_NUMBOX)) {         /* a number box's typing field walks as the number box */
+        if (GY__IN_TOP_MODAL && gy__c.kfocus == id && gy__c.kvis) gy__c.focus = id;   /* W5 core: the key focus takes the keys back */
         (void)gy__kfocus(id, r);
         if (gy__c.ktabbed == id) { gy__c.focus = id; st->i0 = len; st->i1 = 0; }   /* a Tab here: the keys, all selected */
     }
@@ -3151,6 +3303,12 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
             if (m & GY_MOD_ALT) continue;      /* Alt keys stay for the tiles and the app */
             if (k == GY_KEY_ESC && menu && gy__c.popup_id == (id ^ 0xED17u)) continue;   /* Esc closes the menu (after the draw) */
             gy__c.kev[i].used = gy__field_key(&fs, k, m);
+#ifndef GUICY_NO_OVERLAY
+            if (GY__IN_TOP_MODAL && !(flags & GY__FIELD_NUMBOX)) {   /* W5 core: Enter and Esc go on to the modal */
+                if (k == GY_KEY_ENTER) gy__c.kev[i].used = 0;
+                else if (k == GY_KEY_ESC && (fs.out & GY__EDIT_ESC)) { gy__c.kev[i].used = 0; gy__c.focus = id; fs.out &= ~GY__EDIT_ESC; }
+            }
+#endif
         }
         if (!ro && !(pw && gy__c.ime_commit))
         for (i = 0; i < gy__c.nchars; i++) {
@@ -3261,7 +3419,16 @@ void gy_tip(const char *text) {
 }
 
 /* --- popups: combo lists, context menus, the app's own layers ------------------------------------- */
-static void gy__block(gy__ir r) { if (gy__c.nblock_cur < 8) gy__c.block_cur[gy__c.nblock_cur++] = r; }
+/* a rect that blocks the window under it, with its owner: an overlay slot, or -1: a popup */
+static void gy__block_own(gy__ir r, int o) {
+    if (gy__c.nblock_cur >= GY__BLOCKS) return;
+    gy__c.block_own_cur[gy__c.nblock_cur] = (signed char)o;
+    gy__c.block_cur[gy__c.nblock_cur++] = r;
+#ifndef GUICY_NO_OVERLAY
+    if (o >= 0) gy__c.nblk_ovl_cur++;
+#endif
+}
+static void gy__block(gy__ir r) { gy__block_own(r, -1); }   /* a popup's */
 
 static gy__lay *gy__popup_lay(gy__ir r) {
     gy__lay *l;
@@ -3410,6 +3577,627 @@ static int gy__popup_begin_px(const char *id, gy__ir r) {
     return 1;
 }
 void gy_popup_end(void) { gy__items_end_check("gy_popup_end"); gy__popup_lay_end(); if (gy__take_key(GY_KEY_ESC, 0)) gy__c.popup_id = 0; }
+
+/* ================================================================================================
+   W5 core (plans/w5core.md): the overlay band. Inner windows and in-app modal dialogs share one
+   record (gy__ovl), one hit gate, one title bar with its drag and grips, and one rank order.
+   ================================================================================================ */
+#ifndef GUICY_NO_OVERLAY
+static uint32_t gy__id3(uint32_t kind, int n, int i);
+GY__SMALL static int gy__refuse_txt(const char *s, const char *end);
+#ifdef GUICY_TILING_FULL
+static void gy__ucancel(void);
+#endif
+#define GY__OWN_FREE 127                       /* a block entry whose slot was freed: it blocks nothing */
+#define GY__WIN_CLOSE_BTN 0x40000000           /* internal, in a window's flags: begun with an open pointer */
+#define GY__CENTRED (-1.0e9f)                  /* a modal's x before the user moves it: centred every frame */
+#define GY__BAND(v) ((v)->kind == GY__O_WIN)   /* a slot with a rank (T4 adds GY__O_FLOAT) */
+
+/* the layer slot o draws on now; 0 for a freed, hidden or pending slot (it blocks nothing) */
+static int gy__blk_layer(int o) {
+    const gy__ovl *v;
+    if (o < 0) return GY__LAY_POP;
+    if (o >= GY__OVL + GY__MODALS) return 0;
+    v = &gy__c.ovl[o];
+    if (!v->shown || v->z < 0) return 0;
+    return v->kind == GY__O_WIN ? 1 + v->z : v->kind == GY__O_MODAL ? GY__LAY_MODAL + v->z : 0;
+}
+/* the slow branch of gy__unblocked: the modal gate, then the blocks of higher layers (any owner) */
+GY__SMALL static int gy__hit_slow(void) {
+    int i;
+#ifdef GUICY_TESTS
+    gy__c.t_hit_slow++;
+#endif
+    if (gy__c.layer < gy__c.kgate) return 0;   /* the modal gate */
+    for (i = 0; i < gy__c.nblock_prev; i++)
+        if (gy__blk_layer(gy__c.block_own_prev[i]) > gy__c.layer && gy__at(gy__c.block_prev[i])) return 0;
+    return 1;
+}
+/* the cover rule: r lies wholly inside an overlay's block of last frame on a higher layer */
+GY__SMALL static int gy__covered(gy__ir r) {
+    int i;
+#ifdef GUICY_TESTS
+    gy__c.t_cover++;
+#endif
+    for (i = 0; i < gy__c.nblock_prev; i++) {
+        gy__ir b = gy__c.block_prev[i];
+        if (gy__c.block_own_prev[i] < 0 || gy__blk_layer(gy__c.block_own_prev[i]) <= gy__c.layer) continue;
+        if (r.x >= b.x && r.y >= b.y && r.x + r.w <= b.x + b.w && r.y + r.h <= b.y + b.h) return 1;
+    }
+    return 0;
+}
+/* the widget registering now is the first on the top modal's layer (modal_first) or on the layer of
+   the window Alt+F3 reached (ofirst): it takes the key focus as if Tabbed to */
+static int gy__ovl_first(void) {
+    if (gy__c.modal_first && GY__IN_TOP_MODAL) { gy__c.modal_first = 0; return 1; }
+    if (gy__c.ofirst && gy__c.layer == gy__blk_layer(gy__c.ofirst - 1)) { gy__c.ofirst = 0; return 1; }
+    return 0;
+}
+
+/* --- the record ---------------------------------------------------------------------------------- */
+static int gy__ovl_find(uint32_t id, int kind) {
+    int i = kind == GY__O_MODAL ? GY__OVL : 0, hi = kind == GY__O_MODAL ? GY__OVL + GY__MODALS : GY__OVL;
+    for (; i < hi; i++) if (gy__c.ovl[i].kind == kind && gy__c.ovl[i].id == id) return i;
+    return -1;
+}
+static void gy__ovl_title(gy__ovl *v, const char *title) {   /* the shown part, 63 bytes at most, on a UTF-8 boundary */
+    int n = (int)(gy__label_end(title) - title);
+    if (n > 63) { n = 63; while (n > 0 && ((unsigned char)title[n] & 0xC0) == 0x80) n--; }
+    gy__memcpy(v->title, title, (size_t)n);
+    gy__memset(v->title + n, 0, sizeof v->title - (size_t)n);
+}
+static void gy__ovl_drag_end(int o) {
+    gy__c.odrag = -1; gy__c.odrag_on = 0;
+    if (gy__c.active == gy__id3(GY__K_ODRAG, o, 0)) gy__c.active = 0;
+}
+/* every path that frees a slot: no focus, no drag, no rank, no block of it is left behind */
+GY__SMALL static void gy__ovl_free(int o) {
+    gy__ovl *v = &gy__c.ovl[o];
+    int i;
+    if (v->kind == GY__O_FREE) return;
+    if (GY__BAND(v)) {
+        if (v->z >= 0) { gy__c.rank_holes = 1; gy__ask(1); }   /* its rank stays empty until gy_end */
+        else for (i = 0; i < gy__c.npend; i++)
+            if (gy__c.pend[i] == o) { gy__memmove(gy__c.pend + i, gy__c.pend + i + 1, sizeof(int) * (size_t)(gy__c.npend - i - 1)); gy__c.npend--; break; }
+        gy__c.nband--;
+    }
+    if (gy__c.ofocus == o) { gy__c.ofocus = -1; gy__c.ocycle = 0; }
+    if (gy__c.odrag == o) gy__ovl_drag_end(o);
+    if (gy__c.ofirst == o + 1) gy__c.ofirst = 0;
+    for (i = 0; i < gy__c.nraise; i++) if (gy__c.raise_q[i] == o) gy__c.raise_q[i] = -1;
+    for (i = 0; i < gy__c.nblock_prev; i++) if (gy__c.block_own_prev[i] == o) gy__c.block_own_prev[i] = GY__OWN_FREE;
+    for (i = 0; i < gy__c.nblock_cur; i++) if (gy__c.block_own_cur[i] == o) gy__c.block_own_cur[i] = GY__OWN_FREE;
+    gy__memset(v, 0, sizeof *v);
+    gy__c.novl--;
+}
+/* a window's first begin: the top rank (ztop), or pending when the band is full mid-frame */
+GY__SMALL static int gy__ovl_new_band(uint32_t id, const char *title) {
+    int i;
+    for (i = 0; i < GY__OVL && gy__c.ovl[i].kind != GY__O_FREE; i++) {}
+    if (i == GY__OVL) { gy__set_error("GUICy: 32 overlays at most", title); return -1; }
+    gy__memset(&gy__c.ovl[i], 0, sizeof gy__c.ovl[i]);
+    gy__c.ovl[i].kind = GY__O_WIN; gy__c.ovl[i].id = id; gy__c.ovl[i].shown = 1;
+    if (gy__c.ztop >= GY__OVL) { gy__c.ovl[i].z = -1; gy__c.pend[gy__c.npend++] = i; gy__ask(1); }   /* 1 + z would reach GY__LAY_AUTO */
+    else gy__c.ovl[i].z = gy__c.ztop++;
+    gy__c.novl++; gy__c.nband++;
+    return i;
+}
+/* the gate for an overlay: its own lock flags, refused by name ("Locked: Find" for "Find##2") */
+static int gy__ovl_may(int o, int flags) {
+    if (!(gy__c.ovl[o].lock & flags)) return 1;
+    return gy__refuse_txt(gy__c.ovl[o].title, NULL);
+}
+
+/* --- ranks: they change only in gy_begin (before anything is drawn) and at the very end of gy_end -- */
+static void gy__ovl_raise(int o) {
+    gy__ovl *v = &gy__c.ovl[o];
+    int i, z0 = v->z, top = -1;
+    if (!GY__BAND(v) || z0 < 0) return;
+    for (i = 0; i < GY__OVL; i++) {
+        gy__ovl *p = &gy__c.ovl[i];
+        if (i == o || !GY__BAND(p) || p->z < 0) continue;
+        if (p->z > z0) p->z--;
+        if (p->z > top) top = p->z;
+    }
+    if (top + 1 > z0) v->z = top + 1;
+}
+static void gy__ovl_raise_later(int o) {      /* everywhere else: applied in gy_end, shown on the next frame */
+    if (gy__c.nraise < 4) gy__c.raise_q[gy__c.nraise++] = o; else gy__c.raise_q[3] = o;
+    gy__ask(1);
+}
+GY__SMALL static void gy__ovl_ranks(void) {   /* holes closed, pending slots ranked in order, the raise queue applied */
+    int ord[GY__OVL], n = 0, i, j;
+    for (i = 0; i < GY__OVL; i++) if (GY__BAND(&gy__c.ovl[i]) && gy__c.ovl[i].z >= 0) ord[n++] = i;
+    for (i = 1; i < n; i++) { int t = ord[i]; for (j = i; j > 0 && gy__c.ovl[ord[j - 1]].z > gy__c.ovl[t].z; j--) ord[j] = ord[j - 1]; ord[j] = t; }
+    for (i = 0; i < n; i++) gy__c.ovl[ord[i]].z = i;
+    for (i = 0; i < gy__c.npend; i++) gy__c.ovl[gy__c.pend[i]].z = n++;
+    gy__c.npend = 0;
+    for (i = 0; i < gy__c.nraise; i++) { int o = gy__c.raise_q[i]; if (o >= 0 && o < GY__OVL) gy__ovl_raise(o); }
+    gy__c.nraise = 0; gy__memset(gy__c.raise_q, 0, sizeof gy__c.raise_q);
+    gy__c.rank_holes = 0; gy__c.nband = gy__c.ztop = n;
+}
+
+/* --- geometry ------------------------------------------------------------------------------------ */
+/* the move limits on a DIP rect R (x, y, w, h): three rows of the card stay inside left and right,
+   the title bar inside top and bottom */
+static void gy__ovl_keep(float *R) {
+    float sc = gy__c.scale, aw = (float)gy__c.w / sc, ah = (float)gy__c.h / sc, keep = 3.0f * (float)GY__S.row_h / sc;
+    float w = gy__minf(gy__maxf(R[2], (float)GY__S.tile_w / sc), aw);
+    if (R[0] > aw - keep) R[0] = aw - keep;
+    if (R[0] < keep - w) R[0] = keep - w;
+    if (R[1] > ah - (float)GY__S.title / sc) R[1] = ah - (float)GY__S.title / sc;
+    if (R[1] < 0) R[1] = 0;
+}
+/* the px rect drawn for a DIP rect: clamped (the DIPs are never written), each edge rounded so
+   neighbours never gap. minh: the height has the tile minimum (not for content-sized cards) */
+static gy__ir gy__ovl_px(float x, float y, float w, float h, int minh) {
+    float sc = gy__c.scale, aw = (float)gy__c.w / sc, ah = (float)gy__c.h / sc, R[4];
+    gy__ir r;
+    w = gy__minf(gy__maxf(w, (float)GY__S.tile_w / sc), aw);
+    h = gy__minf(minh ? gy__maxf(h, (float)GY__S.tile_h / sc) : h, ah);
+    R[0] = x; R[1] = y; R[2] = w; R[3] = h;
+    gy__ovl_keep(R);
+    r.x = gy__rnd(R[0] * sc); r.y = gy__rnd(R[1] * sc);
+    r.w = gy__rnd((R[0] + w) * sc) - r.x; r.h = gy__rnd((R[1] + h) * sc) - r.y;
+    return r;
+}
+static gy__ir gy__ovl_body(gy__ir r) {         /* under the title, inset as a tile's body is */
+    r.y += GY__S.title + GY__S.pad / 2; r.h -= GY__S.title + GY__S.pad;
+    r.x += GY__S.pad; r.w -= 2 * GY__S.pad;
+    return r;
+}
+static int gy__clip_push0(gy__ir r) {          /* a clip against the whole window (clip 0), never the caller's */
+    gy__ir p = gy__c.clips[0], q;
+    q.x = gy__maxi(p.x, r.x); q.y = gy__maxi(p.y, r.y);
+    q.w = gy__maxi(0, gy__mini(p.x + p.w, r.x + r.w) - q.x); q.h = gy__maxi(0, gy__mini(p.y + p.h, r.y + r.h) - q.y);
+    if (gy__c.nclips >= 256) return 0;
+    gy__c.clips[gy__c.nclips] = q;
+    return gy__c.nclips++;
+}
+static LPCWSTR gy__ovl_shape(int e) {
+    if (e == 5 || e == 10) return (LPCWSTR)IDC_SIZENWSE;
+    if (e == 6 || e == 9) return (LPCWSTR)IDC_SIZENESW;
+    return (e & 3) ? (LPCWSTR)IDC_SIZEWE : (LPCWSTR)IDC_SIZENS;
+}
+
+/* --- the drag: title bar and grips --------------------------------------------------------------- */
+/* Esc, a lock added mid-drag, a modal opening, capture or focus loss: the rect goes back to where the
+   drag began. A window's rect is the app's (*r), so outside its begin it is asked for (kq & 2) */
+GY__SMALL static void gy__ovl_cancel(void) {
+    int o = gy__c.odrag;
+    gy__ovl *v;
+    if (o < 0) return;
+    v = &gy__c.ovl[o];
+    if (v->kind == GY__O_WIN) v->kq |= 2;
+    else if (v->kind == GY__O_MODAL) { v->x = gy__c.odrag_r0[0]; v->y = gy__c.odrag_r0[1]; }
+    gy__ovl_drag_end(o);
+    gy__ask(1);
+}
+/* slot o's title drag and grips, at its layer, before it is drawn. R: its DIP rect (the app's *r for
+   a window, a copy for a modal), r: its px rect, closew: the close button's width at the title's
+   right end, grips: the edges that may be gripped (1 left 2 right 4 top 8 bottom). 1 when R changed */
+GY__SMALL static int gy__ovl_drag(int o, float *R, gy__ir r, int closew, int grips) {
+    gy__ovl *v = &gy__c.ovl[o];
+    int sp = GY__S.split, e = 0;
+    gy__ir tb = { r.x, r.y, r.w - closew, GY__S.title };
+    if (gy__c.odrag == o) {
+        int mv = gy__c.odrag_edge == 0, px = gy__mxr(), py = gy__myr(), lim = gy__dip(4);
+        float sc = gy__c.scale, dx = (float)(px - gy__c.odrag_x0) / sc, dy = (float)(py - gy__c.odrag_y0) / sc;
+        float tw = (float)GY__S.tile_w / sc, th = (float)GY__S.tile_h / sc;
+        const float *q = gy__c.odrag_r0;
+        if (!gy__ovl_may(o, mv ? GY_LOCK_MOVE : GY_LOCK_SIZE) || gy__take_key_raw(GY_KEY_ESC, 0)) {   /* locked since, or Esc */
+            gy__memcpy(R, q, sizeof gy__c.odrag_r0);
+            gy__ovl_drag_end(o);
+            gy__ask(1);
+            return 1;
+        }
+        if (!gy__c.odrag_on && (px - gy__c.odrag_x0 > lim || gy__c.odrag_x0 - px > lim || py - gy__c.odrag_y0 > lim || gy__c.odrag_y0 - py > lim))
+            gy__c.odrag_on = 1;
+        if (gy__c.odrag_on) {
+            gy__c.active = gy__id3(GY__K_ODRAG, o, 0);
+            if (mv) { R[0] = q[0] + dx; R[1] = q[1] + dy; gy__ovl_keep(R); }
+            else {
+                int ed = gy__c.odrag_edge;
+                if (ed & 1) { float w = gy__maxf(q[2] - dx, tw); R[0] = q[0] + q[2] - w; R[2] = w; }
+                if (ed & 2) R[2] = gy__maxf(q[2] + dx, tw);
+                if (ed & 4) { float h = gy__maxf(q[3] - dy, th); R[1] = q[1] + q[3] - h; R[3] = h; }
+                if (ed & 8) R[3] = gy__maxf(q[3] + dy, th);
+                if (gy__c.hwnd) gy__cursor(gy__ovl_shape(ed));
+            }
+        }
+        if (gy__c.released[0] || !gy__c.down[0]) gy__ovl_drag_end(o);
+        return gy__c.odrag_on;
+    }
+    if (gy__c.odrag >= 0 || (gy__c.active && !gy__c.pressed[0])) return 0;
+    if (grips) {
+        if ((grips & 1) && gy__hit_ok((gy__ir){ r.x, r.y, sp, r.h })) e |= 1;
+        else if ((grips & 2) && gy__hit_ok((gy__ir){ r.x + r.w - sp, r.y, sp, r.h })) e |= 2;
+        if ((grips & 4) && gy__hit_ok((gy__ir){ r.x, r.y, r.w, sp })) e |= 4;
+        else if ((grips & 8) && gy__hit_ok((gy__ir){ r.x, r.y + r.h - sp, r.w, sp })) e |= 8;
+        if (e && !(v->lock & GY_LOCK_SIZE) && gy__c.hwnd) gy__cursor(gy__ovl_shape(e));   /* a locked edge: no resize arrows */
+    }
+    if (!gy__c.pressed[0]) return 0;
+    if (e && (v->lock & GY_LOCK_SIZE)) {       /* a locked grip: on the title it is the title's; else the note */
+        if (!gy__hit_ok(tb)) { (void)gy__ovl_may(o, GY_LOCK_SIZE); return 0; }
+        e = 0;
+    }
+    if (!e && (!gy__hit_ok(tb) || !gy__ovl_may(o, GY_LOCK_MOVE))) return 0;
+    gy__c.odrag = o; gy__c.odrag_edge = e; gy__c.odrag_on = 0;
+    gy__c.odrag_x0 = gy__mxr(); gy__c.odrag_y0 = gy__myr();
+    gy__memcpy(gy__c.odrag_r0, R, sizeof gy__c.odrag_r0);
+    return 0;
+}
+
+/* --- the card ------------------------------------------------------------------------------------ */
+/* slot o's card at px rect r on the current layer: shadow, panel, title bar, title, padlock, focus
+   outline; the close button when closable (1 when it was clicked) */
+GY__SMALL static int gy__ovl_card(int o, gy__ir r, gy_color tcol, int closable) {
+    static const char lockch[] = "\xf0\x9f\x94\x92";   /* a padlock after a locked card's title */
+    gy__ovl *v = &gy__c.ovl[o];
+    int t = GY__S.title, ln = GY__S.line, foc = gy__c.ofocus == o, cw = closable ? t : 0, x = r.x + GY__S.pad, room, tw, hit = 0;
+    gy__ir tr = { r.x, r.y, r.w, t };
+    if (GY__T.shadow && !gy__c.high_contrast) gy__box((gy__ir){ r.x + 2 * ln, r.y + 3 * ln, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+    gy__box(r, GY__T.panel, foc ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)(foc ? 2 * ln : ln));
+    gy__box((gy__ir){ r.x + 2 * ln, r.y + 2 * ln, r.w - 4 * ln, t - 2 * ln }, GY__T.card, 0, (float)gy__maxi(0, GY__S.radius - ln), 0);
+    room = r.w - 2 * GY__S.pad - cw - (v->lock ? gy__text_w(lockch, NULL) + GY__S.gap : 0);
+    tw = gy__label_cut(x, gy__text_y(tr), gy__maxi(0, room), v->title, NULL, tcol, tr, v->id);
+    if (v->lock) gy__draw_text_n(x + tw + GY__S.gap, gy__text_y(tr), lockch, NULL, GY__T.text_dim);
+    if (closable) {
+        int hot, held;
+        gy__ir cb = { r.x + r.w - t, r.y, t, t };
+        hit = gy__button_logic(gy__id3(GY__K_WCLOSE, o, 0), cb, &hot, &held);
+        (void)held;
+        gy__draw_icon(GY__I_CLOSE, cb.x + (cb.w - GY__S.check) / 2, cb.y + (cb.h - GY__S.check) / 2, GY__S.check, hot ? GY__T.text : GY__T.text_dim);
+    }
+    return hit;
+}
+/* the top GY__L_WIN lay (-1: none), and its pop: lays above it, its id, its layer */
+static int gy__win_lay_top(void) {
+    int i;
+    for (i = gy__c.nlay - 1; i > 0; i--) if (gy__c.lay[i].kind == GY__L_WIN) return i;
+    return -1;
+}
+static void gy__win_pop(int w) {
+    gy__c.layer = gy__c.lay[w].prev_layer;
+    gy__c.id_depth = gy__c.lay[w].top;
+    gy__c.nlay = w;
+}
+GY__SMALL static void gy__win_close_open(const char *where) {   /* gy_tile and gy_end: every body left open is an error */
+    int w;
+    while ((w = gy__win_lay_top()) >= 0) { gy__set_error("GUICy: gy_window_begin without gy_window_end", where); gy__win_pop(w); }
+}
+static gy__lay *gy__win_lay(int o, gy__ir r, int from) {   /* the body's lay; its clip is the card's until the title is done */
+    gy__lay *l = gy__lay_push(GY__L_WIN, gy__ovl_body(r), gy__clip_push0(r));
+    l->prev_layer = from; l->id = gy__c.ovl[o].id; l->tail = o; l->top = gy__c.id_depth;
+    return l;
+}
+static void gy__win_body(gy__lay *l, gy__ir r) {   /* widgets next: clipped under the title, ids under the slot's */
+    l->clip = gy__clip_push0((gy__ir){ r.x, r.y + GY__S.title, r.w, r.h - GY__S.title });
+    if (gy__c.id_depth < 32) gy__c.id_stack[gy__c.id_depth++] = l->id;
+}
+static void gy__ovl_measure(int o, int w) {   /* a content-sized card: the height its widgets took (two passes) */
+    int c = gy__lay_bottom(&gy__c.lay[w]) - gy__c.ovl[o].body.y + GY__S.pad;
+    if (c != gy__c.ovl[o].content_h) { gy__c.ovl[o].content_h = c; gy__ask(2); }
+}
+
+/* --- inner windows ------------------------------------------------------------------------------- */
+static gy__ir gy__win_rect(const gy__ovl *v, const gy_rect *r, int autoh) {
+    float h = autoh ? (float)(GY__S.title + (v->content_h > 0 ? v->content_h : 3 * GY__S.row_h)) / gy__c.scale : r->h;
+    return gy__ovl_px(r->x, r->y, r->w, h, !autoh);
+}
+GY__SMALL int gy_window_begin(const char *title, int *open, gy_rect *r, int flags) {
+    uint32_t id;
+    int o, lk = flags & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE), autoh = (flags & GY_WIN_AUTO_H) != 0, from, closable;
+    gy__ovl *v;
+    gy__ir R;
+    gy__lay *l;
+    float sc, tw, th;
+    if (!gy__init() || !title || !r) return 0;
+    id = gy__hash(title, 0x0E1Au);
+    o = gy__ovl_find(id, GY__O_WIN);
+    if (gy__c.layer >= GY__LAY_MODAL) {        /* inside a modal's body (or a popup there), or inside a popup */
+        gy__set_error(gy__c.kgate ? "GUICy: gy_window_begin inside a modal: open a nested gy_modal_open instead" : "GUICy: gy_window_begin inside a popup", title);
+        if (o >= 0) gy__ovl_free(o);
+        return 0;
+    }
+    if (o >= 0) {                              /* this begin's flags first: every request below is judged by them */
+        v = &gy__c.ovl[o];
+        v->lock = lk; v->flags = flags | (open ? GY__WIN_CLOSE_BTN : 0);
+        if (v->kq & 1) { if (open && !(lk & GY_LOCK_CLOSE)) *open = 0; v->kq &= ~1; }
+    }
+    if (open && !*open) { if (o >= 0) gy__ovl_free(o); return 0; }   /* closed: no slot, no rank, no Tab stop */
+    if (o < 0) {
+        if ((o = gy__ovl_new_band(id, title)) < 0) return 0;
+        v = &gy__c.ovl[o];
+        v->lock = lk; v->flags = flags | (open ? GY__WIN_CLOSE_BTN : 0);
+    }
+    v = &gy__c.ovl[o];
+    v->seen = gy__c.frames;
+    gy__ovl_title(v, title);
+    if (v->z < 0) return 0;                    /* pending: it shows on the next frame */
+    sc = gy__c.scale; tw = (float)GY__S.tile_w / sc; th = (float)GY__S.tile_h / sc;
+    if (r->w <= 0) { r->w = 320; r->h = 240; r->x = ((float)gy__c.w / sc - 320) / 2; r->y = ((float)gy__c.h / sc - 240) / 2; }
+    if (v->kq & 2) { r->x = gy__c.odrag_r0[0]; r->y = gy__c.odrag_r0[1]; r->w = gy__c.odrag_r0[2]; r->h = gy__c.odrag_r0[3]; v->kq &= ~2; }
+    if ((v->kdx != 0 || v->kdy != 0) && !(lk & GY_LOCK_MOVE)) { r->x += v->kdx; r->y += v->kdy; gy__ovl_keep(&r->x); }
+    if ((v->kdw != 0 || v->kdh != 0) && !(lk & GY_LOCK_SIZE)) { r->w = gy__maxf(tw, r->w + v->kdw); if (!autoh) r->h = gy__maxf(th, r->h + v->kdh); }
+    v->kdx = v->kdy = v->kdw = v->kdh = 0;
+    from = gy__c.layer;
+    gy__c.layer = 1 + v->z;
+    closable = open && !(lk & GY_LOCK_CLOSE);
+    R = gy__win_rect(v, r, autoh);
+    if (gy__ovl_drag(o, &r->x, R, closable ? GY__S.title : 0, autoh ? 3 : 15)) R = gy__win_rect(v, r, autoh);
+    v->x = r->x; v->y = r->y; v->w = r->w; v->h = r->h;
+    v->r = R; v->body = gy__ovl_body(R);
+    l = gy__win_lay(o, R, from);
+    if (gy__ovl_card(o, R, GY__T.text, closable) && gy__ovl_may(o, GY_LOCK_CLOSE)) { *open = 0; gy__ask(1); }
+    gy__block_own(R, o);
+    gy__win_body(l, R);
+    return 1;
+}
+void gy_window_end(void) {
+    int w = gy__win_lay_top(), o;
+    if (w < 0) { gy__set_error("GUICy: gy_window_end without gy_window_begin", NULL); return; }
+    o = gy__c.lay[w].tail;
+    if (gy__c.ovl[o].kind == GY__O_WIN && gy__c.ovl[o].id == gy__c.lay[w].id && (gy__c.ovl[o].flags & GY_WIN_AUTO_H)) gy__ovl_measure(o, w);
+    gy__win_pop(w);
+}
+void gy_window_raise(const char *title) {
+    int o;
+    if (!gy__init() || !title) return;
+    if ((o = gy__ovl_find(gy__hash(title, 0x0E1Au), GY__O_WIN)) >= 0) gy__ovl_raise_later(o);
+}
+
+/* --- modals -------------------------------------------------------------------------------------- */
+static void gy__modal_regate(void) { gy__c.kgate = gy__c.nmodal ? GY__LAY_MODAL + gy__c.nmodal - 1 : 0; }
+GY__SMALL static void gy__modal_pop(void) {   /* close the top modal: its slot, the gate, the focus from before it */
+    int n, o;
+    if (!gy__c.nmodal) return;
+    n = --gy__c.nmodal;
+    if ((o = gy__ovl_find(gy__c.modal[n], GY__O_MODAL)) >= 0) gy__ovl_free(o);
+    gy__c.kfocus = gy__c.modal_kf[n]; gy__c.kvis = gy__c.modal_kvis[n];
+    gy__c.modal[n] = 0; gy__c.modal_kf[n] = 0; gy__c.modal_kvis[n] = 0;
+    gy__modal_regate();
+    gy__c.focus = 0; gy__c.modal_enter = 0; gy__c.modal_first = 0;
+    gy__ask(2);
+}
+GY__SMALL void gy_modal_open(const char *id) {
+    uint32_t h;
+    int i, o;
+    gy__ovl *v;
+    if (!gy__init() || !id) return;
+    h = gy__hash(id, 0x0E1Au);
+    for (i = 0; i < gy__c.nmodal; i++)
+        if (gy__c.modal[i] == h) { if ((o = gy__ovl_find(h, GY__O_MODAL)) >= 0) gy__c.ovl[o].seen = gy__c.frames; return; }
+    if (gy__c.nmodal >= GY__MODALS) { gy__set_error("GUICy: 4 modals at most", id); return; }
+    for (o = GY__OVL; o < GY__OVL + GY__MODALS && gy__c.ovl[o].kind != GY__O_FREE; o++) {}
+    if (o == GY__OVL + GY__MODALS) { gy__set_error("GUICy: 4 modals at most", id); return; }
+    v = &gy__c.ovl[o];
+    gy__memset(v, 0, sizeof *v);
+    v->kind = GY__O_MODAL; v->id = h; v->z = gy__c.nmodal; v->shown = 1; v->seen = gy__c.frames;   /* seen: it lives through this gy_end */
+    v->x = v->y = GY__CENTRED;
+    gy__ovl_title(v, id);
+    gy__c.novl++;
+    gy__c.modal[gy__c.nmodal] = h; gy__c.modal_kf[gy__c.nmodal] = gy__c.kfocus; gy__c.modal_kvis[gy__c.nmodal] = (unsigned char)gy__c.kvis;
+    gy__c.nmodal++;
+    gy__c.popup_id = 0;                        /* every popup closes: combo, context and edit menus, split list, », gy_popup */
+#ifdef GUICY_TILING_FULL
+    gy__c.umenu = gy__c.umact = 0;
+#endif
+    if (gy__c.fold_row) {                      /* P1's » menu */
+        for (i = 0; i < GY__IROWS; i++) if (gy__c.irows[i].seen && gy__c.irows[i].id == gy__c.fold_row) gy__c.irows[i].fold_open = 0;
+        gy__c.fold_row = 0;
+    }
+    gy__c.fold_kf = gy__c.fold_first = 0;
+    gy__c.active = 0;                          /* every drag ends: dividers, sliders, knobs, a held repeat, a text drag */
+    gy__ovl_cancel();
+    if (gy__c.tdrag >= 0) {                    /* the title drag (T1: gy__drop_cancel) */
+        gy__c.tdrag = -1;
+#ifdef GUICY_TILING_FULL
+        gy__ucancel();                         /* its press opened an undo step */
+#endif
+    }
+    gy__c.focus = 0;
+    gy__modal_regate();                        /* now: every later widget of this frame is under the gate */
+    gy__c.nkf = 0; gy__c.modal_first = 1; gy__c.modal_enter = 0;
+    gy__ask(2);
+}
+static gy_color gy__scrim(void) {              /* the dim: the theme's shadow; in high contrast GRAYTEXT at 50 % */
+    if (gy__c.high_contrast) {
+        gy_color c = gy__sys(COLOR_GRAYTEXT);
+        return 0x80000000u | gy__div255(((c >> 16) & 255) * 128) << 16 | gy__div255(((c >> 8) & 255) * 128) << 8 | gy__div255((c & 255) * 128);
+    }
+    return GY__T.shadow;
+}
+GY__SMALL int gy_modal_begin(const char *id, const char *title, float w, int flags) {
+    uint32_t h;
+    int i, o, from;
+    gy__ovl *v;
+    gy__ir R;
+    gy__lay *l;
+    float sc, R4[4];
+    if (!gy__init() || !id) return 0;
+    h = gy__hash(id, 0x0E1Au);
+    for (i = 0; i < gy__c.nmodal && gy__c.modal[i] != h; i++) {}
+    if (i == gy__c.nmodal || (o = gy__ovl_find(h, GY__O_MODAL)) < 0) return 0;
+    v = &gy__c.ovl[o];
+    v->seen = gy__c.frames; v->lock = flags & (GY_LOCK_MOVE | GY_LOCK_CLOSE); v->flags = flags;
+    gy__ovl_title(v, title ? title : id);
+    if (i == gy__c.nmodal - 1) gy__c.modal_accent = 0;
+    sc = gy__c.scale;
+    R4[2] = w > 0 ? w : 360;
+    R4[3] = (float)(GY__S.title + (v->content_h > 0 ? v->content_h : 3 * GY__S.row_h)) / sc;
+    if (v->x == GY__CENTRED) { R4[0] = ((float)gy__c.w / sc - R4[2]) / 2; R4[1] = ((float)gy__c.h / sc - R4[3]) / 2; }
+    else { R4[0] = v->x; R4[1] = v->y; }
+    from = gy__c.layer;
+    gy__c.layer = GY__LAY_MODAL + v->z;
+    R = gy__ovl_px(R4[0], R4[1], R4[2], R4[3], 0);
+    if (gy__ovl_drag(o, R4, R, (v->lock & GY_LOCK_CLOSE) ? 0 : GY__S.title, 0)) { v->x = R4[0]; v->y = R4[1]; R = gy__ovl_px(R4[0], R4[1], R4[2], R4[3], 0); }
+    v->w = R4[2]; v->h = R4[3]; v->r = R; v->body = gy__ovl_body(R);
+    {   int keep = GY__L.clip;                 /* the scrim: one box over the whole window, on the modal's layer */
+        gy_color s = gy__scrim();
+        GY__L.clip = 0;
+        if (s) gy__box((gy__ir){ 0, 0, gy__c.w, gy__c.h }, s, 0, 0, 0);
+        GY__L.clip = keep;
+    }
+    l = gy__win_lay(o, R, from);
+    if (gy__ovl_card(o, R, GY__T.heading, !(v->lock & GY_LOCK_CLOSE)) && i == gy__c.nmodal - 1) {   /* its close button */
+        gy__win_pop(gy__c.nlay - 1);
+        gy__modal_pop();
+        return 0;
+    }
+    gy__win_body(l, R);
+    return 1;
+}
+void gy_modal_end(void) {
+    int w = gy__win_lay_top(), o, close = 0;
+    gy__ovl *v;
+    if (w < 0) { gy__set_error("GUICy: gy_modal_end without gy_modal_begin", NULL); return; }
+    o = gy__c.lay[w].tail; v = &gy__c.ovl[o];
+    if (v->kind == GY__O_MODAL && v->id == gy__c.lay[w].id) {
+        gy__ovl_measure(o, w);
+        if (gy__c.nmodal && gy__c.modal[gy__c.nmodal - 1] == v->id && gy__c.layer == gy__c.kgate) {   /* still the top: Esc, Enter */
+            if (gy__take_key(GY_KEY_ESC, 0)) { if (v->lock & GY_LOCK_CLOSE) (void)gy__refuse_txt(v->title, NULL); else close = 1; }
+            if (gy__take_key(GY_KEY_ENTER, 0)) { gy__c.modal_enter = gy__c.modal_accent; gy__ask(1); }
+        }
+    }
+    gy__win_pop(w);
+    if (close) gy__modal_pop();
+}
+void gy_modal_close(void) { gy__modal_pop(); }
+
+/* --- frame passes -------------------------------------------------------------------------------- */
+/* gy_begin, on a press with no modal: the band slot under the mouse with the highest layer comes to
+   the front and gets the focus; a press on a popup moves nothing; a press on no overlay: the layout */
+GY__SMALL static void gy__ovl_press(void) {
+    int i, best = -1, bl = 0;
+    if (gy__c.nmodal) return;
+    if (gy__c.nblk_ovl_prev)
+        for (i = 0; i < gy__c.nblock_prev; i++) {
+            int own = gy__c.block_own_prev[i], L;
+            if (!gy__at(gy__c.block_prev[i])) continue;
+            if (own < 0) return;               /* the press is a popup's */
+            L = gy__blk_layer(own);
+            if (L > bl && own < GY__OVL) { bl = L; best = own; }
+        }
+    if (best >= 0) { if (gy__c.ofocus != best) gy__c.ocycle = 0; gy__ovl_raise(best); gy__c.ofocus = best; }
+    else { gy__c.ofocus = -1; gy__c.ocycle = 0; }
+}
+GY__SMALL static void gy__ovl_eat_keys(void) {   /* under a modal, during a window drag: every bound tile key reaches nobody */
+    int a, k;
+    for (a = 0; a < GY__TA_COUNT; a++) if ((k = gy__c.tkeys[a]) != 0) while (gy__take_key_raw(k & 0xFFFF, k >> 16)) {}
+}
+static int gy__key_peek(int key, int mods) {
+    int i;
+    for (i = 0; i < gy__c.nkev; i++) if (!gy__c.kev[i].used && gy__c.kev[i].key == key && gy__c.kev[i].mods == mods) return 1;
+    return 0;
+}
+/* window_focus: the layout, then the shown windows from the top down, then the layout again */
+GY__SMALL static void gy__ovl_cycle(void) {
+    int L[GY__OVL], n = 0, i, j, k;
+    for (i = 0; i < GY__OVL; i++) if (GY__BAND(&gy__c.ovl[i]) && gy__c.ovl[i].shown && gy__c.ovl[i].z >= 0) L[n++] = i;
+    for (i = 1; i < n; i++) { int t = L[i]; for (j = i; j > 0 && gy__c.ovl[L[j - 1]].z < gy__c.ovl[t].z; j--) L[j] = L[j - 1]; L[j] = t; }
+    k = gy__c.ofocus < 0 ? 0 : gy__c.ocycle + 1;   /* each step raised the last one, so the next is at place k */
+    if (k >= n) { gy__c.ofocus = -1; gy__c.ocycle = 0; gy__ask(1); return; }
+    gy__c.ofocus = L[k]; gy__c.ocycle = k; gy__c.ofirst = L[k] + 1;
+    gy__ovl_raise_later(L[k]);
+}
+/* gy_begin, after the zoom keys: the overlay keys, read from the tile bindings (so they rebind too) */
+GY__SMALL static void gy__ovl_keys(void) {
+    static const int d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+    int a, k, o;
+    gy__ovl *v;
+    if (gy__c.nmodal || gy__c.odrag_on) { gy__ovl_eat_keys(); return; }
+    if (gy__c.focus) return;                   /* a field has the keys (as gy__tile_keys) */
+    k = gy__c.tkeys[GY__TA_WINDOW_FOCUS];
+    if (k && gy__take_key_raw(k & 0xFFFF, k >> 16)) gy__ovl_cycle();
+    o = gy__c.ofocus;
+    if (o < 0 || gy__c.ovl[o].kind != GY__O_WIN) return;
+    v = &gy__c.ovl[o];
+    for (a = 0; a < GY__TA_COUNT; a++) {
+        k = gy__c.tkeys[a];
+        if (!k || a == GY__TA_WINDOW_FOCUS || a == GY__TA_RESET || (a == GY__TA_TABMENU && gy__test_no_more)) continue;
+#ifdef GUICY_TILING_FULL
+        if (a == GY__TA_UNDO || (a == GY__TA_LOCK && !gy__c.user_lock_ok)) continue;
+#endif
+        if (a <= GY__TA_FOCUS_D) {             /* back to the layout; the key acts there as usual */
+            if (gy__key_peek(k & 0xFFFF, k >> 16)) { gy__c.ofocus = -1; gy__c.ocycle = 0; gy__ask(1); return; }
+            continue;
+        }
+        if (!gy__take_key_raw(k & 0xFFFF, k >> 16)) continue;
+        if (a >= GY__TA_SWAP_L && a <= GY__TA_SWAP_D) {
+            if (gy__ovl_may(o, GY_LOCK_MOVE)) { v->kdx += 16.0f * (float)d[a - GY__TA_SWAP_L][0]; v->kdy += 16.0f * (float)d[a - GY__TA_SWAP_L][1]; gy__ask(1); }
+        } else if (a == GY__TA_GROW || a == GY__TA_SHRINK) {
+            if (gy__ovl_may(o, GY_LOCK_SIZE)) { float s = a == GY__TA_GROW ? 16.0f : -16.0f; v->kdw += s; v->kdh += s; gy__ask(1); }
+        } else if (a == GY__TA_CLOSE) {
+            if ((v->flags & GY__WIN_CLOSE_BTN) && gy__ovl_may(o, GY_LOCK_CLOSE)) { v->kq |= 1; gy__ask(1); }
+        }                                      /* zoom, flip, next_tab, tab_menu (full: lock): eaten */
+    }
+}
+/* gy_end, before the settle: every window and modal not begun this frame goes (a modal at any depth
+   of the stack), then the ranks close up */
+GY__SMALL static void gy__ovl_end(void) {
+    int i, j, rm = 0;
+    if (!gy__c.novl && !gy__c.nraise && !gy__c.rank_holes && !gy__c.npend) return;
+    for (i = 0; i < GY__OVL; i++) if (gy__c.ovl[i].kind == GY__O_WIN && gy__c.ovl[i].seen != gy__c.frames) gy__ovl_free(i);
+    for (i = 0; i < gy__c.nmodal;) {
+        int o = gy__ovl_find(gy__c.modal[i], GY__O_MODAL);
+        if (o >= 0 && gy__c.ovl[o].seen == gy__c.frames) { i++; continue; }
+        rm = 1;
+        if (i == gy__c.nmodal - 1) { gy__modal_pop(); break; }   /* the top one: as a close */
+        gy__c.modal_kf[i + 1] = gy__c.modal_kf[i]; gy__c.modal_kvis[i + 1] = gy__c.modal_kvis[i];   /* its focus record moves up */
+        for (j = i; j < gy__c.nmodal - 1; j++) {
+            gy__c.modal[j] = gy__c.modal[j + 1]; gy__c.modal_kf[j] = gy__c.modal_kf[j + 1]; gy__c.modal_kvis[j] = gy__c.modal_kvis[j + 1];
+        }
+        gy__c.nmodal--;
+        gy__c.modal[gy__c.nmodal] = 0; gy__c.modal_kf[gy__c.nmodal] = 0; gy__c.modal_kvis[gy__c.nmodal] = 0;
+        if (o >= 0) gy__ovl_free(o);
+        for (j = i; j < gy__c.nmodal; j++) { int p = gy__ovl_find(gy__c.modal[j], GY__O_MODAL); if (p >= 0) gy__c.ovl[p].z = j; }
+    }
+    if (rm) { gy__modal_regate(); gy__ask(2); }
+    gy__ovl_ranks();
+}
+/* the carry's hash of the overlay state (seen zeroed: every begin rewrites it) */
+static uint64_t gy__ovl_hash(void) {
+    uint64_t h = 0x452821E638D01377ull;
+    int i, k;
+    for (i = 0; i < GY__OVL + GY__MODALS; i++) {
+        gy__ovl v = gy__c.ovl[i];
+        const uint32_t *w = (const uint32_t *)(const void *)&v;
+        if (v.kind == GY__O_FREE) { h = gy__mix(h, 0); continue; }
+        v.seen = 0;
+        for (k = 0; k < (int)(sizeof v / 4); k++) h = gy__mix(h, w[k]);
+    }
+    h = gy__mix(h, (uint64_t)(uint32_t)gy__c.novl); h = gy__mix(h, (uint64_t)(uint32_t)gy__c.nband); h = gy__mix(h, (uint64_t)(uint32_t)gy__c.ztop);
+    for (i = 0; i < 4; i++) h = gy__mix(h, (uint64_t)(uint32_t)gy__c.raise_q[i]);
+    h = gy__mix(h, (uint64_t)(uint32_t)gy__c.nraise); h = gy__mix(h, (uint64_t)(uint32_t)gy__c.rank_holes); h = gy__mix(h, (uint64_t)(uint32_t)gy__c.npend);
+    for (i = 0; i < gy__c.npend; i++) h = gy__mix(h, (uint64_t)(uint32_t)gy__c.pend[i]);
+    for (i = 0; i < GY__MODALS; i++) { h = gy__mix(h, gy__c.modal[i]); h = gy__mix(h, gy__c.modal_kf[i]); h = gy__mix(h, gy__c.modal_kvis[i]); }
+    h = gy__mix(h, gy__c.modal_enter);
+    for (i = 0; i < 4; i++) { uint32_t b; gy__memcpy(&b, &gy__c.odrag_r0[i], 4); h = gy__mix(h, b); }
+    return h;
+}
+/* the band's invariants (tests and fuzz, outside a frame): 20 ranks, modals, gate, drag; 21 the focus */
+GY__SMALL GY__FN int gy__ovl_check(void) {
+    int seen[GY__OVL], i, nb = 0, nm = 0;
+    gy__memset(seen, 0, sizeof seen);
+    for (i = 0; i < GY__OVL; i++) {
+        const gy__ovl *v = &gy__c.ovl[i];
+        if (v->kind == GY__O_FREE) continue;
+        if (v->kind != GY__O_WIN || v->z < 0 || v->z >= GY__OVL || seen[v->z]++) return 20;
+        nb++;
+    }
+    if (nb != gy__c.nband || gy__c.ztop != gy__c.nband || gy__c.npend) return 20;
+    for (i = 0; i < nb; i++) if (!seen[i]) return 20;
+    for (i = GY__OVL; i < GY__OVL + GY__MODALS; i++) if (gy__c.ovl[i].kind != GY__O_FREE) { if (gy__c.ovl[i].kind != GY__O_MODAL) return 20; nm++; }
+    if (nm != gy__c.nmodal) return 20;
+    for (i = 0; i < gy__c.nmodal; i++) { int o = gy__ovl_find(gy__c.modal[i], GY__O_MODAL); if (o < 0 || gy__c.ovl[o].z != i) return 20; }
+    if (gy__c.kgate != (gy__c.nmodal ? GY__LAY_MODAL + gy__c.nmodal - 1 : 0)) return 20;
+    if (gy__c.odrag != -1 && (gy__c.odrag < 0 || gy__c.odrag >= GY__OVL + GY__MODALS || gy__c.ovl[gy__c.odrag].kind == GY__O_FREE)) return 20;
+    if (gy__c.novl != nb + nm) return 20;
+    if (gy__c.ofocus != -1 && (gy__c.ofocus < 0 || gy__c.ofocus >= GY__OVL + GY__MODALS || gy__c.ovl[gy__c.ofocus].kind == GY__O_FREE || !gy__c.ovl[gy__c.ofocus].shown)) return 21;
+    return 0;
+}
+#endif
 
 /* ================================================================================================
    W3: every button, slider and edit box (plans/w3.md)
@@ -4579,6 +5367,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
     hit = r; hit.w -= vshow || wrapf ? sb : 0; hit.h -= hshow ? sb : 0;   /* the box but its scroll bars */
     (void)gy__button_logic(id, hit, &hot, &held);
     if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
+    if (GY__IN_TOP_MODAL && gy__c.kfocus == id && gy__c.kvis && !gy__c.disabled) gy__c.focus = id;   /* W5 core: as a field */
     (void)gy__kfocus(id, r);
     if (gy__c.ktabbed == id && !gy__c.disabled) gy__c.focus = id;   /* a Tab here: the keys; the caret stays */
     if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_IBEAM);
@@ -4598,7 +5387,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
             d->anchor = t->ls[a]; d->caret = b < t->nls ? t->ls[b] : d->len;
         }
         st->i2 = (int)gy__c.now; moved = 1;
-    } else if (t->hold && gy__c.down[0] && t->clicks == 1 && !gy__c.disabled) {
+    } else if (t->hold && gy__c.down[0] && t->clicks == 1 && !gy__c.disabled && gy__c.layer >= GY__KGATE) {
         int my = gy__myr(), line;
         if (my < ta.y || my >= ta.y + ta.h) {  /* past an edge: one line every 50 ms */
             unsigned dt = gy__c.now - t->scroll_t;
@@ -4663,7 +5452,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
                 else if (k == GY_KEY_ENTER && ctrl) out |= GY_EDIT_ENTER;
                 else if (k == GY_KEY_ENTER) { if (!ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "\n", 1, 1); out |= GY_EDIT_CHANGED; moved = 1; } }
                 else if (k == GY_KEY_TAB && !m && (flags & GY_TEXT_TABS) && !ro) { d->caret = d->anchor = gy__tx_replace(t, d, a, b, "\t", 1, 6); out |= GY_EDIT_CHANGED; moved = 1; }
-                else if (k == GY_KEY_ESC) gy__c.focus = 0;
+                else if (k == GY_KEY_ESC) { if (GY__IN_TOP_MODAL) gy__c.kev[i].used = 0; else gy__c.focus = 0; }   /* W5 core: Esc closes the modal */
                 else gy__c.kev[i].used = ctrl ? 0 : 1;   /* other ctrl keys stay for the app */
                 if (gy__c.kev[i].used) st->i2 = (int)gy__c.now;
             }
@@ -5845,6 +6634,9 @@ GY__SMALL static void gy__tile_keys_default(void) {
     int k[GY__TA_COUNT] = { A | GY_KEY_LEFT, A | GY_KEY_RIGHT, A | GY_KEY_UP, A | GY_KEY_DOWN,
                             AS | GY_KEY_LEFT, AS | GY_KEY_RIGHT, AS | GY_KEY_UP, AS | GY_KEY_DOWN,
                             A | GY_KEY_PLUS, A | GY_KEY_MINUS, A | 'F', A | 'Z', A | 'W', A | 'T', AS | GY_KEY_BACK, AS | 'T'
+#ifndef GUICY_NO_OVERLAY
+                            , A | GY_KEY_F3
+#endif
 #ifdef GUICY_TILING_FULL
                             , A | 'L', A | GY_KEY_BACK
 #endif
@@ -5854,6 +6646,9 @@ GY__SMALL static void gy__tile_keys_default(void) {
 
 static const char *const gy__tkey_names[GY__TA_COUNT] = { "focus_left", "focus_right", "focus_up", "focus_down",
     "swap_left", "swap_right", "swap_up", "swap_down", "grow", "shrink", "flip", "zoom", "close", "next_tab", "reset", "tab_menu"
+#ifndef GUICY_NO_OVERLAY
+    , "window_focus"
+#endif
 #ifdef GUICY_TILING_FULL
     , "lock", "undo"
 #endif
@@ -6208,18 +7003,27 @@ static int gy__kneed(int p, int c, int d) {
     return gy__maxi(gy__tneed(c, d), (int)(gy__kfix(p, c, d) * gy__c.scale + 0.5f));
 }
 #endif
-/* a refusal: nothing changes; "Locked: <name>" for 2 s */
-GY__SMALL static int gy__refuse(int n) {
-    int l = gy__first_leaf(n);
-    char nm[GY__NAME_MAX + 1];
-    if (l >= 0) {
-        gy__tile *tl = &gy__c.tl[gy__c.tn[l].tabs[gy__c.tn[l].active]];
-        gy__memcpy(nm, tl->name, tl->nshow); nm[tl->nshow] = 0;
-    }
-    gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", l >= 0 ? nm : "the layout");
+/* a refusal by name: nothing changes; "Locked: <name>" for 2 s. s..end is the shown text (end NULL:
+   to the 0), 63 bytes at most (cut on a UTF-8 boundary); the note itself is cut to lock_msg as before */
+GY__SMALL static int gy__refuse_txt(const char *s, const char *end) {
+    char nm[64];
+    int n = 0;
+    while (s[n] && (!end || s + n < end) && n < 63) n++;
+    if (s[n] && (!end || s + n < end)) while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    gy__memcpy(nm, s, (size_t)n); nm[n] = 0;
+    gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", nm);
     gy__c.lock_t = gy__c.now;
     gy_animate(2000);
     return 0;
+}
+/* a refusal: nothing changes; "Locked: <name>" for 2 s */
+GY__SMALL static int gy__refuse(int n) {
+    int l = gy__first_leaf(n);
+    if (l >= 0) {
+        gy__tile *tl = &gy__c.tl[gy__c.tn[l].tabs[gy__c.tn[l].active]];
+        return gy__refuse_txt(tl->name, tl->name + tl->nshow);
+    }
+    return gy__refuse_txt("the layout", NULL);
 }
 /* the gate: may the user do what the flags guard to node n (and everything under it)? */
 static int gy__may(int n, int flags) {
@@ -7068,7 +7872,7 @@ GY__SMALL static void gy__udiv_end(void) {
 /* the pointer is on last frame's popup block (this menu, a combo list, G2's » list) */
 GY__SMALL static int gy__upop(void) {
     int i;
-    for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 1;
+    for (i = 0; i < gy__c.nblock_prev; i++) if (gy__c.block_own_prev[i] < 0 && gy__at(gy__c.block_prev[i])) return 1;   /* popups only */
     return 0;
 }
 enum { GY__UM_LOCK = 1, GY__UM_UNLOCK, GY__UM_CLOSE, GY__UM_UNDO };   /* T4 adds GY__UM_FLOAT */
@@ -7125,6 +7929,9 @@ GY__SMALL static void gy__umenu_run(void) {
 GY__SMALL static void gy__tile_keys(void) {
     int f = gy__c.tfocus, a, k, n, p;
     static const int dirs[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.kgate || gy__c.odrag_on) { gy__ovl_eat_keys(); return; }   /* W5 core: a modal opened mid-frame, a window drag */
+#endif
     if (gy__more_is_open()) {                  /* the list has the keys: every tile key is eaten, none runs */
         for (a = 0; a < GY__TA_COUNT; a++) { k = gy__c.tkeys[a]; if (k && !(a == GY__TA_TABMENU && gy__test_no_more)) (void)gy__take_key(k & 0xFFFF, k >> 16); }
         return;
@@ -7133,6 +7940,9 @@ GY__SMALL static void gy__tile_keys(void) {
     for (a = 0; a < GY__TA_COUNT; a++) {
         k = gy__c.tkeys[a];
         if (a == GY__TA_TABMENU && gy__test_no_more) continue;   /* --no-more: bound to none */
+#ifndef GUICY_NO_OVERLAY
+        if (a == GY__TA_WINDOW_FOCUS) continue;  /* gy_begin's (gy__ovl_keys) */
+#endif
 #ifdef GUICY_TILING_FULL
         if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* then Alt+L is the app's key */
 #endif
@@ -7395,9 +8205,9 @@ static void gy__tile_chrome(void) {
             if ((j = gy__more(&m)) >= 0) gy__tlist_pick(n, j);
         }
 #ifdef GUICY_TILING_FULL
-        if (gy__c.pressed[0] && gy__at(r) && !gy__upop()) gy__c.tfocus = n;   /* a press on a popup is not a press here */
+        if (gy__c.pressed[0] && gy__hit_ok(r) && !gy__upop()) gy__c.tfocus = n;   /* a press on a popup or a window is not a press here */
 #else
-        if (gy__c.pressed[0] && gy__at(r)) gy__c.tfocus = n;
+        if (gy__c.pressed[0] && gy__hit_ok(r)) gy__c.tfocus = n;   /* nor on a window (W5 core) */
 #endif
     }
 #ifdef GUICY_TILING_FULL
@@ -7411,7 +8221,7 @@ static void gy__tile_chrome(void) {
             gy__tnode *t = &gy__c.tn[n];
             gy__ir mid;
             int tint_layer = gy__c.layer;
-            if (!t->used || !t->leaf || n == from || !gy__tn_shown(n) || !gy__at(t->r)) continue;
+            if (!t->used || !t->leaf || n == from || !gy__tn_shown(n) || !gy__hit_ok(t->r)) continue;   /* not under a window */
             mid.x = t->r.x + t->r.w * 3 / 10; mid.y = t->r.y + t->r.h * 3 / 10; mid.w = t->r.w * 4 / 10; mid.h = t->r.h * 4 / 10;
             gy__c.layer = GY__LAY_TIP;
             {   uint32_t ac = GY__T.accent;     /* the accent at a quarter, premultiplied */
@@ -7456,6 +8266,10 @@ int gy_tile(const char *name) {
     gy__ir r;
     gy__lay *l;
     if (!gy__init()) return 0;
+#ifndef GUICY_NO_OVERLAY
+    gy__win_close_open("gy_tile");             /* W5 core: a window left open never swallows the next tile */
+#endif
+    gy__c.layer = GY__LAY_WIN;
     if (gy__c.ir_open) gy__items_close("gy_tile");
     gy__c.root_used = 1;                       /* P1: root docks come before the first tile */
     if (gy__c.in_tile && gy__c.nlay > 1) {     /* the tile before, with P1 docks or panes the app left open above it */
@@ -8023,8 +8837,10 @@ refuse:
     return 0;
 }
 
-static const char *const gy__key_names[] = { "Left", "Right", "Up", "Down", "Plus", "Minus", "Enter", "Esc", "Space", "Tab", "Home", "End", "PgUp", "PgDn", "Delete", "Backspace" };
-static const int gy__key_codes[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, GY_KEY_ENTER, GY_KEY_ESC, GY_KEY_SPACE, GY_KEY_TAB, GY_KEY_HOME, GY_KEY_END, GY_KEY_PGUP, GY_KEY_PGDN, GY_KEY_DELETE, GY_KEY_BACK };
+static const char *const gy__key_names[] = { "Left", "Right", "Up", "Down", "Plus", "Minus", "Enter", "Esc", "Space", "Tab", "Home", "End", "PgUp", "PgDn", "Delete", "Backspace",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12" };
+static const int gy__key_codes[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, GY_KEY_ENTER, GY_KEY_ESC, GY_KEY_SPACE, GY_KEY_TAB, GY_KEY_HOME, GY_KEY_END, GY_KEY_PGUP, GY_KEY_PGDN, GY_KEY_DELETE, GY_KEY_BACK,
+    GY_KEY_F1, GY_KEY_F2, GY_KEY_F3, GY_KEY_F4, GY_KEY_F5, GY_KEY_F6, GY_KEY_F7, GY_KEY_F8, GY_KEY_F9, GY_KEY_F10, GY_KEY_F11, GY_KEY_F12 };
 
 /* "focus_left=Alt+Left;swap_left=Alt+Shift+Left;..." ("none" = off) */
 GY__SMALL int gy_tile_keys_save(char *buf, int cap) {
@@ -8219,6 +9035,12 @@ static void gy__carry_take(gy__carry *c, int at_end) {
     h = gy__mix(h, 0x1F);
     for (i = 0; i < (int)sizeof gy__c.error && gy__c.error[i]; i++) h = gy__mix(h, (uint64_t)(unsigned char)gy__c.error[i]);
     c->banner = h;
+#ifndef GUICY_NO_OVERLAY
+    c->ovl = gy__ovl_hash();
+    c->ofocus = gy__c.ofocus; c->ofirst = gy__c.ofirst; c->kgate = gy__c.kgate; c->nmodal = gy__c.nmodal; c->modal_first = gy__c.modal_first;
+    c->odrag = gy__c.odrag; c->odrag_edge = gy__c.odrag_edge; c->odrag_on = gy__c.odrag_on; c->ocycle = gy__c.ocycle;
+    c->nblk_ovl = at_end ? gy__c.nblk_ovl_cur : gy__c.nblk_ovl_prev;
+#endif
     c->active = gy__c.active; c->focus = gy__c.focus; c->kfocus = gy__c.kfocus; c->popup_id = gy__c.popup_id;
     c->popup_owner = gy__c.popup_owner; c->tip_id = gy__c.tip_id; c->last_id = gy__c.last_id;
     c->kvis = gy__c.kvis; c->popup_x = gy__c.popup_x; c->popup_y = gy__c.popup_y; c->popup_kind = gy__c.popup_kind;
@@ -8235,8 +9057,8 @@ static void gy__carry_take(gy__carry *c, int at_end) {
     c->tip_since = gy__c.tip_since; c->lock_t = gy__c.lock_t;
     c->drag_v = gy__c.drag_v; c->fitz = gy__c.fitz; c->fit_want = gy__c.fit_want; c->giveway = gy__c.giveway;
     c->last = gy__c.last;
-    if (at_end) { c->nblock = gy__c.nblock_cur; gy__memcpy(c->block, gy__c.block_cur, sizeof c->block); }
-    else { c->nblock = gy__c.nblock_prev; gy__memcpy(c->block, gy__c.block_prev, sizeof c->block); }
+    if (at_end) { c->nblock = gy__c.nblock_cur; gy__memcpy(c->block, gy__c.block_cur, sizeof c->block); gy__memcpy(c->block_own, gy__c.block_own_cur, sizeof c->block_own); }
+    else { c->nblock = gy__c.nblock_prev; gy__memcpy(c->block, gy__c.block_prev, sizeof c->block); gy__memcpy(c->block_own, gy__c.block_own_prev, sizeof c->block_own); }
     gy__memcpy(c->lock_msg, gy__c.lock_msg, sizeof c->lock_msg);
     gy__memcpy(c->more_keys, gy__c.more_keys, sizeof c->more_keys);
 }
@@ -8265,14 +9087,17 @@ void gy_begin(void) {
         gy__c.nchars = j;
     }
     gy__zoom_keys();
+#ifndef GUICY_NO_OVERLAY
+    gy__ovl_keys();                            /* W5 core: Alt+F3 and the focused window's keys, also with no tiles */
+#endif
     if (gy__c.fit_want > 0 && gy__c.fit_want != gy__c.fitz) { gy__c.fitz = gy__c.fit_want; gy__scale_apply(); }   /* locks: too small */
     gy__c.ktabbed = 0;
     gy__c.nkf_prev = gy__c.nkf;
     gy__c.rclick_taken = 0;
     if (gy__c.nkf) {                           /* Tab / Shift+Tab: the next or previous widget of last frame */
         int tabs = gy__c.focus && gy__c.focus_kind == 2;   /* W3: a GY_TEXT_TABS box has the keys: plain Tab types */
-        int dir = gy__take_key(GY_KEY_TAB, tabs ? GY_MOD_CTRL : 0) ? 1 : gy__take_key(GY_KEY_TAB, GY_MOD_SHIFT)
-                  || (tabs && gy__take_key(GY_KEY_TAB, GY_MOD_CTRL | GY_MOD_SHIFT)) ? -1 : 0, i, n = gy__c.nkf;
+        int dir = gy__take_key_raw(GY_KEY_TAB, tabs ? GY_MOD_CTRL : 0) ? 1 : gy__take_key_raw(GY_KEY_TAB, GY_MOD_SHIFT)
+                  || (tabs && gy__take_key_raw(GY_KEY_TAB, GY_MOD_CTRL | GY_MOD_SHIFT)) ? -1 : 0, i, n = gy__c.nkf;
         if (dir) {
             for (i = 0; i < n && gy__c.kf[i] != gy__c.kfocus; i++) {}
             i = i == n ? (dir > 0 ? 0 : n - 1) : (i + dir + n) % n;
@@ -8324,6 +9149,10 @@ void gy_begin(void) {
 #endif
 #ifdef GUICY_TESTS
     gy__c.ntexts = 0;
+#endif
+#ifndef GUICY_NO_OVERLAY
+    gy__c.nblk_ovl_cur = 0;
+    if (gy__c.pressed[0] | gy__c.pressed[1]) gy__ovl_press();   /* before anything is drawn: ranks may change here */
 #endif
 }
 
@@ -8808,6 +9637,9 @@ void gy_end(void) {
         if (GY__L.kind == GY__L_DOCK) { gy_dock_end(); gy__set_error("gy_dock", "left open, no gy_dock_end"); }
         else { gy_split_end(); gy__set_error("gy_splitn", "left open, no gy_split_end"); }
     }
+#ifndef GUICY_NO_OVERLAY
+    gy__win_close_open("gy_end");              /* W5 core: a window or modal body left open */
+#endif
     while (gy__c.nlay > 1) gy__c.nlay--;       /* containers the app left open */
     gy__c.nsn = 0;
     if (gy__c.fold_row) {                      /* P1: the » menu closes on a click outside it, or when its row was not drawn */
@@ -8849,14 +9681,18 @@ void gy_end(void) {
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__c.popup_id && gy__c.pressed[0] | gy__c.pressed[1]) {
         int inside = 0;
-        for (i = 0; i < gy__c.nblock_cur; i++) if (gy__at(gy__c.block_cur[i])) inside = 1;
+        for (i = 0; i < gy__c.nblock_cur; i++) if (gy__c.block_own_cur[i] < 0 && gy__at(gy__c.block_cur[i])) inside = 1;   /* popups' only */
         if (!inside && gy__c.active != gy__c.popup_id) gy__c.popup_id = 0;
     }
     if (!gy__c.popup_used && gy__c.popup_id) gy__c.popup_id = 0;   /* nobody drew it this frame: it is gone */
     if (gy__c.pressed[0] && gy__c.focus && gy__c.focus_claimed != gy__c.focus) gy__c.focus = 0;
     if (!gy__c.tip_shown) gy__c.tip_id = 0;
     gy__memcpy(gy__c.block_prev, gy__c.block_cur, sizeof gy__c.block_cur);
+    gy__memcpy(gy__c.block_own_prev, gy__c.block_own_cur, sizeof gy__c.block_own_cur);
     gy__c.nblock_prev = gy__c.nblock_cur;
+#ifndef GUICY_NO_OVERLAY
+    gy__c.nblk_ovl_prev = gy__c.nblk_ovl_cur;
+#endif
     if (gy__c.focus_kind != gy__c.focus_kind_prev) {   /* W3: the IME off while a password or read-only box has the keys */
 #ifndef GUICY_NO_IME
         if (gy__c.hwnd && gy__ime_load() && gy__os.imm_assoc && (gy__c.focus_kind == 1 || gy__c.focus_kind_prev == 1))
@@ -8869,6 +9705,9 @@ void gy_end(void) {
         for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__tile_leaf(i) >= 0) { gy__tile_remove(i); gy__ask(1); }
         gy__c.tloaded = 0;
     }
+#ifndef GUICY_NO_OVERLAY
+    gy__ovl_end();                             /* W5 core: windows and modals not begun go; the ranks close up */
+#endif
     gy__settle();
     gy__c.in_frame = 0;
     if (!gy__c.test_norender) {
@@ -9027,6 +9866,9 @@ static int gy__move_matters(int x, int y) {
     const gy__hit *e = gy__c.hits[h];
     if (!(gy__c.speed & GY_SPEED_MOVES) || !gy__c.frames || gy__c.in_frame || gy__c.hit_raw[h]
         || (gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) || gy__c.active || gy__c.tdrag >= 0 || gy__c.leave_pending) return 1;
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.odrag >= 0) return 1;            /* W5 core: a window being moved or sized */
+#endif
     for (i = 0; i < n; i++) if (gy__inside(e[i].r, x, y) != gy__inside(e[i].r, fx, fy)) return 1;
     return 0;
 }
@@ -9078,10 +9920,19 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp));   /* a click carries its own place: never one left over from before a leave */
         gy_input_button(msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK ? 0 : msg == WM_RBUTTONDOWN || msg == WM_RBUTTONDBLCLK ? 1 : 2, 1);
         gy__ask(2); return 1;
-    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
-        ReleaseCapture();
+    case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:   /* the up first; the capture goes when no button is down (T1's order) */
         gy_input_mouse((short)LOWORD(lp), (short)HIWORD(lp));
-        gy_input_button(msg == WM_LBUTTONUP ? 0 : msg == WM_RBUTTONUP ? 1 : 2, 0); gy__ask(2); return 1;
+        gy_input_button(msg == WM_LBUTTONUP ? 0 : msg == WM_RBUTTONUP ? 1 : 2, 0);
+        if (!(gy__c.down[0] | gy__c.down[1] | gy__c.down[2])) { gy__c.own_release = 1; ReleaseCapture(); gy__c.own_release = 0; }
+        gy__ask(2); return 1;
+    case WM_CAPTURECHANGED:                    /* another window took the capture (not our own ReleaseCapture): a drag ends
+                                                  where it began (T1 adds its drop cancel here) */
+        if (!gy__c.own_release && (HWND)lp != hw) {
+#ifndef GUICY_NO_OVERLAY
+            gy__ovl_cancel();
+#endif
+        }
+        return 0;
     case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (msg == WM_SYSKEYDOWN && wp == VK_F4) return 0;   /* Alt+F4 still closes */
@@ -9104,7 +9955,12 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
                                                   (a skipped move ran no frame to set it); else DefWindowProc's */
         if ((HWND)wp == hw && LOWORD(lp) == HTCLIENT && gy__c.cur_shape) { SetCursor(LoadCursorW(NULL, gy__c.cur_shape)); *res = TRUE; return 1; }
         return 0;
-    case WM_SETFOCUS: case WM_KILLFOCUS: gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update(); return 0;
+    case WM_SETFOCUS: case WM_KILLFOCUS:
+        gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update();
+#ifndef GUICY_NO_OVERLAY
+        if (msg == WM_KILLFOCUS) gy__ovl_cancel();   /* W5 core: focus loss ends a window drag where it began */
+#endif
+        return 0;
     case WM_SIZE:                              /* noted; the frame is resized at the next gy_begin (not taken: the app may want it too) */
         if (wp != SIZE_MINIMIZED) { gy__c.resize_w = LOWORD(lp); gy__c.resize_h = HIWORD(lp); gy__ask(2); gy__c.input_gen++; }
         return 0;

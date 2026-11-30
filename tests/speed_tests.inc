@@ -931,7 +931,10 @@ static int t_speed_carry_fields(void) {
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+        + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 48 + 16;   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+#ifndef GUICY_NO_OVERLAY
+    sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
+#endif
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
 #endif
@@ -970,6 +973,20 @@ static int t_speed_carry_fields(void) {
     v = gy__c.umenu; CF("umenu", gy__c.umenu = v + 1, gy__c.umenu = v);
     v = gy__c.umact; CF("umact", gy__c.umact = v + 1, gy__c.umact = v);
     r0 = gy__c.umenu_r; CF("umenu_r", gy__c.umenu_r.w++, gy__c.umenu_r = r0);
+#endif
+#ifndef GUICY_NO_OVERLAY
+    v = gy__c.ofocus; CF("ofocus", gy__c.ofocus = v + 1, gy__c.ofocus = v);
+    v = gy__c.kgate; CF("kgate", gy__c.kgate = v + 1, gy__c.kgate = v);
+    v = gy__c.odrag; CF("odrag", gy__c.odrag = v + 1, gy__c.odrag = v);
+    {   gy__ovl keep = gy__c.ovl[0];          /* a slot's rect changes it; its seen alone does not */
+        gy__c.ovl[0].kind = GY__O_WIN; gy__c.ovl[0].x = 10;
+        cf_start();
+        CF("ovl[0].x", gy__c.ovl[0].x += 1, gy__c.ovl[0].x -= 1);
+        gy__c.ovl[0].seen += 5;
+        if (!cf_same()) { LOG("changing only ovl[0].seen gave \"changed\"; "); bad++; }
+        gy__c.ovl[0] = keep;
+        cf_start();
+    }
 #endif
     CF("a tile's seen from -1 to a frame", (gy__c.carry_tl[0].seen = -1, gy__c.tl[0].seen = 7), (gy__c.carry_tl[0].seen = t0.seen, gy__c.tl[0] = t0));
     gy__c.carry_tl[0].seen = 5; gy__c.tl[0].seen = 6;
