@@ -1334,6 +1334,8 @@ static int t_w_w5_capture(void) {
     ww_pump();
     gy__handle(gy__c.hwnd, WM_SYSKEYUP, VK_F3, 0, &res); gy__handle(gy__c.hwnd, WM_SYSKEYUP, VK_MENU, 0, &res); ww_pump();
     CHECK(gy__c.ofocus == w5_o("Find"), "Alt+F3 by WM_SYSKEYDOWN: ofocus %d", gy__c.ofocus);
+    X5.w[0].on = 0; gy__c.ofocus = -1; gy__c.kfocus = 0; gy__c.kvis = 0;   /* a last frame the same in every kernel's run */
+    SendMessageW(gy__c.hwnd, WM_MOUSELEAVE, 0, 0); gy__ask(2); ww_pump(); gy__ask(2); ww_pump();
     LOG("a posted title drag; ReleaseCapture and WM_KILLFOCUS put it back, WM_SETFOCUS and our own button-up do not; Alt+F3 by WM_SYSKEYDOWN; ");
     return 1;
 }
