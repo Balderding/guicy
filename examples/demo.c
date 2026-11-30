@@ -5,13 +5,14 @@
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
             (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
             Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
-            toolbar's » menu open)
+            toolbar's » menu open; "+t1": the Drop zones page with a title drag held over a zone)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
    containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
    tabs do not all fit (the » lists them). The Layout page shows docks, a toolbar whose buttons fold
-   into a » menu when it is narrow, and a three-way split. The user may pin tiles of their own (Alt+L, or a right-click
+   into a » menu when it is narrow, and a three-way split. The Drop zones page shows what a title drag
+   does: the tile under the pointer shows five zones and a tinted preview of the exact place. The user may pin tiles of their own (Alt+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md) */
@@ -35,6 +36,12 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
+static void page_containers(void), page_layout(void), page_drops(void);
+/* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
+static const struct { const char *name; void (*open)(void); } pages[] = {
+    { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Drop zones", page_drops },
+};
+#define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
 
 /* --- pictures made in code ------------------------------------------------------------------------ */
@@ -165,9 +172,11 @@ static void guide_tile(void) {
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
     gy_section("Pages");
-    {   static const char *const pages[3] = { "Showcase", "Containers", "Layout" };
-        gy_row(3, three);
-        if (gy_chips(pages, 3, &page_sel) && page_sel != page) page_set(page_sel);
+    {   const char *names[NPAGES];
+        int k;
+        for (k = 0; k < NPAGES; k++) names[k] = pages[k].name;
+        gy_row(2, two);                        /* two a line */
+        if (gy_chips(names, NPAGES, &page_sel) && page_sel != page) page_set(page_sel);
         gy_row(0, NULL); }
 
     gy_section("Tiles");
@@ -193,7 +202,9 @@ static void guide_tile(void) {
     gy_text_col(t->text_dim, "Alt+F flip, Alt+Z zoom, Alt+W close");
     gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+T all tabs");
     gy_text_col(t->text_dim, "Alt+Shift+Backspace reset");
-    gy_text_col(t->text_dim, "Drag a title bar to swap or stack tiles.");
+    gy_text_col(t->text_dim, "Drag a title onto a tile: split it or stack a tab");
+    gy_text_col(t->text_dim, "Hold Ctrl as you let go: swap the two tiles");
+    gy_text_col(t->text_dim, "Alt+Shift+M: move the focused tile with keys");
 
     gy_section("Your own locks and undo");
     gy_text_wrap("Alt+L pins the focused tile for you (the green padlock): it stays where it is, at its size. "
@@ -230,29 +241,59 @@ static const char *const note_text[12] = {
     "Two tiles may show the same name: each keeps its own place.", "This one is also called Notes, with another ## part.",
     "None today.", "Short words, one idea a line.", "A container that shows its children as title rows.", "Twelve tabs in one stack." };
 static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabbed", "Stacked" };
-static void page_set(int p) {
+static const char *const drop_names[4] = { "Inbox", "Draft", "Outline", "Sources" };   /* the Drop zones page */
+static void page_set(int p) {                  /* every page's own tiles close, then the chosen page opens its own */
     int i;
     page = page_sel = p;
-    if (p == 2) {                              /* the Layout page: docks, a folding toolbar, a three-way split */
-        gy_tile_close("Containers");
-        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
-        gy_tile_open("Layout");
-        gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Layout],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
-    } else if (p) {
-        gy_tile_close("Layout");                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
-        static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
-            "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
-            "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
-            "Words for the guide##n10|Ideas##n11|Done##n12]),S0.333,0.333([Containers],[Canvas],[Pictures])))";
-        gy_tile_open("Containers");
-        for (i = 0; i < 12; i++) gy_tile_open(notes[i]);
-        gy_tiles_load(line);
-        group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
+    gy_tile_close("Containers");
+    gy_tile_close("Layout");
+    for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
+    for (i = 0; i < 4; i++) gy_tile_close(drop_names[i]);
+    if (pages[p].open) pages[p].open(); else gy_tiles_reset();
+}
+static void page_layout(void) {                /* docks, a folding toolbar, a three-way split */
+    gy_tile_open("Layout");
+    gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Layout],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+}
+static void page_containers(void) {            /* the tiles of the page, then its layout (Guide goes back to its rule place) */
+    static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
+        "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
+        "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
+        "Words for the guide##n10|Ideas##n11|Done##n12]),S0.333,0.333([Containers],[Canvas],[Pictures])))";
+    int i;
+    gy_tile_open("Containers");
+    for (i = 0; i < 12; i++) gy_tile_open(notes[i]);
+    gy_tiles_load(line);
+    group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
+}
+static void page_drops(void) {                 /* four tiles to drag about (T1) */
+    int i;
+    for (i = 0; i < 4; i++) gy_tile_open(drop_names[i]);
+    gy_tiles_load("gy2:v1:H0.200([Guide],H0.700(V0.500(H0.500([Inbox],[Draft]),H0.500([Outline],[Sources])),T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+}
+/* one of the Drop zones page's tiles: what the drag does, in short lines */
+static void drop_tile(int i) {
+    const gy_theme *t = gy_theme_get();
+    gy_text_col(t->heading, "%s", drop_names[i]);
+    if (i == 0) {
+        gy_text_wrap("Drag this title (or any other) onto a tile. It starts after 4 pixels, so a click on a tab never moves it.");
+        gy_text_wrap("The tile under the pointer shows five guides: the sides split that tile, the middle stacks your tile there as a tab. "
+                     "The tinted box is exactly where your tile goes.");
+    } else if (i == 1) {
+        gy_text_col(t->text_dim, "Hold Ctrl as you let go: the two tiles swap places, as before.");
+        gy_text_col(t->text_dim, "Esc, or letting go over no zone: nothing moves.");
+        gy_text_col(t->text_dim, "Alt+Shift+M: move the focused tile with keys.");
+        gy_text_col(t->text_dim, "  Arrows pick the tile, Tab the zone, Enter drops it.");
+    } else if (i == 2) {
+        gy_text_wrap("A zone that a lock forbids, or one that would put a tile under its smallest size, is not offered: "
+                     "its guide is not drawn and letting go there changes nothing.");
+        if (gy_button_accent("Back to the showcase")) page_set(0);
     } else {
-        gy_tile_close("Containers");
-        gy_tile_close("Layout");
-        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
-        gy_tiles_reset();
+        gy_text_col(t->text_dim, "Alt+drag a tile's body: the same as its title.");
+        gy_text_col(t->text_dim, "Alt+right-drag: resize from the nearest inner edge.");
+        gy_text_col(t->text_dim, "The window's edges take drops: a whole side.");
+        gy_text_col(t->text_dim, "Alt+Ctrl+arrows: where the next tile opens.");
+        gy_text_col(t->text_dim, "Right-click a divider: equal, swap, join, turn.");
     }
 }
 
@@ -624,6 +665,7 @@ static void ui(void) {
     if (gy_tile("Canvas")) canvas_tile();
     if (gy_tile("Pictures")) pictures_tile();
     if (page == 2 && gy_tile("Layout")) layout_tile();
+    if (page == 3) { int i; for (i = 0; i < 4; i++) if (gy_tile(drop_names[i])) drop_tile(i); }
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -728,7 +770,17 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(!strcmp(argv[5], "+t1") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+t1": Drop zones */
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+t1")) {   /* Draft's title dragged over Outline's left zone, held */
+                gy_rect d, o;
+                if (gy_tile_rect("Draft", &d) && gy_tile_rect("Outline", &o)) {
+                    int x = (int)d.x + 24, y = (int)d.y - 16;
+                    gy_input_mouse(x, y); gy_begin(); ui(); gy_end();
+                    gy_input_button(0, 1); gy_begin(); ui(); gy_end();
+                    gy_input_mouse(x + 30, y + 10); gy_begin(); ui(); gy_end();
+                    gy_input_mouse((int)(o.x + o.w * 0.12f), (int)(o.y + o.h * 0.5f)); gy_begin(); ui(); gy_end();
+                }
+            }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */
                 gy_input_mouse((int)(lay_more.x + 14), (int)(lay_more.y + 14)); gy_begin(); ui(); gy_end();
                 gy_input_button(0, 1); gy_begin(); ui(); gy_end();
