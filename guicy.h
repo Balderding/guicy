@@ -767,6 +767,7 @@ enum { GY__LAY_WIN   = 0,                      /* the window, the tiles (T4: the
        GY__LAY_POP   = GY__OVL + 2 + GY__MODALS,   /* popups and menus (was 1) */
        GY__LAY_TIP   = GY__LAY_POP + 1,        /* tooltips, banners, lock notes, drop tints (was 2) */
        GY__LAYERS    = GY__LAY_POP + 2 };      /* 40 */
+#define GY__LAY_BAND(z) (GY__LAY_WIN + 1 + (z))   /* the layer of band rank z */
 #else
 #define GY__OVL 0
 #define GY__BLOCKS 8
@@ -918,7 +919,7 @@ enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PA
 enum { GY__O_FREE, GY__O_WIN, GY__O_MODAL };   /* T4 appends GY__O_FLOAT, GY__O_AUTO */
 typedef struct gy__ovl {
     int kind;                                  /* GY__O_* */
-    int z;                                     /* WIN (T4: FLOAT): rank in the band, 0 = bottom, -1 pending; layer = 1 + z.
+    int z;                                     /* WIN (T4: FLOAT): rank in the band, 0 = bottom, -1 pending; its layer GY__LAY_BAND(z).
                                                   MODAL: its stack index (layer GY__LAY_MODAL + z) */
     uint32_t id;                               /* gy__hash(title or id, 0x0E1Au) */
     char title[64];                            /* the shown part of this frame's title, cut to 63 bytes on a UTF-8
@@ -3600,7 +3601,7 @@ static int gy__blk_layer(int o) {
     if (o >= GY__OVL + GY__MODALS) return 0;
     v = &gy__c.ovl[o];
     if (!v->shown || v->z < 0) return 0;
-    return v->kind == GY__O_WIN ? 1 + v->z : v->kind == GY__O_MODAL ? GY__LAY_MODAL + v->z : 0;
+    return v->kind == GY__O_WIN ? GY__LAY_BAND(v->z) : v->kind == GY__O_MODAL ? GY__LAY_MODAL + v->z : 0;
 }
 /* the slow branch of gy__unblocked: the modal gate, then the blocks of higher layers (any owner) */
 GY__SMALL static int gy__hit_slow(void) {
@@ -3927,7 +3928,7 @@ GY__SMALL int gy_window_begin(const char *title, int *open, gy_rect *r, int flag
     if ((v->kdw != 0 || v->kdh != 0) && !(lk & GY_LOCK_SIZE)) { r->w = gy__maxf(tw, r->w + v->kdw); if (!autoh) r->h = gy__maxf(th, r->h + v->kdh); }
     v->kdx = v->kdy = v->kdw = v->kdh = 0;
     from = gy__c.layer;
-    gy__c.layer = 1 + v->z;
+    gy__c.layer = GY__LAY_BAND(v->z);
     closable = open && !(lk & GY_LOCK_CLOSE);
     R = gy__win_rect(v, r, autoh);
     if (gy__ovl_drag(o, &r->x, R, closable ? GY__S.title : 0, (autoh ? 3 : 15) & ((lk & GY_LOCK_MOVE) ? 10 : 15))) R = gy__win_rect(v, r, autoh);   /* MOVE: the place never changes, so only the right and bottom edges size it */
