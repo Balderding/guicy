@@ -273,6 +273,9 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_chips_cells", t_p1_chips_cells, 0 },
     { "p1_wrap_cell", t_p1_wrap_cell, 1 },
     { "p1_split_nested", t_p1_split_nested, 1 },
+    { "p1_auto_settle", t_p1_auto_settle, 1 },
+    { "p1_many_rows", t_p1_many_rows, 1 },
+    { "p1_overflow_none", t_p1_overflow_none, 1 },
 #ifdef GUICY_TILING_FULL                       /* plans/full.md 5: the full build's rows */
     { "full_neutral", t_full_neutral, 1 },
     { "full_allow_off", t_full_allow_off, 1 },

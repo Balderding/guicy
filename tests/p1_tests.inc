@@ -1079,3 +1079,153 @@ static int t_p1_split_nested(void) {
     LOG("gy_split's end inside pane 1 closed only itself; ");
     return 1;
 }
+
+/* --- p1_auto_settle: AUTO costs at most one extra pass, then stillness --------------------------------- */
+static struct { char label[48]; int flip, tog; gy__irow *r; } P1A;
+static void pa_scene(void) {
+    gy_item it[3] = { GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0) };
+    gy_begin();
+    gy_items_begin("settle", 3, it, 0); P1A.r = gy__c.ir_row;
+    gy_button("Fixed");
+    if (P1A.flip) { P1A.tog ^= 1; gy_button(P1A.tog ? "Short##f" : "A much longer label##f"); }
+    else gy_button(P1A.label);
+    gy_text("tail");
+    gy_items_end();
+    gy_end();
+}
+static int pa_frame(void) { gy__c.passes = 0; pa_scene(); return p1_settle(pa_scene); }   /* one input frame: its extra passes */
+static int t_p1_auto_settle(void) {
+    uint32_t g0;
+    int n, i;
+    if (!p1_open(616, 100, 1)) return 0;
+    memset(&P1A, 0, sizeof P1A); strcpy(P1A.label, "Open");
+    g0 = gy__c.input_gen;
+    gy_input_mouse(5, 5); CHECK(gy__c.input_gen == g0 + 1, "gy_input_mouse did not count");
+    gy_input_button(0, 1); gy_input_button(0, 0); CHECK(gy__c.input_gen == g0 + 3, "gy_input_button did not count");
+    gy_input_key(GY_KEY_SHIFT, 1); gy_input_key(GY_KEY_SHIFT, 0); CHECK(gy__c.input_gen == g0 + 5, "gy_input_key did not count");
+    gy_input_wheel(0); gy_input_char('a'); CHECK(gy__c.input_gen == g0 + 7, "gy_input_wheel or gy_input_char did not count");
+    gy_input_mouse(-100, -100);
+    n = pa_frame(); CHECK(n <= 2, "a new row took %d extra passes", n);
+    LOG("new row: %d extra; ", n);
+    strcpy(P1A.label, "Open the file"); gy_input_mouse(-100, -99);
+    n = pa_frame(); CHECK(n <= 2 && P1A.r->nat[1] == p1_lw("Open the file") + 2 * gy__c.rs.gap, "a label change took %d extra passes, nat %d", n, P1A.r->nat[1]);
+    strcpy(P1A.label, "Save"); n = pa_frame(); CHECK(n <= 2, "a second change took %d", n);
+    strcpy(P1A.label, "Save as"); n = pa_frame(); CHECK(n <= 2, "a third change took %d", n);
+    gy__c.error[0] = 0;
+    P1A.flip = 1; gy_input_mouse(-100, -98);
+    n = pa_frame();
+    CHECK(n == 2 && P1A.r->settle == 2, "a label flipping every pass: %d extra passes, settle %d (want 2, 2)", n, P1A.r->settle);
+    CHECK(strstr(gy_last_error(), "settle: its widths change on every pass") != NULL, "no error names the flipping row: [%s]", gy_last_error());
+    for (i = 0; i < 10; i++) { pa_scene(); CHECK(gy__c.passes == 0, "with no input the flipping row asked a pass"); }
+    gy_input_mouse(-100, -97);
+    n = pa_frame(); CHECK(n <= 2 && gy__c.passes == 0, "after a move: %d extra passes", n);
+    P1A.flip = 0; strcpy(P1A.label, "Something new"); gy_input_mouse(-100, -96);
+    n = pa_frame();
+    CHECK(P1A.r->nat[1] == p1_lw("Something new") + 2 * gy__c.rs.gap && n <= 2, "after the flipping stopped, a new text measured %d (want %d), %d passes", P1A.r->nat[1], p1_lw("Something new") + 2 * gy__c.rs.gap, n);
+    LOG("each change settles in 2 or fewer, a flipping label stops at 2 per input; ");
+    return 1;
+}
+
+/* --- p1_many_rows: more rows than the pool still come to rest ------------------------------------------ */
+static struct { int n, off, flip, tog; gy__irow *slot[140]; int sw[140]; char err[256]; } P1MR;
+static void mr_scene(void) {
+    gy_item it[4] = { GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0) };
+    int i;
+    P1MR.tog ^= 1;
+    gy_begin();
+    gy__c.error[0] = 0;
+    gy_scroll_begin("mr", 300);
+    for (i = 0; i < P1MR.n; i++) {
+        int k = (i + P1MR.off) % P1MR.n;
+        gy_id_push(k);
+        gy_items_begin("r", 4, it, 0); P1MR.slot[k] = gy__c.ir_row;
+        gy_button("A"); P1MR.sw[k] = gy__c.last.w;
+        gy_button(k & 1 ? "Bee" : "B");
+        gy_text("Row");
+        gy_button(P1MR.flip && k >= 128 ? (P1MR.tog ? "x" : "xxxxx") : "D");
+        gy_items_end();
+        gy_id_pop();
+    }
+    gy_scroll_end();
+    memcpy(P1MR.err, gy_last_error(), sizeof P1MR.err - 1);
+    gy_end();
+}
+static int mr_idle(int frames_n) { int i; for (i = 0; i < frames_n; i++) { mr_scene(); if (gy__c.passes) return 0; } return 1; }
+static int t_p1_many_rows(void) {
+    int n, k, i, j;
+    if (!p1_open(616, 340, 1)) return 0;
+    memset(&P1MR, 0, sizeof P1MR); P1MR.n = 100;
+    gy__c.passes = 0; mr_scene(); n = p1_settle(mr_scene);
+    CHECK(n <= 1 && gy__c.passes == 0, "100 rows: %d extra passes", n);
+    for (k = 0; k < 100; k++) CHECK(!P1MR.slot[k]->scratch && P1MR.slot[k]->nat[0] == p1_lw("A") + 2 * gy__c.rs.gap && P1MR.slot[k]->nat[1] == p1_lw(k & 1 ? "Bee" : "B") + 2 * gy__c.rs.gap, "row %d is not measured", k);
+    CHECK(mr_idle(60), "100 rows at rest asked a pass");
+    gy_input_mouse(50, 50); gy__c.passes = 2; n = p1_settle(mr_scene);
+    CHECK(n <= 2 && gy__c.passes == 0, "a move over 100 rows: %d frames", n);
+    /* 130 rows: the pool holds 128, the rest are unmeasured scratch rows that ask nothing */
+    P1MR.n = 130;
+    gy__c.passes = 0; mr_scene(); n = p1_settle(mr_scene);
+    CHECK(n <= 2 && gy__c.passes == 0, "130 rows: %d extra passes", n);
+    for (k = 0; k < 128; k++) CHECK(!P1MR.slot[k]->scratch, "row %d is on the scratch slot", k);
+    CHECK(P1MR.slot[128]->scratch && P1MR.slot[129]->scratch && P1MR.sw[128] == gy__px(8) && P1MR.sw[129] == gy__px(8), "rows 129 and 130: scratch %d %d, AUTO %d %d px (want 8 em, %d)", P1MR.slot[128]->scratch, P1MR.slot[129]->scratch, P1MR.sw[128], P1MR.sw[129], gy__px(8));
+    CHECK(strstr(P1MR.err, "more than 128 items rows in one frame") != NULL, "no pool error: [%s]", P1MR.err);
+    P1MR.flip = 1;
+    CHECK(mr_idle(60), "scratch rows whose labels change every frame asked a pass");
+    P1MR.flip = 0;
+    /* drawn from row 2 on: rows 129 and 130 take the slots rows 1 and 2 left; nothing of this pass is evicted */
+    P1MR.off = 2;
+    gy__c.passes = 0; mr_scene();
+    for (i = 0; i < GY__IROWS; i++) {
+        CHECK(gy__c.irows[i].seen == gy__c.frames, "slot %d was not used in the last pass (seen %d, frames %d)", i, gy__c.irows[i].seen, gy__c.frames);
+        for (j = i + 1; j < GY__IROWS; j++) CHECK(gy__c.irows[i].id != gy__c.irows[j].id, "slots %d and %d hold the same row", i, j);
+    }
+    CHECK(P1MR.slot[0]->scratch && P1MR.slot[1]->scratch && !P1MR.slot[128]->scratch && !P1MR.slot[129]->scratch, "drawn from row 2: the wrong rows are on scratch");
+    n = p1_settle(mr_scene);
+    CHECK(n <= 2 && gy__c.passes == 0, "the rotated scene took %d passes to rest", n);
+    LOG("100 rows: measured, at rest; 130: 2 on scratch at 8 em, the pool error, at rest; rotated: no eviction inside a pass; ");
+    return 1;
+}
+
+/* --- p1_overflow_none: too narrow with nothing to fold ---------------------------------------------------- */
+static struct { int which, over; gy__ir c[3]; char err[256]; char name[16]; float count; } P1O;
+static void po_scene(void) {
+    gy_item a[3] = { GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0) };
+    gy_item b[2] = { GY_ITEM(GY_PX, 10), GY_ITEM(GY_PX, 10) };
+    gy_item c[2] = { GY_ITEM(GY_PX, 20), GY_ITEM(GY_PX, 20) };
+    gy_item d[3] = { GY_ITEM(GY_PCT, 20), GY_ITEM(GY_PCT, 20), GY_ITEM(GY_PCT, 20) };
+    gy_begin();
+    gy__c.error[0] = 0;
+    switch (P1O.which) {
+    case 0: gy_items_begin("on_auto", 3, a, 0); gy_button("Open"); P1O.c[0] = gy__c.last; gy_button("Save"); P1O.c[1] = gy__c.last; gy_button("Close"); P1O.c[2] = gy__c.last; break;
+    case 1: gy_items_begin("on_px10", 2, b, 0); gy_button("Export"); P1O.c[0] = gy__c.last; gy_button("Settings"); P1O.c[1] = gy__c.last; break;
+    case 2: gy_items_begin("on_fields", 2, c, 0); gy_edit("Name", P1O.name, sizeof P1O.name); P1O.c[0] = gy__c.last; gy_number("Count", &P1O.count, 1, 0, 9); P1O.c[1] = gy__c.last; break;
+    default: gy_items_begin("on_pct", 3, d, 0); gy_button("Settings"); P1O.c[0] = gy__c.last; gy_button("Export"); P1O.c[1] = gy__c.last; gy_button("Preview"); P1O.c[2] = gy__c.last; break;
+    }
+    if (gy_last_error()[0]) memcpy(P1O.err, gy_last_error(), sizeof P1O.err - 1);   /* set once per change of W */
+    gy_items_end();
+    P1O.over = gy_items_over();
+    gy_end();
+}
+static int t_p1_overflow_none(void) {
+    static const char *const nm[4] = { "on_auto", "on_px10", "on_fields", "on_pct" };
+    static const int wd[4] = { 60, 60, 60, 80 };
+    int w, k, GG, need;
+    for (w = 0; w < 4; w++) {
+        int cells = w == 0 || w == 3 ? 3 : 2;
+        gy_shutdown();
+        if (!p1_open(wd[w] + 16, 100, 1)) return 0;
+        memset(&P1O, 0, sizeof P1O); P1O.which = w;
+        po_scene(); po_scene();
+        GG = gy__c.rs.gap;
+        if (w == 0) need = p1_lw("Open") + p1_lw("Save") + p1_lw("Close") + 6 * GG + 2 * GG;
+        else if (w == 1) need = p1_lw("Export") + p1_lw("Settings") + 4 * GG + GG;
+        else if (w == 2) need = p1_lw("Name") + GG + gy__px(4) + p1_lw("Count") + GG + gy__maxi(gy__px(4), 2 * gy__c.rs.button_w + gy__px(1)) + GG;
+        else need = p1_lw("Settings") + p1_lw("Export") + p1_lw("Preview") + 6 * GG + 2 * GG;
+        CHECK(P1O.over == need - wd[w], "%s at %d: over %d DIPs, want %d", nm[w], wd[w], P1O.over, need - wd[w]);
+        for (k = 1; k < cells; k++) CHECK(P1O.c[k].x == P1O.c[k - 1].x + P1O.c[k - 1].w + GG, "%s: cells %d and %d overlap or part", nm[w], k - 1, k);
+        CHECK(P1O.c[0].x == gy__c.rs.pad, "%s: the row does not start at its left edge", nm[w]);
+        CHECK(!p1_has_ell(), "%s: a label got an ellipsis", nm[w]);
+        CHECK(strstr(P1O.err, nm[w]) && strstr(P1O.err, "too narrow, nothing left to fold"), "%s: the error is [%s]", nm[w], P1O.err);
+        LOG("%s at %d: over %d; ", nm[w], wd[w], P1O.over);
+    }
+    return 1;
+}
