@@ -2170,7 +2170,7 @@ static void gy__line_px(uint32_t *d, float px, float py, const float *g, gy_colo
 }
 
 enum { GY__I_CHECK, GY__I_DOWN, GY__I_RIGHT, GY__I_MINUS, GY__I_PLUS, GY__I_CLOSE, GY__I_UP, GY__I_LEFT, GY__I_SEARCH };
-typedef char gy__icons_match[GY__I_SEARCH == GY_ICON_SEARCH ? 1 : -1];   /* the public GY_ICON_* are these */
+typedef char gy__icons_match[(int)GY__I_SEARCH == (int)GY_ICON_SEARCH ? 1 : -1];   /* the public GY_ICON_* are these */
 static const float gy__icon_pts[][7] = {       /* npoints-1 segments as a polyline on a 16 grid: x0 y0 x1 y1 x2 y2 (+ -1) */
     { 3.5f, 8.5f, 6.5f, 11.5f, 12.5f, 4.5f, 0 },
     { 4.5f, 6.5f, 8.0f, 10.0f, 11.5f, 6.5f, 0 },
