@@ -947,4 +947,197 @@ seeds; `--long` keeps 2,000. Each audit went from about 35 s to 12.6 s in the de
   kind and the container checks out of line would cut part of it.
 - `--windowed` takes 189 s default and 219 s full against the 300 s relaunch limit.
 - The audits' quick walks did not catch the » block-rect bug (only `--long` did); a quick walk that
-  clicks the » now and then would.
+  clicks the » now and then would. (Both done on wave-a/w3: the windowed run is two relaunched halves, and the quick
+  walks click the », see the w3 section.)
+
+## w3: every button, slider and edit box (plans/w3.md rev. 5 + the wave A review, wave A, 2026-11-30)
+
+### What was built (branch wave-a/w3)
+
+- **Buttons**: `gy_switch`, `gy_check3` (OFF / ON / MIXED, only the app sets MIXED), `gy_radio`,
+  `gy_radios` (one Tab stop, the arrow keys move the choice and the focus, wrapping),
+  `gy_button_toggle`, `gy_button_icon` (the public `GY_ICON_*`, three new icons UP, LEFT, SEARCH; the
+  label before `##` is the tooltip), `gy_button_image`, `gy_button_split` (its own list on the combo's
+  popup layout: the navy row follows the mouse and Up / Down, Enter picks, Esc closes, Down opens;
+  the list keys are taken before the main part's `gy__kfocus`), `gy_button_repeat` (Windows' keyboard
+  delay and rate through `gy__os.spi`, 10 fires a frame at most, paused off the button), `gy_link`.
+- **Sliders**: `gy_slider_ex` (step, `GY_SLIDER_TICKS`, a checked fmt, `GY_SLIDER_LOG` with its own
+  log2 / 2^x, `GY_SLIDER_NOVALUE`; PgUp / PgDn / Home / End; `gy_slider` / `gy_slider_i` keep
+  today's keys through the internal V1 gate), `gy_vslider`, `gy_range` / `gy_range_i` (two Tab stops,
+  never crossing), `gy_knob` (270-degree arc of LINE instances from a constant table, drag 8 em = the
+  range, Shift a tenth, double-click = def), `gy_spin` / `gy_spin_i` (typed text in the two
+  `numtype` slots, arrows that repeat and step the typed text while the field has the keys, Up / Down /
+  PgUp / PgDn), `gy_field_float` / `gy_field_int`.
+- **Fields**: `gy_edit` became `gy_field(.., 0, NULL) & 3` over `gy__field_core` (flags 0: today's
+  statements, today's pixels): `GY_FIELD_PASSWORD` (dots, no copy, no undo copy, whole-text word
+  keys, IME off), `NUMBER`, `INTEGER`, `SEARCH` (magnifier, clear button, Esc empties then lets go),
+  `READONLY` (final), `MENU` (the built-in edit menu, its own owner salt, wins the right-click), the
+  grey hint, `GY_EDIT_DONE`, the I-beam. The single-line undo ring belongs to the box that last pushed
+  (the old shared-ring bug fixed) and has redo (Ctrl+Y, Ctrl+Shift+Z); no step ever stores or
+  restores a text cut to 255 bytes. `gy_unfocus` asks `gy__ask(1)`.
+- **The text box** (`gy_textbox`, `gy_textdoc`, `gy_textdoc_set`): line starts cached per box (slots
+  that grow, never evicted while drawn), the incremental wrap (from the line before an edit until the
+  starts meet again), x checkpoints of long no-WRAP lines (an edit moves the later ones by one constant
+  after the first tab), undo records (coalesced typing and Backspace runs, 4 MB a box), the mouse
+  (click, drag with auto-scroll, double / triple click, Shift+click, right-click), the keys of 3.3,
+  `GY_TEXT_TABS` (with the Tab walk taking Ctrl+Tab / Shift+Tab), scroll bars, the IME composition at
+  the caret, its own edit menu, read-only.
+- **The IME and the clipboard**: `imm_assoc` turns the IME off while a password or read-only box has
+  the keys (`focus_kind`); `gy__ime` and `WM_IME_CHAR` swallow everything for them; every clipboard call
+  goes through five `gy__os` entries (so no test touches the real clipboard); copies write `\r\n`
+  (`gy__w16_crlf`), pastes turn `\r\n` / `\r` back into `\n` and are not cut at 1,023 bytes; the
+  off-screen clipboard keeps the last copy whole (`clip_big`).
+- The demo's Inputs page (`demo.exe --shot out.png 1540 950 +w3`), a W3 section in gystress (200 W3
+  widgets and a 1 MB text box).
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| 9b45b4d (before), default build | 182,747 | 15,916 | **198.7** | 336,024 |
+| wave-a/w3, default build | 238,756 | 18,868 | **257.6** | 338,264 |
+| 9b45b4d, GUICY_TILING_FULL | 198,571 | 16,958 | **215.5** | 979,672 |
+| wave-a/w3, GUICY_TILING_FULL | 254,628 | 19,908 | **274.5** | 981,928 |
+
++58.9 kB default and +59.0 kB full against the spec's 27.2 (report only, no cap). A first build
+was +88.7 kB; the new widgets' entry points and the text box's cold paths are `GY__SMALL` now, as P1's
+entry points are. What is left, by function: the text box 13.1 kB (+ its wrap, apply, replace,
+checkpoints and undo about 9 kB), the field core 8.4 kB (it was inlined into `gy_edit` and
+`gy__number_core` before; it is one shared function now, used by every field), the split button 4.0,
+the range 2.8, the number fields 2.2, the vertical slider 1.9, the knob 1.9, `gy__ctx_open` 1.8
+(was inlined into `gy_context_begin`), the buttons about 1 kB each. BSS +2.2 kB: the redo ring and
+the two `numtype` slots. The text box caches are heap blocks (none until a text box is drawn).
+
+Frame time of the typical screen (gystress section 1, 1540x950, AVX2, median of 3 alternating rounds
+of the same binary pair, 9b45b4d against wave-a/w3): unchanged 0.011 / 0.011 ms, hover 0.045 /
+0.044, full redraw 0.495 / 0.498, typing 0.024 / 0.024, a slider drag 0.047 / 0.046. The per-frame
+additions of 3.8 (two compares and two stores with no W3 widget on screen) do not show.
+
+gystress W3 section (1920x1080, AVX2): the first frame with the 1 MB text wrapped whole 12 ms;
+unchanged 0.14 ms; hover on a switch 0.24 ms (1 tile); typing in the 1 MB box 0.29 ms (1 tile); the
+wheel over it 1.35 ms; a full redraw 2.5 ms.
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 174 (131 + 43), 0 failed | 204 (161 + 43), 0 failed |
+| `--old-theme` | 174, 0 failed | 204, 0 failed |
+| `--speed-off` | 174, 0 failed | 204, 0 failed |
+| `--no-more` | 153, 0 failed, fix_tile_many SKIP | 183, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 16 (12 + 4) in two halves, 0 failed | 17 (13 + 4) in two halves, 0 failed |
+| `--long` | | 204, 0 failed |
+
+New rows (offscreen): w3_old_same, w3_widgets, w3_widgets_150, w3_widgets_200, w3_scale, w3_switch,
+w3_check3, w3_radio, w3_buttons, w3_split, w3_split_open, w3_repeat, w3_slider_ex, w3_vslider,
+w3_range, w3_knob, w3_knob_0 / _50 / _100, w3_spin, w3_password, w3_filters, w3_search,
+w3_readonly, w3_field_value, w3_done, w3_undo_per_box, w3_menu, w3_text_keys, w3_text_mouse,
+w3_text_clip, w3_text_wrap, w3_wrap_fuzz, w3_text_undo, w3_text_big, w3_text_many, w3_text_ime,
+w3_caret_tiles, w3_exact, w3_focus_walk, w3_idle, w3_contrast (42); p1_dock_order (Master Control);
+windowed w_w3_ime, w_w3_password_ime, w_w3_clipboard, w_w3_repeat_idle. Goldens with old-theme lines:
+w3_widgets (and _150, _200), w3_split_open, w3_knob_0 / _50 / _100. Every older line of `hashes.txt`
+and `hashes-old-theme.txt` is unchanged (the diff adds 7 lines to each): `gy_edit`, `gy_slider`,
+`gy_check` and the number box draw as before, and w3_old_same compares the instance arrays of the
+old calls and the new calls with no flags byte for byte.
+
+Proofs worth naming: w3_wrap_fuzz (5,000 edits on a WRAP box and 5,000 on a no-WRAP box with lines
+of 3-40 KB and tabs; after each the incremental line starts, widths and `wmax` equal a full wrap, and
+every checkpoint's x, column and first tab equal a walk from its line's start, gaps CK/2..2CK);
+w3_text_big (100 KB against 10 MB, many lines and one line: equal instances, glyphs and bytes walked
+every frame, the walk under 3 x 4,096 + the visible bytes; a typed tab in the 10 MB line keeps the
+width exact through the tab-shift rule; full wraps 1-2 ms and about 56 ms with the test font);
+w3_exact (239 frames through every widget equal with dirty tiles on and off); w3_undo_per_box (the
+exact Ctrl+Z / Ctrl+Y sequence, redo depth 8, no 255-byte cut ever stored or shown).
+
+**Speed's audits**: a W3 scene (every new widget) joins `speed_move_audit` and `speed_settle_audit`.
+Master Control's item: the quick walks now click a scene's openers every 15 moves (fixed seeds): the
+p1 row's », the W3 split button's arrow, and right-clicks on the W3 menu field and text box. In the
+quick walks a popup or menu was open after 220 (p1_row) and 240 (w3) steps; 0 mismatches quick and
+`--long`. `speed_raw_reads` passes with W3's code (every mouse test through `gy__at`, every number
+through `gy__mxr` / `gy__myr`, every frame request through `gy__ask`, the cursor through `gy__cursor`).
+
+**--windowed**: Master Control's item: the run is two relaunched halves (`--half1`, `--half2`), each
+with its own 300 s, and the parent prints both counts and returns their sum. With the 4 W3 rows (w_w3_repeat_idle holds 1 s and rests 10 s per kernel) the run takes about 235 s
+default and 265 s full in all, about half of it in each half, so each half is far under its 300 s.
+The exact counts and times of the final run are in work/w3/matrix.txt.
+
+**p1's give-way order** (Master Control's item): p1_dock_too_small checks two sample widths
+(90 % of the need: scale under 1 and no give-way; 60 %: scale 0.75 and give-way); l1_too_small does
+the same for a locked tile. Neither swept the whole way down, so p1_dock_order does: from 40 px above
+the need down to 40 % of it in 7 px steps, with a locked root dock and a locked tile, at every width
+the locked sizes give way only once the scale is at 75 %, are exact in DIPs before that, and give way
+in the same proportion after it.
+
+### How the clipboard and IME tests stay off the user's desktop
+
+- Every clipboard call GUICy makes goes through `gy__os.clip_open / close / empty / get / set`. The
+  offscreen tests have no window, so GUICy's own buffers are used and no clipboard function runs.
+  w_w3_clipboard stubs all five entries (each logs its call; the stubbed set keeps the HGLOBAL, which
+  the test frees): the real clipboard is never opened.
+- The IME tests run in gytest's own desktop (`--windowed`) with imm32 stood in for (`imm_get`,
+  `imm_str`, `imm_comp_win`, `imm_cand_win`, `imm_assoc` stubs); messages go to GUICy's own window by
+  `PostMessage` / `SendMessage` or through `gy_event`.
+
+### Deviations from the spec
+
+- `gy__ctx_open(owner, hit, n, may_open)` takes the first frame's row count too (the edit menu has 7
+  rows; `gy_context_begin` passes today's 6), so the menu is never one frame too short.
+- `gy__edit_menu`'s `ro` is a bit set: 1 read-only, 2 password (a password greys Cut and Copy). It
+  keeps the box as the last widget (`gy__c.last`, `last_id` are put back after its rows), so
+  `gy_hovered`, `gy_tip` and `gy_context_begin` after a field see the field while its menu is open
+  (found by w3_readonly: the rows' `gy__next` had moved it).
+- `gy__tx`: no `hold_bar`; added `scroll_t` (the auto-scroll's last step) and `sx_px`, `sy_px`,
+  `sx_f`, `sy_f`: the scroll in px as last written, used while the doc still holds the DIPs GUICy wrote.
+  A float DIP can't hold a px offset of a 10 MB line (8 px steps above 2^26), so a scroll written as
+  DIPs and read back moved the view (w3_text_big).
+- No `gy__clip_len` (the length of `gy__clip_get`'s block serves); the context has `clip_big_cap`
+  beside `clip_big_n`, and in test builds `kev_last` / `nkev_last` (the last frame's key events, which
+  `gy__test_key_used` reads after the frame).
+- `gy__log2f` / `gy__exp2f`: the exponent bits plus an atanh series (log2) and a degree-7 Taylor
+  series (2^x) instead of a degree-5 minimax; `gy__slider_v` snaps t within 1e-4 of an end to the end,
+  so twenty 1/20 steps land on hi exactly.
+- A repeat button and the text box's auto-scroll take back their own wake when let go (only when no
+  one else asked for that very moment), so `next_wake_ms` is 0 after a repeat's release. After a drag
+  in the text box the box still has the keys, so the caret's blink wakes: w3_text_mouse checks that
+  the 50 ms auto-scroll wake is gone, not `next_wake_ms == 0`.
+- Look: the search field's clear button is a row-high square at the right, kept free also while empty
+  (the text does not move); the hint shows while the field is empty, focused or not; a read-only field
+  is drawn on `panel` as the read-only text box; the knob's pointer is a short mark across the arc and
+  its value sits in the middle; the spinner's arrows share one box; the vertical slider and the knob
+  centre in their cell; slider ticks sit under the track, reaching into the row gap.
+- `gy_textbox` takes a cell (`gy__next`) and grows its row to h, so it can sit in columns; with
+  h <= 0 it takes the rest of the area below.
+- The text box's End on a soft-wrapped line stops before the line's last character (there is no
+  caret affinity: the end of a wrapped line is the next line's start); on the last line it is the
+  text's end. A triple-click selects the logical line with its new line.
+- `gy_range`: a press on the track takes the knob's keyboard focus quietly (as a click does); the wheel
+  moves the knob nearer the mouse.
+- Tests: w3_scale allows 2 DIPs for the vertical slider's and the knob's heights (each is a sum of 3-5
+  rounded sizes), 1 DIP for every other widget; w3_text_big's single line has a tab every 1,024 bytes
+  (a period that divides 4,096, so the checkpoints sit at the same offsets from both ends), uses the
+  test font, sets the app's scroll to a multiple of 16 px (a float holds it exactly) and does not
+  compare dirty tiles (the sideways thumb sits at another place in a 100 KB and a 10 MB line);
+  w3_contrast takes 3 : 1 for the old (11-23) theme's white on teal, which is 3.62 : 1 in its own
+  chosen `gy_select` too; w3_exact walks the W3 scene (every widget hovered, pressed, typed into, the
+  split list, the edit menu, a text box drag, the wheel, two blinks) rather than every small scene of
+  the file; w_w3_repeat_idle stubs the keyboard delay and rate (delay 0, speed 31) so the count is
+  fixed, and rests 10 s; w3_modal is not built (t4w5 is not in).
+- Master Control's first two items went into one commit (c75ecd8): the audit openers and the
+  windowed halves both change the test driver; the third is its own (0719d1d).
+
+### Section 8 (user decisions)
+
+None of the three is decided; the spec's defaults are built: Tab walks the focus in the text box
+unless the app asks for `GY_TEXT_TABS`; the edit menu is off in one-line fields unless
+`GY_FIELD_MENU`, on in the text box (`GY_TEXT_NOMENU` turns it off); no "show password" eye.
+
+### Open follow-ups
+
+- Size: +58.9 kB against the spec's 27.2. The field core was inlined into `gy_edit` and
+  `gy__number_core` before; a `GY__SMALL` text box key handler split out of `gy_textbox`, and the
+  split button's list loop shared with the combo's, would cut more.
+- w3_modal once t4w5 is in (the spec's row: under a modal no W3 widget acts, a held repeat stops).
+- The spec's "w3_scene checks no state slot is reused within a frame" is not a row of its own (the W3
+  scene uses about 60 of the 1,024 slots).
+- p1's open gystress benches (p1.md section 3), still open and not built here: the plain scene against
+  435a933 with the 2 % line, the items row scene, the 130-row scene, and the compare.md re-run.

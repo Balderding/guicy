@@ -5,7 +5,7 @@
      gytest --shots      also write every picture to work\out (they are written anyway when a test fails)
      gytest --old-theme  the 11-23 theme against tests\golden\hashes-old-theme.txt
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
-     gytest --windowed   the w_* tests, on a desktop of their own
+     gytest --windowed   the w_* tests, on a desktop of their own, in two relaunched halves (each 300 s at most)
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
                          the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
@@ -152,6 +152,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "full_tests.inc"
 #endif
 #include "p1_tests.inc"
+#include "w3_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -282,6 +283,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1_dock_lock", t_p1_dock_lock, 1 },
     { "p1_dock_small", t_p1_dock_small, 1 },
     { "p1_dock_too_small", t_p1_dock_too_small, 1 },
+    { "p1_dock_order", t_p1_dock_order, 1 },
     { "p1_dock_tiles", t_p1_dock_tiles, 1 },
     { "p1_splitn", t_p1_splitn, 1 },
     { "p1_splitn_lock", t_p1_splitn_lock, 1 },
@@ -320,6 +322,48 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "p1f_sticky", t_p1f_sticky, 0 },
     { "p1f_sticky_many", t_p1f_sticky_many, 1 },
 #endif
+    { "w3_old_same", t_w3_old_same, 1 },
+    { "w3_widgets", t_w3_widgets, 0 },
+    { "w3_widgets_150", t_w3_widgets_150, 0 },
+    { "w3_widgets_200", t_w3_widgets_200, 0 },
+    { "w3_scale", t_w3_scale, 1 },
+    { "w3_switch", t_w3_switch, 1 },
+    { "w3_check3", t_w3_check3, 1 },
+    { "w3_radio", t_w3_radio, 1 },
+    { "w3_buttons", t_w3_buttons, 1 },
+    { "w3_split", t_w3_split, 1 },
+    { "w3_split_open", t_w3_split_open, 0 },
+    { "w3_repeat", t_w3_repeat, 1 },
+    { "w3_slider_ex", t_w3_slider_ex, 1 },
+    { "w3_vslider", t_w3_vslider, 1 },
+    { "w3_range", t_w3_range, 1 },
+    { "w3_knob", t_w3_knob, 1 },
+    { "w3_knob_0", t_w3_knob_0, 0 },
+    { "w3_knob_50", t_w3_knob_50, 0 },
+    { "w3_knob_100", t_w3_knob_100, 0 },
+    { "w3_spin", t_w3_spin, 1 },
+    { "w3_password", t_w3_password, 1 },
+    { "w3_filters", t_w3_filters, 1 },
+    { "w3_search", t_w3_search, 1 },
+    { "w3_readonly", t_w3_readonly, 1 },
+    { "w3_field_value", t_w3_field_value, 1 },
+    { "w3_done", t_w3_done, 1 },
+    { "w3_undo_per_box", t_w3_undo_per_box, 1 },
+    { "w3_menu", t_w3_menu, 1 },
+    { "w3_text_keys", t_w3_text_keys, 1 },
+    { "w3_text_mouse", t_w3_text_mouse, 1 },
+    { "w3_text_clip", t_w3_text_clip, 1 },
+    { "w3_text_wrap", t_w3_text_wrap, 1 },
+    { "w3_wrap_fuzz", t_w3_wrap_fuzz, 1 },
+    { "w3_text_undo", t_w3_text_undo, 1 },
+    { "w3_text_big", t_w3_text_big, 1 },
+    { "w3_text_many", t_w3_text_many, 1 },
+    { "w3_text_ime", t_w3_text_ime, 1 },
+    { "w3_caret_tiles", t_w3_caret_tiles, 1 },
+    { "w3_exact", t_w3_exact, 1 },
+    { "w3_focus_walk", t_w3_focus_walk, 1 },
+    { "w3_idle", t_w3_idle, 1 },
+    { "w3_contrast", t_w3_contrast, 1 },
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -343,6 +387,10 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_speed_idle", t_w_speed_idle, 1 },
     { "w_g2_idle", t_w_g2_idle, 1 },
     { "w_p1_idle", t_w_p1_idle, 1 },
+    { "w_w3_ime", t_w_w3_ime, 1 },
+    { "w_w3_password_ime", t_w_w3_password_ime, 1 },
+    { "w_w3_clipboard", t_w_w3_clipboard, 1 },
+    { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
 #endif
@@ -395,12 +443,16 @@ static int on_default_desktop(void) {
     GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, name, sizeof name, &need);
     return !lstrcmpiW(name, L"Default");
 }
-static int relaunch_on_test_desktop(void) {
+/* one relaunch per half (--half1, --half2): each half of the w_* tests gets its own 300 s, so the
+   windowed run stays far from the limit as tests are added (W3, 2026-11-30) */
+static int relaunch_on_test_desktop(const WCHAR *extra) {
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     HDESK desk = CreateDesktopW(L"gytest_windowed", NULL, NULL, 0, GENERIC_ALL, NULL);
     DWORD code = 99;
-    WCHAR *cmd = GetCommandLineW(), desk_name[] = L"gytest_windowed";
+    static WCHAR cmd[4096];
+    WCHAR desk_name[] = L"gytest_windowed";
+    lstrcpynW(cmd, GetCommandLineW(), 4000); lstrcatW(cmd, extra);
     if (!desk) { printf("FAIL --windowed: CreateDesktop failed (%lu)\n", GetLastError()); return 1; }
     memset(&si, 0, sizeof si); si.cb = sizeof si; si.lpDesktop = desk_name;
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -415,7 +467,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
+    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0, half = 0, nw = 0, wi = 0;
     FILE *counts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
@@ -429,9 +481,22 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--no-more")) no_more = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else if (!strcmp(argv[a], "--long")) g_long = 1;
+        else if (!strcmp(argv[a], "--half1")) half = 1;
+        else if (!strcmp(argv[a], "--half2")) half = 2;
         else named = 1;
     }
-    if (windowed && on_default_desktop()) return relaunch_on_test_desktop();
+    if (windowed && on_default_desktop()) {    /* two halves, each relaunched with its own time limit */
+        int f1 = relaunch_on_test_desktop(L" --half1"), f2 = relaunch_on_test_desktop(L" --half2");
+        printf("--windowed: two relaunched halves, %d and %d failed\n", f1, f2);
+        fflush(stdout);
+        return f1 + f2;
+    }
+    if (half)                                  /* the windowed tests this run would take, to split them in two */
+        for (i = 0; i < NTESTS; i++) {
+            int want = !named;
+            for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
+            if (want && TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') nw++;
+        }
     snprintf(out, sizeof out, "%s\\work", g_root); CreateDirectoryA(out, NULL);
     snprintf(out, sizeof out, "%s\\work\\out", g_root); CreateDirectoryA(out, NULL);
     if (!named) {                              /* a full run starts with no old pictures, so none can be taken for new ones */
@@ -455,7 +520,7 @@ int main(int argc, char **argv) {
     if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
     if (no_more) { gy__test_no_more = 1; update = 0; }   /* strips as before G2: the same goldens (g2.md 4.1) */
     snprintf(out, sizeof out, "%s\\work\\more_counts%s.txt", g_root, windowed ? "_w" : "");
-    counts = fopen(out, "w");                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
+    counts = fopen(out, half == 2 ? "a" : "w");   /* the second windowed half adds to the first's */                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
@@ -466,6 +531,7 @@ int main(int argc, char **argv) {
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
         if ((TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') != windowed) continue;   /* w_* only under --windowed */
+        if (half && (half == 1) != (wi++ < (nw + 1) / 2)) continue;   /* --half1: the first half, --half2: the rest */
         if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */

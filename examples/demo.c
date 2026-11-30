@@ -5,13 +5,16 @@
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
             (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
             Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
-            toolbar's » menu open)
+            toolbar's » menu open; "+w3": the Inputs page, the text box typed in)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
    containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
    tabs do not all fit (the » lists them). The Layout page shows docks, a toolbar whose buttons fold
-   into a » menu when it is narrow, and a three-way split. The user may pin tiles of their own (Alt+L, or a right-click
+   into a » menu when it is narrow, and a three-way split. The Inputs page shows every button, slider
+   and edit box: switches, three-state checks, radios, icon, image, split and repeat buttons, links,
+   sliders with steps, ticks and a log scale, a vertical slider, a range, a knob, a spinner, password,
+   search, number and read-only fields, and a multi-line text box with word wrap, undo and the IME. The user may pin tiles of their own (Alt+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md) */
@@ -165,9 +168,9 @@ static void guide_tile(void) {
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
     gy_section("Pages");
-    {   static const char *const pages[3] = { "Showcase", "Containers", "Layout" };
-        gy_row(3, three);
-        if (gy_chips(pages, 3, &page_sel) && page_sel != page) page_set(page_sel);
+    {   static const char *const pages[4] = { "Showcase", "Containers", "Layout", "Inputs" };
+        gy_row(2, two);
+        if (gy_chips(pages, 4, &page_sel) && page_sel != page) page_set(page_sel);
         gy_row(0, NULL); }
 
     gy_section("Tiles");
@@ -233,13 +236,18 @@ static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabb
 static void page_set(int p) {
     int i;
     page = page_sel = p;
-    if (p == 2) {                              /* the Layout page: docks, a folding toolbar, a three-way split */
-        gy_tile_close("Containers");
+    if (p == 3) {                              /* the Inputs page (W3): every button, slider and edit box */
+        gy_tile_close("Containers"); gy_tile_close("Layout");
+        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
+        gy_tile_open("Inputs");
+        gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Inputs],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+    } else if (p == 2) {                       /* the Layout page: docks, a folding toolbar, a three-way split */
+        gy_tile_close("Containers"); gy_tile_close("Inputs");
         for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
         gy_tile_open("Layout");
         gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Layout],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
     } else if (p) {
-        gy_tile_close("Layout");                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
+        gy_tile_close("Layout"); gy_tile_close("Inputs");                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
         static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
             "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
             "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
@@ -250,7 +258,7 @@ static void page_set(int p) {
         group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
     } else {
         gy_tile_close("Containers");
-        gy_tile_close("Layout");
+        gy_tile_close("Layout"); gy_tile_close("Inputs");
         for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
         gy_tiles_reset();
     }
@@ -301,6 +309,62 @@ static void layout_tile(void) {
     gy_check("Snap to grid", &lay_grid);
     gy_split_end();
     (void)lay_side;
+}
+/* --- the Inputs page (W3): every button, slider and edit box ------------------------------------------- */
+static int in_sw = 1, in_c3 = GY_CHECK_MIXED, in_radio = 1, in_tog = 1, in_run, in_runs, in_rep, in_links, in_icons, in_fi = 42, in_unit;
+static float in_lv = 40, in_freq = 440, in_vs = 0.6f, in_ra = 0.2f, in_rb = 0.7f, in_kn = 0.5f, in_sp = 12, in_ff = 2.5f, in_split = 330;
+static char in_name[64] = "", in_find[64] = "", in_pw[64] = "secret", in_ro[64] = "Read only: select and copy", in_num[64] = "3.25";
+static char in_notes[8192];
+static gy_textdoc in_doc;
+static void inputs_tile(void) {
+    static const char *const units[3] = { "Metres", "Feet", "Miles" };
+    static const float four[4] = { 32, 32, 40, -1 }, half[2] = { -1, -1 };
+    const gy_theme *t = gy_theme_get();
+    if (!in_doc.buf) {
+        in_doc.buf = in_notes; in_doc.cap = sizeof in_notes;
+        gy_textdoc_set(&in_doc, "A multi-line text box: it wraps at its width, keeps its own undo (Ctrl+Z, Ctrl+Y), "
+                       "selects with the mouse and Shift, and takes the IME.\n"
+                       "Right-click for Cut, Copy and Paste.\n\tTab types a tab here (GY_TEXT_TABS); Ctrl+Tab walks on.\n");
+    }
+    gy_split("inputs", GY_H, &in_split, 330);
+    gy_scroll_begin("in_left", 0);
+    gy_section("Buttons");
+    gy_switch("Autosave", &in_sw);
+    gy_check3("All layers (some)", &in_c3);
+    gy_radios(units, 3, &in_radio);
+    gy_button_toggle("Snap to grid", &in_tog);
+    gy_row(4, four);
+    if (gy_button_icon("Add a layer##in", GY_ICON_PLUS)) in_icons++;
+    if (gy_button_icon("Find##in", GY_ICON_SEARCH)) in_icons++;
+    if (gy_button_image("The house##in", img_pixel, 16, 16)) in_icons++;
+    if (gy_link("Open the guide")) in_links++;
+    gy_row(0, NULL);
+    if (gy_button_split("Run##in", &in_run, "Build\0Test\0Clean\0")) in_runs++;
+    in_rep += gy_button_repeat("Hold to repeat");
+    gy_text_col(t->text_dim, "Runs %d, repeats %d, icons %d, links %d", in_runs, in_rep, in_icons, in_links);
+    gy_section("Sliders");
+    gy_slider_ex("Level", &in_lv, 0, 100, 5, "%.0f %%", GY_SLIDER_TICKS);
+    gy_slider_ex("Frequency", &in_freq, 20, 20000, 0, "%.0f Hz", GY_SLIDER_LOG | GY_SLIDER_TICKS);
+    gy_range("Range", &in_ra, &in_rb, 0, 1, 0.05f);
+    gy_row(2, half);
+    gy_vslider("Volume", &in_vs, 0, 1, 0, 90);
+    gy_knob("Pan", &in_kn, 0, 1, 0.5f, "%.2f");
+    gy_row(0, NULL);
+    gy_scroll_end();
+    gy_pane();
+    gy_section("Fields");
+    gy_field("Name##in", in_name, sizeof in_name, GY_FIELD_MENU, "Your name");
+    gy_field("Find##in", in_find, sizeof in_find, GY_FIELD_SEARCH, "Search the notes");
+    gy_field("Password##in", in_pw, sizeof in_pw, GY_FIELD_PASSWORD, NULL);
+    gy_field("Fixed##in", in_ro, sizeof in_ro, GY_FIELD_READONLY, NULL);
+    gy_field("Number##in", in_num, sizeof in_num, GY_FIELD_NUMBER, NULL);
+    gy_field_float("Width##in", &in_ff, 0, 100, "%.2f");
+    gy_field_int("Copies##in", &in_fi, 1, 999);
+    gy_spin("Spin##in", &in_sp, 0.5f, 0, 100, "%.1f");
+    gy_section("Notes");
+    gy_textbox("notes##in", &in_doc, 0, GY_TEXT_WRAP | GY_TEXT_TABS);
+    gy_split_end();
+    (void)in_unit;
 }
 static void containers_tile(void) {
     const gy_theme *t = gy_theme_get();
@@ -624,6 +688,7 @@ static void ui(void) {
     if (gy_tile("Canvas")) canvas_tile();
     if (gy_tile("Pictures")) pictures_tile();
     if (page == 2 && gy_tile("Layout")) layout_tile();
+    if (page == 3 && gy_tile("Inputs")) inputs_tile();
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -728,7 +793,19 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(!strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs */
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w3")) {   /* the text box typed in: a click, a few words */
+                gy_rect r;
+                if (gy_tile_rect("Inputs", &r)) {
+                    const char *s = "Typed here. ";
+                    gy_input_mouse((int)(r.x + r.w - 60), (int)(r.y + r.h - 30)); gy_begin(); ui(); gy_end();
+                    gy_input_button(0, 1); gy_begin(); ui(); gy_end();
+                    gy_input_button(0, 0); gy_begin(); ui(); gy_end();
+                    while (*s) gy_input_char((unsigned char)*s++);
+                    gy_begin(); ui(); gy_end();
+                    gy_input_mouse(-100, -100);
+                }
+            }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */
                 gy_input_mouse((int)(lay_more.x + 14), (int)(lay_more.y + 14)); gy_begin(); ui(); gy_end();
                 gy_input_button(0, 1); gy_begin(); ui(); gy_end();

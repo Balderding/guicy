@@ -36,6 +36,12 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   boxes, edit boxes (selection, clipboard, undo), combo boxes, trees, progress bars, tooltips,
   right-click menus, popups, scroll regions, split panes, images, and a canvas for lines, dashes,
   rectangles, circles, ellipses and filled polygons.
+- **More buttons, sliders and edit boxes:** switches, three-state checks, radio buttons and groups,
+  icon, image, toggle, split and repeat buttons, links; sliders with a step, ticks, a format and a log
+  scale, vertical sliders, two-knob ranges, knobs, spinners; password, number, search and read-only
+  fields with a hint, float and int fields, an optional right-click edit menu, per-box undo and redo;
+  and a multi-line text box with word wrap, selection, scrolling, undo, the IME and the clipboard,
+  that stays fast with a 10 MB text.
 - **Tiling:** each part of a tool lives in its own tile. Tiles split, stack as tabs, swap, grow,
   zoom and close with Alt keys or the mouse, and the layout saves as one line for an ini file.
   A container holds any number of tiles side by side, top to bottom, tabbed or stacked
