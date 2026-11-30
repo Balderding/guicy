@@ -8466,17 +8466,18 @@ static gy__ir gy__strip_r(int z) {
 }
 #endif
 /* the zone under the pointer, no gate: L's guide squares first, then (full) the strips, then L's
-   middle box (today's 40 %), then the nearest side by the diagonals */
+   middle box (today's 40 %), then the nearest side by the diagonals. Every test is gy__hit_ok's (W5 core):
+   a zone under an inner window or a modal is not offered */
 GY__SMALL static int gy__zone_at(int L) {
     gy__ir r = { 0, 0, 0, 0 }, mid;
     int z, dx, dy;
-    if (L >= 0) { r = gy__c.tn[L].r; if (gy__guides_on(r)) for (z = GY__Z_LEFT; z <= GY__Z_MID; z++) if (gy__at(gy__guide_r(r, z))) return z; }
+    if (L >= 0) { r = gy__c.tn[L].r; if (gy__guides_on(r)) for (z = GY__Z_LEFT; z <= GY__Z_MID; z++) if (gy__hit_ok(gy__guide_r(r, z))) return z; }
 #ifdef GUICY_TILING_FULL
-    if (gy__shown_leaves() >= 2) for (z = GY__Z_EDGE_L; z <= GY__Z_EDGE_B; z++) if (gy__at(gy__strip_r(z))) return z;
+    if (gy__shown_leaves() >= 2) for (z = GY__Z_EDGE_L; z <= GY__Z_EDGE_B; z++) if (gy__hit_ok(gy__strip_r(z))) return z;
 #endif
     if (L < 0) return GY__Z_NONE;
     mid.x = r.x + r.w * 3 / 10; mid.y = r.y + r.h * 3 / 10; mid.w = r.w * 4 / 10; mid.h = r.h * 4 / 10;
-    if (gy__at(mid)) return GY__Z_MID;
+    if (gy__hit_ok(mid)) return GY__Z_MID;
     dx = gy__mxr() - (r.x + r.w / 2); dy = gy__myr() - (r.y + r.h / 2);
     if ((dx < 0 ? -dx : dx) * r.h >= (dy < 0 ? -dy : dy) * r.w) return dx < 0 ? GY__Z_LEFT : GY__Z_RIGHT;
     return dy < 0 ? GY__Z_TOP : GY__Z_BOTTOM;
@@ -8837,7 +8838,7 @@ GY__SMALL static void gy__drop_frame(void) {
     }
     if (!gy__c.down[0] && !gy__c.released[0]) { gy__drop_cancel(); return; }   /* the button went with no release: no drop */
     from = gy__tile_leaf(t);
-    for (n = 0; n < GY__TNODES; n++) if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__at(gy__c.tn[n].r)) { L = n; break; }
+    for (n = 0; n < GY__TNODES; n++) if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__hit_ok(gy__c.tn[n].r)) { L = n; break; }   /* W5 core: not under a window */
     d->ctrl = (gy__c.mods & GY_MOD_CTRL) != 0;   /* read every frame: Ctrl may come and go during the drag */
     if (d->ctrl) {
         gy__dkey k = gy__dkey_now(t, L);
@@ -9091,13 +9092,13 @@ GY__SMALL static void gy__alt_gestures(void) {
         gy__ir body;
         if (!t->used || !t->leaf || !gy__tn_shown(n)) continue;
         body = t->r; body.y += GY__TITLE_H; body.h -= GY__TITLE_H;
-        if (gy__c.pressed[0] && !gy__owned(GY_KEYCODE(GY_MOD_ALT, GY_KEY_MOUSE_L)) && gy__at(body) && !gy__upop()) {
+        if (gy__c.pressed[0] && !gy__owned(GY_KEYCODE(GY_MOD_ALT, GY_KEY_MOUSE_L)) && gy__hit_ok(body) && !gy__upop()) {
             gy__drag_begin(t->tabs[t->active]);
             gy__c.active = GY__DRAG_ID(t->tabs[t->active]);   /* at once: no widget in the tile sees the press */
             gy__c.pressed[0] = 0; gy__c.tfocus = n;
             return;
         }
-        if (gy__c.pressed[1] && !gy__owned(GY_KEYCODE(GY_MOD_ALT, GY_KEY_MOUSE_R)) && gy__at(t->r) && !gy__upop()) {
+        if (gy__c.pressed[1] && !gy__owned(GY_KEYCODE(GY_MOD_ALT, GY_KEY_MOUSE_R)) && gy__hit_ok(t->r) && !gy__upop()) {
             gy__c.pressed[1] = 0; gy__c.rdrag_eat = 1;   /* no title menu, no context menu, also on its release */
             gy__rdrag_start(n);
             return;
@@ -9310,7 +9311,7 @@ static void gy__tile_chrome(void) {
             if (held && (gy__c.udiv_n != n || gy__c.udiv != id)) { gy__ubegin(); gy__c.udiv = id; gy__c.udiv_n = n; }   /* a drag: one undo step */
 #endif
 #ifdef GUICY_TILING_FULL
-            if (gy__c.released[1] && gy__at(d) && !GY__DRAG_HELD()) { gy__c.dmenu = n + 1; gy__c.dmenu_i = i; gy__c.dmenu_r = d; }   /* T1: the divider menu */
+            if (gy__c.released[1] && gy__hit_ok(d) && !GY__DRAG_HELD()) { gy__c.dmenu = n + 1; gy__c.dmenu_i = i; gy__c.dmenu_r = d; }   /* T1: the divider menu */
 #endif
             if (held || (hot && gy__c.dbl[0])) {   /* a drag, or a double-click to the middle; never a tile under its minimum */
                 float oa = A->w, ob = B->w, P = A->w + B->w, want;
