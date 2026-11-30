@@ -948,3 +948,158 @@ seeds; `--long` keeps 2,000. Each audit went from about 35 s to 12.6 s in the de
 - `--windowed` takes 189 s default and 219 s full against the 300 s relaunch limit.
 - The audits' quick walks did not catch the » block-rect bug (only `--long` did); a quick walk that
   clicks the » now and then would.
+
+## w1: lists and tables (plans/w1.md rev. 5 + Master Control's wave B review, lane B, 2026-11-30)
+
+### What was built (branch wave-b/w1)
+
+- **Tables** (`gy_table_init`, `gy_table_begin`, `gy_table_row`, `gy_table_cell`, `gy_table_text`,
+  `gy_table_end`) on the clipper: the app draws only `t.first..t.last`, so rows off screen format
+  nothing and push nothing. Row positions, the content height and End are 64-bit and exact up to the
+  50,000,000-row limit at any scale. Single or MULTI selection by mouse (Ctrl, Shift, Ctrl+Shift, a
+  double-click activates) and keys (arrows, PgUp/PgDn, Home/End with Shift / Ctrl, Space, Ctrl+Space,
+  Ctrl+A, Enter); sort clicks (the app sorts); resize by grip drag, Shift(+Ctrl)+arrows, Shift+Home,
+  and a double-click or Ctrl+Shift+Home fits the text; frozen columns; stretch columns that hand their
+  share into `w` on the first resize (the `sized` bits). No sideways bar: the rightmost columns shrink
+  to their mins (cells get "…" and the whole text as a tooltip), then hide behind P1's `gy__more_button`
+  with G2's `gy__more` list (no copies); Left / Right, Shift+wheel and the new sideways wheel
+  (`WM_MOUSEHWHEEL`, `gy_input_wheel_x`) page them, fractions kept. `GY_COLUMN_LOCK` / `GY_TABLE_LOCK`
+  are final: a neighbour's drag stops at a locked column ("Locked: <label>", once a run), a load line
+  can't change it, and a too narrow window hides it behind the » at its width.
+- `gy_list` (one call, text from a callback called only for the rows on screen), `gy_table_save` /
+  `gy_table_load` ("gyt1:sort,desc,coloff,sized:w0,w1,..."; hostile lines leave the table byte-equal).
+- Speed's rules: every hit test through `gy__at` (the hover is the row rect `gy__at` holds, so a move
+  inside a row is a skipped frame and a click needs no raw read), the drag through `gy__mxr`, the
+  cursor through `gy__cursor`, frames through `gy__ask` (`WM_MOUSEHWHEEL` is `gy__ask(2)`). No new
+  `gy__carry` field: a table's state is two `gy__st` slots and the app's struct.
+- The code is one section at the end of the implementation. Outside it only `gy__ctx` (`tb`,
+  `wheel_x`, the test-only `nfmt`), the lay enum (`GY__L_TCELL` last), one block each in `gy_begin` /
+  `gy_end`, `gy__handle`'s new case, `gy_scroll_end`'s tail moved into `gy__scroll_close` (unchanged in
+  effect) and a `sys_color` seam in `gy__os` (`gy__sys` calls it; High Contrast Black in a test).
+- The demo's **Table** page (`demo.exe --shot out.png 1540 950 +w1`: 100,000 rows sorted by the
+  locked Size column, four rows picked, three columns behind the » with its list open, and a `gy_list`
+  of the picked rows beside it). `bench/w1bench.c` (built by `build.cmd`) gives the figures below.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| 9b45b4d (before), default build | 182,747 | 15,916 | **198.7** | 336,024 |
+| wave-b/w1, default build | 206,065 | 17,241 | **223.3** | 337,368 |
+| 9b45b4d, GUICY_TILING_FULL | 198,571 | 16,958 | **215.5** | 979,672 |
+| wave-b/w1, GUICY_TILING_FULL | 221,937 | 18,305 | **240.2** | 981,016 |
+
++24.6 kB default and +24.7 kB full against the spec's 8.4 (report only, no cap). A first build was
++32.2 kB: `gy_table_begin` alone was 14.6 kB with the header, the keys and the » inlined. The
+per-table code is now `GY__SMALL` (begin with the header and both key handlers, end, the room and
+resize sums, paging); the fit and everything per row or cell (`gy_table_row`, `gy_table_cell`,
+`gy_table_text`, the selection) stay -O2. BSS +1.3 kB: the `gy__tb` scratch.
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 160 (131 + 29), 0 failed | 190 (161 + 29), 0 failed |
+| `--old-theme` | 160, 0 failed | 190, 0 failed |
+| `--speed-off` | 160, 0 failed | 190, 0 failed |
+| `--no-more` | 139, 0 failed, 3 SKIP | 169, 0 failed, 3 SKIP |
+| `--windowed` | 13 (+ `w_w1_idle`), 0 failed, about 219 s | 14, 0 failed, about 248 s |
+| `--long` | | 190, 0 failed |
+
+work/w1/matrix.txt has the final run's counts, times and hash.
+
+New rows: w1_counts, w1_text, w1_clipper_exact, w1_scroll_bottom, w1_big, w1_select_keys,
+w1_select_mouse, w1_single, w1_sort, w1_resize, w1_fit, w1_more, w1_page_cols, w1_wheel_outer,
+w1_frozen, w1_lock, w1_save_load, w1_scale, w1_small, w1_dirty, w1_focus_walk, w1_contrast, w1_tip,
+w1_misuse; goldens (with old-theme lines, each looked at first) w1_table, w1_table_shrunk,
+w1_table_more, w1_table_125, w1_list; windowed w_w1_idle. `--no-more` SKIPs w1_more and
+w1_table_more (they open the column list, which `gy__more_open` never opens there) beside
+fix_tile_many. Every older line of `hashes.txt` and `hashes-old-theme.txt` is unchanged (the diff
+adds 5 lines to each).
+
+The proofs. **w1_counts** (and w1_list for `gy_list`): 100 and 100,000 rows in mod mode through 12
+steps (the top, the wheel, a row click, PgDn x2, Ctrl+A, a hover, Shift+End, End, PgUp, End) give
+equal formats, instances, dirty tiles left of the bar and pixels left of the bar on all 25 frames,
+and an unchanged frame dirties 0 tiles. **w1_clipper_exact**: drawing every row of 2,000 equals
+drawing first..last (pixels, instances, formats). **w1_big**: 50,000,000 rows at 200 % (2.8e9 px of
+content): Home, End, PgUp, End exact, the thumb at the bar's end, a click on the last visible row;
+50,000,001 refused. **w1_lock**: drags, keys, load lines and a seeded fuzz never change a locked
+width or its shown px.
+
+Speed's audits have a W1 scene (`w1_table`: 100,000 MULTI rows, a frozen column, a locked one, one
+behind the »). Its walks also put the mouse on the rows and turn the wheel, click the Size header and
+click the » every fifth move: in the quick audit 58 sorts, 324 frames with the column list open and
+434 scrolled frames over the six walks, 0 mismatches, 71 % of moves skipped, settles skipped
+(`speed_settle_audit`: 411 of 411 checks). `speed_raw_reads` and `speed_carry_fields` pass unchanged.
+
+### Speed (bench/w1bench.c, 1920x1080 offscreen, AVX2, median of 31, ms)
+
+| action (a frame and its settle pass) | 100 rows | 100,000 rows | of it inside the table |
+|---|---|---|---|
+| unchanged frame | 0.067 | 0.067 | 0.062 |
+| hover move (row to row) | 0.251 | 0.250 | 0.064 |
+| PgDn | 0.130 | 1.069 | 0.075 |
+| Ctrl+A (memset) | 0.131 | 0.165 | 0.076 |
+| Shift+End (range) | 0.138 | 0.193 | 0.088 |
+| sideways page (wheel_x) | 0.069 | 0.094 | 0.084 |
+
+36 rows x 8 columns on screen: the table's own work (begin, the 288 cells, end) is 0.062 ms a frame,
+**about 580 visible rows per ms**, the same at 100 and 100,000 rows. The 100-row PgDn is cheaper
+only because it reaches the end after two presses and then changes nothing; at 100,000 rows every
+press scrolls and redraws the body. **Idle: 0 %**: `w_w1_idle` (100,000 rows in a real window: hovers,
+a cut cell's tip, a click, a key, a refused drag, a sideways wheel, then 3 s) runs 0 frames and 0
+presents in 5 s, with `next_wake_ms` 0.
+
+| 10,000,000 rows | identity `order` | shuffled `order` |
+|---|---|---|
+| Ctrl+A (one memset) | 0.49 | 0.52 |
+| Shift+End (clear + a range walk) | 0.95 | 46.7 |
+
+At 100,000 shuffled rows Ctrl+A is 0.12 ms and Shift+End 0.22 ms. The 46.7 ms is risk 6 as written:
+10,000,000 scattered byte writes through `order`, on that one frame.
+
+| the table's code per frame, no input | 5 columns | 64 columns |
+|---|---|---|
+| `gy_table_begin` .. `gy_table_end` with the visible cells | 0.052 | 0.366 |
+
+Per cell (43 rows x 5 columns): **212 ns** for a cell that fits, **1,459 ns** for one cut with "…"
+(the `GY__SMALL` `gy__label_cut`). An all-cut 200-cell view is then 0.3 ms a frame, so it is kept as
+it is. End / Home on 50,000,000 rows at scale 2: 1.52 ms.
+
+### Deviations from the spec
+
+- **P1's `gy__items_solve` is not called** (the brief asked for it). It holds 32 cells (a table 64),
+  never draws a cell under its text (W1 shrinks to the min with "…" first), folds by fold priority
+  where W1 hides by `coloff` paging, and keeps its state in P1's row pool. No copy of it is written
+  either; w1.md section 6 already kept the two solvers apart. The » is P1's `gy__more_button` and the
+  list is G2's `gy__more` / `gy__more_toggle`, with no copies.
+- `gy__tb_more_label` returns the label pointer as it is: `gy__more` already stops a label at "##",
+  so the frame-arena copy of 2.5 is not needed.
+- `gy_scroll_begin` and `gy_scroll_rows` are not split: the table opens its scroll lay itself (as
+  `gy_scroll_begin` does, with the exact end) and has its own 64-bit row range, so the old functions'
+  text is untouched. Only `gy_scroll_end`'s tail moved into `gy__scroll_close`.
+- The squeeze note is found where a resize is capped (a locked column shown to its right), not in the
+  fit; the fit request lives in the frame scratch, not in slot bits 8..15. A column's room counts the
+  columns before it at their widths before the spare is shared, so a column can grow into spare room
+  that a stretch column to its left was showing.
+- Goldens as P1 did them (wave B review 7): five look tests are picture goldens with old-theme lines;
+  every other `w1_*` row is counts-only. The spec wanted every row hashed and the old-theme file left
+  alone.
+- Enter's `GY_TABLE_ACTIVATE` comes from `gy_table_end` (as the README example reads it), not from
+  `gy_table_begin`. The frozen-columns note is set on each frame it holds, not once per table.
+- No `examples/table.c`: the demo's Table page is the place to see it (review change 24).
+- The header draws a thin `border` line at each column's right edge (`divider_hot` while its grip is
+  hot or held), so the resize places can be seen; the spec drew only the card.
+- Section 8, undecided, the default built: `gy_layout_lock(1)` does not lock column widths (only
+  `GY_COLUMN_LOCK` / `GY_TABLE_LOCK` do), as it does not lock `gy_split`.
+
+### Open follow-ups
+
+- gystress's section-5 twin with a 100,000-row table (speed.md's gate against `GY__SPEED_OUT`) was not
+  added; w1bench gives the table's own figures.
+- `--windowed`: w_w1_idle adds about 30 s (three kernels, each 3 s plus 5 s of rest), so the default
+  run is about 219 s and the full one about 250 s of the 300 s relaunch limit. The next windowed test
+  should split the run into two relaunches (review change 35).
+- Size: +24.6 kB against 8.4; the header and key handlers are the bulk.
+- A Shift+End over 10,000,000 shuffled rows takes 47 ms on that frame (risk 6); a range list instead
+  of bytes would change the `sel` contract the app reads.
