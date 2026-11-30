@@ -7,7 +7,7 @@
      gytest --speed-off  every test under gy_speed(0) (no input-path shortcuts): the same goldens
      gytest --windowed   the w_* tests, on a desktop of their own
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
-                         the g2 tests are left out (g2.md 4.1)
+                         the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1)
      gytest NAME...      run only the named tests
 
@@ -374,7 +374,7 @@ static int relaunch_on_test_desktop(void) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
+    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0;
     FILE *counts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
@@ -418,11 +418,15 @@ int main(int argc, char **argv) {
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
         int want = !named, isa, ok = 1, k;
+        fflush(stdout);                        /* every test's line reaches the log as it ends (a long run shows where it is) */
         for (a = 1; a < argc && !want; a++) if (!strcmp(argv[a], TESTS[i].name)) want = 1;
         if (!want) continue;
         if ((TESTS[i].name[0] == 'w' && TESTS[i].name[1] == '_') != windowed) continue;   /* w_* only under --windowed */
         if (no_more && strstr(TESTS[i].name, "g2_")) continue;   /* the g2 tests need the » */
         ran++;
+        if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
+            printf("SKIP %s: needs the \xc2\xbb list (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
+        }
         g_log[0] = 0;
         gy__test_more_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
@@ -460,6 +464,8 @@ int main(int argc, char **argv) {
     }
     if (counts) fclose(counts);
     if (update) save_hashes(hashes);
-    printf("%d test(s), %d failed\n", ran, fails);
+    if (skipped) printf("%d test(s), %d failed, %d skipped\n", ran, fails, skipped);
+    else printf("%d test(s), %d failed\n", ran, fails);
+    fflush(stdout);
     return fails;
 }
