@@ -7879,6 +7879,8 @@ void gy_split(const char *id, int dir, float *pos, float def) {   /* *pos and de
 }
 
 /* --- tables (W1, plans/w1.md): one table open at a time; its frame scratch is gy__c.tb ----------------
+   Built for size: the per-table work (begin with the header and keys, end with the clicks, the room and
+   resize sums). Built for speed: the fit and everything per row or cell (row, cell, text, the selection).
    Slots: the table's id (i0 the column being dragged + 1, i1 the header cursor, i2 bit 1 the body used
    by keys, bit 2 the Locked note shown for this drag or key run; f0 / f1 the drag's start x and width),
    id ^ 0x4D0E (i0 the » list's highlighted row, f0 the paging wheel's remainder), the body's id (the
@@ -7959,7 +7961,7 @@ static int gy__tb_coloff_max(void) {
     return b->nc - 1;
 }
 /* coloff clamped (the window may have grown), then the fit */
-static void gy__tb_layout(void) {
+GY__SMALL static void gy__tb_layout(void) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     t->coloff = b->fz >= b->nc ? b->fz : gy__clampi(t->coloff, b->fz, b->nc - 1);
@@ -7969,7 +7971,7 @@ static void gy__tb_layout(void) {
 }
 /* the widest column k can be shown at with every other shown column at least at its floor and the
    shown set unchanged; never under its shown width */
-static int gy__tb_room(int k) {
+GY__SMALL static int gy__tb_room(int k) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     int j, r;
@@ -8002,7 +8004,7 @@ static int gy__tb_may_size(int k, int say) {
 }
 /* a user resize of column k to px (shown px), through the gate, the min and the room. A stretch column
    with spare hands its share into w (its sized bit); a stop at a locked column says so once a run */
-static int gy__tb_resize(int k, int px, int force) {
+GY__SMALL static int gy__tb_resize(int k, int px, int force) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     gy__st *st = gy__state(b->id);
@@ -8023,7 +8025,7 @@ static int gy__tb_resize(int k, int px, int force) {
     return 1;
 }
 /* coloff to show column k (a hidden one left of coloff, or right of the shown set) */
-static void gy__tb_show(int k) {
+GY__SMALL static void gy__tb_show(int k) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     int c0 = t->coloff;
@@ -8032,7 +8034,7 @@ static void gy__tb_show(int k) {
     while (k > b->lastshown && t->coloff < b->cmax) { t->coloff++; gy__tb_fit(b->in.w); }
     if (t->coloff != c0) { b->flags |= GY_TABLE_COLS; gy__ask(1); }
 }
-static void gy__tb_page(int d) {
+GY__SMALL static void gy__tb_page(int d) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     int c = gy__clampi(t->coloff + d, b->fz, gy__maxi(b->fz, b->cmax));
@@ -8094,7 +8096,7 @@ GY__SMALL static void gy__tb_header_keys(void) {
 }
 /* the body stop's keys (w1.md 3.4): the cursor, the selection, Enter, Left / Right paging; the scroll
    position follows the cursor before the scroll lay opens */
-static void gy__tb_body_keys(gy__st *sb) {
+GY__SMALL static void gy__tb_body_keys(gy__st *sb) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     gy__st *st = gy__state(b->id);
@@ -8144,7 +8146,7 @@ static const char *gy__tb_more_label(void *u, int i, int *flags) {
 
 /* the header row (w1.md 2.9 steps 4 and 5): under its own clip the cells, labels, sort marks, grips;
    under the parent's the line, the frozen divider, the focus stops, the » and its list */
-static void gy__tb_header(void) {
+GY__SMALL static void gy__tb_header(void) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     gy__st *st = gy__state(b->id), *ss = gy__state(b->sid);
@@ -8234,7 +8236,7 @@ GY__SMALL static int gy__tb_check(gy_table *t) {
     return 1;
 }
 
-int gy_table_begin(const char *idl, gy_table *t, float h) {
+GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     gy__tb *b = &GY__TB;
     gy__lay *l;
     gy__st *sb, *st;
@@ -8389,7 +8391,7 @@ void gy_table_text(const char *fmt, ...) {
     gy__tb_text(buf, gy__strlen(buf));
 }
 
-int gy_table_end(void) {
+GY__SMALL int gy_table_end(void) {
     gy__tb *b = &GY__TB;
     gy_table *t = b->t;
     gy__st *st, *ss;
