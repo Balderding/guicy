@@ -108,3 +108,8 @@ p1_dock_layout e9544119c1e8f946
 p1_scales b8bd73a8dadc574f
 p1f_wrap 76b464a56ac8f88f
 p1f_sticky 03ef67dea522e924
+w1_table a9c6d92f093ff1eb
+w1_table_shrunk 6251820c784fd372
+w1_table_more c4da336b2836ba0c
+w1_table_125 1b4a9ae366333918
+w1_list 447e08ceff2512cb

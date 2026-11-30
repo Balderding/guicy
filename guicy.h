@@ -983,7 +983,7 @@ typedef struct gy__tb {
     int fitk, fitmax;                          /* a fit asked this frame (column, -1), the widest text seen */
     int hclip, nlay0, id0, rowid, list_on;     /* the header's clip; nlay / id_depth before begin; a row id pushed;
                                                   the » list was drawn (list_r its rect) */
-    int nested, kshow;                         /* refused tables opened inside this one; the cursor outline shows */
+    int nested, kshow, fzerr;                  /* refused tables opened inside this one; the cursor outline shows; the frozen note was set */
     gy__ir list_r;
     gy_color rowtext;                          /* text and cursor outline on select / button_hot rows */
 } gy__tb;
@@ -7916,7 +7916,11 @@ static void gy__tb_fit(int W) {
     }
     R = b->R = W - used;
     b->mw = 0; b->lastshown = t->coloff - 1;
-    if (fz < nc) {                             /* 2. which scrolling columns show */
+    for (sum = 0, k = 0; k < fz; k++) sum += gy__tb_floor(k);
+    if (sum > W) {                             /* the frozen floors alone pass W: nothing scrolls */
+        if (fz < nc) b->mw = b->mwv;
+        if (!b->fzerr) { char m[64]; gy__fmt(m, (int)sizeof m, "the frozen columns need %d DIPs", gy__rnd((float)sum / gy__c.scale)); gy__set_error("gy_table", m); b->fzerr = 1; }
+    } else if (fz < nc) {                      /* 2. which scrolling columns show */
         for (all = 0, k = t->coloff; k < nc; k++) all += gy__tb_floor(k);
         if (t->coloff == fz && all <= R) b->lastshown = nc - 1;
         else {
