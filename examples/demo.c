@@ -4,12 +4,14 @@
    Run:     demo.exe                  the window (it sleeps until there is input)
             demo.exe --shot out.png [w h [tile]]   draws a few frames off screen, writes a PNG, exits
             (tile "+": the Containers page; "+list": that page with the notes' tab list open; "+lock":
-            Widgets pinned by the user, with its title menu open)
+            Widgets pinned by the user, with its title menu open; "+p1": the Layout page with the
+            toolbar's » menu open)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
    containers: side by side, top to bottom, tabbed and stacked, and one stack of twelve notes whose
-   tabs do not all fit (the » lists them). The user may pin tiles of their own (Alt+L, or a right-click
+   tabs do not all fit (the » lists them). The Layout page shows docks, a toolbar whose buttons fold
+   into a » menu when it is narrow, and a three-way split. The user may pin tiles of their own (Alt+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md) */
@@ -163,9 +165,9 @@ static void guide_tile(void) {
     gy_tip("Off: every pixel is drawn again on every frame (watch the counter above)");
 
     gy_section("Pages");
-    {   static const char *const pages[2] = { "Showcase", "Containers" };
-        gy_row(2, two);
-        if (gy_chips(pages, 2, &page_sel) && page_sel != page) page_set(page_sel);
+    {   static const char *const pages[3] = { "Showcase", "Containers", "Layout" };
+        gy_row(3, three);
+        if (gy_chips(pages, 3, &page_sel) && page_sel != page) page_set(page_sel);
         gy_row(0, NULL); }
 
     gy_section("Tiles");
@@ -231,7 +233,13 @@ static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabb
 static void page_set(int p) {
     int i;
     page = page_sel = p;
-    if (p) {                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
+    if (p == 2) {                              /* the Layout page: docks, a folding toolbar, a three-way split */
+        gy_tile_close("Containers");
+        for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
+        gy_tile_open("Layout");
+        gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Layout],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+    } else if (p) {
+        gy_tile_close("Layout");                                   /* every tile of the page, then its layout (Guide goes back to its rule place) */
         static const char line[] = "gy2:v1:H0.200([Guide],H0.550(V0.420(T0.500([Widgets],[Text]),"
             "[Plans for the next build##n1|Shapes to try on the canvas##n2|Colours that pass the contrast check##n3|Keys people asked for##n4|"
             "Questions##n5|A long tile name that the layout line saves whole##n6|Notes##n7|Notes##n8|Bugs seen this week##n9|"
@@ -242,9 +250,57 @@ static void page_set(int p) {
         group_arr = GY_ARR_TABBED; side_arr = GY_ARR_STACKED;
     } else {
         gy_tile_close("Containers");
+        gy_tile_close("Layout");
         for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
         gy_tiles_reset();
     }
+}
+
+/* --- the Layout page (P1): docks cut off the tile's sides, a toolbar row whose buttons fold into a »
+   menu when the tile is narrow, and three panes side by side ------------------------------------------ */
+static float lay_tb, lay_sb, lay_side, lay_sizes[3], lay_level = 0.4f;
+static int lay_grid = 1, lay_saves, lay_mode;
+static gy_rect lay_more;                       /* where the » would be (for --shot +p1) */
+static void layout_tile(void) {
+    const gy_item tools[11] = { GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 2), GY_ITEM_FOLD(GY_AUTO, 0, 3),
+                                GY_ITEM_FOLD(GY_AUTO, 0, 4), GY_ITEM_FOLD(GY_AUTO, 0, 5), GY_ITEM_FOLD(GY_AUTO, 0, 1), GY_ITEM(GY_STRETCH, 1),
+                                GY_ITEM_FOLD(GY_AUTO, 0, 6), GY_ITEM_FOLD(GY_AUTO, 0, 6), GY_ITEM(GY_AUTO, 0) };
+    const gy_item panes[3] = { GY_ITEM_MM(GY_PX, 150, 100, 300), GY_ITEM(GY_STRETCH, 1), GY_ITEM(GY_PCT, 30) };
+    const gy_item units[4] = { GY_ITEM(GY_PX, 70), GY_ITEM(GY_PCT, 30), GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_STRETCH, 1) };
+    const gy_theme *t = gy_theme_get();
+    gy_dock_begin("toolbar", GY_SIDE_TOP | GY_DOCK_FIXED, &lay_tb, 0);
+    {   gy_rect a = gy_avail(); lay_more = (gy_rect){ a.x + a.w - 28, a.y, 28, 28 }; }
+    gy_items_begin("tools", 11, tools, 0);
+    gy_button("New"); gy_button("Open");
+    if (gy_button("Save")) lay_saves++;
+    gy_button("Save as"); gy_button("Export"); gy_button("Print");
+    gy_check("Grid", &lay_grid);
+    gy_spacer();
+    gy_button("Undo"); gy_button("Redo");
+    gy_button("Settings");
+    gy_items_end();
+    gy_dock_end();
+    gy_dock_begin("status", GY_SIDE_BOTTOM | GY_DOCK_FIXED, &lay_sb, 0);
+    gy_text_col(t->text_dim, "Saved %d times. In a narrow window the toolbar folds into ».", lay_saves);
+    gy_dock_end();
+    gy_splitn("panes", GY_H, 3, lay_sizes, panes);
+    gy_section("Files");
+    gy_text("plans.txt"); gy_text("shapes.svg"); gy_text("colours.ini");
+    gy_pane_next();
+    gy_section("Docks and items rows");
+    gy_text_wrap("The toolbar and the status bar are docks cut off this tile's top and bottom. The toolbar is one items row: "
+                 "each cell sized by its unit, and the cells with a fold number go into the » menu, highest first, when it is too narrow. "
+                 "These three panes are one gy_splitn: drag a divider, or Tab to it and use the arrow keys.");
+    gy_items_begin("units", 4, units, 0);
+    gy_button("PX 70"); gy_button("PCT 30"); gy_button("AUTO"); gy_button("STRETCH");
+    gy_items_end();
+    gy_pane_next();
+    gy_section("Properties");
+    gy_combo("Mode", &lay_mode, "Draw\0Erase\0Pick\0");
+    gy_slider("Level", &lay_level, 0, 1);
+    gy_check("Snap to grid", &lay_grid);
+    gy_split_end();
+    (void)lay_side;
 }
 static void containers_tile(void) {
     const gy_theme *t = gy_theme_get();
@@ -567,7 +623,8 @@ static void ui(void) {
     if (gy_tile("Widgets")) widgets_tile();
     if (gy_tile("Canvas")) canvas_tile();
     if (gy_tile("Pictures")) pictures_tile();
-    if (page) {
+    if (page == 2 && gy_tile("Layout")) layout_tile();
+    if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
         for (i = 0; i < 12; i++) if (gy_tile(notes[i])) note_tile(i);
@@ -671,7 +728,13 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(1);   /* "+": the Containers page */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+') page_set(strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout */
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */
+                gy_input_mouse((int)(lay_more.x + 14), (int)(lay_more.y + 14)); gy_begin(); ui(); gy_end();
+                gy_input_button(0, 1); gy_begin(); ui(); gy_end();
+                gy_input_button(0, 0); gy_begin(); ui(); gy_end();
+                gy_input_mouse(-100, -100);
+            }
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+list")) {   /* and the notes' list, by its key */
                 gy_tile_focus(notes[4]);
                 gy_input_key(GY_KEY_ALT, 1); gy_input_key(GY_KEY_SHIFT, 1); gy_input_key('T', 1);

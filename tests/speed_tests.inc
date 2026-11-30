@@ -479,10 +479,12 @@ static int sd_tip_walk(int *tip_ids_bad, int *first_after_skipped, int *before_s
     return 1;
 }
 
+/* the audits quick: 60 moves a walk (every scene, factor and leave mode, the same seeds); --long: 2000 */
+#define SD_QN(n) (g_long || g_trace ? (n) : (n) * 3 / 100)
 static int t_speed_move_audit(void) {
     int ok, tb = 0, fa = 0, bs = 0, mm = 0;
     sd_res r;
-    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, QN(2000));
+    ok = sd_audit_all(GY_SPEED_ALL, 1, 0, SD_QN(2000));
     if (!sd_tip_walk(&tb, &fa, &bs, &mm)) return 0;
     LOG("tip walk: %d mismatches, %d moves before the tip not skipped, first move after the tip %s, %d tip_id/tip_since/hash differences; ",
         mm, bs, fa ? "SKIPPED" : "ran a frame", tb);
@@ -814,7 +816,7 @@ static int t_speed_off_equal(void) {
 
 /* --- S3: the settle skip never skips a pass that would have changed ------------------------------- */
 static int t_speed_settle_audit(void) {
-    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, QN(2000));   /* moves not filtered: every move frame settles */
+    int ok = sd_audit_all(GY_SPEED_SAME | GY_SPEED_SETTLE, 0, 1, SD_QN(2000));   /* moves not filtered: every move frame settles */
     if (!sd_set_widgets()) return 0;
     return ok;
 }
