@@ -153,6 +153,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #endif
 #include "p1_tests.inc"
 #include "w3_tests.inc"
+#include "w5_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -364,6 +365,28 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w3_focus_walk", t_w3_focus_walk, 1 },
     { "w3_idle", t_w3_idle, 1 },
     { "w3_contrast", t_w3_contrast, 1 },
+#ifndef GUICY_NO_OVERLAY                       /* W5 core (plans/w5core.md 4) */
+    { "w3_modal", t_w3_modal, 1 },
+    { "w5_layers_neutral", t_w5_layers_neutral, 1 },
+    { "w5_window_basic", t_w5_window_basic, 0 },
+    { "w5_window_locks", t_w5_window_locks, 1 },
+    { "w5_window_z", t_w5_window_z, 1 },
+    { "w5_rank_frame", t_w5_rank_frame, 1 },
+    { "w5_cover_hit", t_w5_cover_hit, 1 },
+    { "w5_keys", t_w5_keys, 1 },
+    { "w5_modal", t_w5_modal, 0 },
+    { "w5_modal_midframe", t_w5_modal_midframe, 1 },
+    { "w5_modal_nested", t_w5_modal_nested, 1 },
+    { "w5_modal_cancels", t_w5_modal_cancels, 1 },
+    { "w5_hc", t_w5_hc, 0 },
+    { "w5_dirty", t_w5_dirty, 1 },
+    { "w5_scale", t_w5_scale, 1 },
+    { "w5_125", t_w5_125, 0 },
+    { "w5_200", t_w5_200, 0 },
+    { "w5_clamp", t_w5_clamp, 1 },
+    { "w5_speed", t_w5_speed, 1 },
+    { "w5_lock_fuzz", t_w5_lock_fuzz, 1 },
+#endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },

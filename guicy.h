@@ -3802,7 +3802,7 @@ GY__SMALL static int gy__ovl_drag(int o, float *R, gy__ir r, int closew, int gri
                 if (ed & 2) R[2] = gy__maxf(q[2] + dx, tw);
                 if (ed & 4) { float h = gy__maxf(q[3] - dy, th); R[1] = q[1] + q[3] - h; R[3] = h; }
                 if (ed & 8) R[3] = gy__maxf(q[3] + dy, th);
-                if (gy__c.hwnd) gy__cursor(gy__ovl_shape(ed));
+                gy__cursor(gy__ovl_shape(ed));
             }
         }
         if (gy__c.released[0] || !gy__c.down[0]) gy__ovl_drag_end(o);
@@ -3814,7 +3814,7 @@ GY__SMALL static int gy__ovl_drag(int o, float *R, gy__ir r, int closew, int gri
         else if ((grips & 2) && gy__hit_ok((gy__ir){ r.x + r.w - sp, r.y, sp, r.h })) e |= 2;
         if ((grips & 4) && gy__hit_ok((gy__ir){ r.x, r.y, r.w, sp })) e |= 4;
         else if ((grips & 8) && gy__hit_ok((gy__ir){ r.x, r.y + r.h - sp, r.w, sp })) e |= 8;
-        if (e && !(v->lock & GY_LOCK_SIZE) && gy__c.hwnd) gy__cursor(gy__ovl_shape(e));   /* a locked edge: no resize arrows */
+        if (e && !(v->lock & GY_LOCK_SIZE)) gy__cursor(gy__ovl_shape(e));   /* a locked edge: no resize arrows */
     }
     if (!gy__c.pressed[0]) return 0;
     if (e && (v->lock & GY_LOCK_SIZE)) {       /* a locked grip: on the title it is the title's; else the note */
@@ -3836,7 +3836,12 @@ GY__SMALL static int gy__ovl_card(int o, gy__ir r, gy_color tcol, int closable) 
     gy__ovl *v = &gy__c.ovl[o];
     int t = GY__S.title, ln = GY__S.line, foc = gy__c.ofocus == o, cw = closable ? t : 0, x = r.x + GY__S.pad, room, tw, hit = 0;
     gy__ir tr = { r.x, r.y, r.w, t };
-    if (GY__T.shadow && !gy__c.high_contrast) gy__box((gy__ir){ r.x + 2 * ln, r.y + 3 * ln, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+    if (GY__T.shadow && !gy__c.high_contrast) {   /* the shadow falls outside the card: on clip 0 */
+        int keep = GY__L.clip;
+        GY__L.clip = 0;
+        gy__box((gy__ir){ r.x + 2 * ln, r.y + 3 * ln, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+        GY__L.clip = keep;
+    }
     gy__box(r, GY__T.panel, foc ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)(foc ? 2 * ln : ln));
     gy__box((gy__ir){ r.x + 2 * ln, r.y + 2 * ln, r.w - 4 * ln, t - 2 * ln }, GY__T.card, 0, (float)gy__maxi(0, GY__S.radius - ln), 0);
     room = r.w - 2 * GY__S.pad - cw - (v->lock ? gy__text_w(lockch, NULL) + GY__S.gap : 0);
@@ -3925,7 +3930,7 @@ GY__SMALL int gy_window_begin(const char *title, int *open, gy_rect *r, int flag
     gy__c.layer = 1 + v->z;
     closable = open && !(lk & GY_LOCK_CLOSE);
     R = gy__win_rect(v, r, autoh);
-    if (gy__ovl_drag(o, &r->x, R, closable ? GY__S.title : 0, autoh ? 3 : 15)) R = gy__win_rect(v, r, autoh);
+    if (gy__ovl_drag(o, &r->x, R, closable ? GY__S.title : 0, (autoh ? 3 : 15) & ((lk & GY_LOCK_MOVE) ? 10 : 15))) R = gy__win_rect(v, r, autoh);   /* MOVE: the place never changes, so only the right and bottom edges size it */
     v->x = r->x; v->y = r->y; v->w = r->w; v->h = r->h;
     v->r = R; v->body = gy__ovl_body(R);
     l = gy__win_lay(o, R, from);
@@ -4107,9 +4112,9 @@ GY__SMALL static void gy__ovl_keys(void) {
     int a, k, o;
     gy__ovl *v;
     if (gy__c.nmodal || gy__c.odrag_on) { gy__ovl_eat_keys(); return; }
+    k = gy__c.tkeys[GY__TA_WINDOW_FOCUS];      /* also while a field has the keys (a field leaves Alt keys): the field lets them go */
+    if (k && gy__take_key_raw(k & 0xFFFF, k >> 16)) { gy__c.focus = 0; gy__ovl_cycle(); }
     if (gy__c.focus) return;                   /* a field has the keys (as gy__tile_keys) */
-    k = gy__c.tkeys[GY__TA_WINDOW_FOCUS];
-    if (k && gy__take_key_raw(k & 0xFFFF, k >> 16)) gy__ovl_cycle();
     o = gy__c.ofocus;
     if (o < 0 || gy__c.ovl[o].kind != GY__O_WIN) return;
     v = &gy__c.ovl[o];
