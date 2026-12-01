@@ -8,6 +8,10 @@ rem                      the FMA scan, the closure of the set S, the gcc pin's d
 rem                      gytest_native*.exe it lists (tools\fmascan.py does the object checks here)
 rem   build.cmd nooverlay the GUICY_NO_OVERLAY builds (w5core 0): guicy_noovl.o, guicy_full_noovl.o (clang and gcc),
 rem                      gytest_noovl.exe and gytest_full_noovl.exe
+rem   build.cmd gcc      the gccavx gate: tools\avxscan.py compiles guicy.h with MinGW gcc at -O1/-O2/-O3/-Os for the
+rem                      default, FULL and GPU builds and fails on any aligned ymm move against the stack (a crash on
+rem                      Win64); then gytest_gcc.exe, a plain gcc -O2 test host (no -march, no assembler workaround) that
+rem                      runs the AVX2 kernels for real: run it like gytest.exe
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -23,6 +27,7 @@ if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
 if /i "%1"=="native" goto native
 if /i "%1"=="nooverlay" goto nooverlay
+if /i "%1"=="gcc" goto gcc
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -68,6 +73,15 @@ clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_NO_OVERLAY -DGUICY_TILING_FULL -st
 echo built build\guicy_noovl.o build\guicy_full_noovl.o build\gytest_noovl.exe build\gytest_full_noovl.exe (and gcc's two .o in work\tmp)
 exit /b 0
 
+:gcc
+rem gccavx (BENCH.md): no __m256i may cross a call in a gcc build; the scan proves it on 12 objects
+python -I tools\avxscan.py gate || exit /b 1
+rem without -Werror: gytest.c has format-truncation warnings under gcc (the library objects above keep it)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+python -I tools\avxscan.py scan build\gytest_gcc.exe || exit /b 1
+echo built (gcc) build\gytest_gcc.exe; the avxscan gate passed
+exit /b 0
+
 :examples
 rem each example in a folder with nothing but guicy.h and the .c, so nothing else of this repo can help it build
 for %%C in (clang gcc) do (
@@ -107,7 +121,10 @@ rem every golden holds; clang with -ffp-contract=fast ignores the pragma (report
 set GCC="%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe"
 set GW=-std=c11 -O2 -Wall -Wextra -Werror
 rem (the gcc test hosts below are built without -Werror: gytest.c has format-truncation warnings under gcc; the library objects keep it;
-rem and with -Wa,-muse-unaligned-vector-move: MinGW gcc does not align the stack to 32 bytes for AVX locals on Win64)
+rem and with -Wa,-muse-unaligned-vector-move, which these two -march=native hosts must keep: with AVX on for the whole
+rem program gcc vectorises the TEST code's own stack locals (27 t_*/t1_/t4_ functions, none of GUICy's) with aligned ymm
+rem moves, and MinGW gcc does not align the stack to 32 bytes on Win64 (GCC bug 54412). The library objects are scanned
+rem below without it (gccavx); the plain -O2 gcc host without it is build.cmd gcc's gytest_gcc.exe)
 clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% -march=native -ffp-contract=on -DGUICY_TESTS -static -o build\gytest_native.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -march=native -ffp-contract=fast -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_native_fast.o guicy.h || exit /b 1
@@ -124,5 +141,7 @@ python -I tools\fmascan.py scan build\guicy_gcc_native.o || exit /b 1
 python -I tools\fmascan.py closed || exit /b 1
 python -I tools\fmascan.py diff build\guicy_gcc.o build\guicy_gcc_nopin.o || exit /b 1
 python -I tools\fmascan.py diff build\guicy_gcc_native.o build\guicy_gcc_native_nopin.o || exit /b 1
+rem gccavx: GUICy itself holds no aligned ymm stack move under gcc -march=native either
+python -I tools\avxscan.py scan build\guicy_gcc_native.o build\guicy_gcc_native_nopin.o build\guicy_gcc.o build\guicy_gcc_nopin.o || exit /b 1
 echo built (native) build\gytest_native.exe build\gytest_gpu_native_fast.exe build\gytest_gcc_native.exe build\gytest_gpu_gcc_native.exe
 exit /b 0

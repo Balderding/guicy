@@ -2755,3 +2755,58 @@ Totals: default 315,254 -> 350,827 B (+35,573), full 358,605 -> 397,062 B (+38,4
 Also: .rdata +1.5 kB, gy__tovl_rect +0.86 kB, gy_begin +0.76 kB.
 
 The estimate counted each feature's logic, but not the drawing (about 10.8 kB, rows 1 and 2) or the overlay save/load (about 4 kB). Every spec's size estimate now has its own lines for drawing and for save/load. Q18 stays as decided: all of T4 is in the default build. There is no size cap, and splitting the scratchpad and auto-hide into FULL only would save perhaps 8-12 kB, which is a guess.
+
+## gccavx: gcc builds could crash in the AVX2 kernels (fix/gccavx, 2026-12-01)
+
+### The bug
+
+With MinGW gcc (gcc 16) at `-O1`, `-O2` or `-Os`, gcc did not inline the AVX2 helpers `gy__avx_over8` and
+`gy__avx_over16`. The Win64 ABI passes a `__m256i` argument by hidden reference to a copy on the stack, and gcc
+writes that copy with an aligned `vmovdqa %ymm, N(%rsp)`. Win64 only promises a 16-byte aligned stack, and MinGW
+gcc cannot realign it to 32 (GCC bug 54412). So any gcc-built app on an AVX2 CPU could fault in `gy__fill_avx2`,
+`gy__row_avx2`, `gy__glyph_avx2` or `gy__avx_over8`, depending on how the stack happened to be aligned. It also
+cost a call for every 8 pixels. At `-O3` gcc inlined them, so those builds were safe. clang inlines them at every
+level and was never affected. The repo's own gcc test hosts hid the bug with `-Wa,-muse-unaligned-vector-move`.
+
+Affected releases: **0.5.0 and 0.6.0** (every release; the AVX2 kernels date from step 2). Both fail the scan
+below with the same 45 failures as main at 9f75c4f:
+
+| gcc build | -O1 | -O2 | -O3 | -Os |
+|---|---|---|---|---|
+| default, FULL, GPU (0.5.0, 0.6.0, 9f75c4f) | 16 moves in 4 functions, 2 helpers out of line | 6 moves in `gy__fill_avx2` and `gy__row_avx2`, `gy__avx_over8` out of line | clean | 16 moves in 4 functions, 2 helpers out of line |
+| default, FULL, GPU (after the fix) | clean | clean | clean | clean |
+
+### The fix
+
+Every helper that takes or returns a `__m256i` is now `GY__AVX2_INL`
+(`static inline __attribute__((target("avx2"), always_inline))`), so no `__m256i` ever crosses a call. gcc
+accepts `always_inline` with `target("avx2")` because every caller is `target("avx2")` too. The SSE2 helpers
+(`gy__sse_div255`, `gy__sse_over16`, `gy__sse_over4`) are now `GY__SSE2_INL` (always inlined) as well. A 16-byte
+copy is safe on Win64, but gcc had left `gy__sse_over4` (and at -O1/-Os also `gy__sse_over16`) out of line, which
+cost a call for every 4 pixels. The kernels were not turned off for gcc: no aligned ymm stack move is left in any
+of the 12 objects.
+
+- clang: `guicy.o` and `guicy_full.o` have the same disassembly before and after (text 394,929 and 439,553 B,
+  unchanged). Every golden is unchanged.
+- gcc text: default -O2 353,568 -> 353,632 B, -Os 314,496 -> 314,800 B, full -O2 390,512 -> 390,576 B.
+- A kernel differential (work\gccavx\kdiff.c, 200,000 random fill/row/glyph rows, gcc -O2 and clang -O2) shows
+  the three kernels byte-equal.
+
+### The gates
+
+- `build.cmd gcc` runs `tools\avxscan.py gate`. It compiles guicy.h with gcc at -O1/-O2/-O3/-Os for the default,
+  FULL and GPU builds and disassembles each object. It fails on any aligned ymm/zmm move (`vmovdqa`, `vmovaps`,
+  `vmovapd`, `vmovntdq`, and the rest) whose address is based on rsp or rbp, and on any out-of-line `gy__avx_*`
+  helper. Then it builds `build\gytest_gcc.exe` with plain `gcc -O2` (no `-march`, no `-Wa` workaround, no
+  `-Werror` because gytest.c has gcc warnings), scans it, and the matrix runs it. On this PC
+  `gy__cpu_best` is AVX2, so the AVX2 pass of every test really ran under gcc.
+- `build.cmd native` scans its four gcc library objects (`-march=native` and plain, with and without the pin).
+- The two `-march=native` gcc test hosts keep `-Wa,-muse-unaligned-vector-move`. With AVX on for the whole
+  program, gcc also vectorises the test code's own stack locals with aligned ymm moves (66 moves in 27 `t_*`
+  functions, none of them in GUICy). That is GCC bug 54412 in any `-march=native` MinGW program, not a GUICy
+  problem.
+- Found on the way: under gcc, `l1_fuzz` failed with "the kernels disagree" in the original code too. Two test
+  bugs caused it: the generator was not reset for each kernel pass, and some calls drew several random numbers in
+  one argument list, which gcc evaluates in a different order from clang. Each draw is now its own statement, in
+  clang's order (so clang's events and the golden are unchanged), and the generator is reset at the start.
+  `oe_l1_fuzz` got the same sequencing.

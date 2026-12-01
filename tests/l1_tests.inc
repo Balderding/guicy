@@ -267,16 +267,19 @@ static int t_l1_fuzz(void) {
     int i, bad = 0, moved = 0, resized = 0, mw0, sx0;
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
+    l1_rng = 12345;                            /* every kernel pass replays the same events (gccavx) */
     for (i = 0; i < QN(10000) && !bad; i++) {
         unsigned r;
         if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
         r = l1_rand() % 100;
         gy_tiles_save(before, sizeof before);
-        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); key(l1_scene, (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 12]); }
-        else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500); l1_drag(x0, y0, (int)(l1_rand() % 900), (int)(l1_rand() % 500)); }
+        /* the draws are sequenced left to right: in one call's arguments their order is up to the compiler, and gcc */
+        /* took them the other way round from clang, so its run saw other events (gccavx) */
+        if (r < 50) { int m, k; gy_tile_focus(names[l1_rand() % 3]); m = (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT; k = keys[l1_rand() % 12]; key(l1_scene, m, k); }
+        else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500), x1 = (int)(l1_rand() % 900), y1 = (int)(l1_rand() % 500); l1_drag(x0, y0, x1, y1); }
         else if (r < 82) { gy_tiles_load(lines[l1_rand() % 5]); frames(l1_scene, 2); }
         else if (r < 86) { key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); }
-        else if (r < 94) { gy_offscreen(700 + (int)(l1_rand() % 600), 400 + (int)(l1_rand() % 300)); frames(l1_scene, 3); }
+        else if (r < 94) { int w = 700 + (int)(l1_rand() % 600), h = 400 + (int)(l1_rand() % 300); gy_offscreen(w, h); frames(l1_scene, 3); }
         else { gy_tile_open(names[1 + l1_rand() % 2]); frames(l1_scene, 2); }
         gy_tiles_save(now, sizeof now);
         {   gy__ir s = l1_r("Side");
