@@ -10362,14 +10362,14 @@ static int gy__take_char_key(uint32_t c) {
 }
 static void gy__chars_drop(int i) { for (; i + 1 < gy__c.nchars; i++) gy__c.chars[i] = gy__c.chars[i + 1]; if (gy__c.nchars) gy__c.nchars--; }
 
-static void gy__pk_open(uint32_t id, int kind, int pkind, int nparts, int bykey) {
+GY__SMALL static void gy__pk_open(uint32_t id, int kind, int pkind, int nparts, int bykey) {
     gy__pk *p = &gy__c.pk;
     gy__c.popup_id = id; gy__c.popup_kind = pkind;
     p->id = id; p->kind = kind; p->part = 0; p->nparts = nparts; p->bykey = bykey; p->changed = 0;
     p->q[0] = 0; p->qgen++; p->hlrow = -1; p->hex_for = 0; p->swhl = 0; p->img_err = 0;
     gy__ask(1);                                /* (done_id is left alone: another picker's pending DONE stays) */
 }
-static void gy__pk_close(void) {
+GY__SMALL static void gy__pk_close(void) {
     uint32_t id = gy__c.pk.id;
     gy__c.popup_id = 0; gy__c.pk.id = 0; gy__c.pk.hex_for = 0;
     if (gy__c.focus && (gy__c.focus == GY__PK_QID(id) || gy__c.focus == GY__PK_HID(id))) gy__c.focus = 0;
@@ -10377,7 +10377,7 @@ static void gy__pk_close(void) {
 }
 /* the popup rect: under the field, or above it when the bottom would pass the window and there is more
    room above; x clamped to the window (a window smaller than the popup clips it at 0) */
-static gy__ir gy__pk_place(gy__ir f, int w, int h) {
+GY__SMALL static gy__ir gy__pk_place(gy__ir f, int w, int h) {
     gy__ir r;
     int below = gy__c.h - (f.y + f.h + 2 * GY__S.line), above = f.y - 2 * GY__S.line;
     r.w = w; r.h = h;
@@ -10399,7 +10399,7 @@ static void gy__pk_outline(gy__ir r) {
     if (gy__c.pk.bykey) gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__T.accent, (float)(GY__S.radius + g), (float)GY__S.line);
 }
 /* a press (any button) outside r and outside this picker's open popup ends its key focus (W1 3.4's rule) */
-static void gy__kfocus_drop(uint32_t id, gy__ir r) {
+GY__SMALL static void gy__kfocus_drop(uint32_t id, gy__ir r) {
     int i, inpop = 0;
     if (!(gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]) || gy__c.kfocus != id || gy__at(r)) return;
     if (gy__c.pk.id == id && gy__pk_keys())
@@ -10409,7 +10409,7 @@ static void gy__kfocus_drop(uint32_t id, gy__ir r) {
 /* gy_end: a picker popup closed by a click outside or by not being drawn gives its DONE on the next call
    (when it changed the value) and the keys back; a DONE nobody took for a frame goes; a key picker not
    drawn stops waiting. Before gy__c.frames++, so done_at is the closing frame */
-static void gy__pk_end(void) {
+GY__SMALL static void gy__pk_end(void) {
     gy__pk *p = &gy__c.pk;
     if (p->done_id && p->done_at != (uint32_t)gy__c.frames) p->done_id = 0;
     if (p->id && gy__c.popup_id != p->id) {
@@ -10479,7 +10479,7 @@ gy_color gy_premul(uint32_t c) {
     uint32_t a = c >> 24, r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
     return a << 24 | gy__div255(r * a) << 16 | gy__div255(g * a) << 8 | gy__div255(b * a);
 }
-int gy_color_hex(uint32_t c, int alpha, char *buf, int cap) {
+GY__SMALL int gy_color_hex(uint32_t c, int alpha, char *buf, int cap) {
     static const char hx[] = "0123456789ABCDEF";
     char t[10];
     int i, n = alpha ? 8 : 6, sh[4] = { 16, 8, 0, 24 };
@@ -10490,7 +10490,7 @@ int gy_color_hex(uint32_t c, int alpha, char *buf, int cap) {
     gy__strcpy(buf, t, cap);
     return gy__strlen(buf);
 }
-int gy_color_parse(const char *s, uint32_t *out) {
+GY__SMALL int gy_color_parse(const char *s, uint32_t *out) {
     int n = 0, d[8], i;
     uint32_t v = 0;
     if (!s) return 0;
@@ -10575,7 +10575,7 @@ static int gy__color_images(gy__cimg *p, int S, int B, double h, uint32_t rgb, i
 
 /* an inline colour body's own images (so a popup open beside it shows its own hue): the slot of id, or
    the one drawn longest ago, whose images go */
-static gy__cimg *gy__pk_inl(uint32_t id) {
+GY__SMALL static gy__cimg *gy__pk_inl(uint32_t id) {
     gy__pk *p = &gy__c.pk;
     int i, o = 0;
     for (i = 0; i < 4; i++) if (p->inl[i].id == id) { p->inl[i].seen = gy__c.frames; return &p->inl[i].ci; }
@@ -10588,7 +10588,7 @@ static gy__cimg *gy__pk_inl(uint32_t id) {
     return &p->inl[o].ci;
 }
 /* a swatch: the colour over a 2 x 2 checker of field / panel (when not opaque), a 1-line border */
-static void gy__swatch(gy__ir r, uint32_t argb, gy_color border) {
+GY__SMALL static void gy__swatch(gy__ir r, uint32_t argb, gy_color border) {
     if ((argb >> 24) < 255) {
         int hw = r.w / 2, hh = r.h / 2;
         gy__rectf((gy__ir){ r.x, r.y, hw, hh }, GY__T.field, 0); gy__rectf((gy__ir){ r.x + hw, r.y, r.w - hw, hh }, GY__T.panel, 0);
@@ -10599,7 +10599,7 @@ static void gy__swatch(gy__ir r, uint32_t argb, gy_color border) {
 
 /* the colour body's layout, device px: S the SV size, B the bar width */
 typedef struct gy__cbody { gy__ir sv, hue, al, hex, val, sw[16]; int S, B, nsw, w, h; } gy__cbody;
-static void gy__cbody_lay(gy__cbody *L, int x, int y, int S, int flags, int nsw) {
+GY__SMALL static void gy__cbody_lay(gy__cbody *L, int x, int y, int S, int flags, int nsw) {
     int B = gy__px(1.2f), g = GY__S.gap, cell = gy__px(1.4f), i, rows = (nsw + 7) / 8, vw, hexw = (flags & GY_COLOR_NO_HEX) ? 0 : gy__px(6.5f);
     vw = gy__text_w((flags & GY_COLOR_ALPHA) ? "R 255  G 255  B 255  A 255" : "R 255  G 255  B 255", NULL);
     L->S = S; L->B = B; L->nsw = nsw;
@@ -10624,20 +10624,20 @@ static int gy__cparts(int flags, int nsw, int *list) {
 }
 /* the picker writes the value: the slot's i0 follows, so the next frame does not see its own write as
    the app's (and remake HSV from the quantized RGB) */
-static int gy__cwrite(gy__st *st, uint32_t *argb, uint32_t v) {
+GY__SMALL static int gy__cwrite(gy__st *st, uint32_t *argb, uint32_t v) {
     st->i0 = (int)v;
     if (*argb == v) return 0;
     *argb = v; gy__c.pk.changed |= gy__c.pk.id != 0; gy__ask(1);
     return GY_PICK_CHANGED;
 }
 static uint32_t gy__cfromhsv(gy__st *st, uint32_t argb) { return (argb & 0xFF000000u) | gy__hsv_u((double)st->f0, (double)st->f1, (double)st->f2); }
-static void gy__csync(gy__st *st, uint32_t v) {   /* HSV from a colour (the hue kept when grey) */
+GY__SMALL static void gy__csync(gy__st *st, uint32_t v) {   /* HSV from a colour (the hue kept when grey) */
     double h = (double)st->f0, s, vv;
     gy__rgb_hsv((int)((v >> 16) & 255), (int)((v >> 8) & 255), (int)(v & 255), &h, &s, &vv);
     st->f0 = (float)h; st->f1 = (float)s; st->f2 = (float)vv;
 }
 /* a part's keys (popup: the part that has the keys; inline: the part stop with the key focus) */
-static int gy__ckeys(gy__st *st, uint32_t *argb, int part, int flags, const uint32_t *sw, int nsw, int inline_) {
+GY__SMALL static int gy__ckeys(gy__st *st, uint32_t *argb, int part, int flags, const uint32_t *sw, int nsw, int inline_) {
     int ret = 0, sh = GY_MOD_SHIFT;
     gy__pk *p = &gy__c.pk;
     if (part == 0) {
@@ -10690,7 +10690,7 @@ static int gy__ckeys(gy__st *st, uint32_t *argb, int part, int flags, const uint
 /* the body: SV square, bars, hex field, value text, swatches; the mouse (drags, swatch clicks). Keys are
    the caller's (gy__ckeys). popup 1: inside the open popup (the hex part claims the keys while pk.part is
    on it); 0: inline (each part a Tab stop) */
-static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t *argb, int flags, const uint32_t *sw, int popup, int hexpart, gy__cimg *ci) {
+GY__SMALL static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t *argb, int flags, const uint32_t *sw, int popup, int hexpart, gy__cimg *ci) {
     gy__pk *p = &gy__c.pk;
     int ret = 0, imgs, alpha = flags & GY_COLOR_ALPHA, S = L->S, i, pid = 0;
     uint32_t hid = GY__PK_HID(id), rgb;
@@ -10789,7 +10789,7 @@ static void gy__pad(char *o, int cap, int v, int digits) {   /* v zero-padded to
 }
 
 /* the label at the left (as gy_combo): the field's rect after it */
-static gy__ir gy__pk_label(gy__ir r, const char *label, int *lw_out) {
+GY__SMALL static gy__ir gy__pk_label(gy__ir r, const char *label, int *lw_out) {
     const char *end = gy__label_end(label);
     int lw = gy__text_w(label, end);
     if (lw) {
@@ -10800,7 +10800,7 @@ static gy__ir gy__pk_label(gy__ir r, const char *label, int *lw_out) {
     return r;
 }
 /* the SV size for a popup that must fit the window (the shrink rule: 4 em at least) */
-static int gy__color_fit_s(gy__ir field, int flags, int nsw) {
+GY__SMALL static int gy__color_fit_s(gy__ir field, int flags, int nsw) {
     gy__cbody L;
     int S = gy__px(10.0f), room, rest, wrest, pad = 2 * GY__S.radius;
     gy__cbody_lay(&L, 0, 0, S, flags, nsw);
@@ -10812,7 +10812,7 @@ static int gy__color_fit_s(gy__ir field, int flags, int nsw) {
     return S;
 }
 
-int gy_color_pick(const char *label, uint32_t *argb, int flags) {
+GY__SMALL int gy_color_pick(const char *label, uint32_t *argb, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label), hid = GY__PK_HID(id);
     const uint32_t *sw = p->sw;
@@ -10968,14 +10968,14 @@ static gy_date gy__date_clamp(gy_date a, gy_date lo, gy_date hi) {
     if (gy__date_cmp(a, hi) > 0) a = hi;
     return a;
 }
-gy_date gy_today(void) {
+GY__SMALL gy_date gy_today(void) {
     SYSTEMTIME t;
     gy_date d = { 2026, 1, 1 };
     gy__memset(&t, 0, sizeof t);
     if (gy__os.local_time) { gy__os.local_time(&t); d.y = t.wYear; d.m = t.wMonth; d.d = t.wDay; }
     return gy__date_clamp(d, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });
 }
-void gy_date_range(gy_date lo, gy_date hi) {
+GY__SMALL void gy_date_range(gy_date lo, gy_date hi) {
     if (!gy__init()) return;
     if (gy__date_cmp(lo, hi) > 0) { gy_date t = lo; lo = hi; hi = t; gy__set_error("gy_date_range", "lo was after hi: swapped"); }
     gy__c.pk.lo = gy__date_clamp(lo, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });
@@ -11015,7 +11015,7 @@ static void gy__seg_step(gy__seg_t *s, int a, int d) {
     s->v[a] = gy__clampi(v, s->lo[a], s->hi[a]);
 }
 /* returns 1 when a value changed (the caller reads v[]), 2 on Enter */
-static int gy__seg(uint32_t id, gy__ir r, gy__seg_t *s) {
+GY__SMALL static int gy__seg(uint32_t id, gy__ir r, gy__seg_t *s) {
     gy__st *st = gy__state(id);                /* i0 the active segment, i1 digits typed, i2 the typed value */
     int hot, held, ret = 0, i, focused, x, tx[5], ty, ok, w[4];
     char t[4][12];
@@ -11112,7 +11112,7 @@ static int gy__seg(uint32_t id, gy__ir r, gy__seg_t *s) {
 
 /* the calendar's month moves: the highlight keeps its day (clamped to the month), stays in the range,
    and the shown month follows it */
-static void gy__cal_move(int *oy, int *om, gy_date *hl, int dm, gy_date lo, gy_date hi) {
+GY__SMALL static void gy__cal_move(int *oy, int *om, gy_date *hl, int dm, gy_date lo, gy_date hi) {
     int m = *om - 1 + dm, y = *oy + (m >= 0 ? m / 12 : -((11 - m) / 12));
     gy_date h;
     m = ((m % 12) + 12) % 12 + 1;
@@ -11120,9 +11120,9 @@ static void gy__cal_move(int *oy, int *om, gy_date *hl, int dm, gy_date lo, gy_d
     *hl = gy__date_clamp(h, lo, hi);
     *oy = hl->y; *om = hl->m;
 }
-static void gy__cal_hl(int *oy, int *om, gy_date *hl, gy_date to, gy_date lo, gy_date hi) { *hl = gy__date_clamp(to, lo, hi); *oy = hl->y; *om = hl->m; }
+GY__SMALL static void gy__cal_hl(int *oy, int *om, gy_date *hl, gy_date to, gy_date lo, gy_date hi) { *hl = gy__date_clamp(to, lo, hi); *oy = hl->y; *om = hl->m; }
 /* the grid's keys: 1 the highlight moved, 2 Enter or Space (pick it) */
-static int gy__cal_keys(int *oy, int *om, gy_date *hl, gy_date lo, gy_date hi) {
+GY__SMALL static int gy__cal_keys(int *oy, int *om, gy_date *hl, gy_date lo, gy_date hi) {
     int ret = 0, n = gy__date_num(*hl);
     if (gy__take_key(GY_KEY_LEFT, 0)) { gy__cal_hl(oy, om, hl, gy__date_of(gy__maxi(0, n - 1)), lo, hi); ret = 1; }
     else if (gy__take_key(GY_KEY_RIGHT, 0)) { gy__cal_hl(oy, om, hl, gy__date_add(*hl, 1), lo, hi); ret = 1; }
@@ -11152,7 +11152,7 @@ static void gy__cal_lay(gy__cal_t *c, int x, int y) {
 }
 /* draws the calendar and takes its clicks; part: the part outlined (-1 none); returns 1 when a day was
    clicked (*d written), and moves the shown month / highlight on the other clicks */
-static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, int *oy, int *om, gy_date *hl, int outline, gy_date lo, gy_date hi) {
+GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, int *oy, int *om, gy_date *hl, int outline, gy_date lo, gy_date hi) {
     gy_date first = { *oy, *om, 1 }, today = gy_today(), day;
     int off = gy__weekday(*oy, *om, 1), i, hot, held, picked = 0, sun = flags & GY_DATE_SUNDAY;
     char t[48];
@@ -11198,7 +11198,7 @@ static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, 
     return picked;
 }
 
-int gy_date_pick(const char *label, gy_date *d, int flags) {
+GY__SMALL int gy_date_pick(const char *label, gy_date *d, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy_date lo = p->range_set ? p->lo : (gy_date){ 1601, 1, 1 }, hi = p->range_set ? p->hi : (gy_date){ 9999, 12, 31 }, was = *d;
@@ -11311,7 +11311,7 @@ int gy_date_pick(const char *label, gy_date *d, int flags) {
     return ret;
 }
 
-int gy_time_pick(const char *label, gy_time *t, int flags) {
+GY__SMALL int gy_time_pick(const char *label, gy_time *t, int flags) {
     uint32_t id = gy__id(label);
     gy__ir r = gy__next();
     gy__seg_t s;
@@ -11369,7 +11369,7 @@ static int gy__find_in(const char *s, const char *q, int *at0) {   /* q inside s
 }
 /* the matches for pk.q: those that start with it, then the rest, each in item order. An empty search
    matches all and fills nothing (rows map 1:1) */
-static void gy__find_match(int n, const char *(*item)(void *, int), void *u) {
+GY__SMALL static void gy__find_match(int n, const char *(*item)(void *, int), void *u) {
     gy__pk *p = &gy__c.pk;
     int i, k = 0, at0;
     p->mgen = p->qgen; p->mn = n;
@@ -11401,7 +11401,7 @@ enum { GY__FIND_CHANGED = 1, GY__FIND_DONE = 2, GY__FIND_ESC = 8 };
 /* the find combo's core, shared with the font picker: the closed field (or the search box while open),
    the match list, its keys. closed: the closed field's text (NULL: item *sel); extra_h / extra: the
    font picker's rows under the list, drawn inside the popup by the callback */
-static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int n, const char *(*item)(void *, int), void *u,
+GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int n, const char *(*item)(void *, int), void *u,
                          int kind, int nparts, const char *closed, int extra_h, gy__pk_extra_fn extra, void *ectx) {
     gy__pk *p = &gy__c.pk;
     uint32_t qid = GY__PK_QID(id), lid = gy__hash("##pk_list", id);
@@ -11521,7 +11521,7 @@ static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int
     }
     return ret;
 }
-int gy_combo_find_n(const char *label, int *sel, int n, const char *(*item)(void *u, int i), void *u) {
+GY__SMALL int gy_combo_find_n(const char *label, int *sel, int n, const char *(*item)(void *u, int i), void *u) {
     uint32_t id = gy__id(label);
     gy__ir r = gy__next();
     int ret = gy__pk_collect(id), lw, f;
@@ -11621,7 +11621,7 @@ static const char *gy__face_all(void *u, int i) { (void)u; return i >= 0 && i < 
 static const char *gy__face_mono(void *u, int i) { (void)u; return i >= 0 && i < gy__c.pk.nmono ? gy__c.pk.faces[gy__c.pk.mono[i]].name : ""; }
 /* the preview slot: refilled (its glyphs dropped first) only when the face, size or bold it should show
    changes; near a full atlas the next gy_begin resets the atlas */
-static void gy__font_preview(const char *face, int px, int bold) {
+GY__SMALL static void gy__font_preview(const char *face, int px, int bold) {
     gy__pk *p = &gy__c.pk;
     if (p->pmade && gy__streq(p->pface, face) && p->ppx == px && p->pbold == bold) return;
     if (p->pmade) gy__glyph_drop_font(GY__PFONT);
@@ -11631,7 +11631,7 @@ static void gy__font_preview(const char *face, int px, int bold) {
     if (gy__c.npages >= GY__MAX_PAGES - 1) p->atlas_reset = 1;
 }
 typedef struct gy__fx { gy_font_choice *f; int flags, sizepart, boldpart, ret; const char *(*item)(void *, int); } gy__fx;
-static void gy__font_extra(uint32_t id, void *ctx) {   /* the font popup's rows under the list: size, bold, the preview */
+GY__SMALL static void gy__font_extra(uint32_t id, void *ctx) {   /* the font popup's rows under the list: size, bold, the preview */
     gy__fx *x = (gy__fx *)ctx;
     gy__pk *p = &gy__c.pk;
     gy__ir row;
@@ -11672,7 +11672,7 @@ static void gy__font_extra(uint32_t id, void *ctx) {   /* the font popup's rows 
         GY__L.clip = saved;
     }
 }
-int gy_font_pick(const char *label, gy_font_choice *f, int flags) {
+GY__SMALL int gy_font_pick(const char *label, gy_font_choice *f, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy__ir r = gy__next();
@@ -11719,7 +11719,7 @@ int gy_font_pick(const char *label, gy_font_choice *f, int flags) {
 }
 
 /* --- the key picker ------------------------------------------------------------------------------- */
-int gy_key_pick(const char *label, int *key) {
+GY__SMALL int gy_key_pick(const char *label, int *key) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy__ir r = gy__next(), cr;

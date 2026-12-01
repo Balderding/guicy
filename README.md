@@ -119,6 +119,20 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   if (gy_table_end() & GY_TABLE_ACTIVATE) open_file(order[t.cursor]);
   ```
 
+- **Pickers (W4):** `gy_color_pick` (a swatch that opens a saturation/value square, a hue bar, an
+  optional alpha bar, a hex field and your preset swatches; or the same body inline), `gy_date_pick`
+  (a typeable `2026-11-28` field with a calendar; `GY_DATE_DMY` / `GY_DATE_MDY`, Monday or
+  `GY_DATE_SUNDAY` first, `gy_date_range` limits that nothing passes), `gy_time_pick` (24 h or
+  `GY_TIME_12H`, seconds optional), `gy_combo_find` / `gy_combo_find_n` (a combo whose open field
+  filters the list; 100,000 callback items cost the same per frame as 10), `gy_key_pick` (press a
+  key with its modifiers; it says when the key is one of GUICy's own) and `gy_font_pick` (the
+  installed faces, a size, bold and a live preview that never takes one of your 16 font slots). Each
+  returns `GY_PICK_CHANGED` / `GY_PICK_DONE`; Esc puts the value back. A focused picker takes Enter
+  itself (also inside a modal). The Windows key's chords and Print Screen never reach a window, so a
+  key picker can't record them. Key names: `gy_tile_keys_save` now names F13-F24, Insert, the numpad
+  keys and the punctuation keys (`Num0`, `Comma`, ...) that it wrote as a raw byte before; a GUICy
+  older than W4 does not read those names, while every older line still loads.
+
 - **Scaling:** every size is in font units, so the whole UI follows the monitor's DPI, the screen's
   resolution, the font size and Ctrl+= / Ctrl+- / Ctrl+wheel zoom, the way VS Code does. It works per
   monitor, and follows Windows' high contrast mode.

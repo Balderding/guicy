@@ -931,7 +931,7 @@ static void pickers_tile(void) {
     gy_row(0, NULL);
     gy_text_col(t->text_dim, "%s", pk_last);
     gy_color_hex(pk_colour, 0, b, sizeof b);
-    {   char line[160];                        /* the C library's snprintf: gy_text's own printf has no field widths */
+    {   char line[320];                        /* the C library's snprintf: gy_text's own printf has no field widths */
         snprintf(line, sizeof line, "Colour %s, date %d-%02d-%02d, alarm %02d:%02d, font %s %d%s", b, pk_day.y, pk_day.m, pk_day.d, pk_alarm.h, pk_alarm.m,
                  pk_font.face, pk_font.px, pk_font.bold ? " bold" : "");
         gy_text("%s", line); }
