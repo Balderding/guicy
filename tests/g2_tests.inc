@@ -426,7 +426,7 @@ static int t_g2_api(void) {
     CHECK(gy_tile_arrange("B", GY_ARR_H), "back to H");
     g2_save(l1, sizeof l1);
     CHECK(!strcmp(l0, l1), "the shares changed: %s -> %s", l0, l1);
-    CHECK(!gy_tile_arrange("B", 4) && !gy_tile_arrange("B", -1), "arr 4 or -1 taken");
+    CHECK(!gy_tile_arrange("B", GY__ARR_TOP + 1) && !gy_tile_arrange("B", -1), "arr %d or -1 taken", GY__ARR_TOP + 1);   /* T2: 4 in gytest, 9 in gytest_full */
     G2_CHECK_TREE("arrange");
     {   /* a MOVE-locked tile's row */
         if (!g2_open(1540, 950, "A;B;C", NULL)) return 0;

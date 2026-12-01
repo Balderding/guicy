@@ -136,3 +136,12 @@ w5_modal 5f4e5979f7646a81
 w5_hc 177c5f574c25009f
 w5_125 21086895f37ff5fd
 w5_200 0ce0edbf6b0c5a32
+t2_master 700f12cee1e40f2e
+t2_grid d08c6a37b589fc82
+t2_spiral 029773b82b1b3362
+t2_centred 627fc7eb093aaaaa
+t2_monocle d91cd4915b8ef2b7
+t2_one 91d298bb02deecd0
+t2_cycle b13059bc0ee88f33
+t2_locked d107c01480c16701
+t2_fallback 7986aa850db24abf

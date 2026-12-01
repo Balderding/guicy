@@ -578,7 +578,7 @@ static int t1_mouse_line(const char *drag, const char *onto, int z, char *out) {
 static void t1_k(int mods, int k) { key(t1_f, mods, k); }
 static int t1_tab_to(int z) { int i; for (i = 0; i < 9 && gy__c.td.zone != z; i++) t1_k(0, GY_KEY_TAB); return gy__c.td.zone == z; }
 static int t_t1_keys_move(void) {
-    static char want[2048], got[2048], a[2048], k[512];
+    static char want[2048], got[2048], a[2048], k[1024];   /* T2: the full key line is over 600 bytes */
     int alt, n, P, S, Pv, owned = GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'M');
     /* t_scene's tree, scaled up: Picker and Settings side by side top-left, Log under both, Preview the right half */
     if (!t1_open()) return 0;
@@ -1362,7 +1362,7 @@ static int t1_dmenu_pick(int row) {             /* open the Picker|Settings divi
     return 1;
 }
 static int t_t1f_divider_menu(void) {
-    static char want[2048], got[2048], a[2048], k[512];
+    static char want[2048], got[2048], a[2048], k[1024];   /* T2: the full key line is over 600 bytes */
     int owned = GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'E');
     if (!t1_open()) return 0;
     gy_allow_user_lock(1);

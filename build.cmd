@@ -32,6 +32,8 @@ clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_TILING_FULL -static -o build\g
 clang %CLANG_FLAGS% %W% -static -o build\probe_dwrite.exe tests\probe_dwrite.c || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+rem the demo with GUICY_TILING_FULL on the command line (T2's Auto layouts page; demo.c sets it itself too)
+clang %CLANG_FLAGS% %W% %D% -DGUICY_TILING_FULL -static -mwindows -o build\demo_full.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gybench.exe bench\gybench.c -lgdi32 -luser32 || exit /b 1
 rem W1: the table's figures for BENCH.md
 clang %CLANG_FLAGS% %W% -static -o build\w1bench.exe bench\w1bench.c -lgdi32 -luser32 || exit /b 1
@@ -51,7 +53,7 @@ clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gp
 clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
 python -I tools\g1check.py || exit /b 1
-echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
+echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\demo_full.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
 echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
 exit /b 0
 

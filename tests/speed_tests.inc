@@ -357,6 +357,8 @@ static const sd_scene SD_SCENES[] = {
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
     { "t1_presel", sd_set_t1presel, t1_scene, &T1, sizeof T1, 720, 460 },   /* a preselection's preview */
+    { "t2_master", sd_set_t2master, t2_scene, &T2, sizeof T2, 720, 460 },   /* T2: MASTER with a pinned Side; the walk cycles it and presses titles */
+    { "t2_fallback", sd_set_t2fall, t2_scene, &T2, sizeof T2, 480, 300 },   /* a GRID drawn as the fallback strip */
 #endif
 };
 static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 0, 420, 250 };
@@ -415,6 +417,7 @@ static void sd_prewarm(void) {
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
 static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
+static int sd_cyc;                             /* T2: when set, the walk presses the layout key (Alt+Shift+Period) now and then (the layout cycles) */
 /* the openers of a scene's popups and menus (the p1 », W3's split list and edit menus): the walk clicks
    one now and then, so the quick walks see a popup opening and closing too (Master Control, 2026-11-30) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
@@ -431,6 +434,12 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
+        if (sd_cyc && i % 50 == 30 && sd_nev < SD_MAXEV - 8) {   /* T2: the layout key (Alt+Shift+Period) down and up */
+            static const int ks[6][2] = { { SD_KEY_DOWN, GY_KEY_ALT }, { SD_KEY_DOWN, GY_KEY_SHIFT }, { SD_KEY_DOWN, GY_KEY_PERIOD }, { SD_KEY_UP, GY_KEY_PERIOD },
+                                          { SD_KEY_UP, GY_KEY_SHIFT }, { SD_KEY_UP, GY_KEY_ALT } };
+            int q;
+            for (q = 0; q < 6; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
+        }
         if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 6 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked (or dragged) */
             const sd_open *o = &sd_opens[(i / 15) % sd_nopen];
             e.now = now; e.kind = SD_MOVE; e.x = o->x; e.y = o->y; e.a = 0; sd_evs[sd_nev++] = e; now += 10;
@@ -526,10 +535,11 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
             for (l = 0; l < 2; l++) {
                 sd_res r;
                 if (!strncmp(SD_SCENES[s].name, "t1_", 3)) { sd_ty0 = 18; sd_ty1 = 245; }   /* T1: the walk presses t_scene's two title rows */
+                if (!strncmp(SD_SCENES[s].name, "t2_", 3)) { sd_ty0 = 18; sd_ty1 = 245; sd_cyc = 1; }   /* T2: titles and the cycle key */
                 sd_openers(&SD_SCENES[s], factors[f]);
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
                 if (!strncmp(SD_SCENES[s].name, "w1_", 3)) sd_w1_extra(factors[f], SD_SCENES[s].w);
-                sd_ty0 = sd_ty1 = 0;
+                sd_ty0 = sd_ty1 = sd_cyc = 0;
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }
@@ -1008,6 +1018,7 @@ static int t_speed_carry_fields(void) {
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 48 + 16;   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
+    sum += sizeof(unsigned) + sizeof(int);    /* T2: lay_mask, ncrules */
 #ifndef GUICY_NO_OVERLAY
     sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
 #endif
@@ -1017,6 +1028,7 @@ static int t_speed_carry_fields(void) {
 #endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
+    sum += sizeof(unsigned short) + 4 + 2;    /* T2: mpm; nmaster, mirror, manual, fb; tspare[2] */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
     sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
 #ifdef GUICY_TILING_FULL
@@ -1040,6 +1052,8 @@ static int t_speed_carry_fields(void) {
     v = gy__c.td.zone; CF("td.zone", gy__c.td.zone = v + 1, gy__c.td.zone = v);
     v = gy__c.td.open; CF("td.open", gy__c.td.open = v ^ 4, gy__c.td.open = v);
     v = (int)gy__c.tgen; CF("tgen", gy__c.tgen = (unsigned)v + 1, gy__c.tgen = (unsigned)v);
+    v = (int)gy__c.lay_mask; CF("lay_mask", gy__c.lay_mask = (unsigned)v ^ 2, gy__c.lay_mask = (unsigned)v);   /* T2 */
+    v = gy__c.tn[0].mpm; CF("a node's mpm", gy__c.tn[0].mpm = (unsigned short)(v + 50), gy__c.tn[0].mpm = (unsigned short)v);
     r0 = gy__c.td.prev; CF("td.prev", gy__c.td.prev.w++, gy__c.td.prev = r0);
     t0 = gy__c.tl[0];
     CF("a tile's name", gy__c.tl[0].name[3] ^= 1, gy__c.tl[0] = t0);

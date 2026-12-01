@@ -397,13 +397,13 @@ static int t_tile_online(void) {
 
 static int t_tile_clash(void) {
     int owned[2] = { GY_KEYCODE(GY_MOD_ALT, GY_KEY_LEFT), 'D' };
-    char k[512];
+    char k[1024];                              /* T2: the full build's key line is over 600 bytes */
     if (!tiles_open(720, 460)) return 0;
     gy_keys_owned(owned, 2);
     CHECK(strstr(gy_last_error(), "focus_left"), "no clash message: %s", gy_last_error());
     key(t_scene, GY_MOD_ALT, GY_KEY_LEFT);
     CHECK(T.alt_left == 1, "the app did not get its own Alt+Left");
-    gy_tile_keys_save(k, sizeof k);
+    CHECK(gy_tile_keys_save(k, sizeof k), "the key line did not fit 1024 bytes");
     CHECK(strstr(k, "focus_left=none"), "the clashing key is not off: %s", k);
     CHECK(gy_tile_keys_load("focus_left=Ctrl+Alt+Left;"), "rebinding failed");
     gy_tile_keys_save(k, sizeof k);
