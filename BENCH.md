@@ -2946,3 +2946,177 @@ of the 12 objects.
   floated, and hand lines whose `+0{..}` names a missing tile (dropped), a tree tile, a scratchpad tile, a
   folded tile and the float's own tab (kept): each loads, checks 18-21 and the tree checks hold, it saves,
   loads and saves byte-equal, and A lowers. The matrix is in work\t4bp\matrix.txt.
+
+## t5: slots, regions, attention dots, the closed-tiles strip, gaps, focus follows the mouse (plans/t5.md and its reviews, wave B lane A, 2026-12-01)
+
+### What was built (branch wave-b/t5, cut from main 9f75c4f with T4 and W4)
+
+- **Templates and slots.** `gy_tiles_template(body)`: a layout of named empty places in the gy2 grammar
+  (`{name}` slots, `<name>` region tags, H and V only, 32 slots, 8 regions, 31-byte names, 4,096 bytes).
+  `gy_rule.slot` places a tile in its slot first of all (before T1's preselection in full). An empty slot is
+  folded away (0 x 0, no divider, its share kept) and opens out at its old size; a slot leaf is never freed
+  by a close. With an empty child a container lays out its visible children by G2's m >= 3 formula,
+  U-normalised; with none, G2's arithmetic runs to the bit (every older picture is byte-equal).
+- **Regions.** `gy_rule.region` locks a tile inside a tagged branch: the insert's every choice, the swap
+  keys, T1's drop gate (a post-check on the placed tree, a MID test before the try) and swap gate (owner
+  `GY__OREG`, shown by `gy__refuse_own`), the divider menu's swap and join, the loader's lock block, the
+  rule itself, and T4's lift (a region tile never floats; a region rule lowers a float). The tag moves up on
+  a wrap and down on a norm, in `gy__tn_replace` only.
+- **Attention.** `gy_tile_attention`, `_get`; a gold `warn` dot in the right padding of a tab, a strip
+  label, a STACKED row, a » list row, the » (its corner) and the closed strip's button; cleared in
+  `gy_tile_focus`, early in the chrome and late in the chrome; Alt+Shift+A (`attention`) goes to the oldest.
+  The dot's 3:1 against six backgrounds is an integer rule (`gy__srgb_lin`, `gy__lum16`,
+  `gy__contrast_ge3`, `tools\gen_srgb.py`), recomputed in `gy__resolve` and `gy__contrast_check`; below 3:1 the
+  dot gets a ring (`att_ring`).
+- **The closed strip.** `gy__user_close` (the close key, T4's overlay close, full's title menu Close) and
+  `gy__user_reopen` (the strip's buttons, its » list, Alt+Shift+W `reopen`, Alt+Shift+A, `gy_tile_reopen`);
+  `gy_tiles_closed`. The strip sits under the tile area (`gy__t5_cut`, inside T4's strips), lifts clear of the
+  error banner, is in the Tab walk, draws under the window clip, and has a stale-button pass in `gy_end`. The
+  line saves the user's closed tiles after the tree (`!A|B`, oldest first); the loader rebuilds them in order,
+  refuses a name open and closed or named twice, keeps a CLOSE-locked tile open, and drops one the app no
+  longer draws (the from-load sweep). Full's undo restores them in order.
+- **Gaps, FFM, the border.** `gy_tiles_gaps(inner, outer)` (even px, `GY__TSPLIT` in every tiling width),
+  `gy_tiles_options` (`GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_MOUSE | GY_TILES_FOCUS_BORDER`).
+- **Keys.** `attention` Alt+Shift+A and `reopen` Alt+Shift+W, after T4's five in the one table; a duplicate
+  check among the tile keys (the later action is off, with the banner).
+- **The rest.** `noroom` (a tile with no room retries only after a `tgen` bump; a test-build room hash counts
+  any missed bump), checks 30-38, `lock_msg` 128 in both builds, the carry's six fields, `--no-strip`,
+  `tools\t5_golden_rule.py`, the demo's Slots page (`--shot +t5`).
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| main 9f75c4f, default | 394,929 | 28,830 | **423.8** | 462,776 |
+| wave-b/t5, default | 419,681 | 31,032 | **450.7** | 481,000 |
+| main 9f75c4f, GUICY_TILING_FULL | 439,553 | 31,642 | **471.2** | 1,348,648 |
+| wave-b/t5, GUICY_TILING_FULL | 463,873 | 33,952 | **497.8** | 1,405,688 |
+| main 9f75c4f, GUICY_GPU | 421,057 | 76,382 | **497.4** | 469,568 |
+| wave-b/t5, GUICY_GPU | 445,777 | 78,584 | **524.4** | 487,792 |
+| main 9f75c4f, GUICY_NO_OVERLAY | 333,249 | 25,344 | **358.6** | 416,264 |
+| wave-b/t5, GUICY_NO_OVERLAY | 357,073 | 27,840 | **384.9** | 434,488 |
+
++26.9 kB default, +26.6 full, +27.0 GPU, +26.3 NO_OVERLAY, against the spec's 7.9 (report only, no cap).
+`sizeof gy__c` 363,808 -> 381,240 default (+17.4 kB: the template 4.1 kB, names 1.3 kB, `gy__tile` 152 -> 232
+over 64 tiles and its copy in the carry, the closed-name pointers), 1,216,824 -> 1,268,984 full (+52.2 kB, of
+which about 32 kB is the undo ring at the new 51,200 cap). `gy__carry` 1,088 -> 1,192 (lock_msg 128 in both
+builds, six fields), `gy__tnode` 156 -> 160, `gy__sizes` 64 -> 76. The import table of `guicy.o` and
+`guicy_full.o` is unchanged (`llvm-nm -u`, 76 names).
+
+**The estimate check** (text by symbol, `llvm-nm` addresses, default build; inlining moves bytes between
+functions, so the lines are by where the code landed):
+
+| part | spec kB | built kB |
+|---|---|---|
+| drawing: the chrome (the closed strip, FFM, the dot clears, dividers between visible children, the T5 keys inlined in it), the strip/» dots, hider rows, `gy__att_dot` | 2.0 (strip 1.0, attention 0.6, FFM 0.2, the rest) | **8.9** |
+| save/load: the slot and tag reader (`gy__tparse_slot`, the tag wrapper), the `!` part, templates, the writer, five escapes | 1.5 (0.9 reader + 0.6 saver) | **5.7** |
+| layout and the tree: empty children in layout, need and unlink, the `emp` cache, `gy__first_vis`, `gy__vis_next`, the area and fit cut | 0.9 + 0.5 | **3.2** |
+| placement, slots and regions: insert, `gy__slot_place`, the first empty slot, `gy__may_land`, the swap gates, refusals, the drop sim, unplace | 1.4 | **3.7** |
+| the API, closes and reopens, attention, options, gaps, rules, the key table check | 1.0 | **2.8** |
+| the contrast rule (+0.5 kB of `.rdata`: the sRGB table) | 0.76 | **0.4 + 0.5** |
+| data (strings, the table) | | **2.2** |
+
+The two lines Master Control asked for: drawing 8.9 kB, save/load 5.7 kB. As with T4, the estimate counted
+each feature's logic and not the drawing it brings (the closed strip alone is a card, a label, buttons, a »
+and an upward list, all inlined into the chrome) nor the reader's strict grammar for two new tokens.
+
+### The computed caps
+
+| term | default | full |
+|---|---|---|
+| `GY__LW_G2` | 17,024 | 17,024 |
+| `GY__LW_FULL` | 0 | 17,666 |
+| `GY__LW_T4` | 13,696 | 13,696 |
+| `GY__LW_T5` (32 slots `{` + 31 + `:` for `[`: 1,024; 8 tags `<` + 31 + `>`: 264; the `!`: 1) | 1,289 | 1,289 |
+| `GY__LINE_WORST` | **32,009** | **49,675** |
+| cap | `GY__LINE_MAX` **32,768** | `GY_TILES_LINE` **51,200** (was 49,152) |
+
+NO_OVERLAY: 18,313 (cap 20,480) and 35,979 (cap 36,864). The `_Static_assert` and the `#error` floor hold
+the sum in every build. `t5_line_worst` builds T4's worst line (32 chained tree tiles of control-byte
+names, 32 floats with 64-share vectors, full: `;u=` on all 64) with every tree leaf a slot of a 31-byte name
+and 8 of them tagged with 31-byte regions: 30,790 bytes default, 47,624 full (T4's 29,502 / 46,336 + 1,288),
+save, load, save byte-equal, under the sum and the cap; and a live layout of 32 slots, 8 tags, 64 names of 63
+control bytes, 12 closed, 5 floating (full: user locks on 44): 18,079 / 29,768 bytes, byte-equal. The loud
+refusal stays T4's: `t4_line_worst`'s poked 64-level paths now use two-digit indexes so the line still passes
+full's new cap ("needs ..." and the buffer untouched).
+
+### Goldens (each picture looked at before its line was written; 10 new lines in each file)
+
+| test | what the picture shows |
+|---|---|
+| `t5_slots_fill` | the common template at 1000 x 600: Tools (0.25 column) over Find, the docs region with Edit beside Doc2 over Log at 0.7 / 0.3; Tools focused (green outline) |
+| `t5_attention` | the same scene, Edit focused, Find a hidden tab behind Log with a 6 x 6 gold dot in its right padding, the tab widths unchanged |
+| `t5_closed_strip` | Find and Log closed by the close key: the strip along the bottom, "Closed" in text_dim, buttons Log, Find (newest first), Find's button with its dot; the tiles shorter by the strip's row |
+| `t5_closed_more` | 12 tiles closed out of one stack at 1000 wide: buttons for tiles 11..4, the » at the right end (accent while open) and its list opening upward with tiles 3..0 |
+| `t5_closed_150` | the same 12 at 150 %: five buttons and the » (closed) |
+| `t5_last_tile` | no template, both tiles closed: the window's background and the strip with Two, One |
+| `t5_last_tmpl` | the template with every slot's tile closed: the background and the strip with Log, Edit, Tools |
+| `t5_gaps` | the common scene with gaps 6 and 10 DIPs at 100 %: the background between the cards and around the area |
+| `t5_gaps_150` | the same at 150 % (gaps 10 and 16 px) |
+| `t5_focus_border` | the border switched off: Edit focused, shown by its title text only, no outline |
+
+The old theme's ten were looked at as two contact sheets (the same layouts in the 11-23 colours). No older
+line changed: `tools\t5_golden_rule.py` lists 26 tests that drew the strip (l1_flags, l1_reset, l1_fuzz,
+g2_lock_fuzz, t2_cycle_default, t4_*, w2_default_keys, w5_lock_fuzz, the speed audits and the t5 rows), 0
+changed hashes, 10 added in each file. `--no-strip` passes 347 of 347 against the same goldens; `l1_fuzz`
+reopens 8 tiles with Alt+Shift+W in both runs and its golden is equal (its reset puts the layout back).
+One saved-line literal changed: `t2_cycle_default` closes A by the key, so its line gains `!A`
+(`T2_O3_CLOSED_USER`); `T2_O3_CLOSED` itself is unchanged and still goes through `t2_through`.
+
+### Tests
+
+29 new rows in gytest (318 -> 347; `t5_float_slot` only with overlays), 30 in gytest_full (with `t5_full_undo`), and
+`w_t5_idle` (windowed, last, so in `--half2`): `t5_template_parse`, `t5_slots_fill`, `t5_slots_collapse`,
+`t5_slots_save_load`, `t5_regions_gate`, `t5_regions_load`, `t5_regions_tags`, `t5_attention`,
+`t5_attention_hosts`, `t5_attention_keys`, `t5_closed_strip`, `t5_closed_more`, `t5_closed_150`,
+`t5_closed_save`, `t5_last_tile`, `t5_last_tmpl`, `t5_gaps`, `t5_gaps_150`, `t5_ffm`, `t5_focus_border`,
+`t5_keys`, `t5_api`, `t5_lock_fuzz` (10,000 events with `--long`), `t5_dirty`, `t5_idle`, `t5_line_worst`,
+`t5_line_escapes`, `t5_t2_arrange`, `t5_float_slot`, `t5_full_undo`. Two speed scenes: `t5_ffm` (FFM on; 86 %
+of moves skipped) and `t5_strip` (95 %) in `speed_move_audit` and `speed_settle_audit`, both passing. The
+carry sum gains T5's six fields, lock_msg 128, the node's 4 bytes and the tile's 80; `CF` rows for topt,
+ffm_last, cmore_sel, gap_in, a node's slot and a tile's att. The matrix record is `work\t5\matrix.txt`.
+
+### Keys
+
+`gy__tkey_def` gains `GY__TK_AS | 'A'` (attention) and `GY__TK_AS | 'W'` (reopen) after T4's five, outside
+`#ifndef GUICY_NO_OVERLAY`, so every build has them. `t2_keys_reserved` passes (no plain Alt+letter, no
+reserved chord, no planned key: T5's two left the "planned" list, which keeps T3's Alt+1..9 and Alt+Shift+P);
+`w2_default_keys` finds no shared default; `w4_key_names` and `t5_keys` see both names in the default line.
+
+### Deviations from the spec
+
+1. `gy__resolve` bumps `tgen`; `gy__fit_at` (a trial resolve at another zoom) puts `tgen` back, so the fit's
+   trial never costs T1 a drop simulation. The window-size bumps happen only when the size changes.
+2. A failed insert puts `tgen` back (nothing changed), so two tiles with no room do not keep re-arming each
+   other's retry every frame. `noroom` is recorded in `gy__tile_ensure`, not in the insert (the loader's and
+   reset's inserts never skip).
+3. Check 37 drops "app_closed implies hidden": a loaded line has always opened an app-closed tile it names
+   (hidden 0, app_closed kept), so that half fails on older behaviour. Check 36 tests `tfocus_tree` only for
+   "not an empty slot" (T4's own rule keeps it a tree leaf, hidden or shown).
+4. A slot outside its region in a line is reported after the region checks ("region docs is missing" first).
+5. `gy_tiles_template(NULL)` resets the layout only when a template was in force.
+6. The first tile that lands in a template of empty slots takes the focus (`gy__t5_focus_new`), as the first
+   tile of an empty tree does; without it no tile was focused.
+7. Full's divider menu: Swap of two containers across an empty slot is refused (relinking three nodes was not
+   built); Join refuses a slot leaf or a tagged node ("Locked by the app"). The Alt+right-drag's
+   `gy__share_for_px` keeps G2's formula, which is off by the empty child's share in a row with an empty
+   slot (the drag still moves, within a few px).
+8. The reset key also acts with no visible leaf (T4 ate it with `f < 0`).
+9. Brace characters in the new parser are `GY__LBR` / `GY__RBR` (0x7B / 0x7D): `tools\fmascan.py closed`
+   matches braces in the source and a quoted `'}'` made it read past the function's end.
+10. The BENCH timing rows (hover, full redraw, divider drag at 8 and 64 tiles) were not measured; the speed
+    audits' two T5 scenes and `t5_idle` / `w_t5_idle` (0 frames, 0 presents at rest) stand for them.
+
+### Undecided (spec defaults built)
+
+The closed strip on by default; closed tiles stay closed after a restart; empty slots fold away; no slot
+under a hider or an automatic container; FFM gives the focus to tree tiles only; T4's bottom strip and the
+closed strip are two bands; full's cap 51,200.
+
+### Open follow-ups
+
+- T3: the template is workspace 1's; checks 33's tag test and 34 read tree 0 only; T3's check walk must call
+  `gy__t5_check` per root; the strip is window-wide; `;u=` and T4's tail stay after the `!` part.
+- T4: a float's tab back place that names a tile which floats later is written and dropped on load, so such a
+  line saves differently after a load (found by `t5_line_worst`).
+- The tile tabs still hit-test under the app's clip at its first `gy_tile` (the strip and FFM do not).

@@ -8,6 +8,8 @@
      gytest --windowed   the w_* tests, on a desktop of their own, in two relaunched halves (each 300 s at most; 600 s in gytest_gpu)
      gytest --no-more    strips as before G2 (no », no tab_menu key, no list), against the same goldens;
                          the g2 tests are left out (g2.md 4.1), and fix_tile_many is a SKIP (its golden is its » picture)
+     gytest --no-strip   T5's neutrality proof: every context starts without the closed strip (gy__test_no_strip),
+                         against the same goldens; the t5 rows set their options themselves
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
      gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
                          they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
@@ -165,6 +167,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "w4_tests.inc"
 #include "t4_tests.inc"
 #include "r1_tests.inc"
+#include "t5_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -532,6 +535,40 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t4_title_menu", t_t4_title_menu, 1 },
 #endif
 #endif
+    { "t5_template_parse", t_t5_template_parse, 1 },   /* T5 (plans/t5.md 4, R.4): slots, regions, dots, the closed strip, gaps, FFM */
+    { "t5_slots_fill", t_t5_slots_fill, 0 },
+    { "t5_slots_collapse", t_t5_slots_collapse, 1 },
+    { "t5_slots_save_load", t_t5_slots_save_load, 1 },
+    { "t5_regions_gate", t_t5_regions_gate, 1 },
+    { "t5_regions_load", t_t5_regions_load, 1 },
+    { "t5_regions_tags", t_t5_regions_tags, 1 },
+    { "t5_attention", t_t5_attention, 0 },
+    { "t5_attention_hosts", t_t5_attention_hosts, 1 },
+    { "t5_attention_keys", t_t5_attention_keys, 1 },
+    { "t5_closed_strip", t_t5_closed_strip, 0 },
+    { "t5_closed_more", t_t5_closed_more, 0 },
+    { "t5_closed_150", t_t5_closed_150, 0 },
+    { "t5_closed_save", t_t5_closed_save, 1 },
+    { "t5_last_tile", t_t5_last_tile, 0 },
+    { "t5_last_tmpl", t_t5_last_tmpl, 0 },
+    { "t5_gaps", t_t5_gaps, 0 },
+    { "t5_gaps_150", t_t5_gaps_150, 0 },
+    { "t5_ffm", t_t5_ffm, 1 },
+    { "t5_focus_border", t_t5_focus_border, 0 },
+    { "t5_keys", t_t5_keys, 1 },
+    { "t5_api", t_t5_api, 1 },
+    { "t5_lock_fuzz", t_t5_lock_fuzz, 1 },
+    { "t5_dirty", t_t5_dirty, 1 },
+    { "t5_idle", t_t5_idle, 1 },
+    { "t5_line_worst", t_t5_line_worst, 1 },
+    { "t5_line_escapes", t_t5_line_escapes, 1 },
+    { "t5_t2_arrange", t_t5_t2_arrange, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "t5_float_slot", t_t5_float_slot, 1 },
+#endif
+#ifdef GUICY_TILING_FULL
+    { "t5_full_undo", t_t5_full_undo, 1 },
+#endif
     { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
     { "w4_color_math", t_w4_color_math, 1 },
     { "w4_color_open", t_w4_color_open, 0 },
@@ -649,6 +686,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_g1_mode_race", t_w_g1_mode_race, 1 },
     { "w_g1_remote", t_w_g1_remote, 1 },
 #endif
+    { "w_t5_idle", t_w_t5_idle, 1 },          /* T5: a dot, the closed strip, gaps and FFM, 5 s at rest (--half2) */
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
@@ -739,8 +777,8 @@ static int relaunch_on_test_desktop(const WCHAR *extra) {
 
 int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
-    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0, half = 0, nw = 0, wi = 0;
-    FILE *counts;
+    int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0, half = 0, nw = 0, wi = 0, no_strip = 0;
+    FILE *counts, *scounts;
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\guicy */
@@ -751,6 +789,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--old-theme")) old_theme = 1;
         else if (!strcmp(argv[a], "--speed-off")) speed_off = 1;
         else if (!strcmp(argv[a], "--no-more")) no_more = 1;
+        else if (!strcmp(argv[a], "--no-strip")) no_strip = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else if (!strcmp(argv[a], "--long")) g_long = 1;
         else if (!strcmp(argv[a], "--half1")) half = 1;
@@ -837,8 +876,11 @@ int main(int argc, char **argv) {
     load_hashes(hashes);
     if (speed_off) { gy__test_speed_off = 1; update = 0; }   /* every test under gy_speed(0): the same goldens */
     if (no_more) { gy__test_no_more = 1; update = 0; }   /* strips as before G2: the same goldens (g2.md 4.1) */
+    if (no_strip) { gy__test_no_strip = 1; update = 0; }   /* T5 (4.1): no closed strip by default: the same goldens */
     snprintf(out, sizeof out, "%s\\work\\more_counts%s.txt", g_root, windowed ? "_w" : "");
-    counts = fopen(out, half == 2 ? "a" : "w");   /* the second windowed half adds to the first's */                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
+    counts = fopen(out, half == 2 ? "a" : "w");   /* the second windowed half adds to the first's */
+    snprintf(out, sizeof out, "%s\\work\\strip_counts%s%s%s.txt", g_root, no_strip ? "_nostrip" : "", old_theme ? "_old" : "", windowed ? "_w" : "");
+    scounts = fopen(out, half == 2 ? "a" : "w");   /* T5 (4.1): per test, frames that drew the closed strip and reopens (tools/t5_golden_rule.py) */                  /* per test: strips that drew a » plus list openings (tools/g2_golden_rule.py) */
 
     for (i = 0; i < NTESTS; i++) {
         uint64_t h[3] = { 0, 0, 0 };
@@ -855,11 +897,12 @@ int main(int argc, char **argv) {
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
             printf("SKIP %s: needs the tab list button (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
         }
-        if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more"))) {   /* W1: they open the column list */
-            printf("SKIP %s: opens the table's column list (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
+        if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more") || !strcmp(TESTS[i].name, "t5_closed_more"))) {   /* W1: they open the column list; T5: the closed strip's list */
+            printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
         gy__test_more_count = 0;
+        gy__test_strip_count = gy__test_reopen_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
             g_isa = isa;
             if (!TESTS[i].fn()) { ok = 0; break; }
@@ -874,6 +917,7 @@ int main(int argc, char **argv) {
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
+        if (scounts) { fprintf(scounts, "%s %d %d\n", TESTS[i].name, gy__test_strip_count, gy__test_reopen_count); fflush(scounts); }
         snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
         if (known_bug(TESTS[i].name)) {        /* a known bug: its failure is reported, a pass is a FAIL */
             if (!ok) printf("KNOWN-FAIL %s %s (bug %s): %s%s\n", TESTS[i].name, md, known_bug(TESTS[i].name), g_log, gy_last_error());
@@ -901,6 +945,7 @@ int main(int argc, char **argv) {
         } else printf("PASS %s %s (3 kernels equal) %s\n", TESTS[i].name, md, g_log);
     }
     if (counts) fclose(counts);
+    if (scounts) fclose(scounts);
     if (g_gold_full && !fails) fails = 1;      /* a golden table that could not hold every line fails the run */
     if (update) save_hashes(hashes);
     if (skipped) printf("%d test(s), %d failed, %d skipped\n", ran, fails, skipped);

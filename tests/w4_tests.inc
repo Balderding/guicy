@@ -1072,6 +1072,7 @@ W4T(t_w4_key_names) {
         "window_focus=Alt+F3;"
         "float=Alt+F2;scratch=Alt+F1;scratch_send=Alt+Shift+F1;autohide=Alt+F5;autohide_show=Alt+Shift+F5;"   /* merge/t4: T4's five */
 #endif
+        "attention=Alt+Shift+A;reopen=Alt+Shift+W;"   /* T5 */
         "lock=Alt+Shift+L;undo=Alt+Backspace;equal=Alt+Shift+E;presel_left=Ctrl+Alt+Shift+Left;presel_right=Ctrl+Alt+Shift+Right;presel_up=Ctrl+Alt+Shift+Up;presel_down=Ctrl+Alt+Shift+Down;"
         "master=Alt+Enter;master_more=Alt+Period;master_less=Alt+Comma;";   /* merge/w4: main's final table (T2, W2a.0, the presel move) */
 #else
@@ -1081,6 +1082,7 @@ W4T(t_w4_key_names) {
         "window_focus=Alt+F3;"
         "float=Alt+F2;scratch=Alt+F1;scratch_send=Alt+Shift+F1;autohide=Alt+F5;autohide_show=Alt+Shift+F5;"   /* merge/t4: T4's five */
 #endif
+        "attention=Alt+Shift+A;reopen=Alt+Shift+W;"   /* T5 */
         ;
 #endif
     char line[1024], b[48];

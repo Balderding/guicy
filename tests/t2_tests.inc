@@ -253,6 +253,7 @@ static int t_t2_cycle(void) {
 /* --- t2_cycle_default: the default build cycles H, V, TABBED, STACKED and carries a full build's container -- */
 #define T2_O3 "gy2:v1:O0.250,0.250,0.250/1/0.550*3([A],[B],[C],[D])"
 #define T2_O3_CLOSED "gy2:v1:O0.500,0.250/1/0.550*2([B],[C],[D])"
+#define T2_O3_CLOSED_USER T2_O3_CLOSED "!A"      /* T5: A closed by the close key: its line names it in the closed list */
 #ifndef GUICY_TILING_FULL
 static int t_t2_cycle_default(void) {
     static const int fw[4] = { 1, 2, 3, 0 };
@@ -290,7 +291,7 @@ static int t_t2_cycle_default(void) {
     T2_TREE("after Alt+Shift+X");
     CHECK(gy__c.tn[t2_root()].active == 2, "active %d after A closed, want 2", gy__c.tn[t2_root()].active);
     t2_save(a, sizeof a);
-    CHECK(!strcmp(a, T2_O3_CLOSED), "the line after A closed: %s, want %s", a, T2_O3_CLOSED);
+    CHECK(!strcmp(a, T2_O3_CLOSED_USER), "the line after A closed: %s, want %s", a, T2_O3_CLOSED_USER);
     CHECK(gy_tiles_load(a), "it did not load");
     t2_save(b, sizeof b);
     CHECK(!strcmp(a, b), "save, load, save: %s", b);
@@ -1226,7 +1227,7 @@ static const struct { int code; const char *name; } T2_RESERVED[] = {
     /* merge/t2 (Master Control): many Intel graphics drivers rotate the whole screen on Ctrl+Alt+arrows */
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_LEFT), "Ctrl+Alt+Left" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_RIGHT), "Ctrl+Alt+Right" },
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_UP), "Ctrl+Alt+Up" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DOWN), "Ctrl+Alt+Down" } };
-/* merge/t2: the keys later groups plan (T4: Alt+F1/F2/F5 and their Shift forms, now built and so checked as defaults; T5: Alt+Shift+A/W; T3: Alt+1..9,
+/* merge/t2: the keys later groups plan (T4: Alt+F1/F2/F5 and their Shift forms, and T5: Alt+Shift+A/W, now built and so checked as defaults; T3: Alt+1..9,
    Alt+Shift+1..9, Alt+Shift+P): no default of today may take one. 1 when code is one of them */
 static int t2_planned(int code) {
     int m = code >> 16, k = code & 0xFFFF;
@@ -1234,7 +1235,7 @@ static int t2_planned(int code) {
     if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && (k == GY_KEY_F1 || k == GY_KEY_F2 || k == GY_KEY_F5)) return 1;   /* T4's (built with overlays) */
 #endif
     if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && k >= '1' && k <= '9') return 1;
-    return m == (GY_MOD_ALT | GY_MOD_SHIFT) && (k == 'A' || k == 'W' || k == 'P');
+    return m == (GY_MOD_ALT | GY_MOD_SHIFT) && k == 'P';   /* T5's Alt+Shift+A and Alt+Shift+W are built defaults now */
 }
 static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
     int i, k = code & 0xFFFF;

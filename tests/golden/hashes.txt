@@ -172,3 +172,13 @@ t4_200 504056b933486009
 full_menu_t4 6a138886dd3bf83d
 r1_hello 29452a6a9284742c
 r1_modal ba973202aa1cab74
+t5_slots_fill 2d202d5ab2b1d578
+t5_attention 8d49961ad71b09ae
+t5_closed_strip 276d1228e8da058d
+t5_closed_more 8b1246bca132b232
+t5_closed_150 b453b2e4b4a07112
+t5_last_tile 1658557cf92db139
+t5_last_tmpl 1644439c3931edc6
+t5_gaps 45c5ab9d83829e44
+t5_gaps_150 7673554f16af5fb3
+t5_focus_border 8320bd1945c368ef

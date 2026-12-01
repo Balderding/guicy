@@ -1096,7 +1096,7 @@ static int t_t4_line_worst(void) {
         CHECK(!gy_tiles_save(small, sizeof small) && small[0] == 'q' && small[8191] == 'q' && strstr(gy_last_error(), "needs"), "an 8192-byte buffer: %s", gy_last_error());
     }
     /* a writer that would pass its cap refuses loudly: 64-level paths on every float, by hand */
-    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 0, 64); }
+    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 63, 64); }   /* T5: two-digit indexes, past full's 51,200 too */
     memset(T4C, 'q', sizeof T4C);
     k = gy_tiles_save(T4C, sizeof T4C);
     CHECK(!k && T4C[0] == 'q' && strstr(gy_last_error(), "needs"), "a line past GY__LINE_MAX saved (%d) or wrote: %s", k, gy_last_error());
