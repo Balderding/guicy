@@ -9998,7 +9998,10 @@ GY__SMALL static int gy__lift(int t, int kind, int scratch, int first) {
     }
     gy__c.tfocus_tree = tft;
     if (v->shown) { gy__c.ofocus = o; gy__c.ocycle = 0; gy__c.tfocus = R; }
-    else if (gy__c.tfocus == R || gy__c.tfocus == L || !gy__tleaf_ok(gy__c.tfocus)) gy__tfocus_off();
+    else {                                     /* hidden: a focus on it goes to the tree; a focused tile overlay keeps it */
+        int keep = gy__c.ofocus >= 0 && GY__TKIND(&gy__c.ovl[gy__c.ofocus]) && gy__c.tfocus == gy__c.ovl[gy__c.ofocus].root;
+        if (!keep && (gy__c.tfocus == R || gy__c.tfocus == L || !gy__tleaf_ok(gy__c.tfocus))) gy__tfocus_off();
+    }
     gy__c.tleaf_stale = 1; gy__c.tgen++; gy__ask(1);
     if (gy__c.troot >= 0) gy__tlayout(gy__c.troot, gy__tile_area());
     return 1;

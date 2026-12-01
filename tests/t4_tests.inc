@@ -1212,7 +1212,12 @@ static int t_t4_lock_fuzz(void) {
             }
             if (lift && !strncmp(gy__c.lock_msg, "Locked: ", 8)) tabsref++;   /* a lift the gate refused */
         }
-        if (gy__tn_check() || gy__ovl_check()) { if (bad < 3) LOG("event %d: check %d / %d; ", i, gy__tn_check(), gy__ovl_check()); bad++; }
+        if (gy__tn_check() || gy__ovl_check()) {
+            if (bad < 3) LOG("event %d (r %u): check %d / %d (ofocus %d kind %d shown %d root %d, tfocus %d tft %d troot %d ah %d); ", i, r, gy__tn_check(), gy__ovl_check(),
+                             gy__c.ofocus, gy__c.ofocus >= 0 ? gy__c.ovl[gy__c.ofocus].kind : -1, gy__c.ofocus >= 0 ? gy__c.ovl[gy__c.ofocus].shown : -1, gy__c.ofocus >= 0 ? gy__c.ovl[gy__c.ofocus].root : -9,
+                             gy__c.tfocus, gy__c.tfocus_tree, gy__c.troot, gy__c.ah_shown);
+            bad++;
+        }
         if (bad > 10) break;
     }
     gy_input_button(0, 0); gy_input_key(GY_KEY_SHIFT, 0); gy_input_key(GY_KEY_CTRL, 0); T4.each = NULL; w5_frames(2);

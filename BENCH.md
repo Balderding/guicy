@@ -2429,7 +2429,9 @@ old line (the row's code is the same). Looked at, each before its line was writt
   split a float beside a TABS tile and drop its tab back place (rule 2), make a hidden CLOSE tile a shown float
   (rule 3); hostile lines are refused unchanged or loaded with every lock back in the tree; the fuzz (1,000 quick,
   10,000 long, rules changed by code, loads, drops over floats, Ctrl drags) keeps checks 18-21 and the locked
-  tiles' invariants after every event and sees lifts, sends, folds, lowers and refusals.
+  tiles' invariants after every event and sees lifts, sends, folds, lowers and refusals. Its `--long` run found one slip (a code
+  `gy_tile_place` folding or sending a tree tile while a float had the focus moved `tfocus` off the float): fixed in
+  `gy__lift`, and two more seeds ran clean at 10,000 events.
 - **The every-root writer** (t4_save_load, full): a float's user CLOSE and a scratchpad tile's user TABS survive
   save and load with `;u=` last; the old one-root writer (a test switch) drops their entries, so the test fails on it.
 - **Speed:** speed_raw_reads and speed_carry_fields green; the three T4 audit scenes 0 mismatches (moves skipped
