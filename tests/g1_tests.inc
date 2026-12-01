@@ -1449,3 +1449,35 @@ static int t_w_g1_remote(void) {
     gy_on_log(NULL, NULL);
     return g1_done(ok);
 }
+
+/* --- g1_w4_color (W4, plans/w4.md 15.1.7): the colour popup and a hue drag on the GPU against the CPU;
+   the image bytes uploaded per frame, measured ---------------------------------------------------------- */
+static int64_t g1w4_up0, g1w4_frames;
+static void g1w4_scene(int step) {
+    gy__cbody L;
+    if (step == 0) { w4_os_on(); w4_reset(); W4.cflags = GY_COLOR_ALPHA; gy_input_mouse(-100, -100); g1w4_frames = 0; }
+    if (step == 2) { gy_input_mouse(w4_cx(W4.r[0]), w4_cy(W4.r[0])); gy_input_button(0, 1); }
+    if (step == 3) gy_input_button(0, 0);
+    if (step >= 5) {
+        int S = gy__color_fit_s(W4.r[0], GY_COLOR_ALPHA, 0);
+        gy__ir pr = w4_pop();
+        gy__cbody_lay(&L, pr.x + GY__S.radius, pr.y + GY__S.radius, S, GY_COLOR_ALPHA, 0);
+        if (step == 5) { gy_input_mouse(L.hue.x + 2, L.hue.y + 4); gy_input_button(0, 1); }
+        else gy_input_mouse(L.hue.x + 2, L.hue.y + 4 + (step - 5) * 5);
+        if (step == 6) g1w4_up0 = gy__c.g1.t_img_up;
+    }
+    w4_ui();
+    if (step >= 6) g1w4_frames++;
+}
+static int t_g1_w4_color(void) {
+    int ok;
+    G1_AVX2_ONLY();
+    if (!g1_hw()) { LOG("SKIP (no hardware GPU); "); return g1_done(1); }
+    g1w4_frames = 0;
+    ok = g1_compare_run("the colour popup, 20 hue-drag frames", g1w4_scene, 26, 640, 420, GY_RENDER_GPU);
+    LOG("uploads during the hue drag: %lld bytes in %lld frames (%lld a frame; the SV image is %d x %d x 4 = %d bytes); ",
+        (long long)(gy__c.g1.t_img_up - g1w4_up0), (long long)g1w4_frames, (long long)(g1w4_frames ? (gy__c.g1.t_img_up - g1w4_up0) / g1w4_frames : 0),
+        gy__c.pk.ci.sv_px, gy__c.pk.ci.sv_px, gy__c.pk.ci.sv_px * gy__c.pk.ci.sv_px * 4);
+    w4_os_off();
+    return g1_done(ok);
+}

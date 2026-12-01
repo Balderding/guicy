@@ -1,7 +1,7 @@
 /* gystress - GUICy's stress and speed harness. Offscreen (gy_offscreen), no window, one thread.
 
      gystress              run every scene, print markdown tables
-     gystress NAME...      run only the named scenes (startup typical text buttons anim tiling resize kernels memory input)
+     gystress NAME...      run only the named scenes (startup typical text buttons anim tiling w3 w5 w4 resize kernels memory input)
 
    Times with QueryPerformanceCounter. Every timed frame is split in two: the UI pass (gy_begin and
    the widget calls) and gy_end (bookkeeping, the tile hash pass, clears and drawing). Each row gives
@@ -851,6 +851,121 @@ static void scene_input(void) {
 }
 
 /* =================================================================================================
+   W4 (plans/w4.md 3.7.6, 3.7.7): the pickers' cost. idle_frame: the typical screen with no picker,
+   2,000 forced frames with no input (min / median / max); six pickers added to the typical screen;
+   pickers_hue_drag and pickers_sv_drag: the colour popup open, 120 scripted frames, at 100 % and 2,
+   with the SV and alpha image rebuilds timed alone and their upload bytes computed (s*s*4, b*s*4)
+   ================================================================================================= */
+static struct { uint32_t col; gy_date d; gy_time t; int find, key; gy_font_choice f; int pickers, cflags; gy_rect cr; } W4S;
+static void w4s_body(void) {
+    if (W4S.pickers) {   /* first: the typical screen fills the window below */
+        gy_color_pick("Colour##w4s", &W4S.col, W4S.cflags); W4S.cr = gy_last_rect();
+        gy_date_pick("Date##w4s", &W4S.d, 0);
+        gy_time_pick("Time##w4s", &W4S.t, 0);
+        gy_combo_find("Fruit##w4s", &W4S.find, "Apple\0Banana\0Cherry\0Date\0");
+        gy_key_pick("Key##w4s", &W4S.key);
+        gy_font_pick("Font##w4s", &W4S.f, 0);
+    }
+    typ_body();
+}
+static void w4s_reset(int pickers) {
+    memset(&W4S, 0, sizeof W4S);
+    W4S.col = 0xFF68C470u; W4S.d = (gy_date){ 2026, 11, 28 }; W4S.t = (gy_time){ 14, 30, 0 }; W4S.key = GY_KEYCODE(GY_MOD_CTRL, 'K');
+    strcpy(W4S.f.face, "Segoe UI"); W4S.f.px = 15; W4S.pickers = pickers;
+}
+static void st_none(int i) { (void)i; }
+static double w4s_min(double *v, int n) { double m = 1e30; int i; for (i = 0; i < n; i++) if (v[i] < m) m = v[i]; return m; }
+static double w4s_max(double *v, int n) { double m = 0; int i; for (i = 0; i < n; i++) if (v[i] > m) m = v[i]; return m; }
+static gy__cbody w4s_L;
+static int w4s_dragpart;                      /* 1 hue, 2 SV */
+static void st_w4_drag(int i) {
+    if (i == 0) {                              /* the press that starts the drag */
+        gy_input_mouse(w4s_dragpart == 1 ? w4s_L.hue.x + 2 : w4s_L.sv.x + 4, w4s_dragpart == 1 ? w4s_L.hue.y + 2 : w4s_L.sv.y + 4);
+        gy_input_button(0, 1);
+        return;
+    }
+    if (w4s_dragpart == 1) gy_input_mouse(w4s_L.hue.x + 2, w4s_L.hue.y + 2 + (i * 3) % (w4s_L.S - 4));
+    else gy_input_mouse(w4s_L.sv.x + 4 + (i * 3) % (w4s_L.S - 8), w4s_L.sv.y + 4 + (i * 2) % (w4s_L.S - 8));
+}
+static void w4s_open_popup(float f) {
+    gy__ir pr;
+    int k;
+    gy_scale_set(f);
+    gy_input_mouse(-100, -100);
+    for (k = 0; k < 3; k++) frame(w4s_body);
+    gy_input_mouse((int)((W4S.cr.x + W4S.cr.w / 2) * f), (int)((W4S.cr.y + W4S.cr.h / 2) * f)); frame(w4s_body);
+    gy_input_button(0, 1); frame(w4s_body); gy_input_button(0, 0); frame(w4s_body);
+    pr = (gy__ir){ 0, 0, 0, 0 };
+    for (k = 0; k < gy__c.nblock_prev; k++) if (gy__c.block_own_prev[k] < 0 && gy__c.block_prev[k].w * gy__c.block_prev[k].h > pr.w * pr.h) pr = gy__c.block_prev[k];
+    {   gy__ir fr = { (int)(W4S.cr.x * f), (int)(W4S.cr.y * f), (int)(W4S.cr.w * f), (int)(W4S.cr.h * f) };
+        gy__cbody_lay(&w4s_L, pr.x + GY__S.radius, pr.y + GY__S.radius, gy__color_fit_s(fr, W4S.cflags, 0), W4S.cflags, 0); }
+}
+static void scene_w4(void) {
+    static double t[MAXS];
+    int n, k, f, part;
+    head("W4: the pickers (1540x950)");
+    /* idle_frame: the typical screen, no picker, 2,000 forced frames with no input */
+    v_reset(); w4s_reset(0);
+    if (!open_frame(1540, 950)) return;
+    make_image();
+    gy_input_mouse(-100, -100);
+    frame(w4s_body); frame(w4s_body);
+    run(w4s_body, st_none, 20, 2000);
+    row("idle_frame: the typical screen, no picker drawn, 2,000 frames, no input", 0, 't', "");
+    printf("| idle_frame min / median / max ms | %d | %.4f / %.4f / %.4f | | | | | | |\n", s_n, w4s_min(s_tot, s_n), pct(s_tot, s_n, 0.5), w4s_max(s_tot, s_n));
+    /* the same screen with six pickers */
+    v_reset(); w4s_reset(1);
+    if (!open_frame(1540, 950)) return;
+    make_image();
+    gy_input_mouse(-100, -100);
+    frame(w4s_body); frame(w4s_body);
+    run(w4s_body, st_hover, 4, 300);
+    row("the typical screen + six pickers, hover over one button", 0, 't', "");
+    gy_tiles(0);
+    run(w4s_body, st_still, 3, 200);
+    row("the typical screen + six pickers, full redraw", 0, 't', "");
+    gy_tiles(1);
+    /* the drags */
+    for (part = 1; part <= 2; part++)
+        for (f = 1; f <= 2; f++) {
+            char nm[160];
+            int sv0, al0, S, B;
+            v_reset(); w4s_reset(1); W4S.cflags = part == 2 ? GY_COLOR_ALPHA : 0;
+            if (!open_frame(1540 * f, 950 * f)) return;
+            make_image();
+            w4s_open_popup((float)f);
+            w4s_dragpart = part;
+            sv0 = (int)gy__c.img[gy__c.pk.ci.img_sv].gen; al0 = gy__c.pk.ci.img_alpha ? (int)gy__c.img[gy__c.pk.ci.img_alpha].gen : 0;
+            run(w4s_body, st_w4_drag, 1, 120);
+            S = w4s_L.S; B = w4s_L.B;
+            {   int sv = (int)gy__c.img[gy__c.pk.ci.img_sv].gen - sv0, al = gy__c.pk.ci.img_alpha ? (int)gy__c.img[gy__c.pk.ci.img_alpha].gen - al0 : 0;
+                snprintf(nm, sizeof nm, "%s, factor %d (S %d px): %d SV remakes (%d bytes each), %d alpha remakes (%d bytes each)",
+                         part == 1 ? "pickers_hue_drag" : "pickers_sv_drag (GY_COLOR_ALPHA)", f, S, sv, S * S * 4, al, B * S * 4);
+                row(nm, 0, 't', ""); }
+            gy_input_button(0, 0); frame(w4s_body);
+            /* the rebuilds alone: the SV image (a hue change) and the alpha image (an RGB change) */
+            n = 0;
+            for (k = 0; k < 120 && n < MAXS; k++) {
+                double a = now_ms();
+                gy__color_images(&gy__c.pk.ci, S, B, (double)(k * 3 % 360), 0x68C470u, 0);
+                t[n++] = now_ms() - a;
+            }
+            printf("| %s factor %d: the SV image rebuilt alone (min / median / max ms) | %d | %.4f / %.4f / %.4f | | | | | | |\n", part == 1 ? "hue" : "sv", f, n, w4s_min(t, n), pct(t, n, 0.5), w4s_max(t, n));
+            if (part == 2) {
+                n = 0;
+                for (k = 0; k < 120 && n < MAXS; k++) {
+                    double a = now_ms();
+                    gy__color_images(&gy__c.pk.ci, S, B, gy__c.pk.ci.sv_h, 0x68C470u + (uint32_t)k, 1);
+                    t[n++] = now_ms() - a;
+                }
+                printf("| sv factor %d: the alpha image rebuilt alone (min / median / max ms) | %d | %.4f / %.4f / %.4f | | | | | | |\n", f, n, w4s_min(t, n), pct(t, n, 0.5), w4s_max(t, n));
+            }
+            gy_scale_set(1);
+        }
+    fflush(stdout);
+}
+
+/* =================================================================================================
    8. First-frame costs (run first, while the process is cold)
    ================================================================================================= */
 static void ext_body(void) {
@@ -922,6 +1037,7 @@ int main(int argc, char **argv) {
 #ifndef GUICY_NO_OVERLAY
     if (want(argc, argv, "w5")) scene_w5();
 #endif
+    if (want(argc, argv, "w4")) scene_w4();
     if (want(argc, argv, "resize")) scene_resize();
     if (want(argc, argv, "kernels")) scene_kernels();
     if (want(argc, argv, "input")) scene_input();

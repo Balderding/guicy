@@ -1136,12 +1136,15 @@ static int t_t2_keys_line(void) {
     CHECK(!strcmp(a, b), "a second save differs");
     CHECK(gy_tile_keys_load("layout=Alt+.;") && gy__c.tkeys[GY__TA_LAYOUT] == GY_KEYCODE(GY_MOD_ALT, GY_KEY_PERIOD), "Alt+. is not Period");
     CHECK(!gy_tile_keys_load("layout=Alt+\xBE;") && gy__c.tkeys[GY__TA_LAYOUT] == GY_KEYCODE(GY_MOD_ALT, GY_KEY_PERIOD), "a byte 0xBE was taken");
-    {   static const int unnamed[3] = { 0x2C, 0x7C, 0x60 };   /* merge (main names F1..F12): F13 for an unnamed F key */
+    {   /* merge/w4: W4's one name writer writes every key (a name, or VK<hex>), so the keys T2 saved as "none"
+           (no name, no safe byte) now round trip by their names */
+        static const int unnamed[3] = { 0x2C, 0x7C, 0x60 };
+        static const char *const as[3] = { "layout=Alt+VK2C;", "layout=Alt+F13;", "layout=Alt+Num0;" };
         for (i = 0; i < 3; i++) {
             gy__c.tkeys[GY__TA_LAYOUT] = GY_KEYCODE(GY_MOD_ALT, unnamed[i]);
             gy_tile_keys_save(a, sizeof a);
-            CHECK(strstr(a, "layout=none;"), "key %02x saved as %s", unnamed[i], strstr(a, "layout="));
-            CHECK(gy_tile_keys_load(a) && gy__c.tkeys[GY__TA_LAYOUT] == 0, "key %02x: the line did not load unbound", unnamed[i]);
+            CHECK(strstr(a, as[i]), "key %02x saved as %s", unnamed[i], strstr(a, "layout="));
+            CHECK(gy_tile_keys_load(a) && gy__c.tkeys[GY__TA_LAYOUT] == GY_KEYCODE(GY_MOD_ALT, unnamed[i]), "key %02x: the line did not load back", unnamed[i]);
             gy_tile_keys_save(b, sizeof b);
             CHECK(!strcmp(a, b), "key %02x: a second save differs", unnamed[i]);
         }
