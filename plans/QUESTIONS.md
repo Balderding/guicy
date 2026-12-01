@@ -145,3 +145,7 @@ Each spec builds its stated default unless the user picks otherwise.
 41. (t5, 2026-11-30) Focus follows the mouse into floats and W5 windows? **MCP pick:** no, tree tiles only. Floats and windows need a click, so a modal never loses focus to a stray mouse move.
 42. (t5, 2026-11-30) The bottom edge? **MCP pick:** two bands, with the closed strip above the auto-hide strip.
 43. (t5, 2026-11-30) Full's line cap? **MCP pick:** raise GY_TILES_LINE to 51,200. From now on the cap is COMPUTED: the worst-case line is a named sum in one place, and a static assert (or test) fails if a group's worst case passes it. The loud refusal stays as the runtime guard.
+44. (w6, 2026-11-30) Should second windows be owned? **MCP pick:** owned by default; GY_OSWIN_FREE opts out.
+45. (w6, 2026-11-30) Should tiles drag between windows? **MCP pick:** not in W6.
+46. (w6, 2026-11-30) What if P is still over 3 % after hoisting? **MCP pick:** default AND full shipping must both be within 3 % on every scene, or W6 stops and reports.
+47. (w6, 2026-11-30) Memory per extra window? **MCP pick:** accept it, report it in BENCH, no cap.
