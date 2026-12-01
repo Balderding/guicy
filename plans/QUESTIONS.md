@@ -134,3 +134,10 @@ Each spec builds its stated default unless the user picks otherwise.
 
 33. (t4, 2026-11-30) Float back records can grow the saved layout line by up to 13,696 bytes. Should the caps go up (GY__LINE_MAX 32,768, GY_TILES_LINE 49,152; about +196 kB of static memory for full's undo ring, no exe growth), or should share vectors be saved only for parents of up to 16 children (smaller caps, but an exact round trip only up to 16 siblings)?
    **MCP pick (2026-11-30, the user handed decisions to MCP):** raise the caps. An exact round trip of any layout matters more than the memory. A line that would still pass its cap is REFUSED loudly (gy_last_error names the size needed) and never cut short.
+
+34. (t5, 2026-11-30) Q17 for W5-core: gy_layout_lock(1) locks tiles only, not windows or modals. **MCP pick:** the default.
+35. (t2, 2026-11-30) Should the 5 automatic arrangements go in the default build or in GUICY_TILING_FULL only? **MCP pick:** FULL only (option A).
+36. (w1, 2026-11-30) Should gy_layout_lock(1) also lock column widths? **MCP pick:** no; only GY_COLUMN_LOCK and GY_TABLE_LOCK do.
+37. (t3, 2026-11-30) Which tile kinds follow a workspace? **MCP pick:** plain floats belong to their workspace; scratchpad tiles and auto-hide strips show on every workspace (they are tools, not content).
+38. (t3, 2026-11-30) Should hidden workspaces show attention? **MCP pick:** no marker until T6's overview, and the attention key still switches. T6 adds that the overview and the workspace switcher show the attention dot.
+39. (t3, 2026-11-30) The older three stand: FULL only; the band; switching allowed under gy_layout_lock.
