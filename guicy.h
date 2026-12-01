@@ -11155,6 +11155,7 @@ static void gy__cal_lay(gy__cal_t *c, int x, int y) {
 GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, int *oy, int *om, gy_date *hl, int outline, gy_date lo, gy_date hi) {
     gy_date first = { *oy, *om, 1 }, today = gy_today(), day;
     int off = gy__weekday(*oy, *om, 1), i, hot, held, picked = 0, sun = flags & GY_DATE_SUNDAY;
+    uint32_t cell0 = gy__hash("##cal_cell", id);   /* the day cells' ids (an add, not an xor: no "D3D" byte run in the code, g1check) */
     char t[48];
     if (sun) off = (off + 1) % 7;
     if (gy__button_logic(id ^ 0xCA10u, c->prev, &hot, &held)) { gy__cal_move(oy, om, hl, -1, lo, hi); gy__ask(1); }
@@ -11176,7 +11177,7 @@ GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, i
         int inr = gy__date_cmp(day, lo) >= 0 && gy__date_cmp(day, hi) <= 0, cur = day.m == *om, sel = !gy__date_cmp(day, *d);
         gy_color fg;
         hot = 0;
-        if (inr && gy__button_logic(id ^ (0xDA0000u + (uint32_t)i), cr, &hot, &held)) {
+        if (inr && gy__button_logic(cell0 + (uint32_t)i * 0x9E3779B9u, cr, &hot, &held)) {
             if (cur) { *d = day; *hl = day; picked = 1; }
             else { gy__cal_hl(oy, om, hl, day, lo, hi); }
             gy__ask(1);

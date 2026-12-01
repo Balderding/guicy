@@ -1164,8 +1164,8 @@ static int w4_contrast_all(const char *theme, int old) {
     int sk = 0;
     char what[64];
     if (!w4_open(640, 420)) return 0;
-    w4_old_theme = old;
     if (old) { gy_theme_set(&g_old_theme); frames(w4_ui, 2); }
+    w4_old_theme = gy_theme_get()->accent == g_old_theme.accent;   /* also the default run under --old-theme */
     snprintf(what, sizeof what, "%s closed", theme); if (!w4_contrast_check(what, &sk)) return 0;
     W4.nsw = 3; W4.sw[0] = 0xFF2040A0u; W4.sw[1] = 0xFF68C470u; W4.sw[2] = 0x80FFFFFFu;
     w4_click(w4_cx(W4.r[0]), w4_cy(W4.r[0])); snprintf(what, sizeof what, "%s colour", theme); if (!w4_contrast_check(what, &sk)) return 0;
@@ -1383,7 +1383,15 @@ static int t_w_w4_keys(void) {
     w4_post_key(WM_KEYDOWN, WM_KEYUP, 'K', 0);
     PostMessageW(gy__c.hwnd, WM_KEYUP, VK_SHIFT, (1u << 31) | (1 << 30)); PostMessageW(gy__c.hwnd, WM_KEYUP, VK_CONTROL, (1u << 31) | (1 << 30)); w_pump_frames(w4_wbody);
     if (W4.key != GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, 'K')) { LOG("Ctrl+Shift+K gave %x; ", W4.key); ok = 0; }
-    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 1 << 29); PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_F4, 1 << 29); w_pump_frames(w4_wbody);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 1 << 29); PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_F4, 1 << 29);
+    {   ULONGLONG t0 = GetTickCount64();       /* messages only: a closed window runs no more frames */
+        while (!gy__c.closed && GetTickCount64() - t0 < 2000) {
+            MSG m;
+            while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); }
+            if (!gy__c.closed && gy_wants_frame()) { gy_frame(); w4_wbody(); gy_end(); }
+            else MsgWaitForMultipleObjects(0, NULL, FALSE, 20, QS_ALLINPUT);
+        }
+    }
     if (!gy__c.closed) { LOG("Alt+F4 did not close the window; "); ok = 0; }
     if (ok) LOG("real messages: Alt+Left, F10 (WM_SYSKEYDOWN), Ctrl+Shift+K recorded; Alt+F4 still closes; ");
     w4_os_off();
