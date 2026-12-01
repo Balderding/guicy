@@ -2163,12 +2163,16 @@ GY__SMALL static int gy__font_make(const char *face, int dip, int bold) {
     return gy__c.nfonts++;
 }
 
-/* a new scale: the theme's sizes, every font and the glyph atlas are made again; the next frame is
-   a full redraw. Pages of the atlas are kept and reused. */
-GY__SMALL static void gy__scale_apply(void) {
+/* the scale GUICy's own fit zoom fz gives (the too-small rule tries one before it takes it) */
+static float gy__scale_at(float fz) {
     float mon = gy__c.scale_mode == GY_SCALE_FIXED ? gy__c.scale_fixed : gy__c.mon_factor;
     float fr = gy__c.user_font > 0 ? (float)gy__c.user_font / (float)gy__c.theme.font_px : 1.0f;
-    float ns = (mon > 0 ? mon : 1.0f) * (gy__c.zoom > 0 ? gy__c.zoom : 1.0f) * fr * (gy__c.fitz > 0 ? gy__c.fitz : 1.0f);
+    return (mon > 0 ? mon : 1.0f) * (gy__c.zoom > 0 ? gy__c.zoom : 1.0f) * fr * (fz > 0 ? fz : 1.0f);
+}
+/* a new scale: the theme's sizes, every font and the glyph atlas are made again; the next frame is
+   a full redraw. Pages of the atlas are kept and reused. */
+GY__SMALL __attribute__((noinline)) static void gy__scale_apply(void) {   /* out of line: its callers stay as they were */
+    float ns = gy__scale_at(gy__c.fitz);
     int i;
     if (ns == gy__c.scale && gy__c.scale > 0) return;
     gy__c.scale = ns;
@@ -6659,6 +6663,30 @@ static int gy__tneed(int n, int dir) {
 static gy__ir gy__tile_area(void);
 /* too small for the locked sizes: GUICy's own zoom goes down, in 5 % steps, to 75 % (applied at the
    next gy_begin); below that the locked sizes give way in proportion. Growing undoes both. */
+/* does the need fit at fit zoom z (the rounding below says z or more)? The need is measured at z's own
+   scale, not guessed from today's: the px round differently at each zoom, and a guess let 80 % ask for
+   85 % and 85 % for 80 % on every frame. dw, dh: the docks' px today, scaled (a dock is cut while drawing) */
+GY__SMALL static int gy__fit_at(float z, float fz, int dw, int dh, int ud) {
+    gy__sizes keep = gy__c.rs;
+    float s0 = gy__c.scale, q;
+    int nw, nh, aw, ah;
+#ifdef GUICY_TILING_FULL
+    int ud0 = gy__c.udrop;
+    gy__c.udrop = ud;
+#else
+    (void)ud;
+#endif
+    gy__c.scale = gy__scale_at(z); gy__resolve();
+    dw = (int)((float)dw * z / fz + 0.5f); dh = (int)((float)dh * z / fz + 0.5f);
+    nw = dw + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_H) : GY__S.row_h); nh = dh + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_V) : GY__S.row_h);
+    aw = gy__c.w - GY__S.pad; ah = gy__c.h - GY__S.pad;
+    gy__c.scale = s0; gy__c.rs = keep;
+#ifdef GUICY_TILING_FULL
+    gy__c.udrop = ud0;
+#endif
+    q = gy__minf((float)aw / (float)nw, (float)ah / (float)nh);
+    return (float)(int)(z * q * 20.0f + 0.001f) / 20.0f >= z;
+}
 /* the fit factor, the give-way, the window minimum and (full) udrop that gy__tiles_fit would write for
    the tree as it is now (live or tried); writes nothing. 1: no locked size at all (fit_want goes to 1) */
 GY__SMALL static int gy__tiles_fit_calc(float *pf, float *pg, int *lw, int *lh, int *pud) {
@@ -6691,6 +6719,11 @@ GY__SMALL static int gy__tiles_fit_calc(float *pf, float *pg, int *lw, int *lh, 
     *lw = (int)((float)(nw + GY__S.pad) / fz + 0.5f); *lh = (int)((float)(nh + GY__S.pad) / fz + 0.5f);   /* at 100 % */
     q = gy__minf((float)A.w / (float)nw, (float)A.h / (float)nh);
     *pf = gy__clampf((float)(int)(fz * q * 20.0f + 0.001f) / 20.0f, 0.75f, 1.0f);
+    if (*pf > fz) {                            /* up only to a zoom whose own need fits: the zoom that fits stays chosen */
+        int k = (int)(*pf * 20.0f + 0.5f);
+        while (*pf > fz && !gy__fit_at(*pf, fz, dw, dh, ud)) { k--; *pf = (float)k / 20.0f; }
+        if (*pf < fz) *pf = fz;
+    }
     if (fz <= 0.75f && q < 1) *pg = q;         /* even at 75 %: the locked sizes give way */
     *pud = ud;
     return 0;

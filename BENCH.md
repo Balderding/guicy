@@ -454,6 +454,15 @@ Found on the way:
   - 380 wide: 75 %, the locked size gives way (0.68, 272 DIPs) in the same place, with a gold note.
   - Grown back: 100 % and 400 DIPs exactly.
   - The window's smallest drag size is raised to fit the locked sizes, capped at the work area.
+- **Fixed 2026-11-30 (fix/zoom-flip, found open by T2):** with Pad (MOVE), Fix (SIZE 200), A and B at
+  900 x 500 x 1.5 the zoom swung 80 / 85 % on every frame. The next zoom was guessed from today's need
+  (`fitz x q`, rounded down to 5 %), but the need is whole px, so it is not proportional to the zoom: at
+  85 % it said 80, at 80 % it said 85. Now a step up is taken only when the need measured at that zoom's
+  own scale fits (`gy__fit_at`; down to the first that does, else the zoom stays). Steps down, the 75 %
+  floor first and the give-way after are as before. `l1_zoom_settles`: 80 % from frame 3, no pass asked;
+  a sweep of 600-1400 x 400-900 (every px with --long, 40,851 sizes) rests within 3 frames everywhere
+  (before: 102 sizes did not). Locked root docks are scaled from today's px for the try (their cut is
+  made while drawing), so a dock can still be 1 px off there.
 - **`l1_split_lock`:** a locked `gy_split` divider doesn't move under a drag.
 - **`l1_fuzz`:** 10,000 random tile keys, drags, loads (including garbage), resets, resizes and opens.
   After each one the locked panel is at x 4, 200 px, alone (or fills the window when it is the last
