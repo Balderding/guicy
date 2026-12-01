@@ -2,7 +2,7 @@
 name = "guicy"
 version = "0.6.0"
 edition = "2021"
-rust-version = "1.100"
+rust-version = "1.99"
 license = "MIT"
 description = "Rust bindings for GUICy, a single-header immediate-mode GUI for Windows (x86_64-pc-windows-gnu only)"
 repository = "https://github.com/Balderding/guicy"

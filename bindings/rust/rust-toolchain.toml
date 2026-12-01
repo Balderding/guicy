@@ -1,0 +1,5 @@
+# The newest stable at least two weeks old (Master Control, 2026-12-01; 1.100.1 was 6 days old)
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+targets = ["x86_64-pc-windows-gnu"]

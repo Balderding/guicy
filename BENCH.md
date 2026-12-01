@@ -2867,3 +2867,6 @@ picture?" over a dimmed "Behind the dialog" and "Under", Cancel with the green f
 button; C's twin the same), each looked at before its line was written; no old line changed. The Rust picture
 tests also hold gytest's own lines for widgets, button_hot, check_hot, button_down, blank, tile_layout,
 a1_shapes and w1_list with all three kernels.
+
+### r1: pinned to Rust 1.99.1 (integrator, 2026-12-01)
+1.100.1 (2026-11-25) was six days old, under the two-week rule. bindings/rust/rust-toolchain.toml now pins 1.99.1 (2026-10-13), and Cargo.toml's rust-version is 1.99. test.cmd on 1.99.1 passes in every set: 24/24/23/23/24/24/24/24 tests, --release 24, MinGW gcc 24; hello --shot is r1_hello 29452a6a9284742c; panic_edge under unwind is caught and re-raised. The release hello is 691,712 bytes, against 1.100.1's 681,984 in the table above. R1.0 is +2.9 kB against the spec's 1.0-1.3 kB; there is no cap.
