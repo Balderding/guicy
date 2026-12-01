@@ -56,7 +56,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   key is GUICy's (a key you poll with `gy_key_down` still reads as held). With GUICY_TILING_FULL: the
   window's edges take drops too, Alt+drag moves a tile by its body and Alt+right-drag resizes it
   (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
-  Alt+Ctrl+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
+  Ctrl+Alt+Shift+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
   Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
 - **Layout types (new in T2):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;

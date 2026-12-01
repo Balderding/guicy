@@ -1292,7 +1292,8 @@ static int t_t1f_edges(void) {
     return t1_edge_run(GY__Z_EDGE_R, 0, 0, &p, &s);   /* the picture: held on the right strip */
 }
 
-/* 24. the preselection: Alt+Ctrl+arrows mark where the next tile goes */
+/* 24. the preselection: presel_* (Ctrl+Alt+Shift+arrows) mark where the next tile goes; pressed by their binding */
+static void t1_ka(int a) { int k = gy__c.tkeys[a]; t1_k(k >> 16, k & 0xFFFF); }
 static int t_t1f_presel(void) {
     static char a[2048], b[2048];
     gy__ir p;
@@ -1300,11 +1301,11 @@ static int t_t1f_presel(void) {
     if (!t1_open()) return 0;
     gy_allow_user_lock(1);
     gy_tile_focus("Preview"); t1_f();
-    t1_k(GY_MOD_ALT | GY_MOD_CTRL, GY_KEY_RIGHT);
-    CHECK(gy__c.presel_leaf == l1_leaf("Preview") && gy__c.presel_side == GY_SIDE_RIGHT, "Alt+Ctrl+Right: presel %d side %d", gy__c.presel_leaf, gy__c.presel_side);
-    t1_k(GY_MOD_ALT | GY_MOD_CTRL, GY_KEY_RIGHT);
+    t1_ka(GY__TA_PRESEL_R);
+    CHECK(gy__c.presel_leaf == l1_leaf("Preview") && gy__c.presel_side == GY_SIDE_RIGHT, "presel_right: presel %d side %d", gy__c.presel_leaf, gy__c.presel_side);
+    t1_ka(GY__TA_PRESEL_R);
     CHECK(gy__c.presel_leaf == -1, "the same key again did not clear it");
-    t1_k(GY_MOD_ALT | GY_MOD_CTRL, GY_KEY_RIGHT);
+    t1_ka(GY__TA_PRESEL_R);
     p = gy__c.presel_r; t1_save(a);
     CHECK(!strstr(a, "presel") && !strcmp(a, a), "");
     tick(2100); t1_f(); t1_settle();
@@ -1316,7 +1317,7 @@ static int t_t1f_presel(void) {
     if (!t1_open()) return 0;
     gy_tile_rule("Preview", (gy_rule){ .lock = GY_LOCK_SPLIT }); t1_f();
     gy_tile_focus("Preview"); t1_f();
-    t1_k(GY_MOD_ALT | GY_MOD_CTRL, GY_KEY_RIGHT);
+    t1_ka(GY__TA_PRESEL_R);
     CHECK(gy__c.presel_leaf == -1 && !strcmp(gy__c.lock_msg, "Locked: Preview"), "on a SPLIT leaf: presel %d, \"%s\"", gy__c.presel_leaf, gy__c.lock_msg);
     CHECK(gy_tile_presel("Preview", GY_SIDE_RIGHT) == 0 && gy_tile_presel("Log", GY_SIDE_BOTTOM) == 1, "gy_tile_presel's answers");
     t1_save(b); gy_tiles_load(b); t1_f();
@@ -1463,7 +1464,7 @@ static int t_t1f_fuzz(void) {
             static const int ks[5] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, 'E' };
             int k = (int)(t1z_rand() % 5);
             gy_tile_focus(nm[t]); t1_f();
-            key(t1_f, k < 4 ? GY_MOD_ALT | GY_MOD_CTRL : GY_MOD_ALT | GY_MOD_SHIFT, ks[k]);
+            if (k < 4) t1_ka(GY__TA_PRESEL_L + k); else key(t1_f, GY_MOD_ALT | GY_MOD_SHIFT, ks[k]);   /* presel_* by their binding */
             if (gy__c.presel_leaf >= 0 && t1z_rand() % 2) {
                 gy__ir p = gy__c.presel_r;
                 T1.extra[0] = "New"; T1.nextra = 1; gy_tile_open("New"); t1_f();

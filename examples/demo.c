@@ -367,7 +367,7 @@ static void drop_tile(int i) {
         gy_text_col(t->text_dim, "Alt+drag a tile's body: the same as its title.");
         gy_text_col(t->text_dim, "Alt+right-drag: resize from the nearest inner edge.");
         gy_text_col(t->text_dim, "The window's edges take drops: a whole side.");
-        gy_text_col(t->text_dim, "Alt+Ctrl+arrows: where the next tile opens.");
+        gy_text_col(t->text_dim, "Ctrl+Alt+Shift+arrows: where the next tile opens.");
         gy_text_col(t->text_dim, "Right-click a divider: equal, swap, join, turn.");
     }
 }

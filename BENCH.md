@@ -2140,7 +2140,7 @@ Alt+Space never opened that menu in a GUICy window. Both are fixed; the tests ca
 
 **The reserved-key check.** Reserved: Alt+F4, Alt+Tab, Alt+Shift+Tab, Alt+Esc, Alt+Shift+Esc, Alt+Space,
 Alt+Shift+Space (DefWindowProc opens the window menu for WM_SYSCHAR ' ' with Shift too), Ctrl+Esc,
-Ctrl+Shift+Esc, F10, Shift+F10, PrintScreen, Alt+PrintScreen, Ctrl+Alt+Del, Win+anything (and the Apps key);
+Ctrl+Shift+Esc, F10, Shift+F10, PrintScreen, Alt+PrintScreen, Ctrl+Alt+Del, Ctrl+Alt+Left/Right/Up/Down (added in merge/t2: screen rotation), Win+anything (and the Apps key);
 Alt+Enter is noted, not reserved.
 
 | key | action | from | status |
@@ -2156,7 +2156,7 @@ Alt+Enter is noted, not reserved.
 | Alt+Shift+Space -> **Alt+Shift+Comma** | layout_back | T2 | moved: the window menu too |
 | Alt+L, Alt+Backspace | lock, undo | full | ok |
 | Alt+Shift+E | equal | T1 full | ok |
-| Alt+Ctrl+arrows | presel_* | T1 full | ok for Windows (some Intel graphics drivers rotated the screen on them; noted, not moved) |
+| Alt+Ctrl+arrows -> **Ctrl+Alt+Shift+arrows** | presel_* | T1 full | moved in merge/t2 (Master Control): many Intel graphics drivers rotate the screen on Ctrl+Alt+arrows, now reserved in `t2_keys_reserved` |
 | Alt+Enter | master | T2 full | ok, noted: a common app full-screen key (and the console's), not Windows' for a GUI window; `gy_keys_owned` gives it to the app |
 | Alt+Period / Alt+Comma | master_more / master_less | T2 full | ok |
 | Alt+F3 | window_focus | W5 core (wt-mw5, read only) | ok |

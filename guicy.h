@@ -590,7 +590,8 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
 /* the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
    arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
    preview and locks as dragging its title) and, with GUICY_TILING_FULL, "equal" (Alt+Shift+E) and
-   "presel_left/right/up/down" (Alt+Ctrl+arrows). T2 adds "layout" (Alt+Shift+Period, the > key: the
+   "presel_left/right/up/down" (Ctrl+Alt+Shift+arrows; not Ctrl+Alt+arrows, which
+   many graphics drivers take to rotate the screen). T2 adds "layout" (Alt+Shift+Period, the > key: the
    focused tile's container takes the next arrangement; ones the locks refuse are skipped) and "layout_back"
    (Alt+Shift+Comma, the < key; never Alt+Space, which is Windows' window menu), and with
    GUICY_TILING_FULL "master" (Alt+Enter: the focused tile becomes the master), "master_more"
@@ -665,7 +666,7 @@ int  gy_layout_undo_count(void);              /* the steps that can be undone, 0
 #define GY_KEY_MOUSE_R 0xFD
 /* T1: preselect where the next tile that opens goes: side (GY_SIDE_LEFT/RIGHT/TOP/BOTTOM) of the tile
    name, shown as a tinted preview of its exact rect; GY_SIDE_NONE clears it. The user's keys are
-   Alt+Ctrl+arrows on the focused tile (the same key again clears it). A tile with a side or tab_of rule
+   Ctrl+Alt+Shift+arrows on the focused tile (the same key again clears it). A tile with a side or tab_of rule
    still goes where its rule says. Not saved in the layout line; a load or a reset clears it; placing a
    tile by it is not an undo step. Returns 1 when set (or cleared), 0 when the locks or the room refuse it. */
 int  gy_tile_presel(const char *name, int side);
@@ -1252,7 +1253,7 @@ enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SW
 #endif
 #ifdef GUICY_TILING_FULL
        GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+L, Alt+Backspace */
-       GY__TA_EQUAL, GY__TA_PRESEL_L, GY__TA_PRESEL_R, GY__TA_PRESEL_U, GY__TA_PRESEL_D,   /* T1 full: Alt+Shift+E, Alt+Ctrl+arrows */
+       GY__TA_EQUAL, GY__TA_PRESEL_L, GY__TA_PRESEL_R, GY__TA_PRESEL_U, GY__TA_PRESEL_D,   /* T1 full: Alt+Shift+E, Ctrl+Alt+Shift+arrows */
        GY__TA_MASTER, GY__TA_MASTER_MORE, GY__TA_MASTER_LESS,   /* T2 full: Alt+Enter, Alt+Period, Alt+Comma */
 #endif
        GY__TA_COUNT };
@@ -7116,7 +7117,7 @@ static void gy__zoom_keys_default(void) {
    their default here */
 #define GY__TK_A (GY_MOD_ALT << 16)
 #define GY__TK_AS ((GY_MOD_ALT | GY_MOD_SHIFT) << 16)
-#define GY__TK_AC ((GY_MOD_ALT | GY_MOD_CTRL) << 16)
+#define GY__TK_ACS ((GY_MOD_ALT | GY_MOD_CTRL | GY_MOD_SHIFT) << 16)   /* presel_*: never Ctrl+Alt+arrows (graphics drivers rotate the screen on them) */
 static const int gy__tkey_def[GY__TA_COUNT] = { GY__TK_A | GY_KEY_LEFT, GY__TK_A | GY_KEY_RIGHT, GY__TK_A | GY_KEY_UP, GY__TK_A | GY_KEY_DOWN,
     GY__TK_AS | GY_KEY_LEFT, GY__TK_AS | GY_KEY_RIGHT, GY__TK_AS | GY_KEY_UP, GY__TK_AS | GY_KEY_DOWN,
     GY__TK_A | GY_KEY_PLUS, GY__TK_A | GY_KEY_MINUS, GY__TK_A | 'F', GY__TK_A | 'Z', GY__TK_A | 'W', GY__TK_A | 'T', GY__TK_AS | GY_KEY_BACK,
@@ -7126,7 +7127,7 @@ static const int gy__tkey_def[GY__TA_COUNT] = { GY__TK_A | GY_KEY_LEFT, GY__TK_A
     , GY__TK_A | GY_KEY_F3                     /* W5 core: window_focus */
 #endif
 #ifdef GUICY_TILING_FULL
-    , GY__TK_A | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_AC | GY_KEY_LEFT, GY__TK_AC | GY_KEY_RIGHT, GY__TK_AC | GY_KEY_UP, GY__TK_AC | GY_KEY_DOWN
+    , GY__TK_A | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_ACS | GY_KEY_LEFT, GY__TK_ACS | GY_KEY_RIGHT, GY__TK_ACS | GY_KEY_UP, GY__TK_ACS | GY_KEY_DOWN
     , GY__TK_A | GY_KEY_ENTER, GY__TK_A | GY_KEY_PERIOD, GY__TK_A | GY_KEY_COMMA   /* T2: master, master_more, master_less */
 #endif
     };

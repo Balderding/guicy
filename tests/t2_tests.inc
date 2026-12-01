@@ -1217,7 +1217,17 @@ static const struct { int code; const char *name; } T2_RESERVED[] = {
     { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE), "Alt+Shift+Space" }, { GY_KEYCODE(GY_MOD_CTRL, GY_KEY_ESC), "Ctrl+Esc" },
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, GY_KEY_ESC), "Ctrl+Shift+Esc" }, { GY_KEYCODE(0, 0x79), "F10" },
     { GY_KEYCODE(GY_MOD_SHIFT, 0x79), "Shift+F10" }, { GY_KEYCODE(0, 0x2C), "PrintScreen" },
-    { GY_KEYCODE(GY_MOD_ALT, 0x2C), "Alt+PrintScreen" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DELETE), "Ctrl+Alt+Del" } };
+    { GY_KEYCODE(GY_MOD_ALT, 0x2C), "Alt+PrintScreen" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DELETE), "Ctrl+Alt+Del" },
+    /* merge/t2 (Master Control): many Intel graphics drivers rotate the whole screen on Ctrl+Alt+arrows */
+    { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_LEFT), "Ctrl+Alt+Left" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_RIGHT), "Ctrl+Alt+Right" },
+    { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_UP), "Ctrl+Alt+Up" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DOWN), "Ctrl+Alt+Down" } };
+/* merge/t2: the keys later groups plan (T4: Alt+F1/F2/F5 and their Shift forms; T5: Alt+Shift+A/W; T3: Alt+1..9,
+   Alt+Shift+1..9, Alt+Shift+P): no default of today may take one. 1 when code is one of them */
+static int t2_planned(int code) {
+    int m = code >> 16, k = code & 0xFFFF;
+    if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && (k == GY_KEY_F1 || k == GY_KEY_F2 || k == GY_KEY_F5 || (k >= '1' && k <= '9'))) return 1;
+    return m == (GY_MOD_ALT | GY_MOD_SHIFT) && (k == 'A' || k == 'W' || k == 'P');
+}
 static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
     int i, k = code & 0xFFFF;
     if (k == 0x5B || k == 0x5C || k == 0x5D) return 99;
@@ -1232,12 +1242,13 @@ static int t_t2_keys_reserved(void) {
         int r = t2_reserved(gy__tkey_def[a]);
         CHECK(gy__c.tkeys[a] == gy__tkey_def[a], "%s: the live key is not the table's", gy__tkey_names[a]);
         if (r >= 0) { LOG("%s is on %s; ", gy__tkey_names[a], r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
+        if (t2_planned(gy__tkey_def[a])) { LOG("%s is on a key a later group plans (%x); ", gy__tkey_names[a], gy__tkey_def[a]); bad++; }
     }
     for (a = 0; a < 7; a++) {
         int r = t2_reserved(gy__c.zkeys[a]);
         if (r >= 0) { LOG("zoom key %d is on %s; ", a, r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
     }
-    CHECK(!bad, "%d default keys on reserved chords", bad);
+    CHECK(!bad, "%d default keys on reserved or planned chords", bad);
     CHECK(gy_tile_keys_save(line, sizeof line), "the key line does not fit");
     if (!g_log[0]) LOG("%d tile keys and 7 zoom keys, none on the %d reserved chords or a Win key: %s; ", GY__TA_COUNT, (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]), line);
     return 1;
