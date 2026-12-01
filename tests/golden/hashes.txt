@@ -131,3 +131,8 @@ t1_ctrl_swap 60b42f50ffa37e55
 t1f_edges 325bffc0e1122803
 t1f_presel b78ecfb5d9c34613
 t1f_divider_menu b6b8a7884e3544e9
+w5_window_basic a58a0e49a4778350
+w5_modal 5f4e5979f7646a81
+w5_hc 177c5f574c25009f
+w5_125 21086895f37ff5fd
+w5_200 0ce0edbf6b0c5a32

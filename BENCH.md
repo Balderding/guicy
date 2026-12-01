@@ -1771,3 +1771,190 @@ log line; two 19 kB tree copies, two line saves, two layouts of a 4-tile tree). 
   rows should rest 5 s or split the run.
 - T2, T4, T5 and T3 put their gates into `gy__drop_sim` and `gy__swap_gate_q` (the hook comment) and
   take `gy__tn_check` numbers from their own ranges.
+
+## w5core: layer bands, blocks with owners, inner windows, modals (plans/w5core.md, wave B lane C, 2026-11-30)
+
+### What was built (branch wave-b/w5core, cut from main d36df19)
+
+- **Layers in fixed bands**: `GY__LAY_WIN` 0, windows on `GY__LAY_BAND(z)` = 1..32, `GY__LAY_AUTO` 33 (reserved for
+  T4), modals on `GY__LAY_MODAL` 34..37, popups `GY__LAY_POP` 38, tips `GY__LAY_TIP` 39, `GY__LAYERS` 40 (the
+  enum keeps that name). `GUICY_NO_OVERLAY` keeps 0 / 1 / 2 and the 8-entry block list. The grep
+  `layer *[=!<>]=* *[0-9]` finds nothing in guicy.h or tests/*.inc (P1's four layer tests are written with
+  the names).
+- **Blocks with owners**: `block_own_prev/_cur` (both builds), `gy__block_own`, `GY__BLOCKS` = 40 (8 with
+  NO_OVERLAY). `gy__unblocked` / `gy__hit_ok` / `gy__mouse_in` (all `GY__HOT`; the fast branch is main's tests
+  in main's order) and the cold `gy__hit_slow` (the modal gate, the owners' layers), taken only while
+  `nblk_ovl_prev | kgate`. `gy__upop` and `gy_end`'s click-outside count popups only; the tile chrome's press
+  focus and the tab-drop target go through `gy__hit_ok`; the wheel walk stops at a window's or a popup's lay.
+- **The key gate**: `gy__take_key_raw` (gy_begin's Tab, the zoom keys, the window keys) and `gy__take_key` /
+  `gy_key_pressed` behind `GY__KGATE`.
+- **Inner windows**: `gy_window_begin` / `_end` / `gy_window_raise`, `GY_WIN_AUTO_H`; the record `gy__ovl`
+  (164 B), 32 band slots + 4 modal slots, ranks that change only in `gy_begin` and at the end of `gy_end`
+  (the raise queue, holes, pending slots), the title drag (4-DIP threshold), grips (`GY__S.split`), the clamp
+  (3 rows kept inside, never written to the DIP rect), the lock gate `gy__ovl_may` with `gy__refuse_txt`
+  ("Locked: Find" for "Find##2"), key requests (`kq`, `kd*`) applied by the next begin with that begin's flags.
+- **Modals**: `gy_modal_open` / `_begin` / `_end` / `_close`, 4 deep, the gate from the open on, the scrim
+  (GRAYTEXT at 50 % in high contrast), the first widget focused, Tab inside, Esc and Enter (the accent
+  button), the field / number box / text box rules, closing at any depth with the focus records, every popup
+  and drag ended at the open.
+- **Keys**: `window_focus` (Alt+F3; `GY_KEY_F2..F12` and "F1".."F12" in key lines); with a window focused the
+  move / size / close keys act on it, `focus_*` give the focus back, zoom / flip / next_tab / tab_menu are eaten.
+- **Capture and focus loss**: `WM_CAPTURECHANGED` with T1's `own_release` flag (and T1's button-up order),
+  `WM_KILLFOCUS` split from `WM_SETFOCUS`; both end a window drag where it began.
+- **The demo's Windows page** (`demo.exe --shot out.png 1540 950 +w5`): Find (movable, closable), Note
+  (MOVE + CLOSE locked, padlock), "Delete the picture..." opens a dialog; hint lines read from the bindings.
+- gystress `w5`: the typical screen with 0 overlays, 4 windows and an open modal. `build.cmd nooverlay`.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| main d6b879a, default | 238,756 | 18,868 | **257.6** | 338,264 |
+| wave-b/w5core, default | 267,316 | 20,242 | **287.6** | 346,184 |
+| main d6b879a, GUICY_TILING_FULL | 254,628 | 19,908 | **274.5** | 981,928 |
+| wave-b/w5core, GUICY_TILING_FULL | 282,836 | 21,426 | **304.3** | 989,832 |
+| wave-b/w5core, GUICY_NO_OVERLAY | 240,532 | 19,070 | **259.6** | 338,296 |
+| wave-b/w5core, NO_OVERLAY + FULL | 256,196 | 20,112 | **276.3** | 981,960 |
+
++30.0 kB default and +29.8 kB full against the spec's 8.0 (8-19 honest range); report only, no cap. The
+NO_OVERLAY build is +2.0 kB over main: the parts that are in both builds (owners, `gy__refuse_txt`, the
+F-key names, T1's capture case, the text box and field branches). `sizeof gy__ovl` 164; `sizeof gy__c`
+335,504 -> 343,384 default (+7.9 kB), 979,160 -> 987,032 full; `sizeof gy__carry` 384 -> 984 default,
+472 -> 1,072 full (the 40 block rects and owners, the overlay hash, 12 ints).
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 194 (174 + 20), 0 failed | 224 (204 + 20), 0 failed |
+| `--old-theme` | 194, 0 failed | 224, 0 failed |
+| `--speed-off` | 194, 0 failed | 224, 0 failed |
+| `--no-more` | 173, 0 failed, fix_tile_many SKIP | 203, 0 failed, fix_tile_many SKIP |
+| `--windowed` | 18 (two halves), 0 failed | 19 (two halves), 0 failed |
+| `--long` | | 224, 0 failed |
+| gytest_noovl (GUICY_NO_OVERLAY) | 174, 0 failed | |
+
+The final matrix with times and the hash is in work/w5/matrix.txt.
+
+New rows: w3_modal, w5_layers_neutral, w5_window_basic, w5_window_locks, w5_window_z, w5_rank_frame,
+w5_cover_hit, w5_keys, w5_modal, w5_modal_midframe, w5_modal_nested, w5_modal_cancels, w5_hc, w5_dirty,
+w5_scale, w5_125, w5_200, w5_clamp, w5_speed, w5_lock_fuzz; windowed w_w5_idle, w_w5_capture. Goldens
+(default and old-theme lines, looked at first): w5_window_basic, w5_modal, w5_hc, w5_125, w5_200. Every older
+line of hashes.txt and hashes-old-theme.txt is unchanged (the diff adds 5 lines to each): popups and tips on
+layers 38 and 39 draw the same pixels, and `w5_layers_neutral` checks every popup kind's layer.
+
+Proofs worth naming: w5_rank_frame (instances already drawn never change layer mid-frame; a free then a
+create takes `ztop`; the 33rd window is pending, ranked 31 at `gy_end`); w5_cover_hit (no window: 0 slow hit
+tests and 0 cover loops over a hover frame); w5_dirty (28 frames of moves, a raise, a modal open and close and
+a freed window equal with dirty tiles on and off); w5_lock_fuzz (quick 1,000 / long 10,000 events, checks 20
+and 21 after every frame, the MOVE + CLOSE locked window never moved or closed).
+
+**Speed's audits**: three W5 scenes join `speed_move_audit` and `speed_settle_audit` (a shown window with
+widgets, two windows dragged, an open modal over the tiles); their openers click Find's button, drag window
+titles and a corner (the walk's `sd_open` got a drag), and open and close the modal, fixed seeds. Quick
+walks: 0 mismatches; settle audit 373 / 381 / 375 settles skipped in the three scenes (the overlay hash zeroes
+`seen`). `speed_raw_reads` and `speed_carry_fields` (new sum; `ovl[0].x` changes, `ovl[0].seen` alone does
+not) pass.
+
+### Timing (gystress, offscreen, AVX2, 1540x950, median of 300 frames, 3 alternating rounds)
+
+| | main d6b879a | wave-b/w5core |
+|---|---|---|
+| hover, typical screen (0 overlays) | 0.045 / 0.046 / 0.061 | 0.045 / 0.047 / 0.047 |
+| full redraw, typical screen | 0.500 / 0.509 / 0.496 | 0.497 / 0.507 / 0.518 |
+| hover, 4 shown windows | | 0.061 / 0.061 / 0.064 |
+| full redraw, 4 shown windows | | 0.785 / 0.799 / 0.792 |
+| hover, an open modal (nothing under it turns hot) | | 0.012 / 0.016 / 0.012 |
+| full redraw, an open modal (the scrim over everything) | | 0.943 / 0.939 / 0.948 |
+
+The 0-overlay hover cost is main's within the run-to-run noise BENCH already records (0.044-0.046):
+`gy__mouse_in` stays inlined and adds one `nblk_ovl_prev | kgate` test.
+
+### Deviations from the spec
+
+- Esc mid-drag and a lock added mid-drag write the press rect back into `*r` in the same begin (the drag code
+  has `*r` there); only the out-of-frame paths (capture loss, focus loss, a modal opening after the
+  window's begin) go through `kq & 2`.
+- A MOVE-locked window sizes from its right and bottom edges only (its left and top grips would move its
+  place); the lock fuzz checks x, y and `*open` of its MOVE + CLOSE window.
+- `window_focus` acts while a field has the keys (a field leaves Alt keys alone) and lets the field go;
+  otherwise a window whose first widget is an edit box would take the keys on Alt+F3 and the cycle could
+  never go on. The other window keys still do nothing while a field has the keys.
+- The window_focus cycle counts its steps (`ocycle`, one of the carry's 12 ints in place of a spare) so the
+  raise of each step does not make it bounce between the top two windows.
+- Content-sized cards (AUTO_H windows, modals) take no minimum height; the clamp's tile minimum is for
+  user-sized heights.
+- Window shadows are drawn on clip 0 (outside the card), as popup shadows are drawn outside the popup.
+- `gy_window_begin` inside a popup with no modal is refused too (the error "gy_window_begin inside a popup").
+- The pending-slot order is a context array `pend[]`; the gy__ovl record is the spec's.
+- The goldens are named by their rows (w5_window_basic, w5_modal, w5_hc, w5_125, w5_200).
+- Not built as written: w5_window_basic's "the app's begin before gy_begin's key read" (a frame's keys are
+  read in its gy_begin, before any begin of that frame; there is no such order to test); w5_modal_cancels
+  checks the moves after the open change nothing (values before the press can't be known for app values),
+  and does not open G2's » list, P1's » menu or full's title menu (the open clears `popup_id`, `fold_row`,
+  `umenu` in the code); w5_modal_midframe's queued key is a `gy_button_key` letter: the modal's edit, which
+  takes the focus in that same frame, uses it, the background button does not; w5_scale checks the window
+  and the modal's px rects, not every widget's.
+
+### T1 join points left (whichever lands second writes the join)
+
+- `case WM_CAPTURECHANGED` and `own_release` are T1's text with only the `gy__ovl_cancel()` in it: T1 adds
+  `gy__drop_cancel()` beside it, and in `WM_KILLFOCUS`.
+- `gy_modal_open` ends the title drag with `tdrag = -1` (+ full's `gy__ucancel()`): with T1 that becomes
+  `gy__drop_cancel()`.
+- The tab-drop target loop uses `gy__hit_ok(t->r)`; T1's zone tests (guide squares, middle box, strips) must
+  be written with `gy__hit_ok` at the chrome's layer.
+- `GY__TA_WINDOW_FOCUS` is after `GY__TA_TABMENU`: T1's `GY__TA_MOVE` (and T2's keys) go before it; the id
+  kinds 0x6230-0x6232 go into T1's duplicate check.
+- `gy__move_matters` has its own `odrag >= 0` line beside `tdrag >= 0`.
+
+### Undecided (spec defaults built)
+
+- Q17: `gy_layout_lock(1)` does not lock windows or modals (tiles only).
+
+### Open follow-ups
+
+- Size: +30 kB against 8. The window and modal begins and the drag are `GY__SMALL`; a shared begin helper and
+  the card / title drawing folded with the tile title code would cut more.
+- G1: its GPU path must size its layer handling by `GY__LAYERS` (40 now).
+- The windowed run: both halves well under 270 s (matrix.txt).
+
+### Merge into main (merge/w5, 2026-11-30)
+
+Merged over main 7ed2748 (speed, G2, full, P1, W3, G1, W1, T1). The T1 joins (W5 core lands second):
+- `WM_CAPTURECHANGED`: T1's text (`own_release`, the button-up first) with both `gy__drop_cancel()` and
+  `gy__ovl_cancel()`; `WM_KILLFOCUS` runs both too.
+- `gy_modal_open` ends a title drag by `gy__drop_cancel()` (td.tile -1, td.on 0; the move mode and full's
+  Alt+right-drag too). T1 pushes an undo step only when a drop lands, so a cancelled drag pushes nothing
+  (`w5_modal_cancels` checks the drag was on, is off after the open, and full's undo ring is unchanged).
+- T1's zone tests (guide squares, full's edge strips, the middle box), the drop target, full's Alt+press /
+  Alt+right-press on a body and the divider menu's right-click go through `gy__hit_ok`: `w5_cover_hit`
+  fails without it (a tab released over the window changed the line, 11 tint instances).
+- T1's two tint sites drew on the literal layer 2, which is a window layer now: they draw on
+  `GY__LAY_TIP` and go back to the layer they found (no picture changes; the layer grep finds none).
+- `GY__TA_MOVE` then `GY__TA_WINDOW_FOCUS`, then full's block (Alt+Shift+M, Alt+F3; full's Alt+Shift+E);
+  in T1's move mode the zoom and window keys do not run (they are the mode's other keys).
+- Id kinds: T1's assert plus two more: full's 0x6220 below `GY__K_ODRAG` 0x6230, and W5 core's block
+  ending at or below T4's 0x6238. No clash.
+- `gy__move_matters`: `GY__DRAG_HELD()` and the `odrag >= 0` line, both. `tdrag`: 0 uses left.
+- G1 needed no change: its GPU path draws the shared `ord` list (sorted by `GY__LAYERS` in gy__render),
+  the shader reads no layer, and g1_tests' references count `GY__LAYERS + 1`. `gytest_gpu --gpu` draws
+  every w5 off-screen row (windows, modals, scrim, HC, 125 %, 200 %) on the GPU against the CPU.
+- W5's speed scenes `sdw_*` are `sw5_*` (W1 has `sdw_ui`); W5's second `own_release` member is gone.
+- The demo's Windows page is page 6 (after Drop zones), `--shot ... +w5`.
+
+Looked at (merge, 2026-11-30), from `gytest --shots` and `--old-theme --shots`:
+- w5_window_basic (default): the Find window (title, x, the What edit with "needle", Next / Done) over
+  Picker and Settings, shadowed, nothing cut; Picker's green focus edge under it.
+- w5_modal (default): the whole window dimmed, "Delete?" centred with its gold title, the Name edit focused
+  (green ring, "picture.png" selected), Cancel and a green OK; the Delete... button under the scrim.
+- w5_hc (default): high contrast: grey scrim, the Find window and the dialog outlined in black, OK blue,
+  no shadows; readable.
+- w5_125 (default): the same window and dialog at 125 %, sharp text, nothing overlapping or cut.
+- w5_200 (default): at 200 %, the same, every edge and text crisp.
+- w5_window_basic (old theme): the same window in the teal-era greys, teal focus edge on Picker.
+- w5_modal (old theme): the same dialog, teal OK and teal focus ring on the edit.
+- w5_hc (old theme): equal to the default one (high contrast takes the system colours), as its hash says.
+- w5_125 (old theme): the 125 % scene with the teal OK; nothing cut.
+- w5_200 (old theme): the 200 % scene with the teal OK; nothing cut.
+None looked wrong; no line re-baselined.

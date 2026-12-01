@@ -305,7 +305,7 @@ static int sd_set_tzoom(void) { if (!tiles_open(720, 460)) return 0; key(t_scene
 static int sd_set_split_lock(void) { gy_shutdown(); if (!open_at(600, 200)) return 0; sp_pos = 0; gy_input_mouse(-100, -100); frames(sp_scene, 2); return 1; }
 static int sd_set_layout_lock(void) { if (!l1_open(GY_LOCK_MOVE)) return 0; gy_layout_lock(1); frames(l1_scene, 2); return 1; }
 static int sd_set_demo(void) { SDD.clicks = 0; SDD.pixel = 0; SDD.tex = 1; SDD.size = 1; if (!open_at(1540, 950)) return 0; gy_input_mouse(-100, -100); frames(sd_demo_ui, 2); return 1; }
-typedef struct sd_open { int x, y, button; } sd_open;
+typedef struct sd_open { int x, y, button, dx, dy; } sd_open;   /* dx, dy: a drag (W5 core: a window's title) */
 static sd_open sd_opens[8];
 static int sd_nopen;
 static void sd_openers(const struct sd_scene *sc, float factor);
@@ -340,6 +340,11 @@ static const sd_scene SD_SCENES[] = {
     { "p1_docks", sdp_set_dock, sdp_dock_ui, &SDP, sizeof SDP, 420, 250 }, /* the toolbar dock, a free and a locked handle */
     { "p1_splitn", sdp_set_split, sdp_split_ui, &SDP, sizeof SDP, 420, 250 }, /* a 3-way gy_splitn */
     { "w3", sd_set_w3, w3_scene, &W, sizeof W, 760, 560 },                 /* W3 (w3.md 3.7): every new widget, the split list and edit menus clicked */
+#ifndef GUICY_NO_OVERLAY                       /* W5 core (w5core.md 3): a shown window, windows dragged, an open modal */
+    { "w5_win", sw5_set_win, sw5_ui, &X5, sizeof X5, 900, 560 },
+    { "w5_drag", sw5_set_drag, sw5_ui, &X5, sizeof X5, 900, 560 },
+    { "w5_modal", sw5_set_modal, sw5_ui, &X5, sizeof X5, 900, 560 },
+#endif
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
     { "full_msg", sd_set_full_msg, fu_scene, NULL, 0, 900, 500 },         /* the lock message showing */
@@ -359,10 +364,33 @@ static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 
 
 static void sd_openers(const struct sd_scene *sc, float factor) {
     sd_nopen = 0;
-    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3")) return;
+    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3)) return;
     gy_shutdown();
     if (!sc->setup()) return;
     gy_scale_set(factor); sc->ui(); sc->ui();
+    memset(sd_opens, 0, sizeof sd_opens);
+#ifndef GUICY_NO_OVERLAY
+    if (!strncmp(sc->name, "w5_", 3)) {        /* W5 core: Find's Next, title drags there and back, the modal's opener and Cancel */
+        gy__ir R = w5_R("Find");
+        if (!strcmp(sc->name, "w5_win")) {
+            sd_opens[0].x = w5_cx(X5.w[0].rb[0]); sd_opens[0].y = w5_cy(X5.w[0].rb[0]);
+            sd_opens[1].x = W5_TX(R); sd_opens[1].y = W5_TY(R); sd_opens[1].dx = 24; sd_opens[1].dy = 16;
+            sd_nopen = 2;
+        } else if (!strcmp(sc->name, "w5_drag")) {
+            gy__ir N = w5_R("Note");
+            sd_opens[0].x = W5_TX(R); sd_opens[0].y = W5_TY(R); sd_opens[0].dx = 40; sd_opens[0].dy = 25;
+            sd_opens[1].x = W5_TX(N); sd_opens[1].y = W5_TY(N); sd_opens[1].dx = -30; sd_opens[1].dy = 10;
+            sd_opens[2].x = R.x + R.w - 2; sd_opens[2].y = R.y + R.h - 2; sd_opens[2].dx = 20; sd_opens[2].dy = -12;
+            sd_nopen = 3;
+        } else {
+            sd_opens[0].x = w5_cx(X5.rmc); sd_opens[0].y = w5_cy(X5.rmc);
+            sd_opens[1].x = w5_cx(X5.rdel); sd_opens[1].y = w5_cy(X5.rdel);
+            sd_nopen = 2;
+        }
+        gy_shutdown();
+        return;
+    }
+#endif
     if (!strcmp(sc->name, "p1_row")) {         /* the » */
         gy__irow *r = p1_row("sdp_row");
         if (r) { sd_opens[0].x = r->more.x + r->more.w / 2; sd_opens[0].y = r->more.y + r->more.h / 2; sd_opens[0].button = 0; sd_nopen = 1; }
@@ -403,10 +431,15 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
-        if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 4 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked */
+        if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 6 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked (or dragged) */
             const sd_open *o = &sd_opens[(i / 15) % sd_nopen];
             e.now = now; e.kind = SD_MOVE; e.x = o->x; e.y = o->y; e.a = 0; sd_evs[sd_nev++] = e; now += 10;
             e.now = now; e.kind = SD_DOWN; e.a = o->button; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40;
+            if (o->dx || o->dy) {              /* a drag: two moves with the button held */
+                e.now = now; e.kind = SD_MOVE; e.x = o->x + o->dx / 2; e.y = o->y + o->dy / 2; e.a = 0; sd_evs[sd_nev++] = e; now += 10;
+                e.now = now; e.kind = SD_MOVE; e.x = o->x + o->dx; e.y = o->y + o->dy; sd_evs[sd_nev++] = e; now += 10;
+                e.a = o->button;
+            }
             e.now = now; e.kind = SD_UP; sd_evs[sd_nev++] = e; now += sd_rand() % 50;
         }
         r = sd_rand() % 100;
@@ -477,6 +510,8 @@ static int sd_walk_run(const sd_scene *sc, float factor, int leaves, int flags, 
     return 1;
 }
 
+static const char *sd_only_prefix;             /* w5_speed: only the scenes whose name starts with it */
+static __attribute__((unused)) void sd_only_set(const char *prefix) { sd_only_prefix = prefix; }
 /* the audit over every scene, factor and leave mode; flags: the shortcuts on in the audited run */
 static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves) {
     static const float factors[3] = { 1.0f, 1.25f, 2.0f };
@@ -486,6 +521,7 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
         sd_popup_steps = 0;
         {   char only[32];                     /* GYTEST_SD_SCENE=name: one scene only (a debugging aid) */
             if (GetEnvironmentVariableA("GYTEST_SD_SCENE", only, sizeof only) && strcmp(only, SD_SCENES[s].name)) continue; }
+        if (sd_only_prefix && strncmp(SD_SCENES[s].name, sd_only_prefix, strlen(sd_only_prefix))) continue;
         for (f = 0; f < 3; f++)
             for (l = 0; l < 2; l++) {
                 sd_res r;
@@ -970,8 +1006,11 @@ static int t_speed_carry_fields(void) {
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + 8 * sizeof(gy__ir) + 48 + 16;   /* P1: 8 block rects; G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+        + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 48 + 16;   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
+#ifndef GUICY_NO_OVERLAY
+    sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
+#endif
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
     sum += 4 * sizeof(int) + sizeof(gy__ir);   /* T1 full: presel_leaf, presel_side, rdrag_c, dmenu; presel_r */
@@ -1019,6 +1058,20 @@ static int t_speed_carry_fields(void) {
     v = gy__c.presel_leaf; CF("presel_leaf", gy__c.presel_leaf = v + 1, gy__c.presel_leaf = v);
     r0 = gy__c.presel_r; CF("presel_r", gy__c.presel_r.w++, gy__c.presel_r = r0);
     v = gy__c.dmenu; CF("dmenu", gy__c.dmenu = v + 1, gy__c.dmenu = v);
+#endif
+#ifndef GUICY_NO_OVERLAY
+    v = gy__c.ofocus; CF("ofocus", gy__c.ofocus = v + 1, gy__c.ofocus = v);
+    v = gy__c.kgate; CF("kgate", gy__c.kgate = v + 1, gy__c.kgate = v);
+    v = gy__c.odrag; CF("odrag", gy__c.odrag = v + 1, gy__c.odrag = v);
+    {   gy__ovl keep = gy__c.ovl[0];          /* a slot's rect changes it; its seen alone does not */
+        gy__c.ovl[0].kind = GY__O_WIN; gy__c.ovl[0].x = 10;
+        cf_start();
+        CF("ovl[0].x", gy__c.ovl[0].x += 1, gy__c.ovl[0].x -= 1);
+        gy__c.ovl[0].seen += 5;
+        if (!cf_same()) { LOG("changing only ovl[0].seen gave \"changed\"; "); bad++; }
+        gy__c.ovl[0] = keep;
+        cf_start();
+    }
 #endif
     CF("a tile's seen from -1 to a frame", (gy__c.carry_tl[0].seen = -1, gy__c.tl[0].seen = 7), (gy__c.carry_tl[0].seen = t0.seen, gy__c.tl[0] = t0));
     gy__c.carry_tl[0].seen = 5; gy__c.tl[0].seen = 6;

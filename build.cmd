@@ -6,6 +6,8 @@ rem   build.cmd examples examples\hello.c, fifteen.c and docks.c from a bare fol
 rem   build.cmd native   G1's contraction-pin proofs (plans/g1.md 2.1, 4.3): -march=native builds with clang and gcc,
 rem                      the FMA scan, the closure of the set S, the gcc pin's disassembly diff; then run the
 rem                      gytest_native*.exe it lists (tools\fmascan.py does the object checks here)
+rem   build.cmd nooverlay the GUICY_NO_OVERLAY builds (w5core 0): guicy_noovl.o, guicy_full_noovl.o (clang and gcc),
+rem                      gytest_noovl.exe and gytest_full_noovl.exe
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -20,6 +22,7 @@ set D=
 if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
 if /i "%1"=="native" goto native
+if /i "%1"=="nooverlay" goto nooverlay
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -50,6 +53,17 @@ clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luse
 python -I tools\g1check.py || exit /b 1
 echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
 echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
+exit /b 0
+
+:nooverlay
+rem today's three layers and 8 blocks, no windows and no modals: every older test with its old golden
+clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -c -o build\guicy_noovl.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -DGUICY_TILING_FULL -c -o build\guicy_full_noovl.o guicy.h || exit /b 1
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -c -o work\tmp\guicy_noovl_gcc.o guicy.h || exit /b 1
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -DGUICY_TILING_FULL -c -o work\tmp\guicy_full_noovl_gcc.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_NO_OVERLAY -static -o build\gytest_noovl.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_NO_OVERLAY -DGUICY_TILING_FULL -static -o build\gytest_full_noovl.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+echo built build\guicy_noovl.o build\guicy_full_noovl.o build\gytest_noovl.exe build\gytest_full_noovl.exe (and gcc's two .o in work\tmp)
 exit /b 0
 
 :examples
