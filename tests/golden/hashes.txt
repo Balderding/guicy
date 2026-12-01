@@ -96,7 +96,7 @@ g2_more_dirty a0d03d2c4bc8eab4
 g2_more_idle 8912f72d0e2a9be6
 full_user_padlock 17c1c6b98b8eb930
 full_nary_pinned e8fed9f2a9e8677a
-full_menu f15f78c8c6d3bbc8
+full_menu 6a138886dd3bf83d
 p1_units 37790934538fe7db
 p1_minmax_align f471a0b207aaf5ff
 p1_toolbar_narrow 56f6d13228e859d3
@@ -145,3 +145,13 @@ t2_one 91d298bb02deecd0
 t2_cycle b13059bc0ee88f33
 t2_locked d107c01480c16701
 t2_fallback 7986aa850db24abf
+t4_float_toggle 21d66f07510d1254
+t4_float_drag df9255b03e3ebe68
+t4_autohide_left 24c7fbc1b3613d74
+t4_autohide_bottom 78bf8049827ef699
+t4_autohide_left_150 22e4d63d1c3ef739
+t4_autohide_bottom_150 690853db1fb870a8
+t4_turned_text 06a717a3345fec76
+t4_hc c48344105dab6296
+t4_125 543878e3a86ed482
+t4_200 504056b933486009

@@ -344,6 +344,9 @@ static const sd_scene SD_SCENES[] = {
     { "w5_win", sw5_set_win, sw5_ui, &X5, sizeof X5, 900, 560 },
     { "w5_drag", sw5_set_drag, sw5_ui, &X5, sizeof X5, 900, 560 },
     { "w5_modal", sw5_set_modal, sw5_ui, &X5, sizeof X5, 900, 560 },
+    { "t4_float", st4_set_float, st4_ui, &T4, sizeof T4, 900, 560 },       /* T4: a float (its title dragged, its button) */
+    { "t4_panel", st4_set_panel, st4_ui, &T4, sizeof T4, 900, 560 },       /* a shown auto-hide panel (its strip entry clicked) */
+    { "t4_scratch", st4_set_scratch, st4_ui, &T4, sizeof T4, 900, 560 },   /* a shown scratchpad tile (and the scratch key) */
 #endif
 #ifdef GUICY_TILING_FULL                       /* full.md 4: user locks, undo, the title menu */
     { "full_pill", sd_set_full_pill, fu_scene, NULL, 0, 900, 500 },       /* Main user-locked: the pill padlock */
@@ -366,7 +369,7 @@ static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 
 
 static void sd_openers(const struct sd_scene *sc, float factor) {
     sd_nopen = 0;
-    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3)) return;
+    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3) && strncmp(sc->name, "t4_", 3)) return;
     gy_shutdown();
     if (!sc->setup()) return;
     gy_scale_set(factor); sc->ui(); sc->ui();
@@ -388,6 +391,26 @@ static void sd_openers(const struct sd_scene *sc, float factor) {
             sd_opens[0].x = w5_cx(X5.rmc); sd_opens[0].y = w5_cy(X5.rmc);
             sd_opens[1].x = w5_cx(X5.rdel); sd_opens[1].y = w5_cy(X5.rdel);
             sd_nopen = 2;
+        }
+        gy_shutdown();
+        return;
+    }
+    if (!strncmp(sc->name, "t4_", 3)) {        /* T4: a float's title dragged and its button; a strip entry; a scratchpad tile's button */
+        int o = sc->name[3] == 'f' ? t4_o("Log") : sc->name[3] == 'p' ? t4_o("Picker") : t4_o("Settings");
+        gy__ir R = o >= 0 ? gy__c.ovl[o].r : (gy__ir){ 0, 0, 0, 0 };
+        if (sc->name[3] == 'f') {
+            sd_opens[0].x = R.x + R.w - 40; sd_opens[0].y = R.y + GY__TITLE_H / 2; sd_opens[0].dx = 30; sd_opens[0].dy = 16;
+            sd_opens[1].x = w5_cx(T4.br[2]); sd_opens[1].y = w5_cy(T4.br[2]);
+            sd_opens[2].x = R.x + R.w - 40; sd_opens[2].y = R.y + GY__TITLE_H / 2 + 16; sd_opens[2].dx = -30; sd_opens[2].dy = -16;
+            sd_nopen = 3;
+        } else if (sc->name[3] == 'p') {
+            gy__ir e = o >= 0 ? gy__c.ovl[o].er : R;
+            sd_opens[0].x = w5_cx(e); sd_opens[0].y = w5_cy(e);
+            sd_opens[1].x = w5_cx(T4.br[1]); sd_opens[1].y = w5_cy(T4.br[1]);
+            sd_nopen = 2;
+        } else {
+            sd_opens[0].x = w5_cx(T4.br[3]); sd_opens[0].y = w5_cy(T4.br[3]);
+            sd_nopen = 1;
         }
         gy_shutdown();
         return;
@@ -418,6 +441,7 @@ static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
 static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
 static int sd_cyc;                             /* T2: when set, the walk presses the layout key (Alt+Shift+Period) now and then (the layout cycles) */
+static int sd_t4key;                           /* T4: when set, the walk presses the scratch key (Alt+F1) now and then */
 /* the openers of a scene's popups and menus (the p1 », W3's split list and edit menus): the walk clicks
    one now and then, so the quick walks see a popup opening and closing too (Master Control, 2026-11-30) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
@@ -439,6 +463,11 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
                                           { SD_KEY_UP, GY_KEY_SHIFT }, { SD_KEY_UP, GY_KEY_ALT } };
             int q;
             for (q = 0; q < 6; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
+        }
+        if (sd_t4key && i % 50 == 40 && sd_nev < SD_MAXEV - 6) {   /* T4: the scratch key (Alt+F1) down and up */
+            static const int ks[4][2] = { { SD_KEY_DOWN, GY_KEY_ALT }, { SD_KEY_DOWN, GY_KEY_F1 }, { SD_KEY_UP, GY_KEY_F1 }, { SD_KEY_UP, GY_KEY_ALT } };
+            int q;
+            for (q = 0; q < 4; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
         }
         if (sd_nopen && i % 15 == 5 && sd_nev < SD_MAXEV - 6 && (i % 50 < 10 || i % 50 > 13)) {   /* an opener, clicked (or dragged) */
             const sd_open *o = &sd_opens[(i / 15) % sd_nopen];
@@ -536,10 +565,11 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
                 sd_res r;
                 if (!strncmp(SD_SCENES[s].name, "t1_", 3)) { sd_ty0 = 18; sd_ty1 = 245; }   /* T1: the walk presses t_scene's two title rows */
                 if (!strncmp(SD_SCENES[s].name, "t2_", 3)) { sd_ty0 = 18; sd_ty1 = 245; sd_cyc = 1; }   /* T2: titles and the cycle key */
+                if (!strncmp(SD_SCENES[s].name, "t4_", 3)) sd_t4key = 1;   /* T4: the scratch key now and then */
                 sd_openers(&SD_SCENES[s], factors[f]);
                 sd_walk_make(0x5EED0000u + (unsigned)(s * 16 + f * 2 + l), SD_SCENES[s].w, SD_SCENES[s].h, nmoves);
                 if (!strncmp(SD_SCENES[s].name, "w1_", 3)) sd_w1_extra(factors[f], SD_SCENES[s].w);
-                sd_ty0 = sd_ty1 = sd_cyc = 0;
+                sd_ty0 = sd_ty1 = sd_cyc = sd_t4key = 0;
                 {   DWORD t0 = GetTickCount();
                     if (!sd_walk_run(&SD_SCENES[s], factors[f], l, flags, &r)) { LOG("%s: setup failed; ", SD_SCENES[s].name); return 0; }
                     if (GetEnvironmentVariableA("GYTEST_SD_TRACE", NULL, 0)) { FILE *tf = fopen("work/tmp/sd_trace.txt", "a"); if (tf) { fprintf(tf, "  %s %.2f %d: %lu ms, %d steps, %d checks, %d skipped; force %.0f ms (its ui %.0f), real ui %.0f ms\n", SD_SCENES[s].name, (double)factors[f], l, GetTickCount() - t0, r.steps, r.checks, r.skipped, sd_t_force, sd_t_fui, sd_t_ui); sd_t_force = sd_t_fui = sd_t_ui = 0; fclose(tf); } }
@@ -1022,6 +1052,7 @@ static int t_speed_carry_fields(void) {
     sum += sizeof(unsigned) + sizeof(int);    /* T2: lay_mask, ncrules */
 #ifndef GUICY_NO_OVERLAY
     sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
+    sum += 6 * sizeof(int);                    /* T4: tfocus_tree, ah_sides, ah_shown, ah_cycle, sc_cycle, ntile_ovl */
 #endif
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
@@ -1032,6 +1063,7 @@ static int t_speed_carry_fields(void) {
     sum += sizeof(unsigned short) + 4 + 2;    /* T2: mpm; nmaster, mirror, manual, fb; tspare[2] */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
     sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
+    sum += 2 * sizeof(int);                    /* T4: place, ah_side */
 #ifdef GUICY_TILING_FULL
     sum += sizeof(int) + 2 * sizeof(float);   /* full: ulock, uw, uh */
 #endif

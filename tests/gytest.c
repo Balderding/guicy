@@ -162,6 +162,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "w3_tests.inc"
 #include "w1_tests.inc"
 #include "w5_tests.inc"
+#include "t4_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -492,6 +493,37 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w5_clamp", t_w5_clamp, 1 },
     { "w5_speed", t_w5_speed, 1 },
     { "w5_lock_fuzz", t_w5_lock_fuzz, 1 },
+    { "t4_float_toggle", t_t4_float_toggle, 0 },   /* T4 (plans/t4.md 4): floating tiles, the scratchpad, auto-hide tiles */
+    { "t4_float_drag", t_t4_float_drag, 0 },
+    { "t4_float_keys", t_t4_float_keys, 1 },
+    { "t4_tree_scans", t_t4_tree_scans, 1 },
+    { "t4_float_z", t_t4_float_z, 1 },
+    { "t4_cover_hit", t_t4_cover_hit, 1 },
+    { "t4_float_trap", t_t4_float_trap, 1 },
+    { "t4_scratch", t_t4_scratch, 1 },
+    { "t4_autohide", t_t4_autohide, 1 },
+    { "t4_autohide_left", t_t4_autohide_left, 0 },
+    { "t4_autohide_bottom", t_t4_autohide_bottom, 0 },
+    { "t4_autohide_left_150", t_t4_autohide_left_150, 0 },
+    { "t4_autohide_bottom_150", t_t4_autohide_bottom_150, 0 },
+    { "t4_fit_edge", t_t4_fit_edge, 1 },
+    { "t4_turned_text", t_t4_turned_text, 0 },
+    { "t4_locks", t_t4_locks, 1 },
+    { "t4_hostile_load", t_t4_hostile_load, 1 },
+    { "t4_save_load", t_t4_save_load, 1 },
+    { "t4_line_worst", t_t4_line_worst, 1 },
+    { "t4_load_fuzz", t_t4_load_fuzz, 1 },
+    { "t4_clamp", t_t4_clamp, 1 },
+    { "t4_lock_fuzz", t_t4_lock_fuzz, 1 },
+    { "t4_hc", t_t4_hc, 0 },
+    { "t4_dirty", t_t4_dirty, 1 },
+    { "t4_scale", t_t4_scale, 1 },
+    { "t4_125", t_t4_125, 0 },
+    { "t4_200", t_t4_200, 0 },
+    { "t4_speed", t_t4_speed, 1 },
+#ifdef GUICY_TILING_FULL
+    { "t4_title_menu", t_t4_title_menu, 1 },
+#endif
 #endif
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
@@ -541,6 +573,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #ifndef GUICY_NO_OVERLAY
     { "w_w5_idle", t_w_w5_idle, 1 },
     { "w_w5_capture", t_w_w5_capture, 1 },
+    { "w_t4_idle", t_w_t4_idle, 1 },          /* T4 */
+    { "w_t4_capture", t_w_t4_capture, 1 },
 #endif
     { "w_sysmenu_alt_space", t_w_sysmenu_alt_space, 1 },
 #ifdef GUICY_TILING_FULL

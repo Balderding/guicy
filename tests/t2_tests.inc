@@ -1223,11 +1223,14 @@ static const struct { int code; const char *name; } T2_RESERVED[] = {
     /* merge/t2 (Master Control): many Intel graphics drivers rotate the whole screen on Ctrl+Alt+arrows */
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_LEFT), "Ctrl+Alt+Left" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_RIGHT), "Ctrl+Alt+Right" },
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_UP), "Ctrl+Alt+Up" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DOWN), "Ctrl+Alt+Down" } };
-/* merge/t2: the keys later groups plan (T4: Alt+F1/F2/F5 and their Shift forms; T5: Alt+Shift+A/W; T3: Alt+1..9,
+/* merge/t2: the keys later groups plan (T4: Alt+F1/F2/F5 and their Shift forms, now built and so checked as defaults; T5: Alt+Shift+A/W; T3: Alt+1..9,
    Alt+Shift+1..9, Alt+Shift+P): no default of today may take one. 1 when code is one of them */
 static int t2_planned(int code) {
     int m = code >> 16, k = code & 0xFFFF;
-    if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && (k == GY_KEY_F1 || k == GY_KEY_F2 || k == GY_KEY_F5 || (k >= '1' && k <= '9'))) return 1;
+#ifdef GUICY_NO_OVERLAY
+    if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && (k == GY_KEY_F1 || k == GY_KEY_F2 || k == GY_KEY_F5)) return 1;   /* T4's (built with overlays) */
+#endif
+    if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && k >= '1' && k <= '9') return 1;
     return m == (GY_MOD_ALT | GY_MOD_SHIFT) && (k == 'A' || k == 'W' || k == 'P');
 }
 static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
