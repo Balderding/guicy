@@ -1,0 +1,4 @@
+# R1 (plans/r1.md 20 P1-4): the Rust bindings and their generator check out with LF everywhere
+bindings/rust/** text eol=lf
+tools/r1gen.py text eol=lf
+bindings/rust/*.cmd text eol=crlf

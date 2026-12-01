@@ -2755,3 +2755,115 @@ Totals: default 315,254 -> 350,827 B (+35,573), full 358,605 -> 397,062 B (+38,4
 Also: .rdata +1.5 kB, gy__tovl_rect +0.86 kB, gy_begin +0.76 kB.
 
 The estimate counted each feature's logic, but not the drawing (about 10.8 kB, rows 1 and 2) or the overlay save/load (about 4 kB). Every spec's size estimate now has its own lines for drawing and for save/load. Q18 stays as decided: all of T4 is in the default build. There is no size cap, and splitting the scratchpad and auto-hide into FULL only would save perhaps 8-12 kB, which is a guess.
+
+## r1: the Rust bindings crate (plans/r1.md rev. 2 + sections 20 and 21, wave C, 2026-12-01)
+
+### What was built (branch wave-c/r1, cut from main 9f75c4f)
+
+- **R1.0, three C additions in guicy.h:** `gy_key_down(key)` (1 while held, whoever uses it; 0 outside 0..255);
+  `gy_drag_area(id, w, h, &d)` with `gy_drag` (per-button DIP deltas while held after a press inside, counting
+  outside until the release; the wheel over it, not with Ctrl; x, y; hover; held / pressed / released bits; it
+  takes `gy__c.active` while held, reads the mouse through `gy__mxr` / `gy__myr` while hovered or held, keeps its
+  state in its `gy__st` slot, no carry field); `gy_wake` from any thread through `static HWND volatile
+  gy__wake_hwnd` (W6's name), stored with `__atomic_store_n(..., RELEASE)` at open / attach / the start of
+  shutdown and loaded with ACQUIRE; the wake message id's cache is atomic too.
+- **A GUICy bug found by the crate's tests, fixed:** `gy__vfmt`'s `GY__PUT(ch)` evaluated `ch` only while the
+  buffer had room, so `GY__PUT(*s++)` never advanced once the buffer was full: any `%s` longer than the buffer
+  (1,023 bytes for `gy_text`) looped forever at -O2 (an out-of-bounds write at -O0). `ch` is now evaluated once.
+  New gytest row `r1_text_long`.
+- **The crate** `bindings/rust` (package `guicy`, no dependency of any kind): `build.rs` (clang or gcc, llvm-ar,
+  the target check, -Werror only under `GUICY_R1_TESTS`), `src/sys.rs` (generated: 210 functions, 188 constants,
+  14 structs over the switch sets), `src/sys_hand.rs`, the safe layer (`lib.rs`, `text.rs`, `callback.rs`,
+  `ui_widgets.rs`, `ui_layout.rs`, `ui_tables.rs`, `ui_tiles.rs`, `ui_canvas.rs`, `ui_pickers.rs`,
+  `ui_overlay.rs`; every public function is called by it, `UNWRAPPED.txt` is empty), tests (`abi.rs` generated,
+  `abi_table.c` / `sigcheck.c` generated, `support/abi_check.rs`, `pictures.rs`, `safe.rs`, `crt.rs`, `c/twin.c`),
+  examples `hello`, `orbit` (the 3ddowns pattern), `panic_edge`; `test.cmd`; `README.md`.
+- **`tools/r1gen.py`:** the generator (clang -E -P / -dM per switch set, every statement read or an error naming
+  it), `--selftest`, `--check` (fresh = committed with line ends normalised; sigcheck.c compiled under 6 switch
+  sets; the CRT rule on the public types; every function wrapped or listed), `--nm` (the CRT gate on built
+  objects, each import's DLL read from the system DLLs' export tables), `--lock` (Cargo.lock: guicy only),
+  `--doccheck` (no example that opens a window runs). `.gitattributes`: LF for `bindings/rust/**` and r1gen.py.
+- **Rule for every later group** (plans/speed.md 6, item 7): regenerate the bindings in the same commit as any
+  public header change; wrap or list each new function.
+
+### The spike re-checked (Rust 1.100.1 at X:\tools\rust, main 9f75c4f)
+
+| Check | Result |
+|---|---|
+| ABI, the spike's hand-picked rows | 0 bad in default (57), tiling_full (64), no_overlay (56), gpu (57). With all three: 1 bad, `GY_TILES_LINE` C 36,864 against Rust 49,152: the spike's generator knew 3 sets only and took the first value; T4 made the value differ between full and full + no_overlay. Not an ABI fault; r1gen.py emits one constant per value with `all(...)` cfgs and the crate's ABI test is 0 bad in all 8 sets |
+| Same pixels | `29452a6a9284742c` from C, from Rust through the C variadic, and from Rust through `"%s"`, in every set; release (unwind) too |
+| Callbacks | `gy_list` row closure: 16 calls over two frames, rows 0..7, the row-3 panic caught at the edge |
+| Spike hello size (raw calls, 1.100.1, today's header) | 692,224 bytes with panic = "abort", 693,760 with "unwind" (596,480 on 1.99.1 and 0.6.0's header in the spike) |
+| Image 1024 x 1024 | CPU update 3.5-4.1 ms, frame 1.6-1.7 ms; GPU (mode C, RTX 4090) update 3.6 ms, frame 2.1 ms, 30 of 30 frames on the GPU (the PC was shared with another build) |
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB |
+|---|---|---|---|
+| main 9f75c4f, default | 394,929 | 28,830 | **423.8** |
+| wave-c/r1, default | 397,777 | 28,878 | **426.7** |
+| main, GUICY_TILING_FULL | 439,553 | 31,642 | **471.2** |
+| wave-c/r1, GUICY_TILING_FULL | 442,401 | 31,690 | **474.1** |
+| main, GUICY_GPU | 421,057 | 76,382 | **497.4** |
+| wave-c/r1, GUICY_GPU | 423,937 | 76,430 | **500.4** |
+| main, GUICY_NO_OVERLAY | 333,249 | 25,344 | **358.6** |
+| wave-c/r1, GUICY_NO_OVERLAY | 335,681 | 25,392 | **361.1** |
+| main, MinGW gcc default | 353,568 | 28,492 | **382.1** |
+| wave-c/r1, MinGW gcc default | 356,256 | 28,604 | **384.9** |
+
++2.90 kB default (clang): R1.0's drawing and input part (gy_drag_area, gy_key_down, the atomic gy_wake) +2.61 kB
+against the spec's 1.0-1.3 kB; save/load: 0 kB (R1.0 adds nothing to any saved line); the GY__PUT fix +0.29 kB
+(measured with the fix taken out). Report only.
+
+### The Rust exe size (release: opt-level z, lto, strip, codegen-units 1; Rust 1.100.1, x86_64-pc-windows-gnu)
+
+| exe | panic = "unwind" | panic = "abort" |
+|---|---|---|
+| C `examples\hello.c` (clang -O2 -s -static -mwindows) | 448,512 (445,440 at main) | |
+| C `int main(void) { return 0; }`, the same flags | 18,432 | |
+| Rust `fn main() {}` (std alone) | 243,712 | 241,664 |
+| Rust: args, `format!` of a float, `println!`, a `panic!` path | 272,384 | 270,848 |
+| Rust raw hello (`sys` calls only, the spike's hello) | 673,280 | 671,232 |
+| Rust safe-layer hello (one label, one button, off screen) | **681,984** | 677,888 |
+| `examples/hello` (+ `--shot`, the BMP write, a window loop) | see test.cmd's size line | |
+
+What the Rust hello's extra over the C hello (+233.5 kB) is: Rust's std on windows-gnu, about 225 kB (an empty
+Rust main is 243.7 kB against an empty C main's 18.4 kB: the runtime start, the default panic hook with its
+backtrace printing, the I/O and thread-local machinery, and the linked unwinder); fmt and the panic path in use
+add about 29 kB on top of that (most of it already in the hello through `format!`); the safe layer adds 8.7 kB
+over the raw hello (the label scratch, the trampolines, `Gui`'s bookkeeping); `panic = "unwind"` against "abort"
+adds 2-4 kB only, because std's own code is built with unwinding either way. GUICy itself is the same object in
+both (about 430 kB of the C hello). With "unwind" the spike's 596,480 became 693,760 for the raw hello: the
+header grew by T4, W4 and W2a.0 since the spike (+~100 kB of GUICy).
+
+### Image upload through the safe layer (1024 x 1024, `Image::update(&[u8])` passes the slice's pointer)
+
+| path | update | the frame that shows it 1:1 (`draw` + `pixels`) |
+|---|---|---|
+| CPU, `Fmt::Rgba` | 3.63 ms | 1.56 ms |
+| CPU, `Fmt::BgraPremul` | 1.43 ms | 1.37 ms |
+| GPU mode C (RTX 4090, off screen), `Fmt::Rgba` | 2.88 ms | 3.47 ms (30 of 30 frames on the GPU) |
+| GPU mode C, `Fmt::BgraPremul` | 1.21 ms | 2.97 ms |
+
+Mean of 28 frames (after 2), release. The PC was shared with another build agent, so the CPU numbers sit above
+the spike's (2.3-2.5 ms update) by about as much as the spike's own re-run today did (3.5-4.1 ms).
+
+### Build time of the C part
+
+clang -O2 of `guicy_impl.c` (the whole library): 7.0-7.6 s, once per feature set and only when guicy.h, the
+features or the env change (`rerun-if-changed` / `rerun-if-env-changed`).
+
+### Tests
+
+| run | result |
+|---|---|
+| gytest / gytest_full and the matrix | `work\r1\matrix.txt` |
+| New gytest rows | r1_key_down, r1_drag_left, r1_drag_right, r1_drag_wheel, r1_drag_moves, r1_wake, r1_text_long (counts only); speed's audits gained the scene `r1_drag` (a drag area in a scroll region; openers: a left drag, a right drag, a drag out of it) |
+| `bindings\rust\test.cmd` | the generator's selftest, check and doc check; cargo test for 8 feature sets, `--release`, MinGW gcc; the CRT gate; Cargo.lock; hello / orbit `--shot`; the release panic edge. Per run in `work\r1\logs` |
+
+**Goldens.** hashes.txt adds `r1_hello` (the spike's frame: "Clicked 0 times" over a full-width "Click me" button,
+the default theme; C's twin in the same process draws the same hash) and `r1_modal` (a modal "Delete the
+picture?" over a dimmed "Behind the dialog" and "Under", Cancel with the green focus outline, the accent Delete
+button; C's twin the same), each looked at before its line was written; no old line changed. The Rust picture
+tests also hold gytest's own lines for widgets, button_hot, check_hot, button_down, blank, tile_layout,
+a1_shapes and w1_list with all three kernels.

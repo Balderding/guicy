@@ -1,0 +1,3 @@
+# Raw-only functions: each sys::gy_* that the safe layer does not call, one per line as "gy_name  the reason".
+# tools/r1gen.py --check fails if a function is neither wrapped in src/*.rs nor listed here, or if a listed name is
+# gone from guicy.h (plans/r1.md 5.4). Today the safe layer calls every public function, so the list is empty.

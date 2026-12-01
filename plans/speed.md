@@ -779,6 +779,12 @@ What every other group (g1 g2 t1 p1 full t2 t3 t4w5 t5 t6 w1 w2 w3 w4 w6) must d
 5. Set a cursor only through `gy__cursor`.
 6. Anything new on the per-frame path joins the gystress section-5 twin (`GY__SPEED_OUT` is about
    speed's own code; a group measures its own additions the same way).
+7. (R1, plans/r1.md 5.4) A change to guicy.h's public part runs `python -I tools\r1gen.py` and commits the
+   regenerated Rust bindings (`bindings/rust/src/sys.rs`, `tests/abi.rs`, `tests/abi_table.c`,
+   `tests/sigcheck.c`) in the same commit, and either wraps each new function in the safe layer or lists it in
+   `bindings/rust/UNWRAPPED.txt` with a reason. `python -I tools\r1gen.py --check` (clang only, no cargo) must
+   pass; a group that can run cargo runs `python -I tools\low.py bindings\rust\test.cmd`. A new function that
+   keeps a pointer past the call says "keeps the pointer" in its header comment.
 
 Group-specific:
 - **g1 (GPU path):** a same-list frame (`dirty_tiles == 0`, `hashed == 0`) skips the upload and the

@@ -164,6 +164,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "w5_tests.inc"
 #include "w4_tests.inc"
 #include "t4_tests.inc"
+#include "r1_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -565,6 +566,13 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w4_modal", t_w4_modal, 1 },
 #endif
     { "w4_keys_free", t_w4_keys_free, 1 },
+    { "r1_key_down", t_r1_key_down, 1 },       /* R1.0 (plans/r1.md 8): gy_key_down, gy_drag_area, gy_wake's window */
+    { "r1_drag_left", t_r1_drag_left, 1 },
+    { "r1_drag_right", t_r1_drag_right, 1 },
+    { "r1_drag_wheel", t_r1_drag_wheel, 1 },
+    { "r1_drag_moves", t_r1_drag_moves, 1 },
+    { "r1_wake", t_r1_wake, 1 },
+    { "r1_text_long", t_r1_text_long, 1 },
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
