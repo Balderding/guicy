@@ -357,6 +357,7 @@ static const sd_scene SD_SCENES[] = {
 #endif
     { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
     { "w4", sw4_set, w4_ui, &W4, sizeof W4, 640, 420 },                    /* W4 (w4.md 15.2): one of each picker; the walk opens each */
+    { "r1_drag", sr1_set, r1_scene, &R1, sizeof R1, 420, 250 },            /* R1 (r1.md 8.2): a drag area in a scroll region, left and right drags */
     { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
@@ -370,7 +371,8 @@ static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 
 
 static void sd_openers(const struct sd_scene *sc, float factor) {
     sd_nopen = 0;
-    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3) && strcmp(sc->name, "w4") && strncmp(sc->name, "t4_", 3)) return;
+    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3) && strcmp(sc->name, "w4") && strncmp(sc->name, "t4_", 3)
+        && strcmp(sc->name, "r1_drag")) return;
     gy_shutdown();
     if (!sc->setup()) return;
     gy_scale_set(factor); sc->ui(); sc->ui();
@@ -417,6 +419,17 @@ static void sd_openers(const struct sd_scene *sc, float factor) {
         return;
     }
 #endif
+    if (!strcmp(sc->name, "r1_drag")) {        /* R1: a left and a right drag on the drag area, and one out of it */
+        float k = gy__c.scale;
+        int cx = (int)((r1_area.x + r1_area.w / 2) * k), cy = (int)((r1_area.y + r1_area.h / 2) * k);
+        memset(sd_opens, 0, sizeof sd_opens);
+        sd_opens[0].x = cx; sd_opens[0].y = cy; sd_opens[0].dx = 30; sd_opens[0].dy = -12;
+        sd_opens[1].x = cx - 40; sd_opens[1].y = cy; sd_opens[1].button = 1; sd_opens[1].dx = -20; sd_opens[1].dy = 18;
+        sd_opens[2].x = cx + 60; sd_opens[2].y = cy + 10; sd_opens[2].dx = 200; sd_opens[2].dy = 160;
+        sd_nopen = 3;
+        gy_shutdown();
+        return;
+    }
     if (!strcmp(sc->name, "w4")) {             /* W4: the colour field, the calendar button, the find, font and key fields */
         gy__ir d = W4.r[1];
         memset(sd_opens, 0, sizeof sd_opens);

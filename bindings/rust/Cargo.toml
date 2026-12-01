@@ -1,0 +1,44 @@
+[package]
+name = "guicy"
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.100"
+license = "MIT"
+description = "Rust bindings for GUICy, a single-header immediate-mode GUI for Windows (x86_64-pc-windows-gnu only)"
+repository = "https://github.com/Balderding/guicy"
+links = "guicy"
+build = "build.rs"
+publish = false
+
+[lib]
+name = "guicy"
+path = "src/lib.rs"
+
+# no crates.io dependency at all (plans/r1.md 4 and rule 12): test.cmd fails if Cargo.lock lists anything but guicy
+[dependencies]
+
+[features]
+default = []
+tiling_full = []   # GUICY_TILING_FULL: user locks, undo, the automatic arrangements, gy_count_rule
+gpu = []           # GUICY_GPU: the hybrid D3D11 renderer (no API change)
+no_overlay = []    # GUICY_NO_OVERLAY: no inner windows, modals, floating tiles (subtractive: see README)
+no_asm = []        # GUICY_NO_ASM
+use_crt = []       # GUICY_USE_CRT: the C library's memset / memcpy (for bisecting)
+
+[[example]]
+name = "hello"
+
+[[example]]
+name = "orbit"
+
+[[example]]
+name = "panic_edge"
+
+# the profile the BENCH size figures use (a final binary's own Cargo.toml sets these, not a library's):
+# panic = "unwind" on windows-gnu, never "abort" (plans/r1.md 21: "abort" breaks access-violation handling there)
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+panic = "unwind"
+codegen-units = 1

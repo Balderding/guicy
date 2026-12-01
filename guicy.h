@@ -182,6 +182,8 @@ int  gy_key_pressed(int key);                 /* the app's own keys: 1 if presse
                                                  didn't use it (an edit box has focus, or a tile key); while a
                                                  modal is open, 0 unless asked inside the top modal's body */
 int  gy_mods(void);                           /* GY_MOD_* held now */
+int  gy_key_down(int key);                     /* R1: 1 while the key is held (GY_KEY_* or 'A'..'Z', '0'..'9'),
+                                                 whoever uses it (an edit box, a tile key); 0 outside 0..255 */
 enum { GY_KEY_BACK = 0x08, GY_KEY_TAB = 0x09, GY_KEY_ENTER = 0x0D, GY_KEY_SHIFT = 0x10, GY_KEY_CTRL = 0x11,
        GY_KEY_ALT = 0x12, GY_KEY_ESC = 0x1B, GY_KEY_SPACE = 0x20, GY_KEY_PGUP = 0x21, GY_KEY_PGDN = 0x22,
        GY_KEY_END = 0x23, GY_KEY_HOME = 0x24, GY_KEY_LEFT = 0x25, GY_KEY_UP = 0x26, GY_KEY_RIGHT = 0x27,
@@ -192,6 +194,20 @@ enum { GY_KEY_BACK = 0x08, GY_KEY_TAB = 0x09, GY_KEY_ENTER = 0x0D, GY_KEY_SHIFT 
        GY_KEY_COMMA = 0xBC, GY_KEY_PERIOD = 0xBE /* T2: the , and . keys (VK_OEM_COMMA, VK_OEM_PERIOD) */ };
 enum { GY_MOD_SHIFT = 1, GY_MOD_CTRL = 2, GY_MOD_ALT = 4 };
 #define GY_KEYCODE(mods, key) ((mods) << 16 | (key))   /* a key with its modifiers, for gy_keys_owned */
+/* R1: a mouse-drag area (an app's own 3D view, a map): it draws nothing, it only reads the mouse */
+typedef struct gy_drag {
+    float dx[3], dy[3];   /* DIPs the mouse moved this frame while button b (0 left, 1 right, 2 middle) is
+                             held after a press inside the area; it keeps counting outside the area until
+                             the release */
+    float wheel;          /* notches turned over the area this frame (not with Ctrl: that is GUICy's zoom) */
+    float x, y;           /* the mouse, DIPs from the area's top-left (valid while hover or held) */
+    int hover;            /* the mouse is over the area (and no layer above it) */
+    int held, pressed, released;   /* bits 1 << b: held now, pressed this frame, released this frame */
+} gy_drag;
+int  gy_drag_area(const char *id, float w, float h, gy_drag *out);   /* a cell w x h DIPs (<= 0: the rest of
+                             the cell's width / the area's height); draws nothing (draw into gy_last_rect()).
+                             The area owns the wheel over it (a scroll region around it doesn't scroll).
+                             1 when any field but x, y and hover is non-zero this frame */
 
 /* --- layout ------------------------------------------------------------------------------------- */
 /* The next widgets go into n columns. A width > 1 is pixels, 0 < w <= 1 a share of the row,
@@ -2469,6 +2485,7 @@ static int gy__take_key(int key, int mods) {
     if (gy__c.layer < GY__KGATE) return 0;     /* W5 core: nothing under the top modal takes a key */
     return gy__take_key_raw(key, mods);
 }
+int gy_key_down(int key) { return key >= 0 && key < 256 && gy__c.keys_down[key] ? 1 : 0; }   /* R1 */
 int gy_key_pressed(int key) {
     int i;
     if (gy__c.focus || gy__c.pk.kcap) return 0;   /* an edit box has the keys; W4: a key picker waits for one */
@@ -3136,7 +3153,9 @@ static int gy__vfmt(char *out, int cap, const char *f, va_list ap) {
 #ifdef GUICY_TESTS
     gy__c.nfmt++;                              /* W1: the format count */
 #endif
-#define GY__PUT(ch) do { if (n < cap - 1) out[n] = (char)(ch); n++; } while (0)
+/* R1: ch is evaluated exactly once, also when the buffer is full (GY__PUT(*s++) and GY__PUT(va_arg(...)) used to skip
+   their side effect then, so a %s longer than cap looped forever) */
+#define GY__PUT(ch) do { char gy__ch = (char)(ch); if (n < cap - 1) out[n] = gy__ch; n++; } while (0)
     for (; *f; f++) {
         int prec = -1;
         char tmp[32];
@@ -6494,6 +6513,51 @@ void gy_image(int img, int w, int h) {
     r.w = gy__mini(w, r.w); r.h = h;
     gy__imagexy(img, r, 0);                    /* nearest: pixel art stays sharp at any scale (gy_canvas_image can smooth) */
     gy__c.last = r;
+}
+
+/* R1: a mouse-drag area. Its gy__st: i0 the buttons held since a press inside it (bits 1 << b), i1 / i2 the
+   mouse (px) when the deltas were last taken. Hover through gy__mouse_in; while hovered or held the mouse
+   is read through gy__mxr / gy__myr, so no move over it is ever skipped. The area takes gy__c.active while
+   a button is held (GUICy's press path: no other widget turns hot, frames run until the release) */
+int gy_drag_area(const char *idl, float w, float h, gy_drag *out) {
+    gy__lay *l = &GY__L;
+    uint32_t id = gy__id(idl);
+    gy__ir r = gy__next();
+    gy__st *st = gy__state(id);
+    gy_drag d;
+    int b, wp, hp, held, mx = 0, my = 0, ret;
+    float k = gy__c.scale;
+    gy__memset(&d, 0, sizeof d);
+    wp = w > 0 ? gy__dip(w) : r.w;
+    hp = h > 0 ? gy__dip(h) : gy__maxi(r.h, l->area.y + l->area.h - r.y);
+    GY__NAT(w > 0 ? wp : 0, 0);
+    if (hp > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, hp - gy__rowh(l));   /* the row grows to the area */
+    r.w = gy__mini(wp, r.w); r.h = hp;
+    gy__c.last = r;
+    d.hover = !gy__c.disabled && !gy__c.fold_hide && gy__mouse_in(r) && (!gy__c.active || gy__c.active == id);
+    held = st->i0;
+    if (d.hover || held) { mx = gy__mxr(); my = gy__myr(); }
+    for (b = 0; b < 3; b++) {
+        if ((held & (1 << b)) && (!gy__c.down[b] || gy__c.disabled || gy__c.fold_hide)) { held &= ~(1 << b); d.released |= 1 << b; }   /* a release anywhere */
+        if (d.hover && gy__c.pressed[b] && !(held & (1 << b))) {
+            if (!held) { st->i1 = mx; st->i2 = my; }   /* the first button: the deltas start here */
+            held |= 1 << b; d.pressed |= 1 << b;
+        }
+    }
+    if (held && k > 0) {
+        float fx = (float)(mx - st->i1) / k, fy = (float)(my - st->i2) / k;
+        for (b = 0; b < 3; b++) if (held & (1 << b) & ~d.pressed) { d.dx[b] = fx; d.dy[b] = fy; }
+        st->i1 = mx; st->i2 = my;
+    }
+    st->i0 = held; d.held = held;
+    if (held) gy__c.active = id;
+    else if (gy__c.active == id) gy__c.active = 0;
+    if (d.hover && gy__c.wheel != 0 && !(gy__c.mods & GY_MOD_CTRL)) { d.wheel = gy__c.wheel; gy__c.wheel = 0; }   /* the area owns its wheel */
+    if ((d.hover || held) && k > 0) { d.x = (float)(mx - r.x) / k; d.y = (float)(my - r.y) / k; }
+    ret = d.held || d.pressed || d.released || d.wheel != 0;
+    for (b = 0; b < 3; b++) if (d.dx[b] != 0 || d.dy[b] != 0) ret = 1;
+    if (out) *out = d;
+    return ret;
 }
 
 /* --- containers ------------------------------------------------------------------------------------ */
@@ -18237,11 +18301,17 @@ GY__SMALL static int gy__ime(HWND hw, UINT msg, LPARAM lp) {
 #endif
 
 /* gy_wake's message: registered with Windows, so it can never be one of the app's own */
-static UINT gy__wake_msg(void) {
+static UINT gy__wake_msg(void) {   /* R1: an atomic cache (gy_wake runs on any thread); every thread registers the same id */
     static volatile UINT m;
-    if (!m) m = RegisterWindowMessageW(L"GUICy.wake");
-    return m;
+    UINT v = __atomic_load_n(&m, __ATOMIC_ACQUIRE);
+    if (!v) { v = RegisterWindowMessageW(L"GUICy.wake"); __atomic_store_n(&m, v, __ATOMIC_RELEASE); }
+    return v;
 }
+/* R1 (plans/r1.md 8.3, 20 P1-3; W6's name and meaning): the window gy_wake posts to, written only on the UI
+   thread where gy__c.hwnd is set and cleared, read by gy_wake on any thread. A wake that loads it just
+   before a shutdown may post to a destroyed window, which PostMessageW refuses harmlessly */
+static HWND volatile gy__wake_hwnd;
+static void gy__wake_set(HWND h) { __atomic_store_n(&gy__wake_hwnd, h, __ATOMIC_RELEASE); }
 
 /* --- the input path (speed S2): a move runs frames only when it changes the answer of a hit test --- */
 /* 1 if a move to (x, y) needs a frame: tested against the last finished frame's hit tests */
@@ -18443,6 +18513,7 @@ GY__SMALL int gy_attach(void *hwnd) {
     gy__c.memdc = CreateCompatibleDC(NULL);
     if (!gy__c.memdc || !gy__dib(gy__maxi(r.right, 1), gy__maxi(r.bottom, 1))) return 0;
     gy__c.hwnd = (HWND)hwnd; gy__c.attached = 1;
+    gy__wake_set(gy__c.hwnd);
     gy__monitor_update();
     gy__ask(2);
 #ifdef GUICY_GPU
@@ -18497,6 +18568,7 @@ GY__SMALL int gy_open(const gy_desc *d) {
     gy__c.hwnd = CreateWindowExW(0, L"GUICy", title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                  r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!gy__c.hwnd) { gy__set_error("GUICy could not make its window", "CreateWindowExW failed"); return 0; }
+    gy__wake_set(gy__c.hwnd);
     gy__monitor_update();                      /* the monitor it really opened on */
     ShowWindow(gy__c.hwnd, SW_SHOWDEFAULT);
     gy__ask(2);
@@ -18512,7 +18584,13 @@ void gy_animate(int ms) {
     if (!gy__c.anim_on || (int)(at - gy__c.anim_at) < 0) { gy__c.anim_at = at; gy__c.anim_on = 1; }
 }
 
-void gy_wake(void) { UINT m = gy__wake_msg(); if (gy__c.hwnd && m) PostMessageW(gy__c.hwnd, m, 0, 0); }
+void gy_wake(void) {
+    HWND h = __atomic_load_n(&gy__wake_hwnd, __ATOMIC_ACQUIRE);
+    UINT m;
+    if (!h) return;
+    m = gy__wake_msg();
+    if (m) PostMessageW(h, m, 0, 0);
+}
 
 int gy_frame(void) {
     MSG m;
@@ -18571,6 +18649,7 @@ GY__SMALL int gy_shot(const char *path) {
 
 GY__SMALL void gy_shutdown(void) {
     int i;
+    gy__wake_set(NULL);                        /* R1: before the window goes; a gy_wake from now on does nothing */
 #ifdef GUICY_GPU
     gy__g1_shutdown();
 #endif

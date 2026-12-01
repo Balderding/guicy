@@ -5,3 +5,5 @@ build/
 *.bmp
 !tests/golden/*.bmp
 *.stackdump
+bindings/rust/target/
+bindings/rust/Cargo.lock
