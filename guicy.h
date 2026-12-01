@@ -12852,6 +12852,12 @@ void gy_begin(void) {
 #ifndef GUICY_NO_OVERLAY
         gy__ovl_keys();                        /* W5 core: Alt+F3 and the focused window's keys, also with no tiles
                                                   (in T1's move mode they are the mode's other keys too) */
+#else
+        if (gy__pk_keys()) {                   /* merge/w4: an open picker popup eats every tile key, also with no tiles
+                                                  (gy__ovl_keys' gy__ovl_eat_keys does it in the overlay builds) */
+            int a, k;
+            for (a = 0; a < GY__TA_COUNT; a++) if ((k = gy__c.tkeys[a]) != 0) while (gy__take_key_raw(k & 0xFFFF, k >> 16)) {}
+        }
 #endif
     }
     if (gy__c.fit_want > 0 && gy__c.fit_want != gy__c.fitz) { gy__c.fitz = gy__c.fit_want; gy__scale_apply(); }   /* locks: too small */

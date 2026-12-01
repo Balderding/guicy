@@ -2463,3 +2463,32 @@ was looked at as one contact sheet.
   - Append `activate` after W4's two `gy__os` fields.
   - `gy_pick_names` is app-wide.
 - The lighter test rows of deviation 14.
+
+### Merge into main (merge/w4, 2026-12-01)
+
+Merged over main ae8b6db (speed, G2, full, P1, W3, G1, W1, T1, W5 core, the zoom fix, T2, W2a.0) with
+`-X diff-algorithm=histogram`: 5 hunks in guicy.h, 5 in demo.c, 2 in BENCH.md, 1 in each golden file. The resolutions:
+- **`gy__tile_keys`:** T2's `cyc` first, then W4's `if (gy__c.pk.kcap) return;` (a waiting key picker takes every
+  tile, zoom and Alt+F3 key as a key), then W5 core's gate, T1's move mode, the list and the picker-popup eat.
+- **Key names:** W4's list (F1..F24, Insert, Num*, the punctuation, Pause, Menu) with T2's `GY_KEY_COMMA` /
+  `GY_KEY_PERIOD` in place of W4's raw 0xBC / 0xBE: one copy of each name. `gy__tkey_def` is main's one table.
+- **The writer:** W4's `gy__key_text` for `gy_tile_keys_save`, full's `gy__tkey_text` and `gy_key_name`. T2's
+  `gy__key_byte_ok` and its "none" for a key with no name are gone: every key now has a name or `VK<hex>`, so it
+  still loads back the same. `t2_keys_line` checks that 0x2C, 0x7C and 0x60 save as `Alt+VK2C`, `Alt+F13`,
+  `Alt+Num0` and round trip (before: `none`).
+- **The reader:** W4's `gy__key_from` with T2's one-byte rule (`,` and `.` are Comma and Period; a byte outside
+  0x21..0x7E is refused). This reverses W4's deviation 12 (a raw byte 0x80 or above): `t2_keys_line`'s
+  `Alt+\xBE` refusal is main's behaviour.
+- **`gy__ovl_keys`:** W4's picker-popup eat sits beside the modal / window-drag eat, before T2's layout skip.
+  In GUICY_NO_OVERLAY builds `gy__ovl_keys` does not run, so `gy_begin` eats the tile keys itself while a picker
+  popup is open (`w4_find_keys` failed in gytest_noovl on wave-c/w4 too: Alt+Left was not eaten with no tiles).
+- **Popup kinds:** main added no popup-kind literal after 8009c23; no raw popup number is left in guicy.h.
+  `gy__os`: main added no field; W4's two stand.
+- **Tests:** W4's rows, speed's w4 scene, `g1_w4_color` and the two windowed rows kept beside main's.
+  `w4_key_names`' default line is main's final line; `w4_key_capture` also captures flip, zoom, close, next_tab,
+  layout, layout_back (full: lock, presel_left, master_more) while waiting, and none acts; `w4_keys_free` adds
+  `t2_keys_reserved`'s other chords. W4's tests pressed no moved Alt+letter tile key.
+- **demo.c:** Pickers is page 8 (after Windows 6 and Auto layouts 7); `--shot ... +w4` opens it.
+- **Goldens:** the union, 161 lines in each file: main's 147 byte-equal, W4's 14 added. No picture changed.
+
+Counts, times and sizes: `work\mw4\matrix.txt` and the merge report.
