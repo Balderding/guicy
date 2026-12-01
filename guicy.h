@@ -656,7 +656,9 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
    GUICY_TILING_FULL "master" (Alt+Enter: the focused tile becomes the master), "master_more"
    (Alt+Period) and "master_less" (Alt+Comma). W5 core adds "window_focus" (Alt+F3); T4 adds "float"
    (Alt+F2), "scratch" (Alt+F1), "scratch_send" (Alt+Shift+F1), "autohide" (Alt+F5) and "autohide_show"
-   (Alt+Shift+F5). A line without them keeps their defaults. Give it 1024 bytes */
+   (Alt+Shift+F5); T5 adds "attention" (Alt+Shift+A: the tile whose dot is oldest) and "reopen"
+   (Alt+Shift+W: the tile the user closed last). A line without them keeps their defaults. Two tile actions
+   given one key: the later one in the table is turned off, with a banner. Give it 1024 bytes */
 int  gy_tile_keys_save(char *buf, int cap);
 int  gy_tile_keys_load(const char *line);
 void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
@@ -687,6 +689,10 @@ typedef struct gy_rule {
                                                   a quarter of the window); side then names only the edge, the tile is
                                                   not a side panel. A rule that also locks FLOAT, MOVE or SIZE opens
                                                   in the layout and gy_last_error names it. GUICY_NO_OVERLAY: ignored */
+    const char *slot;                          /* T5: the template slot it opens in, first of all (NULL: none). A slot
+                                                  is filled up to 8 tabs. 31 bytes at most (copied) */
+    const char *region;                        /* T5: the template region it must stay inside (NULL: none). A lock: no
+                                                  user action, key, drop or saved line takes it out (copied) */
 } gy_rule;
 void gy_tile_rule(const char *name, gy_rule r);
 void gy_layout_lock(int on);                   /* 1: the user can change nothing in the layout (the tiles' own
@@ -722,8 +728,9 @@ int  gy_tile_float_set(const char *name, gy_rect r);
    locks can be up to 276 bytes longer per locked tile than one without) */
 #ifndef GY_TILES_LINE
 #ifndef GUICY_NO_OVERLAY
-#define GY_TILES_LINE 49152                    /* the longest saved line, with full's ;u= tail and T4's floats: 48,386
-                                                  bytes (GY__LINE_WORST, computed in the implementation) */
+#define GY_TILES_LINE 51200                    /* the longest saved line, with full's ;u= tail, T4's floats and T5's
+                                                  slots, tags and closed list: 49,675 bytes (GY__LINE_WORST,
+                                                  computed in the implementation; T4's cap was 49,152) */
 #else
 #define GY_TILES_LINE 36864                    /* the longest saved line, with full's ;u= tail: 34,690 bytes */
 #endif
@@ -808,6 +815,41 @@ int  gy_tile_rect(const char *name, gy_rect *r);   /* the tile's content rect (D
                                                   untouched) when closed, a hidden tab, in a hidden branch, or zoomed away */
 void gy_tiles_version(int v);                  /* the app's layout version, 1..999999 (default 1): gy_tiles_save writes
                                                   it, gy_tiles_load refuses another one. A line without gy2: is version 1 */
+/* T5 (plans/t5.md): slots, regions, attention dots, the closed-tiles strip, gaps, focus follows the mouse.
+   A template is the app's layout of empty, named places: a layout in the gy2 grammar without the
+   "gy2:v<n>:" prefix whose leaves are all slots, written {name}; a region is written <name> before a node.
+   Example: "H0.250({tools},<docs>V0.700({editor},{log}))": a tools column, and a docs region holding an
+   editor over a log. Names: 1..31 bytes of A-Z a-z 0-9 _ -. At most 32 slots and 8 regions; regions do
+   not nest; every region holds at least one slot; no T, S or automatic letter; at most 4096 bytes.
+   1: taken, and the layout is reset to it (gy_tiles_reset). 0: refused, the old template and the layout
+   stay, gy_last_error says why. NULL or "": no template (and the layout is reset). An empty slot takes no
+   room until a tile lands in it; a slot is never removed by closing its tiles. Call it before
+   gy_tile_rule and gy_tiles_load */
+int  gy_tiles_template(const char *body);
+/* on 1: the tile has news, a gold dot shows on its tab (and on what hides it) until the user focuses it.
+   on 0: the dot goes. Returns 1 when a dot is now set, 0 when not (on 0; no such tile; or the tile is the
+   focused, shown tile already). Alt+Shift+A goes to the tile whose dot is oldest */
+int  gy_tile_attention(const char *name, int on);
+int  gy_tile_attention_get(const char *name);  /* 1 while its dot is set */
+/* the tiles the user closed (never the ones the app closed), newest first, as their whole labels. Fills
+   up to cap pointers into GUICy's own storage (valid until the next GUICy call that changes tiles);
+   returns how many there are (it may be more than cap). They are saved in the layout line ("!A|B") */
+int  gy_tiles_closed(const char **names, int cap);
+/* bring one back, exactly as a click on its button in the closed strip (or Alt+Shift+W for the newest):
+   placed by its rule, focused. 1: done. 0: refused (gy_layout_lock(1)), not a user-closed tile, or no room */
+int  gy_tile_reopen(const char *name);
+enum { GY_TILES_CLOSED_STRIP = 1,              /* the strip of closed tiles along the bottom */
+       GY_TILES_FOCUS_MOUSE  = 2,              /* the tile focus follows the mouse */
+       GY_TILES_FOCUS_BORDER = 4 };            /* the green outline around the focused tile */
+/* which of the three are on. Default GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER. Other bits are
+   ignored. With the strip off the user's closed tiles still come back by Alt+Shift+W, gy_tile_reopen
+   and the reset key */
+void gy_tiles_options(int flags);
+int  gy_tiles_options_get(void);
+/* gaps in DIPs: inner between neighbouring tiles (added to the divider's width), outer around the whole
+   tile area. Each is clamped to 0..32 and resolved to an even number of device pixels at the current
+   scale. Default 0, 0, which is today's layout to the pixel */
+void gy_tiles_gaps(float inner, float outer);
 #define GY_SPLIT_LOCK 0x100                    /* gy_split(id, GY_H | GY_SPLIT_LOCK, ...): the user can't move it */
 
 /* --- images and the canvas ---------------------------------------------------------------------- */
@@ -1164,6 +1206,8 @@ typedef struct gy__carry {
     int td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open;   /* T1: the drag the chrome draws */
     unsigned tgen;                             /* T1: the tree and lock generation (the drop cache's key) */
     unsigned lay_mask; int ncrules;            /* T2: the cycle's mask, the count rule sets (they choose arrangements) */
+    int topt, ffm_last, cmore_sel, cstrip_was; /* T5: the options, the leaf under the mouse, the closed strip's list row and state */
+    float gap_in, gap_out;                     /* T5: the gaps (DIPs) */
 #ifdef GUICY_TILING_FULL
     int user_lock_ok, uring_n, udrop, umenu, umact, uspare;   /* full: read while drawing (the title menu, the layout); uspare: no tail hole */
     int presel_leaf, presel_side, rdrag_c, dmenu;   /* T1 full: the preselection, an Alt+right-drag, the divider menu */
@@ -1181,10 +1225,8 @@ typedef struct gy__carry {
 #ifdef GUICY_TILING_FULL
     gy__ir umenu_r;                            /* full: the title menu's rect */
     gy__ir presel_r;                           /* T1 full: the preselection's preview */
-    char lock_msg[96];
-#else
-    char lock_msg[48];
 #endif
+    char lock_msg[128];                        /* T5: 128 in both builds ("Locked: <name> stays in <region>") */
     unsigned char more_keys[16];               /* G2: the open list's key queue */
     signed char block_own[GY__BLOCKS];         /* W5 core: each block's overlay slot, -1 a popup's */
 } gy__carry;
@@ -1314,6 +1356,12 @@ typedef struct gy__sticky {                    /* per scroll region, kept betwee
 #define GY__NAME_MAX 63                        /* a tile's label, the "##" part included, in bytes */
 #define GY__TNODES 128                         /* 64 leaves + at most 63 containers + 1 spare */
 #define GY__TDEPTH 64                          /* the deepest tree the loader takes: 63 containers over 64 leaves */
+#define GY__SLOTS 32                           /* T5: slots in a template */
+#define GY__REGIONS 8                          /* T5: regions in a template */
+#define GY__IDENT 31                           /* T5: slot and region name bytes */
+#define GY__TMPL_MAX 4096                      /* T5: template body bytes */
+#define GY__GAP_MAX 32.0f                      /* T5: DIPs, each gap */
+_Static_assert(GY__TILEMAX <= 64, "T5's strip_drawn holds one bit per tile");
 #ifndef GUICY_NO_OVERLAY
 _Static_assert(sizeof(((gy__ovl *)0)->back) == GY__TDEPTH && sizeof(((gy__ovl *)0)->back_sh) == GY__TILEMAX * sizeof(float), "T4's back record is sized by GY__TDEPTH and GY__TILEMAX");
 #endif
@@ -1336,7 +1384,10 @@ _Static_assert(sizeof(((gy__ovl *)0)->back) == GY__TDEPTH && sizeof(((gy__ovl *)
 #else
 #define GY__LW_T4 0
 #endif
-#define GY__LINE_WORST (GY__LW_G2 + GY__LW_FULL + GY__LW_T4)   /* default 30,720; full 48,386 (NO_OVERLAY 17,024; 34,690) */
+#define GY__LW_T5 1289                         /* T5 (t5.md R.3 j): 32 slots of 31-byte names writing { name : for [ (+32
+                                                  each, 1,024), 8 region tags <name> (33 each, 264), the closed list's !
+                                                  (+1; a name there leaves the tree: [name] becomes |name, one byte less) */
+#define GY__LINE_WORST (GY__LW_G2 + GY__LW_FULL + GY__LW_T4 + GY__LW_T5)   /* default 32,009; full 49,675 (NO_OVERLAY 18,313; 35,979) */
 #ifdef GUICY_TILING_FULL
 #if GY_TILES_LINE < GY__LINE_WORST
 #error "GY_TILES_LINE is under GY__LINE_WORST (the worst saved line): remove the older, smaller define"
@@ -1382,7 +1433,11 @@ typedef struct gy__tnode {
     unsigned char mirror;                      /* 1: the automatic arrangement is transposed */
     unsigned char manual;                      /* 1: the user changed it, its count rules are off */
     unsigned char fb;                          /* 1: the last layout drew the tab fallback (full only; never saved) */
-    unsigned char tspare[2];                   /* no padding hole */
+    unsigned char slot;                        /* T5 (was T2's tspare[0]): 1..32 this leaf is that template slot (it may hold
+                                                  0 tabs: an empty slot); 0 not a slot */
+    unsigned char reg;                         /* T5 (was T2's tspare[1]): 1..8 this node carries that region's tag; 0 none */
+    unsigned char emp;                         /* T5: the cached empty flag (gy__tn_emp_up) */
+    unsigned char tspare[3];                   /* no padding hole */
 } gy__tnode;
 typedef struct gy__tile {
     uint32_t id;
@@ -1390,12 +1445,18 @@ typedef struct gy__tile {
     int seen, hidden, from_load, app_closed;
     int lock, side;                            /* its rule (gy_tile_rule) */
     int place, ah_side;                        /* T4: the rule's GY_PLACE_*; an AUTOHIDE rule's strip edge (else 0) */
+    unsigned att;                              /* T5: 0 no dot; else the order the dot was set in (att_next) */
+    unsigned ucl_order;                        /* T5: the order the user closed it in (ucl_next); 0 when open, and for a
+                                                  tile the app closed */
+    unsigned noroom;                           /* T5: tgen + 1 at the last failed insert (no room), 0 none */
+    int noroom_f;                              /* T5: tfocus at that failure */
     float rw, rh;
 #ifdef GUICY_TILING_FULL
     int ulock;                                 /* full: the user's bits (read through GY__ULK, never a code bit) */
     float uw, uh;                              /* the DIP size a user SIZE lock holds on each axis (0: free) */
 #endif
     char tab_of[40];
+    char rslot[32], rreg[32];                  /* T5: the rule's slot and region names ("" none; GY__IDENT + 1) */
     unsigned char nshow, spare[3];             /* the shown part's length (up to "##"); spare: no padding hole */
 } gy__tile;
 enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SWAP_L, GY__TA_SWAP_R, GY__TA_SWAP_U,
@@ -1407,6 +1468,7 @@ enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SW
        GY__TA_FLOAT, GY__TA_SCRATCH, GY__TA_SCRATCH_SEND, GY__TA_AUTOHIDE, GY__TA_AUTOHIDE_SHOW,   /* T4: Alt+F2, Alt+F1,
                                                   Alt+Shift+F1, Alt+F5, Alt+Shift+F5 */
 #endif
+       GY__TA_ATTENTION, GY__TA_REOPEN,        /* T5: Alt+Shift+A the oldest news, Alt+Shift+W the tile closed last */
 #ifdef GUICY_TILING_FULL
        GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+Shift+L, Alt+Backspace */
        GY__TA_EQUAL, GY__TA_PRESEL_L, GY__TA_PRESEL_R, GY__TA_PRESEL_U, GY__TA_PRESEL_D,   /* T1 full: Alt+Shift+E, Ctrl+Alt+Shift+arrows */
@@ -1420,10 +1482,14 @@ enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SW
 #endif
 enum { GY__MORE_LOCKED = 1,                    /* the generic list: a padlock after the text */
        GY__MORE_DIVIDER = 2,                   /* a divider line: no text, never highlighted or picked */
-       GY__MORE_SHOWN = 4 };                   /* the item shown now: select (navy) behind it */
+       GY__MORE_SHOWN = 4,                     /* the item shown now: select (navy) behind it */
+       GY__MORE_ATTN = 8 };                    /* T5: an attention dot at the row's right end */
+enum { GY__TAB_LOCKS = 3, GY__TAB_ATTN = 4 };  /* T5: a strip label's flags word: the padlock (1; full: 2 the user's pill), a dot */
 enum { GY__K_LSTRIP = 0x6201, GY__K_TSTRIP, GY__K_TTAB, GY__K_SROW, GY__K_MORE, GY__K_DIV, GY__K_MROW,
        GY__K_DRAG, GY__K_DIVMENU,              /* T1: 0x6208 a title drag's own mouse id, 0x6209 the divider menu */
        GY__K_MDIV,                             /* T2: 0x620A an automatic container's master gap */
+       GY__K_CLOSED,                           /* T5: 0x620B a closed-strip button: gy__id3(GY__K_CLOSED, 0, t) */
+       GY__K_CMORE,                            /* T5: 0x620C the closed strip's » and its list */
        GY__K_END_ };                           /* later groups append above this line */
 _Static_assert(GY__K_END_ <= 0x6220, "the GY__K_* id kinds reached full's GY__K_TMENU (0x6220)");
 #ifndef GUICY_NO_OVERLAY
@@ -1523,6 +1589,8 @@ typedef struct gy__sizes {
     int pad, gap, row_h, radius, check, scroll, split, title, tile_w, tile_h, track, knob, button_w, inset;
     int line;                                  /* a 1-DIP line: max(1, floor(scale + 0.5)) */
     int font_px;                               /* the theme font at this scale */
+    int tgap_in, tgap_out;                     /* T5: the tile gaps, even px (gy_tiles_gaps) */
+    gy_color att_ring;                         /* T5: 0, or the attention dot's ring colour (warn under 3:1 somewhere) */
 } gy__sizes;
 
 #ifdef GUICY_GPU
@@ -1888,6 +1956,20 @@ typedef struct gy__ctx {
     int tunlink_prop;                          /* T2: the loader is taking locked tiles out (an automatic parent spreads their share) */
     float tins_w;                              /* T2: the share the loader's re-placed tile had (insert (a) gives it back; 0: none) */
     int ncrules;                               /* T2: count rule sets in use (always 0 without GUICY_TILING_FULL) */
+    /* T5 (plans/t5.md 2.2): the template, the options, the gaps, the dots and the closed strip */
+    char tmpl[GY__TMPL_MAX + 1];               /* the template body as the app gave it ("" none) */
+    char slotn[GY__SLOTS][GY__IDENT + 1];      /* slot names, in template order (1-based in nodes) */
+    unsigned char slotreg[GY__SLOTS];          /* each slot's region in the template, 0 none */
+    char regn[GY__REGIONS][GY__IDENT + 1];     /* region names, 1-based in nodes */
+    int nslots, nregs;
+    int topt;                                  /* GY_TILES_*; gy__init sets the default */
+    float gap_in, gap_out;                     /* DIPs, as the app gave them */
+    unsigned att_next, ucl_next;
+    int ffm_last;                              /* the visible tree leaf under the mouse last frame, -1 none */
+    uint64_t strip_drawn;                      /* bit t: tile t got a closed-strip button (or a » row) this frame */
+    int cstrip_was;                            /* gy__cstrip_on() at the last chrome */
+    int cmore_sel;                             /* the closed strip's » list row */
+    const char *closed_names[GY__TILEMAX];     /* gy_tiles_closed's answer */
 #ifdef GUICY_TILING_FULL
     struct gy__crule {                         /* T2: one tile's count rules (gy_tile_count_rules) */
         uint32_t tile;                         /* the tile's id */
@@ -1896,8 +1978,6 @@ typedef struct gy__ctx {
     } crules[8];
 #endif
 #ifdef GUICY_TILING_FULL
-    char lock_msg[96];                         /* "Locked: <name>", shown 2 s after a refusal ("Can't pin a tile
-                                                  inside tabs: " + a 63-byte name is the longest) */
     int user_lock_ok;                          /* gy_allow_user_lock */
     char uring[16][GY__ULINE];                 /* the undo ring: the line before each user change */
     uint64_t uclosed[16];                      /* and the tiles the user had closed then (bit t) */
@@ -1911,9 +1991,9 @@ typedef struct gy__ctx {
     int uplace;                                /* the tile gy__tile_insert is placing, -1 none */
     int umenu, umact;                          /* the title menu: its tile + 1 (0 none); a pick waiting to run */
     gy__ir umenu_r;                            /* the title rect it opened on */
-#else
-    char lock_msg[48];                         /* "Locked: <name>", shown 2 s after a refusal */
 #endif
+    char lock_msg[128];                        /* "Locked: <name>", shown 2 s after a refusal (T5: 128 in both builds:
+                                                  "Locked: " + a 63-byte name + " stays in " + a 31-byte region) */
     unsigned lock_t;
     float fitz, fit_want, giveway;             /* too small: GUICy's own zoom (75 %..100 %), then the locked sizes' share */
     int zkeys[7];                              /* Ctrl+=, Ctrl+numpad+, Ctrl+-, Ctrl+numpad-, Ctrl+0, Ctrl+numpad0, Ctrl+wheel (0: off) */
@@ -2056,9 +2136,19 @@ static void (*gy__test_blend_bad)(int x, int y, uint32_t d, uint32_t s, uint32_t
 static int gy__test_no_more;                    /* gytest --no-more: no », no tab_menu key, no list (g2.md 2.6) */
 static int gy__test_more_count;                 /* strips that drew a » plus list openings, over every context */
 #define GY__MORE_COUNT() (gy__test_more_count++)
+static int gy__test_no_strip;                   /* T5: gytest --no-strip: gy__init's default options lose GY_TILES_CLOSED_STRIP */
+static int gy__test_strip_count;                /* T5: frames that drew the closed strip, over every context */
+static int gy__test_reopen_count;               /* T5: user reopens done (gy__user_reopen returning 1) */
+static int gy__test_missed_tgen;                /* T5: gy__tile_ensure found the room inputs changed with no tgen bump */
+static int gy__test_err_sets;                   /* T5: gy__set_error calls */
+static int gy__test_resolves;                   /* T5: gy__resolve calls (t5_attention: high contrast recomputes with none) */
+#define GY__TEST_INC(v) ((v)++)
+#define GY__TEST_NO_STRIP gy__test_no_strip
 #else
 #define gy__test_no_more 0
 #define GY__MORE_COUNT() ((void)0)
+#define GY__TEST_INC(v) ((void)0)
+#define GY__TEST_NO_STRIP 0
 #endif
 
 static int gy__px(float em) {                  /* an em size to whole device pixels at the current scale */
@@ -2067,6 +2157,43 @@ static int gy__px(float em) {                  /* an em size to whole device pix
 }
 static int gy__dip(float dip) { return gy__px(dip / (float)gy__c.theme.font_px); }   /* DIPs to whole device pixels */
 
+/* T5 (3, Theme): the attention dot's contrast, in integers only (no float pow, no C library). The table is
+   tools\gen_srgb.py's (the exact sRGB formula, 0..65535, rounded) */
+static const unsigned short gy__srgb_lin[256] = {
+    0, 20, 40, 60, 80, 99, 119, 139, 159, 179, 199, 219, 241, 264, 288, 313,
+    340, 367, 396, 427, 458, 491, 526, 562, 599, 637, 677, 718, 761, 805, 851, 898,
+    947, 997, 1048, 1101, 1156, 1212, 1270, 1330, 1391, 1453, 1517, 1583, 1651, 1720, 1790, 1863,
+    1937, 2013, 2090, 2170, 2250, 2333, 2418, 2504, 2592, 2681, 2773, 2866, 2961, 3058, 3157, 3258,
+    3360, 3464, 3570, 3678, 3788, 3900, 4014, 4129, 4247, 4366, 4488, 4611, 4736, 4864, 4993, 5124,
+    5257, 5392, 5530, 5669, 5810, 5953, 6099, 6246, 6395, 6547, 6700, 6856, 7014, 7174, 7335, 7500,
+    7666, 7834, 8004, 8177, 8352, 8528, 8708, 8889, 9072, 9258, 9445, 9635, 9828, 10022, 10219, 10417,
+    10619, 10822, 11028, 11235, 11446, 11658, 11873, 12090, 12309, 12530, 12754, 12980, 13209, 13440, 13673, 13909,
+    14146, 14387, 14629, 14874, 15122, 15371, 15623, 15878, 16135, 16394, 16656, 16920, 17187, 17456, 17727, 18001,
+    18277, 18556, 18837, 19121, 19407, 19696, 19987, 20281, 20577, 20876, 21177, 21481, 21787, 22096, 22407, 22721,
+    23038, 23357, 23678, 24002, 24329, 24658, 24990, 25325, 25662, 26001, 26344, 26688, 27036, 27386, 27739, 28094,
+    28452, 28813, 29176, 29542, 29911, 30282, 30656, 31033, 31412, 31794, 32179, 32567, 32957, 33350, 33745, 34143,
+    34544, 34948, 35355, 35764, 36176, 36591, 37008, 37429, 37852, 38278, 38706, 39138, 39572, 40009, 40449, 40891,
+    41337, 41785, 42236, 42690, 43147, 43606, 44069, 44534, 45002, 45473, 45947, 46423, 46903, 47385, 47871, 48359,
+    48850, 49344, 49841, 50341, 50844, 51349, 51858, 52369, 52884, 53401, 53921, 54445, 54971, 55500, 56032, 56567,
+    57105, 57646, 58190, 58737, 59287, 59840, 60396, 60955, 61517, 62082, 62650, 63221, 63795, 64372, 64952, 65535
+};
+GY__SMALL static unsigned gy__lum16(gy_color c) {   /* relative luminance, 0..65535 */
+    return (13933u * gy__srgb_lin[c >> 16 & 255] + 46871u * gy__srgb_lin[c >> 8 & 255] + 4732u * gy__srgb_lin[c & 255] + 32768u) >> 16;   /* 0.2126, 0.7152, 0.0722 in 1/65536 */
+}
+GY__SMALL GY__FN int gy__contrast_ge3(gy_color a, gy_color b) {   /* (L1 + 0.05) / (L2 + 0.05) >= 3 */
+    unsigned x = gy__lum16(a), y = gy__lum16(b), hi = x > y ? x : y, lo = x > y ? y : x;
+    return hi + 3277u >= 3u * (lo + 3277u);    /* 0.05 = 3277 / 65536 */
+}
+/* warn under 3:1 against any background the dot can sit on (card, panel, button, button_hot, button_down,
+   tip): a ring in text (or bg when text has no 3:1 against warn) */
+GY__SMALL static void gy__att_ring_set(void) {
+    const gy_theme *t = &gy__c.theme;
+    gy_color bgs[6];
+    int i, need = 0;
+    bgs[0] = t->card; bgs[1] = t->panel; bgs[2] = t->button; bgs[3] = t->button_hot; bgs[4] = t->button_down; bgs[5] = t->tip;
+    for (i = 0; i < 6; i++) if (!gy__contrast_ge3(t->warn, bgs[i])) need = 1;
+    gy__c.rs.att_ring = !need ? 0 : gy__contrast_ge3(t->text, t->warn) ? t->text : gy__contrast_ge3(t->bg, t->warn) ? t->bg : t->text;
+}
 GY__SMALL static void gy__resolve(void) {
     const gy_theme *t = &gy__c.theme;
     gy__sizes *z = &gy__c.rs;
@@ -2078,10 +2205,16 @@ GY__SMALL static void gy__resolve(void) {
     z->button_w = gy__px(t->button_w); z->inset = gy__px(t->inset);
     z->line = (int)l < 1 ? 1 : (int)l;
     z->font_px = gy__px(1.0f);
+    z->tgap_in = 2 * (int)(gy__c.gap_in * gy__c.scale * 0.5f + 0.5f);   /* T5: even px (6 DIPs at 125 %: 7.5, gives 8) */
+    z->tgap_out = 2 * (int)(gy__c.gap_out * gy__c.scale * 0.5f + 0.5f);
+    gy__att_ring_set();
+    gy__c.tgen++;                              /* T5 (2.6): every px size, the split, the tile minimums: room may change */
+    GY__TEST_INC(gy__test_resolves);
 }
 
 GY__SMALL static void gy__set_error(const char *what, const char *detail) {
     int n = 0, i;
+    GY__TEST_INC(gy__test_err_sets);
     for (i = 0; what[i] && n < (int)sizeof gy__c.error - 1; i++) gy__c.error[n++] = what[i];
     if (detail) {
         if (n < (int)sizeof gy__c.error - 3) { gy__c.error[n++] = ':'; gy__c.error[n++] = ' '; }
@@ -2330,6 +2463,8 @@ GY__SMALL static int gy__init(void) {
 #endif
     gy__c.tversion = 1; gy__c.tleaf_stale = 1; gy__c.tmore_leaf = gy__c.tmore_from = -1;
     gy__c.lay_mask = GY_LAYOUTS_ALL;           /* T2: every built arrangement */
+    gy__c.topt = (GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER) & ~(GY__TEST_NO_STRIP ? GY_TILES_CLOSED_STRIP : 0);   /* T5 */
+    gy__c.ffm_last = -1;
 #ifdef GUICY_TILING_FULL
     gy__c.udiv_n = gy__c.uplace = -1;
     gy__c.presel_leaf = gy__c.rdrag_c = -1;
@@ -2371,6 +2506,7 @@ GY__SMALL int gy_offscreen(int w, int h) {
     }
     gy__c.px = gy__c.off_px;
     if (!gy__c.px) { gy__set_error("gy_offscreen", "out of memory for the frame"); return 0; }
+    if (gy__c.w != w || gy__c.h != h) gy__c.tgen++;   /* T5: the window size: room may change */
     gy__c.w = w; gy__c.h = h;
     gy__c.want_full = 1;
     gy_clear();
@@ -2407,7 +2543,12 @@ void gy_on_log(void (*fn)(const char *line, void *user), void *user) { (void)fn;
 int gy_render_set(int render) { (void)render; return GY_RENDER_CPU; }
 const char *gy_renderer_name(void) { return "CPU only: built without GUICY_GPU"; }
 #endif
-void gy_error(const char *text) { gy__strcpy(gy__c.banner, text ? text : "", sizeof gy__c.banner); }
+static int gy__cstrip_on(void);
+void gy_error(const char *text) {
+    int was = gy__c.banner[0] != 0;
+    gy__strcpy(gy__c.banner, text ? text : "", sizeof gy__c.banner);
+    if (was != (gy__c.banner[0] != 0) && gy__c.ready && gy__cstrip_on()) { gy__c.tgen++; gy__ask(1); }   /* T5 (2.8): the strip moves for the banner */
+}
 
 gy_stats gy_get_stats(void) {
     gy_stats s;
@@ -2726,6 +2867,7 @@ GY__SMALL static void gy__contrast_check(void) {
         t->pad = keep.pad; t->gap = keep.gap; t->row_h = keep.row_h; t->radius = keep.radius; t->font_px = keep.font_px;
     }
     gy__c.high_contrast = on;
+    gy__att_ring_set();                        /* T5: the colours changed with no resolve */
     gy__c.want_full = 1;
 }
 
@@ -4953,7 +5095,7 @@ GY__SMALL static void gy__ovl_keys(void) {
     v = &gy__c.ovl[o];
     for (a = 0; a < GY__TA_COUNT; a++) {
         k = gy__c.tkeys[a];
-        if (!k || a == GY__TA_WINDOW_FOCUS || a == GY__TA_RESET || (a == GY__TA_TABMENU && gy__test_no_more)) continue;
+        if (!k || a == GY__TA_WINDOW_FOCUS || a == GY__TA_RESET || a == GY__TA_REOPEN || a == GY__TA_ATTENTION || (a == GY__TA_TABMENU && gy__test_no_more)) continue;   /* T5: reopen and attention act on the tiles */
         if (a >= GY__TA_FLOAT && a <= GY__TA_AUTOHIDE_SHOW) continue;   /* T4's keys act on the tree's tile (gy__tile_keys) */
 #ifdef GUICY_TILING_FULL
         if (a == GY__TA_UNDO || (a == GY__TA_LOCK && !gy__c.user_lock_ok)) continue;
@@ -7495,6 +7637,7 @@ void gy_section_sticky(const char *title) {
 #define GY__TITLE_H (gy__c.rs.title)
 #define GY__TILE_MIN_W (gy__c.rs.tile_w)
 #define GY__TILE_MIN_H (gy__c.rs.tile_h)
+#define GY__TSPLIT (GY__S.split + GY__S.tgap_in)   /* T5 (2.9): the tiles' divider width, the inner gap in it (gy_split keeps GY__S.split) */
 
 static void gy__zoom_keys_default(void) {
     int C = GY_MOD_CTRL << 16;
@@ -7519,6 +7662,7 @@ static const int gy__tkey_def[GY__TA_COUNT] = { GY__TK_A | GY_KEY_LEFT, GY__TK_A
     , GY__TK_A | GY_KEY_F2, GY__TK_A | GY_KEY_F1, GY__TK_AS | GY_KEY_F1, GY__TK_A | GY_KEY_F5, GY__TK_AS | GY_KEY_F5   /* T4: float,
                                                   scratch, scratch_send, autohide, autohide_show (no Alt+letter) */
 #endif
+    , GY__TK_AS | 'A', GY__TK_AS | 'W'         /* T5: attention, reopen (close is Alt+Shift+X since W2a.0) */
 #ifdef GUICY_TILING_FULL
     , GY__TK_AS | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_ACS | GY_KEY_LEFT, GY__TK_ACS | GY_KEY_RIGHT, GY__TK_ACS | GY_KEY_UP, GY__TK_ACS | GY_KEY_DOWN
     , GY__TK_A | GY_KEY_ENTER, GY__TK_A | GY_KEY_PERIOD, GY__TK_A | GY_KEY_COMMA   /* T2: master, master_more, master_less */
@@ -7532,6 +7676,7 @@ static const char *const gy__tkey_names[GY__TA_COUNT] = { "focus_left", "focus_r
 #ifndef GUICY_NO_OVERLAY
     , "window_focus", "float", "scratch", "scratch_send", "autohide", "autohide_show"
 #endif
+    , "attention", "reopen"                    /* T5 */
 #ifdef GUICY_TILING_FULL
     , "lock", "undo", "equal", "presel_left", "presel_right", "presel_up", "presel_down", "master", "master_more", "master_less"
 #endif
@@ -7560,6 +7705,22 @@ GY__SMALL static void gy__tile_clash_check(void) {
                 gy_error(msg);
                 gy__c.tkeys[a] = 0;
             }
+    }
+    for (a = 0; a < GY__TA_COUNT; a++) {       /* T5 (1.6): two tile actions on one key (key and modifiers): the later one is off */
+#ifdef GUICY_TILING_FULL
+        if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;
+#endif
+        for (i = 0; i < a && gy__c.tkeys[a]; i++) {
+#ifdef GUICY_TILING_FULL
+            if (i == GY__TA_LOCK && !gy__c.user_lock_ok) continue;
+#endif
+            if (gy__c.tkeys[i] == gy__c.tkeys[a]) {
+                gy__fmt(msg, sizeof msg, "The tile key for %s is the same as %s's, so it is off. Give it another key in the ini.", gy__tkey_names[a], gy__tkey_names[i]);
+                gy__set_error(msg, NULL);
+                gy_error(msg);
+                gy__c.tkeys[a] = 0;
+            }
+        }
     }
 #ifdef GUICY_TILING_FULL
     for (i = 0; i < gy__c.nowned; i++)         /* T1: the Alt+drag gestures (gy__alt_gestures reads the owned list itself) */
@@ -7674,6 +7835,8 @@ GY__SMALL static void gy__tn_shares(int p) {
     gy__c.tn[P->last].w = 1 - sum;
     if (gy__c.tn[P->last].w < mn) { gy__c.tn[big].w -= mn - gy__c.tn[P->last].w; gy__c.tn[P->last].w = mn; }
 }
+static void gy__tn_emp_up(int n);
+static int gy__tn_empty(int n);
 /* put n into container p at index at (-1: the end) with share w (the others scaled by 1 - w) */
 GY__SMALL static void gy__tn_link(int p, int at, int n, float w) {
     gy__tnode *P = &gy__c.tn[p], *N = &gy__c.tn[n];
@@ -7691,6 +7854,7 @@ GY__SMALL static void gy__tn_link(int p, int at, int n, float w) {
     P->nkids++;
     gy__c.tleaf_stale = 1;
     gy__tn_shares(p);
+    gy__tn_emp_up(p);                          /* T5 */
 }
 static int gy__tn_shown(int n);
 static int gy__first_leaf(int n);
@@ -7699,27 +7863,36 @@ static int gy__first_leaf(int n);
 GY__SMALL static void gy__tn_unlink(int n) {
     gy__tnode *N = &gy__c.tn[n], *P;
     int p = N->parent, idx, c, nb, ax, ok, nun = 0, nfix = 0, fz = 0, zz = 0, was_shown = 0;
-    float R = 1, fsum = 0, pxs = 0;
+    float R = 1, fsum = 0, pxs = 0, esum = 0;
     if (p < 0) { int *slot = gy__tn_root_slot(n); if (slot) *slot = -1; return; }
     P = &gy__c.tn[p];
     idx = gy__tn_index(n);
     nb = N->next >= 0 ? N->next : N->prev;
+    if (gy__c.nslots) {                        /* T5 (2.7): n's share to the next visible sibling, else the previous one */
+        int v = -1;
+        for (c = N->next; c >= 0 && v < 0; c = gy__c.tn[c].next) if (!gy__tn_empty(c)) v = c;
+        for (c = N->prev; c >= 0 && v < 0; c = gy__c.tn[c].prev) if (!gy__tn_empty(c)) v = c;
+        if (v >= 0) nb = v;
+    }
     ax = GY__AR(p);
     ok = !GY__HIDES(p) && P->arr < 4 && gy__tn_shown(p) && (ax == GY_H ? P->r.w : P->r.h) > 0;   /* T2: an automatic one by shares */
     for (c = P->first; c >= 0 && ok; c = gy__c.tn[c].next) {
         int px = ax == GY_H ? gy__c.tn[c].r.w : gy__c.tn[c].r.h;
         if (c == n) continue;
+        if (gy__tn_empty(c)) { esum += gy__c.tn[c].w; continue; }   /* T5: an empty sibling keeps its share */
         if (GY__KFIX(p, c, ax) > 0) { nfix++; fsum += gy__c.tn[c].w; }
         else { nun++; if (px <= 0) ok = 0; }
     }
     if (ok && nun > 0) {                       /* (a) by px */
-        int tgt = -1, npx = (ax == GY_H ? N->r.w : N->r.h) + GY__S.split;
-        for (c = N->next; c >= 0 && tgt < 0; c = gy__c.tn[c].next) if (GY__KFIX(p, c, ax) <= 0) tgt = c;
-        for (c = N->prev; c >= 0 && tgt < 0; c = gy__c.tn[c].prev) if (GY__KFIX(p, c, ax) <= 0) tgt = c;
-        R = 1 - fsum;
-        for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n && GY__KFIX(p, c, ax) <= 0) pxs += (float)((ax == GY_H ? gy__c.tn[c].r.w : gy__c.tn[c].r.h) + (c == tgt ? npx : 0));
-        for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n && GY__KFIX(p, c, ax) <= 0)
+        int tgt = -1, npx = (ax == GY_H ? N->r.w : N->r.h) + GY__TSPLIT;
+        for (c = N->next; c >= 0 && tgt < 0; c = gy__c.tn[c].next) if (GY__KFIX(p, c, ax) <= 0 && !gy__tn_empty(c)) tgt = c;
+        for (c = N->prev; c >= 0 && tgt < 0; c = gy__c.tn[c].prev) if (GY__KFIX(p, c, ax) <= 0 && !gy__tn_empty(c)) tgt = c;
+        R = 1 - fsum - esum;
+        for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n && GY__KFIX(p, c, ax) <= 0 && !gy__tn_empty(c)) pxs += (float)((ax == GY_H ? gy__c.tn[c].r.w : gy__c.tn[c].r.h) + (c == tgt ? npx : 0));
+        for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n && GY__KFIX(p, c, ax) <= 0 && !gy__tn_empty(c))
             gy__c.tn[c].w = R * (float)((ax == GY_H ? gy__c.tn[c].r.w : gy__c.tn[c].r.h) + (c == tgt ? npx : 0)) / pxs;
+    } else if (ok && nfix > 0 && esum > 0) {   /* T5: the fixed ones share what the empty siblings leave */
+        for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n && !gy__tn_empty(c)) gy__c.tn[c].w = gy__c.tn[c].w * (1 - esum) / fsum;
     } else if (ok && nfix > 0) {
         for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (c != n) gy__c.tn[c].w /= fsum;
     } else if (nb >= 0 && P->arr >= 4 && gy__c.tunlink_prop && N->w < 1) {   /* T2: the loader's re-place out of an automatic
@@ -7741,6 +7914,7 @@ GY__SMALL static void gy__tn_unlink(int n) {
     }
     gy__c.tleaf_stale = 1;
     gy__tn_shares(p);
+    gy__tn_emp_up(p);                          /* T5 */
     if (fz) gy__c.tfocus = gy__first_leaf(p);
     if (zz) gy__c.tzoom = fz ? gy__c.tfocus : -1;
 }
@@ -7754,6 +7928,7 @@ GY__SMALL GY__FN void gy__tn_replace(int old, int n) {
         if (O->next >= 0) gy__c.tn[O->next].prev = n; else gy__c.tn[p].last = n;
     } else { int *slot = gy__tn_root_slot(old); if (slot) *slot = n; }
     O->parent = O->prev = O->next = -1;
+    if (O->reg) { N->reg = O->reg; O->reg = 0; }   /* T5 (2.6): the region tag moves with the place (up on a wrap, down on a norm) */
     gy__c.tleaf_stale = 1;
 }
 /* a new container (arrangement arr) takes n's place and share; n and nl (unlinked, allocated by the caller
@@ -7781,6 +7956,7 @@ GY__SMALL static void gy__tn_norm(int n) {
             gy__tn_replace(n, k);
             gy__tn_free(n);
             if (p >= 0) gy__tn_shares(p);
+            gy__tn_emp_up(p);                  /* T5 */
         }
         n = p;
     }
@@ -7899,8 +8075,99 @@ static int gy__first_leaf(int n) {
     }
     return n;
 }
-/* T4: n is a used, shown leaf of the docked tree */
-static int gy__tleaf_ok(int n) { return n >= 0 && n < GY__TNODES && gy__c.tn[n].used && gy__c.tn[n].leaf && gy__in_tree(n) && gy__tn_shown(n); }
+/* --- T5 (plans/t5.md 2.3): empty slots and regions. With no template (nslots 0) every test below is one load
+   and a branch, and every walk is G2's */
+static int gy__tn_empty(int n) { return gy__c.nslots ? gy__c.tn[n].emp : 0; }   /* no tile under n (an empty slot, or all-empty kids) */
+static int gy__tn_emp_of(int n) {              /* n's own value from its children's cached ones */
+    const gy__tnode *t = &gy__c.tn[n];
+    int c;
+    if (t->leaf) return t->ntabs == 0 && t->slot;
+    if (t->nkids <= 0) return 0;
+    for (c = t->first; c >= 0; c = gy__c.tn[c].next) if (!gy__c.tn[c].emp) return 0;
+    return 1;
+}
+/* refresh emp from n up to the root (at most the depth); called where a slot leaf's tab count crosses 0
+   and after every structural change, on the parent */
+static void gy__tn_emp_up(int n) {
+    if (!gy__c.nslots) return;
+    for (; n >= 0 && n < GY__TNODES && gy__c.tn[n].used; n = gy__c.tn[n].parent) gy__c.tn[n].emp = (unsigned char)gy__tn_emp_of(n);
+}
+static void gy__tn_emp_all(int n) {            /* post-order over n's subtree */
+    int c;
+    if (!gy__c.nslots || n < 0) return;
+    for (c = gy__c.tn[n].first; c >= 0; c = gy__c.tn[c].next) gy__tn_emp_all(c);
+    gy__c.tn[n].emp = (unsigned char)gy__tn_emp_of(n);
+}
+static int gy__tn_vis(int n) { return n >= 0 && gy__tn_shown(n) && !gy__tn_empty(n); }   /* "visible": shown and not empty */
+/* the first visible leaf under n in pre-order (G2's gy__first_leaf, skipping empty children), -1 when none */
+static int gy__first_vis(int n) {
+    if (!gy__c.nslots || n < 0) return gy__first_leaf(n);
+    if (gy__c.tn[n].emp) return -1;
+    while (n >= 0 && !gy__c.tn[n].leaf) {
+        int c;
+        if (GY__HIDES(n) || gy__c.tn[n].arr >= 4) { n = gy__first_leaf(n); break; }   /* never holds a slot (check 32) */
+        for (c = gy__c.tn[n].first; c >= 0 && gy__c.tn[c].emp; c = gy__c.tn[c].next) {}
+        n = c;
+    }
+    return n;
+}
+/* the index of the next child of container c after index j that is not empty, -1 none (no template: j + 1) */
+static int gy__vis_next(int c, int j) {
+    int k, i;
+    if (!gy__c.nslots) return j + 1 < gy__c.tn[c].nkids ? j + 1 : -1;
+    for (k = gy__c.tn[c].first, i = 0; k >= 0; k = gy__c.tn[k].next, i++) if (i > j && !gy__c.tn[k].emp) return i;
+    return -1;
+}
+static int gy__vis_prev(int c, int j) {        /* the previous one, -1 none */
+    int k, i, r = -1;
+    if (!gy__c.nslots) return j - 1;
+    for (k = gy__c.tn[c].first, i = 0; k >= 0 && i < j; k = gy__c.tn[k].next, i++) if (!gy__c.tn[k].emp) r = i;
+    return r;
+}
+static int gy__slot_of(const char *name) { int i; if (!name || !name[0]) return 0; for (i = 0; i < gy__c.nslots; i++) if (gy__streq(gy__c.slotn[i], name)) return i + 1; return 0; }
+static int gy__reg_of(const char *name) { int i; if (!name || !name[0]) return 0; for (i = 0; i < gy__c.nregs; i++) if (gy__streq(gy__c.regn[i], name)) return i + 1; return 0; }
+static int gy__slot_leaf(int s) {              /* the tree leaf that is slot s, -1 none */
+    int n;
+    if (s <= 0) return -1;
+    for (n = 0; n < GY__TNODES; n++) if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__c.tn[n].slot == s && gy__in_tree(n)) return n;
+    return -1;
+}
+static int gy__tn_reg(int n) { for (; n >= 0; n = gy__c.tn[n].parent) if (gy__c.tn[n].reg) return gy__c.tn[n].reg; return 0; }
+static int gy__t_reg(int t) { return gy__c.nregs && gy__c.tl[t].rreg[0] ? gy__reg_of(gy__c.tl[t].rreg) : 0; }   /* tile t's region rule (0 none) */
+/* the region gate: may tile t be in node n (a leaf, or the container a new leaf is linked into)? Quiet */
+static int gy__may_land(int t, int n) {
+    int r = gy__t_reg(t);
+    if (!r) return 1;
+    if (n < 0 || !gy__in_tree(n)) return 0;    /* T4: a region tile never floats */
+    return gy__tn_reg(n) == r;
+}
+/* "Locked: <shown name> stays in <region>" for 2 s; 0 */
+GY__SMALL static int gy__refuse_reg(int t) {
+    char nm[GY__NAME_MAX + 1];
+    int r = gy__t_reg(t);
+    gy__memcpy(nm, gy__c.tl[t].name, gy__c.tl[t].nshow); nm[gy__c.tl[t].nshow] = 0;
+    gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s stays in %s", nm, r ? gy__c.regn[r - 1] : "its region");
+    gy__c.lock_t = gy__c.now;
+    gy_animate(2000);
+    return 0;
+}
+/* every tile of leaf a may land in leaf b and every tile of b in a (a swap); *who: the first that may not */
+static int gy__reg_swap_ok(int a, int b, int *who) {
+    int k;
+    if (!gy__c.nregs) return 1;
+    for (k = 0; k < gy__c.tn[a].ntabs; k++) if (!gy__may_land(gy__c.tn[a].tabs[k], b)) { *who = gy__c.tn[a].tabs[k]; return 0; }
+    for (k = 0; k < gy__c.tn[b].ntabs; k++) if (!gy__may_land(gy__c.tn[b].tabs[k], a)) { *who = gy__c.tn[b].tabs[k]; return 0; }
+    return 1;
+}
+static int gy__sub_slot(int n) {               /* n's subtree holds a slot leaf */
+    int c;
+    if (!gy__c.nslots || n < 0) return 0;
+    if (gy__c.tn[n].leaf) return gy__c.tn[n].slot != 0;
+    for (c = gy__c.tn[n].first; c >= 0; c = gy__c.tn[c].next) if (gy__sub_slot(c)) return 1;
+    return 0;
+}
+/* T4: n is a used, shown leaf of the docked tree (T5: and not an empty slot) */
+static int gy__tleaf_ok(int n) { return n >= 0 && n < GY__TNODES && gy__c.tn[n].used && gy__c.tn[n].leaf && gy__in_tree(n) && gy__tn_vis(n); }
 /* the focused tree leaf, where tree actions and new tiles start: tfocus when it is a tree leaf, else (T4)
    tfocus_tree, else the first leaf (-1: the tree is empty). Without overlays: today's tfocus rule */
 static int gy__tree_leaf(void) {
@@ -7908,16 +8175,16 @@ static int gy__tree_leaf(void) {
 #ifndef GUICY_NO_OVERLAY
     if (gy__tleaf_ok(gy__c.tfocus_tree)) return gy__c.tfocus_tree;
 #endif
-    return gy__first_leaf(gy__c.troot);
+    return gy__first_vis(gy__c.troot);         /* T5: -1 when no tree leaf is visible */
 }
 #ifndef GUICY_NO_OVERLAY
 /* T4: an overlay that had the focus hides or goes: the tree's last focused leaf, else the first, else -1 */
-static void gy__tfocus_off(void) { gy__c.tfocus = gy__tleaf_ok(gy__c.tfocus_tree) ? gy__c.tfocus_tree : gy__c.troot >= 0 ? gy__first_leaf(gy__c.troot) : -1; }
+static void gy__tfocus_off(void) { gy__c.tfocus = gy__tleaf_ok(gy__c.tfocus_tree) ? gy__c.tfocus_tree : gy__c.troot >= 0 ? gy__first_vis(gy__c.troot) : -1; }
 /* T4: tfocus_tree follows a tfocus on a tree leaf; a stale one moves to the first leaf (-1 only with no tree) */
 static void gy__tft_sync(void) {
     int f = gy__c.tfocus, g = gy__c.tfocus_tree;
-    if (f >= 0 && f < GY__TNODES && gy__c.tn[f].used && gy__c.tn[f].leaf && gy__in_tree(f)) gy__c.tfocus_tree = f;
-    else if (!(g >= 0 && g < GY__TNODES && gy__c.tn[g].used && gy__c.tn[g].leaf && gy__in_tree(g))) gy__c.tfocus_tree = gy__c.troot >= 0 ? gy__first_leaf(gy__c.troot) : -1;
+    if (f >= 0 && f < GY__TNODES && gy__c.tn[f].used && gy__c.tn[f].leaf && gy__in_tree(f) && !gy__tn_empty(f)) gy__c.tfocus_tree = f;
+    else if (!(g >= 0 && g < GY__TNODES && gy__c.tn[g].used && gy__c.tn[g].leaf && gy__in_tree(g) && !gy__tn_empty(g))) gy__c.tfocus_tree = gy__c.troot >= 0 ? gy__first_vis(gy__c.troot) : -1;
 }
 #else
 #define gy__tft_sync() ((void)0)
@@ -8035,6 +8302,11 @@ GY__SMALL static int gy__refuse_txt(const char *s, const char *end) {
     gy_animate(2000);
     return 0;
 }
+/* T5 (R.3 d): a gate's owner for "tile t would leave its region" */
+#define GY__OREG(t) (-16 - (t))
+GY__SMALL static int gy__refuse_reg(int t);
+GY__SMALL static int gy__refuse(int n);
+GY__SMALL static int gy__refuse_own(int o) { return o <= -16 ? gy__refuse_reg(-16 - o) : gy__refuse(o); }
 /* a refusal: nothing changes; "Locked: <name>" for 2 s */
 GY__SMALL static int gy__refuse(int n) {
     int l = gy__first_leaf(n);
@@ -8051,7 +8323,7 @@ static int gy__may(int n, int flags) { return gy__may_q(n, flags) || gy__refuse(
 /* may the user move divider i of container p (between children i and i + 1)? Not when either side
    holds a locked size on p's axis */
 GY__SMALL static int gy__may_div(int p, int i) {
-    int a = gy__tn_kid(p, i), b = gy__tn_kid(p, i + 1), ax = GY__AR(p);
+    int a = gy__tn_kid(p, i), b = gy__vis_next(p, i) >= 0 ? gy__tn_kid(p, gy__vis_next(p, i)) : gy__tn_kid(p, i + 1), ax = GY__AR(p);   /* T5: the next visible child (i + 1 with no empty slot) */
     if (gy__c.layout_lock || GY__FIXA(a, ax) > 0) return gy__refuse(a);
     if (GY__FIXA(b, ax) > 0) return gy__refuse(b);
     return 1;
@@ -8091,13 +8363,15 @@ static int gy__tneed_auto(int n, int dir);
 static int gy__tneed(int n, int dir) {
     gy__tnode *t = &gy__c.tn[n];
     int c, v = 0;
+    if (gy__tn_empty(n)) return 0;             /* T5: an empty slot (or all-empty branch) needs nothing */
     if (t->leaf) return gy__maxi(dir == GY_H ? GY__TILE_MIN_W : GY__TILE_MIN_H, (int)(gy__fix(n, dir) * gy__c.scale + 0.5f));
 #if GY__AUTO
     if (t->arr >= 4) return gy__tneed_auto(n, dir);
 #endif
     if (!GY__HIDES(n) && GY__AR(n) == dir) {
-        for (c = t->first; c >= 0; c = gy__c.tn[c].next) v += GY__KNEED(n, c, dir);
-        return v + (t->nkids - 1) * GY__S.split;
+        int mv = 0;
+        for (c = t->first; c >= 0; c = gy__c.tn[c].next) if (!gy__tn_empty(c)) { v += GY__KNEED(n, c, dir); mv++; }
+        return v + (mv - 1) * GY__TSPLIT;      /* T5: the visible children (all of them without a template) */
     }
     for (c = t->first; c >= 0; c = gy__c.tn[c].next) v = gy__maxi(v, gy__tneed(c, dir));
     if (dir == GY_V && t->arr == GY_ARR_TABBED) v += GY__TITLE_H;
@@ -8106,6 +8380,7 @@ static int gy__tneed(int n, int dir) {
 }
 
 static gy__ir gy__tile_area(void);
+static gy__ir gy__t5_cut(gy__ir a, int *cw, int *ch);
 /* too small for the locked sizes: GUICy's own zoom goes down, in 5 % steps, to 75 % (applied at the
    next gy_begin); below that the locked sizes give way in proportion. Growing undoes both. */
 /* does the need fit at fit zoom z (the rounding below says z or more)? The need is measured at z's own
@@ -8113,6 +8388,7 @@ static gy__ir gy__tile_area(void);
    85 % and 85 % for 80 % on every frame. dw, dh: the docks' px today, scaled (a dock is cut while drawing) */
 GY__SMALL static int gy__fit_at(float z, float fz, int dw, int dh, int ud) {
     gy__sizes keep = gy__c.rs;
+    unsigned g0 = gy__c.tgen;                  /* T5: the resolve below is a trial, not a size change */
     float s0 = gy__c.scale, q;
     int nw, nh, aw, ah;
 #ifdef GUICY_TILING_FULL
@@ -8125,7 +8401,7 @@ GY__SMALL static int gy__fit_at(float z, float fz, int dw, int dh, int ud) {
     dw = (int)((float)dw * z / fz + 0.5f); dh = (int)((float)dh * z / fz + 0.5f);
     nw = dw + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_H) : GY__S.row_h); nh = dh + (gy__c.troot >= 0 ? gy__tneed(gy__c.troot, GY_V) : GY__S.row_h);
     aw = gy__c.w - GY__S.pad; ah = gy__c.h - GY__S.pad;
-    gy__c.scale = s0; gy__c.rs = keep;
+    gy__c.scale = s0; gy__c.rs = keep; gy__c.tgen = g0;
 #ifdef GUICY_TILING_FULL
     gy__c.udrop = ud0;
 #endif
@@ -8144,6 +8420,10 @@ GY__SMALL static int gy__tiles_fit_calc(float *pf, float *pg, int *lw, int *lh, 
         dh += GY__S.title * ((gy__c.ah_sides >> GY_SIDE_TOP & 1) + (gy__c.ah_sides >> GY_SIDE_BOTTOM & 1));
     }
 #endif
+    {   int cw, ch;                            /* T5: the outer gaps and the closed strip, counted as the docks are */
+        (void)gy__t5_cut(A, &cw, &ch);
+        dw += cw; dh += ch;
+    }
 #ifdef GUICY_TILING_FULL
     int ud0 = gy__c.udrop;
     gy__c.udrop = 0;                           /* round 1: with the user sizes */
@@ -8206,10 +8486,49 @@ static int gy__tfix_px(int c, float f, float k, int last_all, int room, int sofa
 #if GY__AUTO
 static void gy__tlayout_auto(int n, gy__ir r);
 #endif
+static void gy__tlayout(int n, gy__ir r);
+/* T5 (2.7): an H/V container with an empty child. 0: every child is visible (G2's arithmetic, the caller's).
+   An empty child gets {0,0,0,0} and keeps its share; mv == 1: the visible one gets r whole; mv >= 2: G2's
+   m >= 3 formula over the visible ones, always U-normalised */
+GY__SMALL static int gy__tlayout_emp(int n, gy__ir r, float k, int ax, int s) {
+    gy__tnode *t = &gy__c.tn[n];
+    int c, mv = 0, H = ax == GY_H, avail, room, nf = 0, sumF = 0, fr, x = H ? r.x : r.y, lastU = -1, lastV = -1;
+    float U = 0, S = 0;
+    for (c = t->first; c >= 0; c = gy__c.tn[c].next) if (!gy__c.tn[c].emp) { mv++; lastV = c; }
+    if (mv == t->nkids) return 0;
+    if (mv <= 1) {
+        for (c = t->first; c >= 0; c = gy__c.tn[c].next) if (c == lastV) gy__tlayout(c, r); else gy__tlayout_zero(c);
+        return 1;
+    }
+    avail = (H ? r.w : r.h) - (mv - 1) * s; room = gy__maxi(0, avail);
+    for (c = t->first; c >= 0; c = gy__c.tn[c].next) {
+        if (gy__c.tn[c].emp) continue;
+        if (GY__KFIX(n, c, ax) > 0) nf++; else { U += gy__c.tn[c].w; lastU = c; }
+    }
+    for (c = t->first; c >= 0; c = gy__c.tn[c].next) { float f; if (gy__c.tn[c].emp) continue; f = GY__KFIX(n, c, ax); if (f > 0) sumF += gy__tfix_px(c, f, k, nf == mv && c == lastV, room, sumF); }
+    fr = gy__maxi(0, avail - sumF);
+    sumF = 0;
+    for (c = t->first; c >= 0; c = gy__c.tn[c].next) {
+        float f;
+        int wpx;
+        if (gy__c.tn[c].emp) { gy__tlayout_zero(c); continue; }
+        f = GY__KFIX(n, c, ax);
+        if (f > 0) { wpx = gy__tfix_px(c, f, k, nf == mv && c == lastV, room, sumF); sumF += wpx; }
+        else {
+            int a0 = U > 0 ? (int)((float)fr * S / U) : 0, a1;
+            S += gy__c.tn[c].w;
+            a1 = c == lastU ? fr : U > 0 ? (int)((float)fr * S / U) : 0;
+            wpx = gy__maxi(0, a1 - a0);
+        }
+        if (H) gy__tlayout(c, (gy__ir){ x, r.y, wpx, r.h }); else gy__tlayout(c, (gy__ir){ r.x, x, r.w, wpx });
+        x += wpx + s;
+    }
+    return 1;
+}
 static void gy__tlayout(int n, gy__ir r) {
     gy__tnode *t = &gy__c.tn[n];
     float k = gy__c.scale * (gy__c.giveway > 0 ? gy__c.giveway : 1);
-    int c, i, ax = GY__AR(n), H = ax == GY_H, s = GY__S.split;
+    int c, i, ax = GY__AR(n), H = ax == GY_H, s = GY__TSPLIT;
     t->r = t->body = r;
     t->fb = 0;                                 /* T2: only an automatic container's layout sets it */
     if (t->leaf) return;
@@ -8222,6 +8541,7 @@ static void gy__tlayout(int n, gy__ir r) {
         for (c = t->first, i = 0; c >= 0; c = gy__c.tn[c].next, i++) if (i == t->active) gy__tlayout(c, t->body); else gy__tlayout_zero(c);
         return;
     }
+    if (gy__c.nslots && gy__tlayout_emp(n, r, k, ax, s)) return;   /* T5 (2.7): a container with an empty child */
     if (t->nkids == 2) {                       /* two children: the old arithmetic, to the bit */
         int a = t->first, b = t->last, avail = (H ? r.w : r.h) - s, aw;
         float fa = GY__KFIX(n, a, ax), fb = fa > 0 ? 0 : GY__KFIX(n, b, ax);   /* a locked size holds its px */
@@ -8337,7 +8657,7 @@ GY__SMALL GY__FN void gy__lay_auto(int arr, int m, gy__ir a, const gy__lp *p, gy
 GY__SMALL static int gy__tspan(int n, int ax, int L, int ci) {
     gy__tnode *t = &gy__c.tn[n];
     float k = gy__c.scale * (gy__c.giveway > 0 ? gy__c.giveway : 1), U = 0, S = 0;
-    int c, i, s = GY__S.split, m = t->nkids;
+    int c, i, s = GY__TSPLIT, m = t->nkids;
     if (m == 2) {
         int a = t->first, b = t->last, avail = L - s, aw;
         float fa = GY__KFIX(n, a, ax), fb = fa > 0 ? 0 : GY__KFIX(n, b, ax);
@@ -8387,7 +8707,7 @@ static int gy__pin_t(int n, int i, int c, int ax, gy__ir r) {
 }
 static void gy__tlayout_auto(int n, gy__ir r) {
     gy__tnode *t = &gy__c.tn[n];
-    int c, i, s = GY__S.split, np = 0, q = 0, lastp = -1, fi[GY__TILEMAX], j;
+    int c, i, s = GY__TSPLIT, np = 0, q = 0, lastp = -1, fi[GY__TILEMAX], j;
     gy__ir R = r, out[GY__TILEMAX];
     gy__lp lp;
     t->fb = 0;
@@ -8425,7 +8745,7 @@ static void gy__tlayout_auto(int n, gy__ir r) {
    fallback's (the biggest free child, plus its strip on GY_V): the same for all five arrangements */
 static int gy__tneed_auto(int n, int dir) {
     gy__tnode *t = &gy__c.tn[n];
-    int c, along = 0, across = 0, fr = 0, q = 0, s = GY__S.split;
+    int c, along = 0, across = 0, fr = 0, q = 0, s = GY__TSPLIT;
     for (c = t->first; c >= 0; c = gy__c.tn[c].next) {
         int v = gy__tneed(c, dir);
         if (gy__pinned(c)) {
@@ -8452,12 +8772,30 @@ GY__SMALL static void gy__ah_shrink(gy__ir *a) {   /* T4: each edge with an auto
     if (m >> GY_SIDE_BOTTOM & 1) a->h -= T;
 }
 #endif
-static gy__ir gy__tile_area(void) {           /* the tiles' area: the base, less T4's strips (T5 starts from this one) */
+/* T5 (2.8): what T5 takes off the area left by the docks (P1) and the auto-hide strips (T4): the outer gap
+   on every side, then the closed strip's row and, while a banner shows, the part of the strip that would
+   sit under the banner. cw, ch: the px taken on each axis (0, 0 with gaps 0 and no strip) */
+static gy__ir gy__t5_cut(gy__ir a, int *cw, int *ch) {
+    int go = GY__S.tgap_out, h0;
+    a.x += go; a.y += go; a.w -= 2 * go; a.h -= 2 * go;
+    h0 = a.h;
+    if (gy__cstrip_on()) {
+        a.h -= GY__TITLE_H + GY__TSPLIT;       /* the strip's row and one gap above it */
+        if (gy__c.banner[0]) {                 /* the banner's rect: {0, h - bh, w, bh} (gy_end) */
+            int bh = gy__lineh() + 2 * GY__S.inset, over = a.y + a.h + GY__TSPLIT + GY__TITLE_H - (gy__c.h - bh);
+            if (over > 0) a.h -= over;         /* lift the strip clear of it, no more */
+        }
+    }
+    if (cw) *cw = 2 * go;
+    if (ch) *ch = 2 * go + (h0 - a.h);
+    return a;
+}
+static gy__ir gy__tile_area(void) {           /* the tiles' area: the base, less T4's strips, less T5's gaps and closed strip */
     gy__ir a = gy__tile_base();
 #ifndef GUICY_NO_OVERLAY
     if (gy__c.ah_sides) gy__ah_shrink(&a);
 #endif
-    return a;
+    return gy__t5_cut(a, NULL, NULL);
 }
 
 /* how far the worst shown tile is under the minimum size, in px (0: every tile fits), after a fresh
@@ -8470,7 +8808,7 @@ static int gy__tiles_short(void) {
     gy__tlayout(gy__c.troot, gy__tile_area());
     for (n = 0; n < GY__TNODES; n++) {
         gy__tnode *t = &gy__c.tn[n];
-        if (!t->used || !t->leaf || !gy__tn_shown(n) || !gy__in_tree(n)) continue;   /* T4: a float's stale r never counts */
+        if (!t->used || !t->leaf || !gy__tn_shown(n) || !gy__in_tree(n) || gy__tn_empty(n)) continue;   /* T4: a float's stale r never counts; T5: nor an empty slot */
         worst = gy__maxi(worst, gy__maxi(GY__TILE_MIN_W - t->r.w, GY__TILE_MIN_H - t->r.h));
     }
     return worst;
@@ -8540,6 +8878,11 @@ GY__SMALL static int gy__may_arrange(int p, int arr, int mi, int nm, int pm, int
     int oa = P->arr, om = P->mirror, on = P->nmaster, op = P->mpm, oact = P->active, ok, c;
     if (gy__c.layout_lock) return loud ? gy__refuse(-1) : 0;
     if (arr < 0 || arr > GY__ARR_TOP || nm < 0 || nm > 63 || pm < 100 || pm > 900) return 0;
+    if ((arr == GY_ARR_TABBED || arr == GY_ARR_STACKED || arr >= 4) && gy__sub_slot(p)) {   /* T5 (2.7): no slot under a hider or an automatic node */
+        gy__set_error("a container with a slot can't be tabbed or arranged", NULL);
+        if (loud) { gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Can't arrange: a slot is inside"); gy__c.lock_t = gy__c.now; gy_animate(2000); }
+        return 0;
+    }
     if (arr == GY_ARR_TABBED || arr == GY_ARR_STACKED)   /* G2's hider rule: nothing locked under a hider */
         for (c = P->first; c >= 0; c = gy__c.tn[c].next) if (gy__sub_lock(c) & GY__NO_HIDER) return loud ? gy__refuse(c) : 0;
 #ifdef GUICY_TESTS
@@ -8562,11 +8905,11 @@ static int gy__side_leaf(int n) {
 }
 /* a rect can be split when both halves, on its longer side, keep the minimum tile size */
 static int gy__rect_can_split(gy__ir r) {
-    if (r.w >= r.h) return (r.w - GY__S.split) / 2 >= GY__TILE_MIN_W && r.h >= GY__TILE_MIN_H;
-    return (r.h - GY__S.split) / 2 >= GY__TILE_MIN_H && r.w >= GY__TILE_MIN_W;
+    if (r.w >= r.h) return (r.w - GY__TSPLIT) / 2 >= GY__TILE_MIN_W && r.h >= GY__TILE_MIN_H;
+    return (r.h - GY__TSPLIT) / 2 >= GY__TILE_MIN_H && r.w >= GY__TILE_MIN_W;
 }
 static int gy__tile_can_split(int n) {
-    if ((GY__PLOCK(n) & (GY_LOCK_MOVE | GY_LOCK_SPLIT)) || gy__side_leaf(n) || !gy__tn_shown(n)) return 0;   /* a locked tile or side panel is never split */
+    if ((GY__PLOCK(n) & (GY_LOCK_MOVE | GY_LOCK_SPLIT)) || gy__side_leaf(n) || !gy__tn_vis(n)) return 0;   /* T5: never an empty slot */   /* a locked tile or side panel is never split */
     return gy__rect_can_split(gy__c.tn[n].r);
 }
 /* where a new tile t splits off when leaf is the candidate: the leaf itself, or, for a MOVE, SIZE or
@@ -8589,12 +8932,12 @@ static const char *gy__tshown(int t) {          /* tile t's shown name (up to "#
     gy__memcpy(b, gy__c.tl[t].name, gy__c.tl[t].nshow); b[gy__c.tl[t].nshow] = 0;
     return b;
 }
-static void gy__tab_add(int n, int t) { gy__tnode *L = &gy__c.tn[n]; L->tabs[L->ntabs++] = t; gy__c.tleaf_stale = 1; }
+static void gy__tab_add(int n, int t) { gy__tnode *L = &gy__c.tn[n]; L->tabs[L->ntabs++] = t; gy__c.tleaf_stale = 1; if (L->ntabs == 1 && L->slot) gy__tn_emp_up(n); }   /* T5: a slot fills */
 
 /* the share of the window a side tile's rule asks for, on axis dir (a quarter without a size) */
 static float gy__rule_share(int t, int dir) {
     gy__ir A = gy__tile_area();
-    float want = (dir == GY_H ? gy__c.tl[t].rw : gy__c.tl[t].rh) * gy__c.scale, ext = (float)((dir == GY_H ? A.w : A.h) - GY__S.split);
+    float want = (dir == GY_H ? gy__c.tl[t].rw : gy__c.tl[t].rh) * gy__c.scale, ext = (float)((dir == GY_H ? A.w : A.h) - GY__TSPLIT);
     return want > 0 ? gy__clampf(want / ext, 0.1f, 0.9f) : 0.25f;
 }
 /* the whole tree gets a new neighbour: tile t's leaf first (left/top) or last, ratio for the first side */
@@ -8621,7 +8964,9 @@ static void gy__tile_insert_in(int t);
    a tile that found no room holds no pin */
 static int gy__drop_commit(int t, int L, int zone, const gy__ir *shown, int how);
 static int gy__side_zone(int side);
+static int gy__slot_place(int t);
 GY__SMALL static void gy__tile_insert(int t) {
+    gy__c.uplace = t; if (gy__slot_place(t)) { gy__c.uplace = -1; return; } gy__c.uplace = -1;   /* T5: a slot rule first of all */
     if (gy__c.presel_leaf >= 0 && gy__c.troot >= 0 && !gy__c.tl[t].side && !gy__c.tl[t].tab_of[0]) {   /* T1: a valid preselection */
         int L = gy__c.presel_leaf, z = gy__side_zone(gy__c.presel_side);
         gy__ir r = gy__c.presel_r;
@@ -8635,8 +8980,42 @@ GY__SMALL static void gy__tile_insert(int t) {
 #else
 #define GY__TINS_FN static void gy__tile_insert
 #endif
+static void gy__t5_focus_new(int L) {          /* T5: no focused leaf yet (a template of empty slots): L takes it, as a first tile does */
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.ofocus < 0) gy__c.tfocus = L;
+    gy__c.tfocus_tree = L;
+#else
+    gy__c.tfocus = L;
+#endif
+}
+/* T5 (2.6 step 1): tile t into its slot rule's leaf, as its last tab; 1: pushed */
+GY__SMALL static int gy__slot_place(int t) {
+    int s = gy__c.tl[t].rslot[0] ? gy__slot_of(gy__c.tl[t].rslot) : 0, L = s ? gy__slot_leaf(s) : -1, e;
+    if (L < 0 || !gy__may_land(t, L)) return 0;
+    e = gy__c.tn[L].ntabs == 0;
+    if (!e && !gy__may_stack(L, t, GY__TABS_AUTO)) return 0;   /* G2's TABS tests both ways and the 8-tab rule */
+    gy__tab_add(L, t);
+    if (e) gy__c.tn[L].active = 0;
+    gy__c.tgen++;
+    gy__tlayout(gy__c.troot, gy__tile_area());
+    if (gy__c.tfocus < 0) gy__t5_focus_new(L);   /* the first visible leaf of a template takes the focus */
+    return 1;
+}
+/* T5 (2.6 step 5): the first empty slot in pre-order that t may land in, -1 none */
+static int gy__first_empty_slot(int n, int t) {
+    int c, k;
+    if (n < 0) return -1;
+    if (gy__c.tn[n].leaf) return gy__c.tn[n].slot && gy__c.tn[n].ntabs == 0 && gy__may_land(t, n) ? n : -1;
+    for (c = gy__c.tn[n].first; c >= 0; c = gy__c.tn[c].next) if ((k = gy__first_empty_slot(c, t)) >= 0) return k;
+    return -1;
+}
+static int gy__side_ok(int t) { int r = gy__t_reg(t); return !r || (gy__c.troot >= 0 && gy__tn_reg(gy__c.troot) == r); }   /* T5: a side wrap stays in t's region */
 GY__SMALL GY__TINS_FN(int t) {
-    int leaf = gy__tree_leaf(), nl, target;    /* T4: the focused tree leaf (never a float's) */
+    int leaf = gy__tree_leaf(), nl, target;    /* T4: the focused tree leaf (never a float's; T5: -1 when none is visible) */
+    unsigned g0 = gy__c.tgen;
+#ifndef GUICY_TILING_FULL
+    if (gy__slot_place(t)) return;             /* T5: a slot rule first of all (full: in the wrapper, before the preselection) */
+#endif
     gy__c.tgen++;                              /* T1: the drop cache's generation */
     if (gy__c.troot < 0) {
         gy__c.troot = gy__tn_new(1);
@@ -8654,9 +9033,9 @@ GY__SMALL GY__TINS_FN(int t) {
         gy__tile *T = &gy__c.tl[t];
         if (T->tab_of[0]) {                    /* every lock check the other stacking paths make (g2.md 2.7) */
             int o = gy__tile_find(gy__hash(T->tab_of, 0x711E)), ol = o >= 0 ? gy__tile_leaf(o) : -1;
-            if (ol >= 0 && gy__in_tree(ol) && gy__may_stack(ol, t, GY__TABS_AUTO)) { gy__tab_add(ol, t); return; }   /* T4: never into a float */
+            if (ol >= 0 && gy__in_tree(ol) && gy__may_stack(ol, t, GY__TABS_AUTO) && gy__may_land(t, ol)) { gy__tab_add(ol, t); return; }   /* T4: never into a float */
         }
-        if (T->side) {
+        if (T->side && gy__side_ok(t)) {
             int first = T->side == GY_SIDE_LEFT || T->side == GY_SIDE_TOP, dir = T->side <= GY_SIDE_RIGHT ? GY_H : GY_V;
             float r = gy__rule_share(t, dir);
             if (gy__wrap_root(t, first, dir, first ? r : 1 - r)) return;
@@ -8665,8 +9044,8 @@ GY__SMALL GY__TINS_FN(int t) {
 #if GY__AUTO
     {   /* T2 (2.7 insert): into the focused leaf's automatic container (whatever its manual flag), or into a
            rule container: linked at the end, and the container's count rule applied at once */
-        int p = gy__c.tn[leaf].parent, ri = p >= 0 ? gy__crule_of(p) : -1, o;
-        if (p >= 0 && (gy__c.tn[p].arr >= 4 || (ri >= 0 && !gy__c.tn[p].manual && gy__c.tn[p].arr <= GY_ARR_V))
+        int p = leaf >= 0 ? gy__c.tn[leaf].parent : -1, ri = p >= 0 ? gy__crule_of(p) : -1, o;
+        if (p >= 0 && gy__may_land(t, p) && (gy__c.tn[p].arr >= 4 || (ri >= 0 && !gy__c.tn[p].manual && gy__c.tn[p].arr <= GY_ARR_V))
             && gy__c.tn[p].nkids < GY__TILEMAX && gy__may_insert_q(p, -1, GY__TLK(&gy__c.tl[t]), &o) && (nl = gy__tn_new(1)) >= 0) {
             int was = gy__c.tn[p].arr, wact = gy__c.tn[p].active, before = gy__tiles_short(), ch;
             gy__tab_add(nl, t);
@@ -8682,27 +9061,35 @@ GY__SMALL GY__TINS_FN(int t) {
     /* the focused leaf if it can be split, else a tab there if its stack has room, else the
        biggest shown leaf anywhere that can be split, else any shown stack with room; never a tile
        under the minimum size, never a ninth tab by itself */
-    target = gy__split_target(leaf, t);
+    target = leaf >= 0 && gy__may_land(t, leaf) ? gy__split_target(leaf, t) : -1;   /* T5: candidates are visible and in t's region */
+    if (target >= 0 && !gy__may_land(t, target)) target = -1;
     if (target < 0) {
         int n, best = -1, area = 0;
-        if (gy__may_stack(leaf, t, GY__TABS_AUTO) && !gy__side_leaf(leaf)) { gy__tab_add(leaf, t); return; }
+        if (leaf >= 0 && gy__may_land(t, leaf) && gy__may_stack(leaf, t, GY__TABS_AUTO) && !gy__side_leaf(leaf)) { gy__tab_add(leaf, t); return; }
         for (n = 0; n < GY__TNODES; n++)
-            if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__in_tree(n) && gy__split_target(n, t) >= 0 && gy__c.tn[n].r.w * gy__c.tn[n].r.h > area) { best = n; area = gy__c.tn[n].r.w * gy__c.tn[n].r.h; }
+            if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_vis(n) && gy__in_tree(n) && gy__may_land(t, n) && gy__split_target(n, t) >= 0 && gy__may_land(t, gy__split_target(n, t)) && gy__c.tn[n].r.w * gy__c.tn[n].r.h > area) { best = n; area = gy__c.tn[n].r.w * gy__c.tn[n].r.h; }
         if (best < 0) {
             for (n = 0; n < GY__TNODES; n++)
-                if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__in_tree(n) && gy__may_stack(n, t, GY__TABS_AUTO) && !gy__side_leaf(n)) { gy__tab_add(n, t); return; }
-            {   /* only side panels: beside the whole layout, opposite a lone side tile at its rule size */
+                if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_vis(n) && gy__in_tree(n) && gy__may_land(t, n) && gy__may_stack(n, t, GY__TABS_AUTO) && !gy__side_leaf(n)) { gy__tab_add(n, t); return; }
+            if (!gy__tn_empty(gy__c.troot) && gy__side_ok(t)) {   /* only side panels: beside the whole layout, opposite a lone side tile at its rule size */
                 int sl = gy__c.tn[gy__c.troot].leaf ? gy__side_leaf(gy__c.troot) : 0, first = sl == GY_SIDE_RIGHT || sl == GY_SIDE_BOTTOM;
                 int dir = sl ? (sl <= GY_SIDE_RIGHT ? GY_H : GY_V) : GY_H;
                 float r = sl ? gy__rule_share(gy__c.tn[gy__c.troot].tabs[0], dir) : 0.5f;
                 if (gy__wrap_root(t, first, dir, first ? 1 - r : r)) return;
             }
+            if (gy__c.nslots && (n = gy__first_empty_slot(gy__c.troot, t)) >= 0) {   /* T5 (2.6 step 5): an empty slot */
+                gy__tab_add(n, t); gy__c.tn[n].active = 0;
+                gy__tlayout(gy__c.troot, gy__tile_area());
+                if (gy__c.tfocus < 0) gy__t5_focus_new(n);
+                return;
+            }
             gy__set_error("GUICy: no room for another tile", gy__tshown(t));
+            gy__c.tgen = g0;                   /* T5: nothing changed (a failed insert costs no drop simulation) */
             return;
         }
         target = gy__split_target(best, t);
     }
-    if (gy__tn_free_count() < 2) { gy__set_error("GUICy: too many tiles", gy__tshown(t)); return; }
+    if (gy__tn_free_count() < 2) { gy__set_error("GUICy: too many tiles", gy__tshown(t)); gy__c.tgen = g0; return; }
     {
         int horiz = gy__c.tn[target].r.w >= gy__c.tn[target].r.h;
         nl = gy__tn_new(1);                    /* the new leaf first, then its container: the old index order */
@@ -8736,12 +9123,19 @@ GY__SMALL static void gy__tile_unplace(int t) {
         return;
     }
 #endif
+    if (L->slot) {                             /* T5 (2.6): an emptied slot leaf is kept (no unlink, no free, no norm) */
+        L->active = 0;
+        gy__tn_emp_up(leaf);
+        if (gy__c.tfocus == leaf) gy__c.tfocus = gy__first_vis(gy__c.troot);
+        gy__tlayout(gy__c.troot, gy__tile_area());
+        return;
+    }
     if (p < 0) { gy__tn_free(leaf); gy__c.troot = -1; gy__c.tfocus = -1; return; }
     sib = L->next >= 0 ? L->next : L->prev;
     gy__tn_unlink(leaf);
     gy__tn_free(leaf);
     gy__tn_norm(p);
-    if (gy__c.tfocus == leaf) gy__c.tfocus = gy__first_leaf(sib);
+    if (gy__c.tfocus == leaf) gy__c.tfocus = gy__c.nslots ? (gy__tn_vis(sib) ? gy__first_vis(sib) : gy__first_vis(gy__c.troot)) : gy__first_leaf(sib);   /* T5: a visible leaf */
     gy__tlayout(gy__c.troot, gy__tile_area());
 }
 static void gy__drop_cancel(void);
@@ -8789,12 +9183,64 @@ GY__SMALL static void gy__ovl_lock_fix(int t, int old_lock);
 GY__SMALL static void gy__ah_show(int o);
 GY__SMALL static void gy__sc_show(int o);
 #endif
+#ifdef GUICY_TESTS
+static uint64_t gy__test_room_h[GY__TILEMAX];  /* T5 (2.6): the room inputs at a tile's last "no room" (the missed-tgen guard) */
+static uint64_t gy__room_hash(void) {
+    uint64_t h = 0x9E3779B97F4A7C15ull;
+    int n, k;
+    for (n = 0; n < GY__TNODES; n++) {
+        const gy__tnode *T = &gy__c.tn[n];
+        uint32_t wb;
+        h = gy__mix(h, (uint64_t)T->used | (uint64_t)T->leaf << 1 | (uint64_t)(uint32_t)T->arr << 8 | (uint64_t)T->slot << 16 | (uint64_t)T->reg << 24);
+        if (!T->used) continue;
+        gy__memcpy(&wb, &T->w, 4);
+        h = gy__mix(h, (uint64_t)(uint32_t)T->parent << 32 | wb);
+        h = gy__mix(h, (uint64_t)(uint32_t)T->ntabs << 32 | (uint32_t)T->active);
+        for (k = 0; k < T->ntabs; k++) h = gy__mix(h, (uint64_t)(uint32_t)T->tabs[k]);
+    }
+    for (k = 0; k < gy__c.ntl; k++) {
+        const gy__tile *L = &gy__c.tl[k];
+        uint32_t a, b;
+        gy__memcpy(&a, &L->rw, 4); gy__memcpy(&b, &L->rh, 4);
+        h = gy__mix(h, (uint64_t)(uint32_t)L->lock | (uint64_t)(uint32_t)L->side << 8 | (uint64_t)(uint32_t)L->place << 16 | (uint64_t)L->hidden << 24);
+        h = gy__mix(h, (uint64_t)a << 32 | b);
+        h = gy__mix(h, gy__hash(L->tab_of, 1) ^ (uint64_t)gy__hash(L->rslot, 2) << 32);
+        h = gy__mix(h, gy__hash(L->rreg, 3));
+    }
+    {   uint32_t sc, gi, go;
+        gy__memcpy(&sc, &gy__c.scale, 4); gy__memcpy(&gi, &gy__c.gap_in, 4); gy__memcpy(&go, &gy__c.gap_out, 4);
+        h = gy__mix(h, (uint64_t)(uint32_t)gy__c.w << 32 | (uint32_t)gy__c.h);
+        h = gy__mix(h, (uint64_t)sc << 32 | gi);
+        h = gy__mix(h, (uint64_t)go << 32 | (uint32_t)gy__c.topt);
+        h = gy__mix(h, (uint64_t)(gy__c.banner[0] != 0) | (uint64_t)gy__cstrip_on() << 1 | (uint64_t)(uint32_t)gy__c.tfocus << 8 | (uint64_t)(uint32_t)gy__c.troot << 40);
+        h = gy__mix(h, (uint64_t)(uint32_t)gy__c.dock_area.w << 32 | (uint32_t)gy__c.dock_area.h);
+    }
+    return h;
+}
+#endif
 static void gy__tile_ensure(int t) {
     if (gy__tile_leaf(t) < 0 && !gy__c.tl[t].hidden) {
+        gy__tile *T = &gy__c.tl[t];
+        if (T->noroom && T->noroom == gy__c.tgen + 1 && T->noroom_f == gy__c.tfocus) {   /* T5 (2.6): nothing changed since "no room" */
+#ifdef GUICY_TESTS
+            if (gy__room_hash() == gy__test_room_h[t]) return;
+            gy__test_missed_tgen++;            /* a room input changed with no tgen bump: a missed site, retried */
+#else
+            return;
+#endif
+        }
+        T->noroom = 0;
         gy__tile_insert(t);
 #ifndef GUICY_NO_OVERLAY
         if (gy__c.tl[t].place && !gy__c.tl[t].from_load) gy__rule_lift(t);   /* T4: a FLOAT, SCRATCH or AUTOHIDE rule */
 #endif
+        if (gy__tile_leaf(t) < 0 && !T->hidden) {   /* T5: no room, remembered */
+            T->noroom = gy__c.tgen + 1; T->noroom_f = gy__c.tfocus;
+#ifdef GUICY_TESTS
+            gy__test_room_h[t] = gy__room_hash();
+#endif
+            return;
+        }
         if (gy__c.in_frame && gy__c.tlaid == gy__c.frames + 1) gy__ask(1);   /* the chrome was drawn (and hit-tested) from the
                                                   old tree: one more pass, so the frame settles even after a wake */
     }
@@ -8804,6 +9250,7 @@ GY__SMALL void gy_tile_open(const char *name) {
     int t;
     if (!gy__init() || (t = gy__tile_add(name)) < 0) return;
     gy__c.tl[t].hidden = 0; gy__c.tl[t].app_closed = 0;
+    if (gy__c.tl[t].ucl_order) { gy__c.tl[t].ucl_order = 0; gy__c.tgen++; }   /* T5: out of the strip and the ! list */
     gy__tile_ensure(t);
     gy__tft_sync();
     gy__ask(1);
@@ -8814,16 +9261,36 @@ GY__SMALL void gy_tile_close(const char *name) {
     gy__drop_cancel();                         /* T1: an app close ends a drag (nothing lands) */
     gy__tile_remove(t);
     gy__c.tl[t].hidden = 1; gy__c.tl[t].app_closed = 1;
+    if (gy__c.tl[t].ucl_order) { gy__c.tl[t].ucl_order = 0; gy__ask(1); }   /* T5: the app closed it: out of the strip and the ! list */
 #ifdef GUICY_TILING_FULL
     gy__c.tl[t].ulock = 0; gy__c.tl[t].uw = gy__c.tl[t].uh = 0;   /* a tile out of the tree holds no pin */
 #endif
     gy__tft_sync();
 }
 
+/* T5 (1.1): a rule whose slot lies outside its own region: the error, and the slot is ignored (the region wins) */
+GY__SMALL static void gy__rule_slot_check(int t) {
+    int s = gy__slot_of(gy__c.tl[t].rslot), r = gy__reg_of(gy__c.tl[t].rreg);
+    char m[128];
+    if (!s || !r || gy__c.slotreg[s - 1] == r) return;
+    gy__fmt(m, sizeof m, "gy_tile_rule: slot %s is outside region %s", gy__c.slotn[s - 1], gy__c.regn[r - 1]);
+    gy__set_error(m, NULL);
+}
+/* T5: copy a rule's slot or region name (31 bytes at most; longer: the error, and none) */
+GY__SMALL static void gy__rule_ident(char *dst, const char *src) {
+    int k = 0;
+    dst[0] = 0;
+    if (!src) return;
+    while (src[k] && k <= GY__IDENT) k++;
+    if (k > GY__IDENT) { gy__set_error("gy_tile_rule: a slot or region name is 31 bytes at most", NULL); return; }
+    gy__memcpy(dst, src, (size_t)k + 1);
+}
 GY__SMALL void gy_tile_rule(const char *name, gy_rule r) {
     int t, k, l;
     int old_lock;
+    gy__tile old;
     if (!gy__init() || (t = gy__tile_add(name)) < 0) return;
+    old = gy__c.tl[t];
     old_lock = gy__c.tl[t].lock;
 #ifndef GUICY_NO_OVERLAY
     gy__c.tl[t].place = r.place >= GY_PLACE_TREE && r.place <= GY_PLACE_AUTOHIDE ? r.place : 0;   /* T4: AUTOHIDE's side names only the edge */
@@ -8833,16 +9300,19 @@ GY__SMALL void gy_tile_rule(const char *name, gy_rule r) {
     gy__c.tl[t].side = r.side;
 #endif
     gy__c.tl[t].rw = r.w; gy__c.tl[t].rh = r.h; gy__c.tl[t].lock = r.lock;
-    gy__c.tgen++;
     for (k = 0; r.tab_of && r.tab_of[k] && k < 39; k++) gy__c.tl[t].tab_of[k] = r.tab_of[k];
     gy__c.tl[t].tab_of[k] = 0;
+    gy__rule_ident(gy__c.tl[t].rslot, r.slot); gy__rule_ident(gy__c.tl[t].rreg, r.region);   /* T5 */
+    gy__rule_slot_check(t);
+    if (gy__memcmp(&old, &gy__c.tl[t], sizeof old)) gy__c.tgen++;   /* T5 (critic P2 7): only a rule that changed bumps the generation */
 #ifndef GUICY_NO_OVERLAY
     gy__ovl_lock_fix(t, old_lock);             /* T4: a lock for a tile in an overlay first */
 #else
     (void)old_lock;
 #endif
     l = gy__tile_leaf(t);                      /* a new lock that its place breaks: placed again, as the loader does */
-    if (l >= 0 && gy__in_tree(l) && (((r.lock & GY__NO_HIDER) && gy__tn_under_hider(l)) || ((r.lock & GY_LOCK_TABS) && gy__c.tn[l].ntabs > 1))) {
+    if (l >= 0 && gy__in_tree(l) && (((r.lock & GY__NO_HIDER) && gy__tn_under_hider(l)) || ((r.lock & GY_LOCK_TABS) && gy__c.tn[l].ntabs > 1)
+                                     || !gy__may_land(t, l))) {   /* T5: and a region rule its place breaks */
         gy__tile_remove(t); gy__tile_insert(t);
     }
     gy__tft_sync();
@@ -8854,6 +9324,7 @@ void gy_layout_lock(int on) { if (gy__c.layout_lock != on) gy__c.tgen++; gy__c.l
 #ifdef GUICY_TILING_FULL
 static int gy__uclear_all(void);
 #endif
+static void gy__tmpl_build(void);              /* T5: the template's tree (below the loader) */
 GY__SMALL void gy_tiles_reset(void) {
     int i;
     if (!gy__init()) return;
@@ -8876,8 +9347,10 @@ GY__SMALL void gy_tiles_reset(void) {
     for (i = 0; i < GY__TNODES; i++) gy__c.tn[i].used = 0;
     gy__c.tleaf_stale = 1;
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = -1;
+    if (gy__c.tmpl[0]) gy__tmpl_build();       /* T5: the template first, then every open tile by its rule */
     for (i = 0; i < gy__c.ntl; i++) {
         gy__c.tl[i].hidden = gy__c.tl[i].app_closed;
+        gy__c.tl[i].ucl_order = 0; gy__c.tl[i].noroom = 0;   /* T5: the user's closed tiles come back */
         if (!gy__c.tl[i].hidden && gy__c.tl[i].seen >= 0) {
             gy__tile_insert(i);
 #ifndef GUICY_NO_OVERLAY
@@ -8886,6 +9359,144 @@ GY__SMALL void gy_tiles_reset(void) {
         }
     }
     gy__tft_sync();
+    gy__ask(1);
+}
+/* --- T5 (plans/t5.md 2.3, 2.8, 2.10): the user's closes and reopens, the closed strip's tiles, the dots --- */
+#ifdef GUICY_TILING_FULL
+static int gy__udrag(void);
+GY__SMALL static void gy__umsg(const char *a, const char *b);
+GY__SMALL static void gy__ubegin(void);
+GY__SMALL static void gy__uend(void);
+static void gy__ucancel(void);
+GY__SMALL static int gy__urefuse(int t);
+#endif
+static int gy__ucl_any(void) { int t; for (t = 0; t < gy__c.ntl; t++) if (gy__c.tl[t].ucl_order) return 1; return 0; }
+/* a closed-strip tile: closed by the user, and the app asked for it in this frame or the last one */
+static int gy__cl_ok(int t) { const gy__tile *T = &gy__c.tl[t]; return T->hidden && !T->app_closed && T->ucl_order && T->seen >= gy__c.frames - 1; }
+static int gy__cstrip_on(void) {               /* the closed strip is drawn this frame (live: gy__tile_area reads it) */
+    int t;
+    if (!(gy__c.topt & GY_TILES_CLOSED_STRIP)) return 0;
+    for (t = 0; t < gy__c.ntl; t++) if (gy__cl_ok(t)) return 1;
+    return 0;
+}
+/* the one place a USER close happens, gate included. menu 0: the close key (T4: a focused overlay's tab too);
+   menu 1: full's title menu Close (its own undo step and refusals) */
+GY__SMALL static int gy__user_close(int t, int menu) {
+    gy__tile *T;
+    int leaf = t >= 0 && t < gy__c.ntl ? gy__tile_leaf(t) : -1;
+    if (leaf < 0) return 0;
+    T = &gy__c.tl[t];
+    if ((GY__TLK(T) | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_CLOSE) {
+#ifdef GUICY_TILING_FULL
+        if (menu) return gy__c.layout_lock ? gy__refuse(-1) : gy__urefuse(t);
+        gy__ucancel();                         /* the key opened its step before the branch */
+#endif
+        (void)menu;
+        return gy__refuse(leaf);               /* main's key refusal, to the byte */
+    }
+#ifdef GUICY_TILING_FULL
+    if (menu) { if (gy__udrag()) { gy__umsg("Let go of the drag first", NULL); return 0; } gy__ubegin(); }
+#endif
+    gy__tile_remove(t);                        /* T1's real close (T4: the overlay branch inside it) */
+    T->hidden = 1; T->app_closed = 0; T->ucl_order = ++gy__c.ucl_next;   /* the dot is kept */
+    gy__c.tgen++;
+#ifdef GUICY_TILING_FULL
+    gy__uend();                                /* the key's step or the menu's own: one step */
+#endif
+    gy__ask(1);
+    return 1;
+}
+/* tile t is the focused, shown tile (its dot would clear at once) */
+static int gy__t_seen(int t) {
+    int f = gy__c.tfocus;
+    if (f < 0 || f >= GY__TNODES || !gy__c.tn[f].used || !gy__c.tn[f].leaf || !gy__c.tn[f].ntabs) return 0;
+    if (gy__c.tn[f].tabs[gy__c.tn[f].active] != t || gy__c.tl[t].hidden) return 0;
+#ifndef GUICY_NO_OVERLAY
+    if (!gy__in_tree(f)) { int o = gy__root_ovl(f); return o >= 0 && gy__c.ovl[o].shown; }
+#endif
+    return gy__tn_vis(f) && (gy__c.tzoom < 0 || gy__c.tzoom == f);
+}
+static void gy__att_seen(void) {               /* the focused, shown tile's dot goes (one more frame draws it gone) */
+    int f = gy__c.tfocus, t;
+    if (f < 0 || f >= GY__TNODES || !gy__c.tn[f].used || !gy__c.tn[f].leaf || !gy__c.tn[f].ntabs) return;
+    t = gy__c.tn[f].tabs[gy__c.tn[f].active];
+    if (gy__c.tl[t].att && gy__t_seen(t)) { gy__c.tl[t].att = 0; gy__ask(1); }
+}
+/* bring back a tile the user closed: placed by its rule (the insert, and T4's rule lift), focused */
+GY__SMALL static int gy__user_reopen(int t) {
+    gy__tile *T;
+    unsigned keep;
+    char nm[GY__NAME_MAX + 1];
+    if (t < 0 || t >= gy__c.ntl) return 0;
+    T = &gy__c.tl[t];
+    if (!T->hidden || T->app_closed || !T->ucl_order) return 0;
+    if (gy__c.layout_lock) return gy__refuse(-1);
+#ifdef GUICY_TILING_FULL
+    if (gy__udrag()) { gy__umsg("Let go of the drag first", NULL); return 0; }
+    gy__ubegin();
+#endif
+    keep = T->ucl_order;
+    T->hidden = 0; T->noroom = 0; T->ucl_order = 0;
+    gy__tile_ensure(t);
+    if (gy__tile_leaf(t) < 0) {                /* no room: closed again, its place in the strip kept; the insert's error stays */
+        T->hidden = 1; T->ucl_order = keep;
+#ifdef GUICY_TILING_FULL
+        gy__ucancel();
+#endif
+        return 0;
+    }
+    gy__strcpy(nm, T->name, (int)sizeof nm);
+    gy_tile_focus(nm);                         /* G2: its tab and branch shown, the zoom follows; T4: an overlay's slot; the dot goes */
+    gy__c.tgen++;
+    gy__ask(1);
+    GY__TEST_INC(gy__test_reopen_count);
+#ifdef GUICY_TILING_FULL
+    gy__uend();
+#endif
+    return 1;
+}
+GY__SMALL int gy_tiles_closed(const char **names, int cap) {
+    int ord[GY__TILEMAX], n = 0, i, j;
+    if (!gy__init()) return 0;
+    for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].ucl_order && gy__c.tl[i].hidden && !gy__c.tl[i].app_closed) ord[n++] = i;
+    for (i = 1; i < n; i++) { int x = ord[i]; for (j = i; j > 0 && gy__c.tl[ord[j - 1]].ucl_order < gy__c.tl[x].ucl_order; j--) ord[j] = ord[j - 1]; ord[j] = x; }
+    for (i = 0; i < n && names && i < cap; i++) names[i] = gy__c.tl[ord[i]].name;
+    return n;
+}
+GY__SMALL int gy_tile_reopen(const char *name) {
+    if (!gy__init() || !name) return 0;
+    return gy__user_reopen(gy__tile_find(gy__hash(name, 0x711E)));
+}
+GY__SMALL int gy_tile_attention(const char *name, int on) {
+    int t;
+    if (!gy__init() || !name || (t = gy__tile_find(gy__hash(name, 0x711E))) < 0) return 0;
+    if (!on) { if (gy__c.tl[t].att) { gy__c.tl[t].att = 0; gy__ask(1); } return 0; }
+    if (gy__c.tl[t].att) return 1;             /* the oldest news keeps its place */
+    if (gy__t_seen(t)) return 0;               /* the user sees it already */
+    gy__c.tl[t].att = ++gy__c.att_next;
+    gy__ask(1);
+    return 1;
+}
+int gy_tile_attention_get(const char *name) {
+    int t;
+    if (!gy__c.ready || !name || (t = gy__tile_find(gy__hash(name, 0x711E))) < 0) return 0;
+    return gy__c.tl[t].att != 0;
+}
+GY__SMALL void gy_tiles_options(int flags) {
+    if (!gy__init()) return;
+    flags &= GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_MOUSE | GY_TILES_FOCUS_BORDER;
+    if ((flags ^ gy__c.topt) & GY_TILES_CLOSED_STRIP) gy__c.tgen++;   /* the strip's row changes the tile area */
+    if (flags != gy__c.topt) { gy__c.topt = flags; gy__c.want_full = 1; gy__ask(1); }
+}
+int gy_tiles_options_get(void) { return gy__init() ? gy__c.topt : 0; }
+GY__SMALL void gy_tiles_gaps(float inner, float outer) {
+    if (!gy__init()) return;
+    inner = inner == inner ? gy__clampf(inner, 0, GY__GAP_MAX) : 0; outer = outer == outer ? gy__clampf(outer, 0, GY__GAP_MAX) : 0;
+    if (inner == gy__c.gap_in && outer == gy__c.gap_out) return;
+    gy__c.gap_in = inner; gy__c.gap_out = outer;
+    gy__resolve();                             /* even px at this scale (it bumps tgen) */
+    gy__c.tgen++;
+    gy__c.want_full = 1;
     gy__ask(1);
 }
 /* after hider a changed its shown branch: the focus and the zoom stay on shown leaves (the zoom follows
@@ -8926,7 +9537,10 @@ GY__SMALL static void gy__hider_pick(int a, int j) {
     gy__tlayout(gy__c.troot, gy__tile_area());
     gy__c.tgen++;
 }
-GY__SMALL void gy_tile_focus(const char *name) {
+static void gy__att_seen(void);
+GY__SMALL static void gy__tile_focus_in(const char *name);
+GY__SMALL void gy_tile_focus(const char *name) { gy__tile_focus_in(name); gy__att_seen(); }   /* T5: the dot of the tile now seen goes */
+GY__SMALL static void gy__tile_focus_in(const char *name) {
     int t = gy__tile_find(gy__hash(name, 0x711E)), leaf = t >= 0 ? gy__tile_leaf(t) : -1, k;
     if (leaf < 0) return;
 #ifndef GUICY_NO_OVERLAY
@@ -8958,7 +9572,7 @@ GY__SMALL static int gy__tile_neighbour(int from, int dx, int dy) {
     for (n = 0; n < GY__TNODES; n++) {
         gy__ir b;
         int d, ov;
-        if (!gy__c.tn[n].used || !gy__c.tn[n].leaf || n == from || !gy__tn_shown(n) || !gy__in_tree(n)) continue;   /* T4: tree leaves only */
+        if (!gy__c.tn[n].used || !gy__c.tn[n].leaf || n == from || !gy__tn_shown(n) || !gy__in_tree(n) || gy__tn_empty(n)) continue;   /* T4: tree leaves only; T5: visible */
         b = gy__c.tn[n].r;
         if (dx) {
             ov = gy__mini(a.y + a.h, b.y + b.h) - gy__maxi(a.y, b.y);
@@ -8985,6 +9599,19 @@ GY__SMALL static void gy__tile_swap_leaves(int a, int b) {
 
 /* --- the » list and the tab strip (g2.md 2.3, 2.6) ------------------------------------------------- */
 static int gy__more_is_open(void) { return gy__c.popup_id != 0 && gy__c.popup_kind == GY__POP_MORE; }
+/* T5 (2.10): the attention dot inside rect tab of width w, in its right padding, centred on the host row H */
+static void gy__att_dot(gy__ir tab, int w, gy__ir H) {
+    int d = gy__maxi(2, (GY__S.pad - 2 * GY__S.line) & ~1);
+    gy__ir dot = { tab.x + w - GY__S.pad / 2 - d / 2, H.y + (H.h - d) / 2, d, d };
+    gy__box(dot, GY__T.warn, GY__S.att_ring, (float)(d / 2), GY__S.att_ring ? (float)GY__S.line : 0);
+}
+static int gy__sub_att(int n) {                /* a tile under n has a dot */
+    int c, k;
+    if (n < 0) return 0;
+    if (gy__c.tn[n].leaf) { for (k = 0; k < gy__c.tn[n].ntabs; k++) if (gy__c.tl[gy__c.tn[n].tabs[k]].att) return 1; return 0; }
+    for (c = gy__c.tn[n].first; c >= 0; c = gy__c.tn[c].next) if (gy__sub_att(c)) return 1;
+    return 0;
+}
 typedef struct gy__more_t {
     uint32_t id;                               /* the popup id; open while gy__more_is_open() && popup_id == id */
     int n;                                     /* rows, dividers included, in the caller's own numbering */
@@ -9070,6 +9697,7 @@ GY__SMALL static int gy__more(gy__more_t *m) {
         if ((hot || i == *m->sel) && (fl & GY__MORE_SHOWN)) gy__box(row, 0, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
         gy__draw_text_n(row.x + GY__S.pad, ty, s, gy__label_end(s), GY__T.text);
         if (fl & GY__MORE_LOCKED) gy__textxy(row.x + GY__S.pad + gy__text_w(s, gy__label_end(s)) + GY__S.gap, ty, lockch, GY__T.text_dim);
+        if (fl & GY__MORE_ATTN) gy__att_dot(row, row.w, row);   /* T5: after the row's own fill */
     }
     gy__popup_lay_end();
     if (pick >= 0) { gy__c.popup_id = 0; gy__c.more_nkeys = 0; *m->sel = pick; }
@@ -9083,7 +9711,8 @@ typedef struct gy__strip_t {
     gy__ir bar;                                /* the strip's rect, px */
     int n, *active;                            /* how many tabs; the shown one (read, never written) */
     int *sfirst;                               /* the first tab shown last frame (kept by the caller) */
-    const char *(*label)(void *u, int i, int *locked);   /* tab i's text (shown up to "##"); *locked: a padlock */
+    const char *(*label)(void *u, int i, int *locked);   /* tab i's text (shown up to "##"); *locked: T5's flags word,
+                                                  GY__TAB_LOCKS (a padlock: 1; full: 2 the user's pill) | GY__TAB_ATTN */
     void *u;
     int focused;                               /* the strip's owner has the focus: the active name in text colour */
     int drag;                                  /* out: the tab pressed this frame (for a drag), -1 */
@@ -9099,6 +9728,7 @@ typedef struct gy__strip_t {
 static int gy__strip(gy__strip_t *s) {
     static const char lockch[] = "\xf0\x9f\x94\x92";   /* a padlock after a locked tile's name */
     int tw[GY__TILEMAX], lk[GY__TILEMAX];
+    unsigned char at[GY__TILEMAX];             /* T5: tab i has a dot */
     int i, ln = GY__S.line, x0 = s->bar.x + GY__S.inset, right = s->bar.x + s->bar.w - GY__S.inset, x, ret = -1, cut = 0, room = 0;
     int lw = gy__text_w(lockch, NULL) + GY__S.gap, a = gy__clampi(*s->active, 0, gy__maxi(0, s->n - 1)), n = gy__mini(s->n, GY__TILEMAX);
     s->drag = -1; s->more_hit = 0; s->more = (gy__ir){ 0, 0, 0, 0 }; s->lo = 0; s->hi = n - 1;
@@ -9108,6 +9738,7 @@ static int gy__strip(gy__strip_t *s) {
     x = x0;
     for (i = 0; i < n; i++) {                  /* each tab's width, measured once */
         const char *lab = s->label(s->u, i, &lk[i]);
+        at[i] = (unsigned char)(lk[i] & GY__TAB_ATTN ? 1 : 0); lk[i] &= GY__TAB_LOCKS;   /* T5: the dot apart from the padlock */
 #ifdef GUICY_TILING_FULL
         tw[i] = gy__text_w(lab, gy__label_end(lab)) + 2 * GY__S.pad + (lk[i] == 2 ? lw + 2 * ln : lk[i] ? lw : 0);   /* the pill: a line each side */
 #else
@@ -9161,9 +9792,17 @@ static int gy__strip(gy__strip_t *s) {
         if (cut) gy__label_cut(x + GY__S.pad, ty, w - 2 * GY__S.pad - (lk[i] ? lw : 0), lab, e, col, tab, id);
         else gy__draw_text_n(x + GY__S.pad, ty, lab, e, col);
 #endif
+        if (at[i]) gy__att_dot(tab, w, s->bar);   /* T5: last for its tab, after the fill and the name */
         x += w + 2 * ln;
     }
-    if (s->more.w) s->more_hit = gy__more_button(s->more_id, s->more, gy__more_is_open() && gy__c.popup_id == s->more_id);
+    if (s->more.w) {
+        s->more_hit = gy__more_button(s->more_id, s->more, gy__more_is_open() && gy__c.popup_id == s->more_id);
+        for (i = 0; i < n; i++) if (at[i] && (i < s->lo || i > s->hi)) {   /* T5: a hidden tab's dot on the », at its top-right corner */
+            int d = gy__maxi(2, (GY__S.pad - 2 * GY__S.line) & ~1);
+            gy__box((gy__ir){ s->more.x + s->more.w - d - ln, s->more.y + ln, d, d }, GY__T.warn, GY__S.att_ring, (float)(d / 2), GY__S.att_ring ? (float)ln : 0);
+            break;
+        }
+    }
     return ret;
 }
 
@@ -9176,6 +9815,7 @@ static const char *gy__leaf_label(void *u, int i, int *locked) {
 #else
     *locked = tl->lock || gy__c.layout_lock;
 #endif
+    if (tl->att) *locked |= GY__TAB_ATTN;      /* T5 */
     return tl->name;                           /* shown up to "##" (nshow) */
 }
 GY__SMALL static int gy__sub_tiles(int n) { int c, k = 0; if (gy__c.tn[n].leaf) return gy__c.tn[n].ntabs; for (c = gy__c.tn[n].first; c >= 0; c = gy__c.tn[c].next) k += gy__sub_tiles(c); return k; }
@@ -9195,13 +9835,13 @@ GY__SMALL static const char *gy__hider_label_of(int a, int j) {
 static uint32_t gy__hider_tid(void *u, int i) { return gy__id3(GY__K_TTAB, (int)(intptr_t)u, i); }
 #if GY__AUTO
 /* T2: the fallback strip's tab i and list row i: the i-th free child */
-static const char *gy__auto_label(void *u, int i, int *locked) { int a = (int)(intptr_t)u; *locked = 0; return gy__hider_label_of(a, gy__free_at(a, i)); }
-static const char *gy__auto_row(void *u, int i, int *fl) { int a = (int)(intptr_t)u; *fl = i == gy__hact(a) ? GY__MORE_SHOWN : 0; return gy__hider_label_of(a, gy__free_at(a, i)); }
+static const char *gy__auto_label(void *u, int i, int *locked) { int a = (int)(intptr_t)u; *locked = gy__sub_att(gy__tn_kid(a, gy__free_at(a, i))) ? GY__TAB_ATTN : 0; return gy__hider_label_of(a, gy__free_at(a, i)); }
+static const char *gy__auto_row(void *u, int i, int *fl) { int a = (int)(intptr_t)u; *fl = (i == gy__hact(a) ? GY__MORE_SHOWN : 0) | (gy__sub_att(gy__tn_kid(a, gy__free_at(a, i))) ? GY__MORE_ATTN : 0); return gy__hider_label_of(a, gy__free_at(a, i)); }
 #endif
-static const char *gy__hider_label(void *u, int i, int *locked) { *locked = 0; return gy__hider_label_of((int)(intptr_t)u, i); }
+static const char *gy__hider_label(void *u, int i, int *locked) { *locked = gy__sub_att(gy__tn_kid((int)(intptr_t)u, i)) ? GY__TAB_ATTN : 0; return gy__hider_label_of((int)(intptr_t)u, i); }   /* T5: a dot in the branch */
 static const char *gy__hider_row(void *u, int i, int *fl) {
     int a = (int)(intptr_t)u;
-    *fl = i == gy__c.tn[a].active ? GY__MORE_SHOWN : 0;
+    *fl = (i == gy__c.tn[a].active ? GY__MORE_SHOWN : 0) | (gy__sub_att(gy__tn_kid(a, i)) ? GY__MORE_ATTN : 0);
     return gy__hider_label_of(a, i);
 }
 /* the tile list of stack L: its tabs, then for each hider around it (innermost first) a divider and
@@ -9223,9 +9863,9 @@ GY__SMALL static const char *gy__tlist_label(void *u, int i, int *fl) {
     int L = (int)(intptr_t)u, a, k = gy__tlist_map(L, i, &a);
     *fl = 0;
     if (k == -2) { *fl = GY__MORE_DIVIDER; return ""; }
-    if (a >= 0) { *fl = k == (GY__HIDES(a) ? gy__c.tn[a].active : gy__act_free(a)) ? GY__MORE_SHOWN : 0; return gy__hider_label_of(a, k); }
+    if (a >= 0) { *fl = (k == (GY__HIDES(a) ? gy__c.tn[a].active : gy__act_free(a)) ? GY__MORE_SHOWN : 0) | (gy__sub_att(gy__tn_kid(a, k)) ? GY__MORE_ATTN : 0); return gy__hider_label_of(a, k); }
     {   gy__tile *tl = &gy__c.tl[gy__c.tn[L].tabs[k]];
-        *fl = (GY__TLK(tl) || gy__c.layout_lock ? GY__MORE_LOCKED : 0) | (k == gy__c.tn[L].active ? GY__MORE_SHOWN : 0);
+        *fl = (GY__TLK(tl) || gy__c.layout_lock ? GY__MORE_LOCKED : 0) | (k == gy__c.tn[L].active ? GY__MORE_SHOWN : 0) | (tl->att ? GY__MORE_ATTN : 0);
         return tl->name; }
 }
 GY__SMALL static void gy__tlist_pick(int L, int i) {
@@ -9244,18 +9884,54 @@ GY__SMALL static void gy__tlist_pick(int L, int i) {
 /* move divider i of container p by d of the row (key) or to share-space point E (drag), within the two
    neighbours: the output holds the share rule before gy__tn_shares runs */
 GY__SMALL static void gy__div_shares(int p, int i, float wi) {
-    gy__tnode *a = &gy__c.tn[gy__tn_kid(p, i)], *b = &gy__c.tn[gy__tn_kid(p, i + 1)];
+    gy__tnode *a = &gy__c.tn[gy__tn_kid(p, i)], *b = &gy__c.tn[gy__vis_next(p, i) >= 0 ? gy__tn_kid(p, gy__vis_next(p, i)) : gy__tn_kid(p, i + 1)];   /* T5: divider i is between i and the next visible child */
     int m = gy__c.tn[p].nkids;
     float P = a->w + b->w, lo = gy__maxf(0.1f * P, m == 2 ? 0.1f : GY__SHARE_MIN(m));
     if (m == 2) { a->w = gy__clampf(wi, 0.1f, 0.9f); b->w = 1 - a->w; }
     else { a->w = gy__clampf(wi, lo, P - lo); b->w = P - a->w; }
     gy__tn_shares(p);
 }
-GY__SMALL static float gy__unfixed_sum(int p, int upto) {   /* the unfixed children's shares (before index upto; -1: all) */
+GY__SMALL static float gy__unfixed_sum(int p, int upto) {   /* the unfixed children's shares (before index upto; -1: all); T5: visible ones */
     int c, i = 0;
     float U = 0;
-    for (c = gy__c.tn[p].first; c >= 0 && (upto < 0 || i < upto); c = gy__c.tn[c].next, i++) if (GY__KFIX(p, c, GY__AR(p)) <= 0) U += gy__c.tn[c].w;
+    for (c = gy__c.tn[p].first; c >= 0 && (upto < 0 || i < upto); c = gy__c.tn[c].next, i++) if (GY__KFIX(p, c, GY__AR(p)) <= 0 && !gy__tn_empty(c)) U += gy__c.tn[c].w;
     return U;
+}
+static int gy__has_emp(int p) { int c; if (!gy__c.nslots) return 0; for (c = gy__c.tn[p].first; c >= 0; c = gy__c.tn[c].next) if (gy__c.tn[c].emp) return 1; return 0; }
+/* T5 (2.7): the grow and shrink keys in a row with an empty child: the divider toward the next visible
+   sibling, else toward the previous visible one; the step in the visible children's share space */
+GY__SMALL static void gy__grow_emp(int p, int i, int grow) {
+    int j = i, k = gy__vis_next(p, i), before;
+    gy__tnode *A, *B;
+    float d = grow ? 0.05f : -0.05f, oa, ob;
+    if (k < 0) { j = gy__vis_prev(p, i); k = i; if (j < 0) return; }
+    if (!gy__may_div(p, j)) return;
+    A = &gy__c.tn[gy__tn_kid(p, j)]; B = &gy__c.tn[gy__tn_kid(p, k)];
+    oa = A->w; ob = B->w;
+    before = gy__tiles_short();
+    gy__div_shares(p, j, A->w + (i == j ? d : -d) * gy__unfixed_sum(p, -1));
+    if (gy__tiles_short() > before) { A->w = oa; B->w = ob; }
+}
+/* T5 (2.8, 2.10): the two new keys; neither needs a focused tile */
+GY__SMALL static void gy__t5_key(int a) {
+    int t, best = -1;
+    if (a == GY__TA_REOPEN) {                  /* the eligible tile the user closed last */
+        for (t = 0; t < gy__c.ntl; t++) if (gy__cl_ok(t) && (best < 0 || gy__c.tl[t].ucl_order > gy__c.tl[best].ucl_order)) best = t;
+        if (best >= 0) (void)gy__user_reopen(best);
+        return;
+    }
+    for (t = 0; t < gy__c.ntl; t++)            /* attention: the oldest dot (the app's closed tiles are skipped) */
+        if (gy__c.tl[t].att && !gy__c.tl[t].app_closed && (best < 0 || gy__c.tl[t].att < gy__c.tl[best].att)) best = t;
+    if (best < 0) return;
+    if (gy__c.tl[best].hidden && gy__c.tl[best].ucl_order) { (void)gy__user_reopen(best); return; }   /* refused under the layout lock */
+    {   char nm[GY__NAME_MAX + 1];
+        int z = gy__c.tzoom;
+        gy__strcpy(nm, gy__c.tl[best].name, (int)sizeof nm);
+        gy_tile_focus(nm);
+        if (z >= 0 && gy__c.tfocus >= 0 && gy__in_tree(gy__c.tfocus) && gy__c.tzoom != gy__c.tfocus) gy__c.tzoom = gy__c.tfocus;   /* the zoom follows the focus */
+        gy__att_seen();
+        gy__ask(1);
+    }
 }
 #ifdef GUICY_TILING_FULL
 /* --- full (plans/full.md 2.3): user locks and layout undo ------------------------------------------- */
@@ -9385,6 +10061,7 @@ GY__SMALL static int gy__uundo(void) {
         gy__tile *T = &gy__c.tl[t];
         if (gy__tile_leaf(t) >= 0) { if (T->app_closed) { gy__tile_remove(t); T->hidden = 1; T->ulock = 0; T->uw = T->uh = 0; } }
         else if (!T->app_closed) T->hidden = (m >> t & 1) ? 1 : 0;
+        if (!T->hidden) T->ucl_order = 0;      /* T5: a tile the user closed after that step opens and leaves the strip */
     }
     if (ft >= 0) {                             /* the focus stays on the tile it was on, when its leaf is shown (no tab switch) */
         int l = gy__tile_leaf(gy__tile_find(gy__hash(fname, 0x711E)));
@@ -9400,18 +10077,7 @@ GY__SMALL static int gy__uundo(void) {
     gy__ask(1);
     return 1;
 }
-/* the title menu's close: close's (Alt+Shift+X) body for tile t */
-GY__SMALL static int gy__uclose(int t) {
-    int leaf = t >= 0 && t < gy__c.ntl ? gy__tile_leaf(t) : -1;
-    if (leaf < 0) return 0;
-    if ((GY__TLK(&gy__c.tl[t]) | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_CLOSE) return gy__c.layout_lock ? gy__refuse(-1) : gy__urefuse(t);
-    if (gy__udrag()) { gy__umsg("Let go of the drag first", NULL); return 0; }
-    gy__ubegin();
-    gy__tile_remove(t); gy__c.tl[t].hidden = 1;
-    gy__uend();
-    gy__ask(1);
-    return 1;
-}
+
 /* the end of a divider drag (the button is up: a release, or a lost button) */
 GY__SMALL static void gy__udiv_end(void) {
     if (gy__c.udiv_n < 0 || gy__c.down[0]) return;
@@ -9465,7 +10131,7 @@ GY__SMALL static void gy__umenu(void) {
         {   int fl = !gy__in_tree(leaf), tab = !fl && gy__c.tn[leaf].ntabs > 1;   /* T4 (Q10): one row; its hints as Close's */
             const char *why = ll ? app
                 : fl ? NULL                    /* a float holds no code NO_FLOAT tile (check 19) */
-                : (tl->lock & GY__NO_FLOAT) || (tab && (gy__sub_lockc(leaf) & GY_LOCK_TABS)) ? app
+                : (tl->lock & GY__NO_FLOAT) || (tab && (gy__sub_lockc(leaf) & GY_LOCK_TABS)) || gy__t_reg(t) ? app   /* T5: a region tile never floats */
                 : (GY__ULK(tl) & GY__NO_FLOAT) || (tab && (gy__sub_lock(leaf) & GY_LOCK_TABS)) ? "Locked by you" : NULL;
             if (gy__umrow(fl ? "Back into the layout" : "Float", why, 3)) pick = GY__UM_FLOAT;
         }
@@ -9500,7 +10166,7 @@ GY__SMALL static void gy__umenu_run(void) {
     if (!a || t < 0 || t >= gy__c.ntl) return;
     if (a == GY__UM_LOCK) gy__ulock_set(t, 1);
     else if (a == GY__UM_UNLOCK) { if (!GY__ULK(&gy__c.tl[t])) gy__urefuse(t); else gy__ulock_set(t, 0); }
-    else if (a == GY__UM_CLOSE) gy__uclose(t);
+    else if (a == GY__UM_CLOSE) (void)gy__user_close(t, 1);   /* T5: the one user close (the strip, the ! list) */
     else if (a == GY__UM_UNDO) gy__uundo();
 #ifndef GUICY_NO_OVERLAY
     else if (a == GY__UM_FLOAT) gy__ufloat(t);  /* T4 */
@@ -9575,7 +10241,7 @@ static void gy__tsim_out(void) {               /* the live tree back; the tile i
 #endif
     gy__c.tleaf_stale = 1;
 }
-static int gy__shown_leaves(void) { int n, k = 0; for (n = 0; n < GY__TNODES; n++) k += gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__in_tree(n); return k; }   /* T4: tree leaves */
+static int gy__shown_leaves(void) { int n, k = 0; for (n = 0; n < GY__TNODES; n++) k += gy__c.tn[n].used && gy__c.tn[n].leaf && gy__tn_shown(n) && gy__in_tree(n) && !gy__tn_empty(n); return k; }   /* T4: tree leaves */
 static int gy__guides_on(gy__ir r) { return r.w >= 5 * GY__S.title && r.h >= 5 * GY__S.title; }
 /* guide z (LEFT..MID) of a leaf rect: title-sized squares, the middle one centred, the others beside it */
 static gy__ir gy__guide_r(gy__ir r, int z) {
@@ -9657,7 +10323,7 @@ GY__SMALL static int gy__drop_place(int t, int L, int zone) {
    passes, the fit fields or the note; never sets an error (a full pool is NOROOM). *owner: the node a
    LOCKED verdict names (-1 the layout) */
 GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owner) {
-    int from = gy__tile_leaf(t), lk = GY__TLK(&gy__c.tl[t]), v = GY__DV_OK, own = -1, otile = -1, before, i, n, ud, lw, lh;
+    int from = gy__tile_leaf(t), lk = GY__TLK(&gy__c.tl[t]), v = GY__DV_OK, own = -1, otile = -1, before, i, n, ud, lw, lh, oreg = -1;
     float f, g, fz = gy__c.fitz > 0 ? gy__c.fitz : 1, gz = gy__c.giveway > 0 ? gy__c.giveway : 1;
     unsigned char pc[GY__TDEPTH + 2];
     *owner = -1;
@@ -9665,7 +10331,8 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
     gy__test_drop_sims++;                      /* every call counts, the quick refusals too */
 #endif
     if (zone <= GY__Z_NONE || zone >= GY__Z_COUNT || gy__c.troot < 0) return GY__DV_NOROOM;
-    if (zone < GY__Z_EDGE_L && (L < 0 || L >= GY__TNODES || !gy__c.tn[L].used || !gy__c.tn[L].leaf || !gy__tn_shown(L))) return GY__DV_NOROOM;
+    if (zone < GY__Z_EDGE_L && (L < 0 || L >= GY__TNODES || !gy__c.tn[L].used || !gy__c.tn[L].leaf || !gy__tn_vis(L))) return GY__DV_NOROOM;   /* T5: never an empty slot */
+    if (zone == GY__Z_MID && !gy__may_land(t, L)) { *owner = GY__OREG(t); return GY__DV_LOCKED; }   /* T5: the cheap test, before any try */
     if (zone != GY__Z_MID && L >= 0 && L < GY__TNODES && !gy__in_tree(L)) return GY__DV_NOROOM;   /* T4: a float offers its middle zone only */
     if (gy__c.layout_lock) return GY__DV_LOCKED;   /* 1. the locks no try is needed for */
     if (zone < GY__Z_EDGE_L) {
@@ -9722,6 +10389,7 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
 #endif
     }
     if (v == GY__DV_OK && (lk & GY__NO_HIDER) && gy__tn_under_hider(gy__tile_leaf(t))) { v = GY__DV_LOCKED; otile = t; }
+    if (v == GY__DV_OK && !gy__may_land(t, gy__tile_leaf(t))) { v = GY__DV_LOCKED; oreg = t; }   /* T5: the placed tree: t left its region */
     if (v != GY__DV_OK) goto out;
 #ifdef GUICY_TILING_FULL
     if (ud != gy__tsim_udrop) { v = GY__DV_NOROOM; goto out; }
@@ -9739,6 +10407,7 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
 out:
     gy__tsim_out();                            /* 7. the live tree back */
     if (otile >= 0) *owner = gy__tile_leaf(otile);
+    if (oreg >= 0) *owner = GY__OREG(oreg);    /* T5 */
     return v;
 }
 
@@ -9843,10 +10512,12 @@ static void gy__drag_begin(int t) {            /* a press on tile t's tab (or, f
 /* the Ctrl swap's one gate (t1.md 2.3a): today's MOVE checks and G2's hider rule. The sibling groups'
    swap hooks go here and nowhere else: T4 (both leaves in the tree), T3 (a cross gate), T5 (a region) */
 GY__SMALL static int gy__swap_gate_q(int from, int L, int *owner) {
+    int w = -1;
     if (!gy__in_tree(from) || !gy__in_tree(L)) return GY__DV_NOROOM;   /* T4 (hook 1): a tab of a float has no place to swap */
     if (!gy__may_q(from, GY_LOCK_MOVE)) { *owner = from; return GY__DV_LOCKED; }
     if (!gy__may_q(L, GY_LOCK_MOVE)) { *owner = L; return GY__DV_LOCKED; }
     if (!gy__may_swap_q(from, L, owner)) return GY__DV_LOCKED;
+    if (!gy__reg_swap_ok(from, L, &w)) { *owner = GY__OREG(w); return GY__DV_LOCKED; }   /* T5: a tile would leave its region */
     return GY__DV_OK;
 }
 /* the swap's preview: where the dragged stack goes (*ra) and where L's goes (*rb) */
@@ -9869,7 +10540,7 @@ GY__SMALL static void gy__swap_commit(int t, int L, const gy__ir *sa, const gy__
     gy__ir a, b;
     if (from < 0 || L < 0 || L == from) return;
     v = gy__swap_gate_q(from, L, &o);
-    if (v == GY__DV_LOCKED) { if (drawn != GY__DV_NOROOM) gy__refuse(o); return; }
+    if (v == GY__DV_LOCKED) { if (drawn != GY__DV_NOROOM) gy__refuse_own(o); return; }
     if (v != GY__DV_OK || drawn != GY__DV_OK) return;   /* nothing was shown: nothing silently */
     if (gy__swap_sim(from, L, &a, &b) != GY__DV_OK || gy__memcmp(&a, sa, sizeof a) || gy__memcmp(&b, sb, sizeof b)) { GY__DROP_STALE(); return; }
 #ifdef GUICY_TILING_FULL
@@ -9914,7 +10585,7 @@ GY__SMALL static int gy__drop_commit(int t, int L, int zone, const gy__ir *shown
     gy__ir r;
     int o, v = gy__drop_sim(t, L, zone, &r, &o);
     if (v == GY__DV_OK && !gy__memcmp(&r, shown, sizeof r)) { gy__drop_apply(t, L, zone, how); return 1; }
-    if (v == GY__DV_LOCKED && !(how & GY__DC_QUIET)) gy__refuse(o);
+    if (v == GY__DV_LOCKED && !(how & GY__DC_QUIET)) gy__refuse_own(o);
     else GY__DROP_STALE();                     /* the layout changed since that frame: nothing happens */
     return 0;
 }
@@ -10032,7 +10703,7 @@ GY__SMALL static void gy__drop_frame(void) {
     if (gy__c.released[0]) {
         if (d->ctrl) gy__swap_commit(t, L, &d->prev, &d->prev2, d->verdict);
         else if (d->verdict == GY__DV_OK) gy__drop_commit(t, L, d->zone, &d->prev, GY__DC_UNDO);
-        else if (d->verdict == GY__DV_LOCKED) { gy__ir r; int o; if (gy__drop_sim(t, L, d->zone, &r, &o) == GY__DV_LOCKED) gy__refuse(o); }
+        else if (d->verdict == GY__DV_LOCKED) { gy__ir r; int o; if (gy__drop_sim(t, L, d->zone, &r, &o) == GY__DV_LOCKED) gy__refuse_own(o); }
         gy__drop_cancel();
         return;
     }
@@ -10067,6 +10738,10 @@ GY__SMALL static int gy__may_lift(int t, int send, int code) {
     if ((GY__TLK(&gy__c.tl[t]) | ll) & GY__NO_FLOAT) {
         if (code) { gy__fmt(m, sizeof m, "GUICy: %s is locked into the layout", gy__tshown(t)); gy__set_error(m, NULL); return 0; }
         return gy__refuse_txt(gy__c.tl[t].name, gy__c.tl[t].name + gy__c.tl[t].nshow);
+    }
+    if (gy__t_reg(t)) {                        /* T5 (R.3 f): a region tile never floats */
+        if (code) { gy__fmt(m, sizeof m, "GUICy: %s is locked into region %s", gy__tshown(t), gy__c.regn[gy__t_reg(t) - 1]); gy__set_error(m, NULL); return 0; }
+        return gy__refuse_reg(t);
     }
     if (gy__in_tree(L) && gy__c.tn[L].ntabs > 1 && ((gy__sub_lock(L) | ll) & GY_LOCK_TABS)) {   /* a tab of a TABS-locked stack */
         if (code) { gy__fmt(m, sizeof m, "GUICy: %s's stack is locked", gy__tshown(t)); gy__set_error(m, NULL); return 0; }
@@ -10137,6 +10812,16 @@ GY__SMALL static int gy__lift(int t, int kind, int scratch, int first) {
     gy__ovl_title(v, gy__c.tl[t].name);
     lr = gy__c.tzoom == L ? gy__tile_area() : gy__c.tn[L].r;
     v->back_tab = -1;
+    if (gy__c.tn[L].slot && gy__c.tn[L].ntabs == 1) {   /* T5 (R.3 f): a slot's only tab leaves as a tab; the slot stays, empty */
+        if ((R = gy__tn_new(1)) < 0) { gy__ovl_free(o); return 0; }
+        v->back_n = 0; v->back_w = 1; v->back_arr = GY_ARR_H;   /* the lower reaches (d): the insert's slot step */
+        gy__c.tn[L].ntabs = 0; gy__c.tn[L].active = 0; gy__c.tleaf_stale = 1;
+        gy__tn_emp_up(L);
+        gy__tab_add(R, t);
+        v->back_hash = 0;
+        tft = gy__first_vis(gy__c.troot);
+        if (gy__c.tzoom == L) gy__c.tzoom = -1;
+    } else
     if (gy__c.tn[L].ntabs > 1) {               /* one tab of several: only t leaves, the stack stays */
         gy__tnode *S = &gy__c.tn[L];
         if ((R = gy__tn_new(1)) < 0) { gy__ovl_free(o); return 0; }
@@ -10344,7 +11029,7 @@ GY__SMALL static void gy__ovl_lock_fix(int t, int old_lock) {
     gy__ovl *v;
     if (o < 0) return;
     v = &gy__c.ovl[o]; R = v->root;
-    if (GY__TLK(&gy__c.tl[t]) & GY__NO_FLOAT) {   /* 1: back into the tree, by code */
+    if ((GY__TLK(&gy__c.tl[t]) & GY__NO_FLOAT) || gy__t_reg(t)) {   /* 1: back into the tree, by code (T5: a region rule too) */
         gy__t4_log("a lock keeps it in the layout: lowered", t);
         if (!gy__lower(o, 0)) {                /* no room even then: every tab is placed as a new tile is */
             int tabs[GY__TABS], n;
@@ -10455,16 +11140,15 @@ GY__SMALL static int gy__t4_key(int a, int f) {
             gy__ask(1);
             return 1;
         }
-        if (a == GY__TA_CLOSE) {               /* its active tab, by the CLOSE rule as today */
+        if (a == GY__TA_CLOSE) {               /* its active tab, by the CLOSE rule as today (T5: a user close) */
             t = gy__c.tn[R].tabs[gy__c.tn[R].active];
-            if ((GY__TLK(&gy__c.tl[t]) | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_CLOSE) { gy__refuse(R); return 1; }
-            gy__tile_remove(t); gy__c.tl[t].hidden = 1;
+            (void)gy__user_close(t, 0);
             return 1;
         }
         if (a == GY__TA_FLOAT) { if (fl) (void)gy__lower(o, 1); return 1; }
         if (a == GY__TA_AUTOHIDE) { if (!fl) (void)gy__lower(o, 1); return 1; }
         if (a == GY__TA_TAB) { if (gy__c.tn[R].ntabs > 1) { gy__c.tn[R].active = (gy__c.tn[R].active + 1) % gy__c.tn[R].ntabs; gy__ask(1); } return 1; }
-        if (a == GY__TA_RESET) return 0;
+        if (a == GY__TA_RESET || a == GY__TA_REOPEN || a == GY__TA_ATTENTION) return 0;   /* T5: the tiles' keys */
 #ifdef GUICY_TILING_FULL
         if (a == GY__TA_UNDO) return 0;
         if (a == GY__TA_LOCK) { t = gy__c.tn[R].tabs[gy__c.tn[R].active]; gy__ulock_set(t, gy__c.tl[t].ulock == 0); return 1; }
@@ -10514,7 +11198,7 @@ GY__SMALL static int gy__presel_set(int L, int side, int toggle) {
     if (toggle && gy__c.presel_leaf == L && gy__c.presel_side == side) { gy__c.presel_leaf = -1; gy__ask(1); return 1; }
     v = gy__presel_sim(L, side, &r, &own);
     if (v == GY__DV_OK) { gy__c.presel_leaf = L; gy__c.presel_side = side; gy__c.presel_r = r; gy__c.presel_ck = gy__dkey_now(-3, L); gy__ask(1); return 1; }
-    if (v == GY__DV_LOCKED) gy__refuse(own);
+    if (v == GY__DV_LOCKED) gy__refuse_own(own);
     return 0;
 }
 GY__SMALL int gy_tile_presel(const char *name, int side) {
@@ -10552,6 +11236,18 @@ GY__SMALL static int gy__tile_equal(int c, int doit) {
     for (k = P->first; k >= 0; k = gy__c.tn[k].next) if (GY__KFIX(c, k, P->arr) > 0) { nf++; if (fixed < 0) fixed = k; }
     if (gy__c.layout_lock || (nf && P->nkids - nf < 2)) return doit ? gy__refuse(gy__c.layout_lock ? -1 : fixed) : 0;
     if (!doit) return 1;
+    if (gy__has_emp(c)) {                      /* T5: the visible children share what they held; empty ones keep theirs */
+        float U = 0;
+        int mv = 0;
+        for (k = P->first, i = 0; k >= 0; k = gy__c.tn[k].next, i++) { old[i] = gy__c.tn[k].w; if (!gy__c.tn[k].emp) { U += gy__c.tn[k].w; mv++; } }
+        before = gy__tiles_short();
+        for (k = P->first; k >= 0; k = gy__c.tn[k].next) if (!gy__c.tn[k].emp) gy__c.tn[k].w = U / (float)gy__maxi(1, mv);
+        gy__tn_shares(c);
+        if (gy__tiles_short() > before) { for (k = P->first, i = 0; k >= 0; k = gy__c.tn[k].next, i++) gy__c.tn[k].w = old[i]; }
+        gy__tlayout(gy__c.troot, gy__tile_area());
+        gy__c.tgen++; gy__ask(1);
+        return 1;
+    }
     for (k = P->first, i = 0; k >= 0; k = gy__c.tn[k].next, i++) { old[i] = gy__c.tn[k].w; if (gy__absf(old[i] - 1.0f / (float)P->nkids) > 1e-4f) same = 0; }
     if (same) return 1;                        /* already equal: nothing, no note */
     before = gy__tiles_short();
@@ -10564,9 +11260,11 @@ GY__SMALL static int gy__tile_equal(int c, int doit) {
 }
 /* the two children across divider i of c change places (shares stay where they are); MOVE on both */
 GY__SMALL static int gy__div_swap(int c, int i, int doit) {
-    int a = gy__tn_kid(c, i), b = gy__tn_kid(c, i + 1), before;
+    int a = gy__tn_kid(c, i), b = gy__tn_kid(c, gy__vis_next(c, i) >= 0 ? gy__vis_next(c, i) : i + 1), before, rw = -1;   /* T5: the next visible child */
     if (gy__c.layout_lock || (gy__sub_lock(a) & GY_LOCK_MOVE) || (gy__sub_lock(b) & GY_LOCK_MOVE))
         return doit ? gy__refuse(gy__c.layout_lock ? -1 : (gy__sub_lock(a) & GY_LOCK_MOVE) ? a : b) : 0;
+    if (gy__c.tn[a].leaf && gy__c.tn[b].leaf && !gy__reg_swap_ok(a, b, &rw)) return doit ? gy__refuse_reg(rw) : 0;   /* T5: the regions */
+    if (gy__c.tn[a].next != b && !(gy__c.tn[a].leaf && gy__c.tn[b].leaf)) return 0;   /* T5: two containers across an empty slot: not swapped */
     if (!doit) return 1;
     before = gy__tiles_short();
     if (gy__c.tn[a].leaf && gy__c.tn[b].leaf) gy__tile_swap_leaves(a, b);   /* the swap keys' result, to the byte */
@@ -10589,8 +11287,9 @@ GY__SMALL static int gy__div_swap(int c, int i, int doit) {
 }
 /* two leaves across divider i join as tabs: the right or bottom one's tabs go into the left or top one */
 GY__SMALL static int gy__div_join(int c, int i, int doit) {
-    int a = gy__tn_kid(c, i), b = gy__tn_kid(c, i + 1), la, lb, k;
+    int a = gy__tn_kid(c, i), b = gy__tn_kid(c, gy__vis_next(c, i) >= 0 ? gy__vis_next(c, i) : i + 1), la, lb, k;
     if (!gy__c.tn[a].leaf || !gy__c.tn[b].leaf) return 0;
+    if (gy__c.tn[a].slot || gy__c.tn[b].slot || gy__c.tn[a].reg || gy__c.tn[b].reg) return doit ? gy__refuse_txt("by the app", NULL) : 0;   /* T5: a slot leaf is never freed, a tag never lost */
     la = gy__sub_lock(a); lb = gy__sub_lock(b);
     if (gy__c.layout_lock || ((la | lb) & (GY_LOCK_TABS | GY_LOCK_SPLIT)) || (lb & GY_LOCK_MOVE))
         return doit ? gy__refuse(gy__c.layout_lock ? -1 : (la & (GY_LOCK_TABS | GY_LOCK_SPLIT)) ? a : b) : 0;
@@ -10629,7 +11328,7 @@ GY__SMALL static void gy__dmenu_draw(void) {
         gy_id_push(0x7E41);
         if (gy__umrow("Equal sizes", gy__tile_equal(c, 0) ? NULL : app, 0)) pick = 1;
         if (gy__umrow("Swap sides", gy__div_swap(c, i, 0) ? NULL : app, 1)) pick = 2;
-        if (gy__c.tn[gy__tn_kid(c, i)].leaf && gy__c.tn[gy__tn_kid(c, i + 1)].leaf && gy__umrow("Join as tabs", gy__div_join(c, i, 0) ? NULL : app, 2)) pick = 3;
+        if (gy__c.tn[gy__tn_kid(c, i)].leaf && gy__c.tn[gy__tn_kid(c, gy__vis_next(c, i) >= 0 ? gy__vis_next(c, i) : i + 1)].leaf && gy__umrow("Join as tabs", gy__div_join(c, i, 0) ? NULL : app, 2)) pick = 3;
         if (gy__umrow("Turn", gy__div_turn(c, 0) ? NULL : app, 3)) pick = 4;
         gy_id_pop();
         gy_context_end();
@@ -10652,9 +11351,9 @@ GY__SMALL static float gy__share_for_px(int c, int i, int px) {
     gy__tnode *P = &gy__c.tn[c];
     int H = P->arr == GY_H, ext = H ? P->r.w : P->r.h, m = P->nkids, k, fsum = 0, nf = 0, fr, a0;
     float U, S;
-    if (m == 2) return ((float)px + 0.5f) / (float)gy__maxi(1, ext - GY__S.split);
+    if (m == 2) return ((float)px + 0.5f) / (float)gy__maxi(1, ext - GY__TSPLIT);
     for (k = P->first; k >= 0; k = gy__c.tn[k].next) if (GY__KFIX(c, k, P->arr) > 0) { nf++; fsum += H ? gy__c.tn[k].r.w : gy__c.tn[k].r.h; }
-    fr = gy__maxi(1, ext - (m - 1) * GY__S.split - fsum);
+    fr = gy__maxi(1, ext - (m - 1) * GY__TSPLIT - fsum);
     U = nf ? gy__unfixed_sum(c, -1) : 1; S = gy__unfixed_sum(c, i);
     a0 = nf ? (int)((float)fr * S / U) : (int)((float)fr * S);
     return ((float)(a0 + px) + 0.5f) * U / (float)fr - S;
@@ -10815,9 +11514,10 @@ GY__SMALL static void gy__tile_keys(void) {
     if (gy__c.focus) return;
     if ((gy__c.ofocus >= 0 && GY__TKIND(&gy__c.ovl[gy__c.ofocus])) || (f >= 0 && !gy__in_tree(f))) f = gy__tree_leaf();   /* T4: tree actions start
                                                   from the tree's leaf; the new keys work with none and with an empty tree */
-    if ((f < 0 || !gy__c.tn[f].used) && !gy__c.ntile_ovl) return;
+    if ((f < 0 || !gy__c.tn[f].used) && !gy__c.ntile_ovl && !gy__ucl_any() && gy__c.troot < 0) return;   /* T5: closed tiles, or a template of empty slots */
 #else
-    if (gy__c.focus || f < 0 || !gy__c.tn[f].used) return;
+    if (gy__c.focus) return;
+    if ((f < 0 || !gy__c.tn[f].used) && !gy__ucl_any() && gy__c.troot < 0) return;   /* T5: reopen and attention need no focused tile */
 #endif
 #ifndef GUICY_NO_OVERLAY
     if (gy__c.ofocus >= 0 && gy__c.ofocus == gy__c.ah_shown && gy__take_key(GY_KEY_ESC, 0)) gy__ah_fold();   /* T4: Esc folds the focused panel */
@@ -10843,6 +11543,15 @@ GY__SMALL static void gy__tile_keys(void) {
         if ((a >= GY__TA_SWAP_L && a <= GY__TA_FLIP) || a == GY__TA_CLOSE || a == GY__TA_MOVE || a == GY__TA_EQUAL
             || a == GY__TA_LAYOUT || a == GY__TA_LAYOUT_BACK || (a >= GY__TA_MASTER && a <= GY__TA_MASTER_LESS) || GY__TA_T4STEP(a)) gy__ubegin();   /* a key is one step (pushed when it changed the line) */
 #endif
+        if (a == GY__TA_REOPEN || a == GY__TA_ATTENTION) {   /* T5: no focused tile needed (full: the step is inside the reopen) */
+            gy__t5_key(a);
+            f = gy__tree_leaf();
+            if (gy__more_is_open() || gy__c.td.keys) break;
+            continue;
+        }
+#ifdef GUICY_NO_OVERLAY
+        if ((f < 0 || !gy__c.tn[f].used) && a != GY__TA_RESET) { f = gy__tree_leaf(); if (f < 0) continue; }   /* T5: no visible leaf: the tree actions are eaten */
+#endif
 #ifndef GUICY_NO_OVERLAY
         if (gy__t4_key(a, f)) {                /* T4: a tile-kind key, or a key on a focused tile overlay */
 #ifdef GUICY_TILING_FULL
@@ -10856,7 +11565,7 @@ GY__SMALL static void gy__tile_keys(void) {
             continue;
         }
         if (f < 0 || !gy__c.tn[f].used || !gy__in_tree(f)) f = gy__tree_leaf();   /* a focus key back from an overlay */
-        if (f < 0) {                           /* no tree leaf: the tree actions are eaten */
+        if (f < 0 && a != GY__TA_RESET) {      /* no tree leaf: the tree actions are eaten (T5: the reset key is everything back) */
 #ifdef GUICY_TILING_FULL
             gy__ucancel();
 #endif
@@ -10864,7 +11573,7 @@ GY__SMALL static void gy__tile_keys(void) {
         }
 #endif
         if (a <= GY__TA_FOCUS_D) { n = gy__tile_neighbour(f, dirs[a][0], dirs[a][1]); if (n >= 0) gy__c.tfocus = f = n; }
-        else if (a <= GY__TA_SWAP_D) { n = gy__tile_neighbour(f, dirs[a - 4][0], dirs[a - 4][1]); if (n >= 0 && gy__may(f, GY_LOCK_MOVE) && gy__may(n, GY_LOCK_MOVE) && gy__may_swap(f, n)) { gy__tile_swap_leaves(f, n); gy__c.tfocus = f = n; } }
+        else if (a <= GY__TA_SWAP_D) { int w = -1; n = gy__tile_neighbour(f, dirs[a - 4][0], dirs[a - 4][1]); if (n >= 0 && gy__may(f, GY_LOCK_MOVE) && gy__may(n, GY_LOCK_MOVE) && gy__may_swap(f, n) && (gy__reg_swap_ok(f, n, &w) || gy__refuse_reg(w))) { gy__tile_swap_leaves(f, n); gy__c.tfocus = f = n; } }   /* T5: and the regions */
         else if (a == GY__TA_GROW || a == GY__TA_SHRINK) {
             int c = f;                         /* the focused stack, or the nearest node above it in a row */
             while ((p = gy__c.tn[c].parent) >= 0 && GY__HIDES(p)) c = p;
@@ -10875,6 +11584,7 @@ GY__SMALL static void gy__tile_keys(void) {
                     (void)gy__auto_set(p, gy__c.tn[p].mirror, gy__c.tn[p].nmaster, a == GY__TA_GROW ? gy__mini(900, (pm / 50 + 1) * 50) : gy__maxi(100, ((pm + 49) / 50 - 1) * 50));
 #endif
             }
+            else if (p >= 0 && gy__has_emp(p)) gy__grow_emp(p, gy__tn_index(c), a == GY__TA_GROW);   /* T5: by visible siblings */
             else if (p >= 0) {
                 int i = gy__tn_index(c), m = gy__c.tn[p].nkids, dv = i < m - 1 ? i : i - 1;
                 if (gy__may_div(p, dv)) {
@@ -10914,14 +11624,9 @@ GY__SMALL static void gy__tile_keys(void) {
 #endif
         else if (a == GY__TA_CLOSE) {
             int t = gy__c.tn[f].tabs[gy__c.tn[f].active];
-#ifdef GUICY_TILING_FULL
-            if ((GY__TLK(&gy__c.tl[t]) | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_CLOSE) { gy__ucancel(); gy__refuse(f); continue; }
-            gy__tile_remove(t); gy__c.tl[t].hidden = 1; gy__uend(); f = gy__c.tfocus;
-#else
-            if ((GY__TLK(&gy__c.tl[t]) | (gy__c.layout_lock ? GY_LOCK_ALL : 0)) & GY_LOCK_CLOSE) { gy__refuse(f); continue; }
-            gy__tile_remove(t); gy__c.tl[t].hidden = 1; f = gy__c.tfocus;
-#endif
-            if (f < 0 && !GY__NTOVL) return;
+            if (!gy__user_close(t, 0)) continue;   /* T5: the one user close (the gate, full's step, the strip, the ! list) */
+            f = gy__tree_leaf();
+            if (f < 0 && !GY__NTOVL && !gy__ucl_any()) return;
         }
 #ifdef GUICY_TILING_FULL
         else if (a == GY__TA_RESET) {          /* back to the code layout: every user lock goes too, one undo step */
@@ -11013,6 +11718,7 @@ GY__SMALL static void gy__hider_chrome(int n) {
                 hit |= gy__kfocus(id, row);
                 gy__box(row, i == t->active ? GY__T.select : hot ? GY__T.button : GY__T.card, 0, (float)GY__S.radius, 0);
                 gy__label_cut(row.x + GY__S.pad, row.y + (row.h - gy__lineh()) / 2, row.w - 2 * GY__S.pad, lab, lab + gy__strlen(lab), i == t->active ? GY__T.text : GY__T.text_dim, row, id);
+                if (gy__sub_att(gy__tn_kid(n, i))) gy__att_dot(row, row.w, row);   /* T5: a dot in that branch */
                 if (hit) gy__hider_pick(n, i);
             }
         }
@@ -11044,7 +11750,7 @@ GY__SMALL static void gy__hider_chrome(int n) {
 /* T2 (2.3 "Mouse"): the mpm a pointer on master gap i of container n gives (the table of 2.3) */
 GY__SMALL static int gy__mdiv_pm(int n, gy__ir R) {
     gy__tnode *t = &gy__c.tn[n];
-    int s = GY__S.split, h = s / 2, mi = t->mirror, F, mw;
+    int s = GY__TSPLIT, h = s / 2, mi = t->mirror, F, mw;
     int pos = mi ? gy__myr() : gy__mxr(), x0 = mi ? R.y : R.x, ext = mi ? R.h : R.w;
     if (t->arr == GY_ARR_CENTRED) { int cx = x0 + ext / 2, d = pos - cx; F = gy__maxi(1, ext - 2 * s); mw = gy__maxi(0, 2 * (d < 0 ? -d : d) - s); }
     else { F = gy__maxi(1, ext - s); mw = pos - x0 - h; }
@@ -11063,7 +11769,7 @@ GY__SMALL static void gy__mgaps(void) {
             if ((gy__c.active == gy__id3(GY__K_MDIV, n, 0) || gy__c.active == gy__id3(GY__K_MDIV, n, 1)) && !gy__c.down[0]) gy__c.active = 0;   /* a gap that went (the fallback) holds nothing */
             continue;
         }
-        lp.nmaster = t->nmaster; lp.mirror = t->mirror; lp.s = GY__S.split; lp.mpm = t->mpm;
+        lp.nmaster = t->nmaster; lp.mirror = t->mirror; lp.s = GY__TSPLIT; lp.mpm = t->mpm;
         gy__lay_auto(t->arr, q, t->body, &lp, out, dv);
         for (i = 0; i < 2; i++) {
             gy__ir d = dv[i];
@@ -11172,8 +11878,8 @@ static int gy__leaf_draw(int n, gy__ir r, int o) {
     gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
     bar = r; bar.h = GY__TITLE_H;
     gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__T.card, 0, (float)GY__S.radius, 0);
-    if (n == gy__c.tfocus) {               /* the focus outline on its own: four thin sides and four
-                                              clipped corners, so a focus move redraws only the edge tiles */
+    if (n == gy__c.tfocus && (gy__c.topt & GY_TILES_FOCUS_BORDER)) {   /* the focus outline on its own: four thin sides and four
+                                              clipped corners, so a focus move redraws only the edge tiles (T5: a switch) */
         int cs = GY__S.radius + 2 * GY__S.line, c4, saved = GY__L.clip, ln = GY__S.line;
         gy__rectf((gy__ir){ r.x + cs, r.y, r.w - 2 * cs, ln }, GY__T.accent, 0);
         gy__rectf((gy__ir){ r.x + cs, r.y + r.h - ln, r.w - 2 * cs, ln }, GY__T.accent, 0);
@@ -11352,13 +12058,106 @@ GY__SMALL static void gy__ah_strips(void) {
 }
 #endif
 /* the dividers, the hiders' strips and rows, the title bars and tabs; called once a frame, at the first gy_tile */
+/* --- T5 (2.8, 2.10): the closed strip and focus follows the mouse ------------------------------------ */
+static int gy__cs_rows[GY__TILEMAX], gy__cs_nrows;   /* the closed strip's » list: its tiles (this frame) */
+static const char *gy__cs_label(void *u, int i, int *fl) {
+    int t = gy__cs_rows[i];
+    (void)u;
+    *fl = gy__c.tl[t].att ? GY__MORE_ATTN : 0;
+    return gy__c.tl[t].name;
+}
+/* the strip of closed tiles under the tile area: "Closed", then one button per tile the user closed (newest
+   first), the rest behind a ». Layer 0 under the window clip; Tab reaches each button; a click, Enter or
+   Space reopens */
+GY__SMALL static void gy__closed_strip(void) {
+    static const char word[] = "Closed";
+    gy__ir A, S;
+    int ord[GY__TILEMAX], n = 0, i, j, x, right, m, hot, held, keep_clip = GY__L.clip, keep_layer = gy__c.layer, ln = GY__S.line, all, lock = gy__c.layout_lock;
+    uint32_t mid = gy__id3(GY__K_CMORE, 0, 0);
+    if (!gy__cstrip_on()) { if (gy__more_is_open() && gy__c.popup_id == mid) gy__c.popup_id = 0; return; }
+    for (i = 0; i < gy__c.ntl; i++) if (gy__cl_ok(i)) ord[n++] = i;
+    for (i = 1; i < n; i++) { int t = ord[i]; for (j = i; j > 0 && gy__c.tl[ord[j - 1]].ucl_order < gy__c.tl[t].ucl_order; j--) ord[j] = ord[j - 1]; ord[j] = t; }
+    A = gy__tile_area();
+    S = (gy__ir){ A.x, A.y + A.h + GY__TSPLIT, A.w, GY__TITLE_H };
+    GY__L.clip = 0; gy__c.layer = GY__LAY_WIN;
+    gy__box(S, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)ln);
+    gy__textxy(S.x + GY__S.inset + GY__S.pad, S.y + (S.h - gy__lineh()) / 2, word, GY__T.text_dim);
+    x = S.x + GY__S.inset + GY__S.pad + gy__text_w(word, NULL) + GY__S.pad;
+    m = S.h - 3 * ln;                          /* G2's » width */
+    right = S.x + S.w - GY__S.inset;
+    for (i = 0, all = x; i < n; i++) all += (i ? 2 * ln : 0) + gy__text_w(gy__c.tl[ord[i]].name, gy__c.tl[ord[i]].name + gy__c.tl[ord[i]].nshow) + 2 * GY__S.pad;
+    if (all > right) right -= m + 2 * ln;      /* not all fit: room for the » */
+    gy__cs_nrows = 0;
+    for (i = 0; i < n; i++) {
+        int t = ord[i], w = gy__text_w(gy__c.tl[t].name, gy__c.tl[t].name + gy__c.tl[t].nshow) + 2 * GY__S.pad, hit;
+        uint32_t id = gy__id3(GY__K_CLOSED, 0, t);
+        gy__ir b;
+        if (gy__cs_nrows || x + w > right) { gy__cs_rows[gy__cs_nrows++] = t; gy__c.strip_drawn |= 1ull << t; continue; }
+        b = (gy__ir){ x, S.y + 2 * ln, w, S.h - 3 * ln };
+        hit = gy__button_logic(id, b, &hot, &held);
+        if (gy__kfocus(id, b)) hit = 1;
+        if (lock) hot = held = 0;
+        gy__rectf(b, held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button, (float)(3 * ln));
+        gy__draw_text_n(b.x + GY__S.pad, S.y + (S.h - gy__lineh()) / 2, gy__c.tl[t].name, gy__c.tl[t].name + gy__c.tl[t].nshow, lock ? GY__T.text_off : GY__T.text);
+        if (gy__c.tl[t].att) gy__att_dot(b, w, S);
+        gy__c.strip_drawn |= 1ull << t;
+        if (hit) (void)gy__user_reopen(t);
+        x += w + 2 * ln;
+    }
+    if (gy__cs_nrows) {                        /* the » and its list (opening upward, over the tiles) */
+        gy__ir mr = { S.x + S.w - GY__S.inset - m, S.y + 2 * ln, m, m };
+        gy__more_t L;
+        int k, top;
+        if (gy__more_button(mid, mr, gy__more_is_open() && gy__c.popup_id == mid)) gy__more_toggle(mid, &gy__c.cmore_sel, 0);
+        for (k = 0; k < gy__cs_nrows; k++) if (gy__c.tl[gy__cs_rows[k]].att) {
+            int d = gy__maxi(2, (GY__S.pad - 2 * ln) & ~1);
+            gy__box((gy__ir){ mr.x + mr.w - d - ln, mr.y + ln, d, d }, GY__T.warn, GY__S.att_ring, (float)(d / 2), GY__S.att_ring ? (float)ln : 0);
+            break;
+        }
+        top = gy__maxi(A.y, A.y + A.h - gy__cs_nrows * GY__S.row_h - 2 * GY__S.radius);
+        L.id = mid; L.n = gy__cs_nrows; L.label = gy__cs_label; L.u = NULL; L.sel = &gy__c.cmore_sel;
+        L.anchor = (gy__ir){ mr.x, top - 2 * ln - 1, mr.w, 1 };
+        if ((k = gy__more(&L)) >= 0 && k < gy__cs_nrows) (void)gy__user_reopen(gy__cs_rows[k]);
+    } else if (gy__more_is_open() && gy__c.popup_id == mid) gy__c.popup_id = 0;
+    GY__TEST_INC(gy__test_strip_count);
+    GY__L.clip = keep_clip; gy__c.layer = keep_layer;
+}
+/* focus follows the mouse: entering another visible tree tile gives it the tile focus (no click) */
+GY__SMALL static void gy__ffm(void) {
+    int hov = -1, n, wf = 0;
+#ifndef GUICY_NO_OVERLAY
+    wf = gy__c.ofocus >= 0 && gy__c.ovl[gy__c.ofocus].kind != GY__O_FLOAT && gy__c.ovl[gy__c.ofocus].kind != GY__O_AUTO;   /* a window or modal has the focus */
+#endif
+    if (gy__c.troot >= 0)
+        for (n = 0; n < GY__TNODES; n++)       /* visible tree leaves; only tzoom while zoomed */
+            if (gy__c.tn[n].used && gy__c.tn[n].leaf && gy__in_tree(n) && gy__tn_vis(n)
+                && (gy__c.tzoom < 0 || n == gy__c.tzoom) && gy__hit_ok(gy__c.tzoom == n ? gy__tile_area() : gy__c.tn[n].r)) hov = n;
+    if (hov >= 0 && hov != gy__c.ffm_last && hov != gy__c.tfocus && !wf
+        && !(gy__c.down[0] | gy__c.down[1] | gy__c.down[2]) && gy__c.td.tile < 0
+#ifdef GUICY_TILING_FULL
+        && gy__c.rdrag_c < 0
+#endif
+#ifndef GUICY_NO_OVERLAY
+        && !gy__c.odrag_on && !gy__c.kgate
+#endif
+        && !gy__c.focus && !gy__c.popup_id && !gy__more_is_open()) {
+        gy__c.tfocus = hov;
+#ifndef GUICY_NO_OVERLAY
+        gy__c.tfocus_tree = hov;               /* T4: the tree has the focus again */
+        if (gy__c.ofocus >= 0) { gy__c.ofocus = -1; gy__c.ocycle = 0; }   /* only a float or a panel can be here (wf) */
+#endif
+        gy__ask(1);
+    }
+    gy__c.ffm_last = hov;
+}
 static void gy__tile_chrome(void) {
     int n, hot, held;
 #ifdef GUICY_TILING_FULL
-    if (gy__c.troot < 0 && !GY__NTOVL) { gy__udiv_end(); gy__c.umenu = gy__c.umact = 0; return; }
+    if (gy__c.troot < 0 && !GY__NTOVL && !gy__ucl_any()) { gy__udiv_end(); gy__c.umenu = gy__c.umact = 0; return; }   /* T5: closed tiles keep the chrome */
 #else
-    if (gy__c.troot < 0 && !GY__NTOVL) return;
+    if (gy__c.troot < 0 && !GY__NTOVL && !gy__ucl_any()) return;
 #endif
+    if (gy__cstrip_on() != gy__c.cstrip_was) { gy__c.cstrip_was = !gy__c.cstrip_was; gy__c.tgen++; }   /* T5 (2.6): the strip's row came or went */
     gy__tiles_fit();                           /* T4: also with an empty tree (locked docks still fit) */
     if (gy__c.troot >= 0) {
 #if GY__AUTO
@@ -11374,7 +12173,7 @@ static void gy__tile_chrome(void) {
     gy__umenu_run();                           /* a title menu pick meets the state a key meets */
     gy__dmenu_run();                           /* T1: and a divider menu pick */
 #endif
-    if (gy__c.troot < 0 && !GY__NTOVL) { gy__drop_cancel(); return; }
+    if (gy__c.troot < 0 && !GY__NTOVL && !gy__ucl_any()) { gy__drop_cancel(); return; }
     if (gy__c.troot >= 0) {
 #if GY__AUTO
         gy__focus_sync();
@@ -11385,6 +12184,8 @@ static void gy__tile_chrome(void) {
     gy__alt_gestures();                        /* T1: Alt+drag, Alt+right-drag, before any strip or widget sees the press */
     gy__rdrag_frame();
 #endif
+    if (gy__c.topt & GY_TILES_FOCUS_MOUSE) gy__ffm();   /* T5: off, nothing is tested */
+    gy__att_seen();                            /* T5: the early dot clear (a key, Alt+Shift+A, a reopen or FFM moved the focus) */
 #ifndef GUICY_NO_OVERLAY
     if (gy__c.ah_sides) gy__ah_strips();       /* T4: the auto-hide strips, on layer 0 before the leaves */
 #endif
@@ -11398,14 +12199,20 @@ static void gy__tile_chrome(void) {
         if (t->arr >= 4) continue;             /* T2: an automatic container has master gaps, below */
 #endif
         ax = GY__AR(n);                        /* (the default build: a full build's automatic container is an H row) */
-        for (c = t->first, i = 0; gy__c.tn[c].next >= 0; c = gy__c.tn[c].next, i++) {
-            gy__tnode *A = &gy__c.tn[c], *B = &gy__c.tn[A->next];
+        if (gy__tn_empty(n)) continue;         /* T5: an empty branch draws nothing */
+        for (c = t->first, i = 0; c >= 0 && gy__c.tn[c].next >= 0; c = gy__c.tn[c].next, i++) {
+            gy__tnode *A, *B;
             uint32_t id = i ? gy__id3(GY__K_DIV, n, i) : 0x7D1Du + (uint32_t)n;
             gy__ir d;
-            if (ax == GY_H) { d.x = A->r.x + A->r.w; d.y = t->r.y; d.w = GY__S.split; d.h = t->r.h; }
-            else { d.x = t->r.x; d.y = A->r.y + A->r.h; d.w = t->r.w; d.h = GY__S.split; }
+            int kb, cb;                        /* T5: the divider between visible neighbours i and kb (i + 1 with no empty slot) */
+            if (gy__tn_empty(c)) continue;
+            if ((kb = gy__vis_next(n, i)) < 0) break;
+            cb = gy__tn_kid(n, kb);
+            A = &gy__c.tn[c]; B = &gy__c.tn[cb];
+            if (ax == GY_H) { d.x = A->r.x + A->r.w; d.y = t->r.y; d.w = GY__TSPLIT; d.h = t->r.h; }
+            else { d.x = t->r.x; d.y = A->r.y + A->r.h; d.w = t->r.w; d.h = GY__TSPLIT; }
             (void)gy__button_logic(id, d, &hot, &held);
-            if ((hot || held) && (gy__c.layout_lock || GY__FIXA(c, ax) > 0 || GY__FIXA(A->next, ax) > 0)) {   /* locked: no drag, no cursor */
+            if ((hot || held) && (gy__c.layout_lock || GY__FIXA(c, ax) > 0 || GY__FIXA(cb, ax) > 0)) {   /* locked: no drag, no cursor */
                 if (gy__c.pressed[0]) gy__may_div(n, i);
                 hot = held = 0; if (gy__c.active == id) gy__c.active = 0;
             }
@@ -11423,11 +12230,15 @@ static void gy__tile_chrome(void) {
                 else if (t->nkids == 2)        /* two children: the old formula, to the bit */
                     want = gy__clampf(ax == GY_H ? (float)(gy__mxr() - t->r.x) / (float)gy__maxi(1, t->r.w) : (float)(gy__myr() - t->r.y) / (float)gy__maxi(1, t->r.h), 0.1f, 0.9f);
                 else {                         /* more: the edge in free space, mapped to share space */
-                    int e = ax == GY_H ? gy__mxr() - t->r.x : gy__myr() - t->r.y, k2, j, fsum = 0, m = t->nkids;
+                    int e = ax == GY_H ? gy__mxr() - t->r.x : gy__myr() - t->r.y, k2, j, fsum = 0, m = t->nkids, vb = 0;
                     float U = gy__unfixed_sum(n, -1), E;
-                    for (k2 = t->first, j = 0; k2 >= 0; k2 = gy__c.tn[k2].next, j++) if (GY__KFIX(n, k2, ax) > 0) { int px = ax == GY_H ? gy__c.tn[k2].r.w : gy__c.tn[k2].r.h; fsum += px; if (j < i) e -= px; }
-                    e -= i * GY__S.split + GY__S.split / 2;   /* from the divider's middle, where it is held */
-                    {   int fr = gy__maxi(0, (ax == GY_H ? t->r.w : t->r.h) - (m - 1) * GY__S.split - fsum);
+                    for (k2 = t->first, j = 0; k2 >= 0; k2 = gy__c.tn[k2].next, j++) {
+                        if (gy__tn_empty(k2)) { m--; continue; }   /* T5: the visible children only */
+                        if (j < i) vb++;
+                        if (GY__KFIX(n, k2, ax) > 0) { int px = ax == GY_H ? gy__c.tn[k2].r.w : gy__c.tn[k2].r.h; fsum += px; if (j < i) e -= px; }
+                    }
+                    e -= vb * GY__TSPLIT + GY__TSPLIT / 2;   /* from the divider's middle, where it is held */
+                    {   int fr = gy__maxi(0, (ax == GY_H ? t->r.w : t->r.h) - (m - 1) * GY__TSPLIT - fsum);
                         E = gy__clampf((float)e / (float)gy__maxi(1, fr), 0, 1) * U; }
                     want = E - gy__unfixed_sum(n, i);
                 }
@@ -11449,7 +12260,7 @@ static void gy__tile_chrome(void) {
 #endif
             }
             if (hot || held) gy__cursor((LPCWSTR)(ax == GY_H ? IDC_SIZEWE : IDC_SIZENS));
-            if (hot || held) gy__rectf(ax == GY_H ? (gy__ir){ d.x + 2 * GY__S.line, d.y, 2 * GY__S.line, d.h } : (gy__ir){ d.x, d.y + 2 * GY__S.line, d.w, 2 * GY__S.line }, GY__T.divider_hot, (float)GY__S.line);
+            if (hot || held) gy__rectf(ax == GY_H ? (gy__ir){ d.x + GY__S.tgap_in / 2 + 2 * GY__S.line, d.y, 2 * GY__S.line, d.h } : (gy__ir){ d.x, d.y + GY__S.tgap_in / 2 + 2 * GY__S.line, d.w, 2 * GY__S.line }, GY__T.divider_hot, (float)GY__S.line);
         }
     }
 #if GY__AUTO
@@ -11468,7 +12279,7 @@ static void gy__tile_chrome(void) {
     if (gy__c.tzoom < 0) gy__hider_chrome(gy__c.troot);   /* 2. the hiders (none while zoomed) */
     for (n = 0; n < GY__TNODES; n++) {         /* 3. each shown leaf: its card, its title bar with tabs, its list */
         gy__tnode *t = &gy__c.tn[n];
-        if (!t->used || !t->leaf || (gy__c.tzoom >= 0 && n != gy__c.tzoom) || !gy__tn_shown(n) || !gy__in_tree(n)) continue;   /* T4: overlays below */
+        if (!t->used || !t->leaf || (gy__c.tzoom >= 0 && n != gy__c.tzoom) || !gy__tn_shown(n) || !gy__in_tree(n) || gy__tn_empty(n)) continue;   /* T4: overlays below; T5: an empty slot draws nothing */
         (void)gy__leaf_draw(n, gy__c.tzoom == n ? gy__tile_area() : t->r, -1);
     }
     }                                          /* (troot >= 0) */
@@ -11486,6 +12297,8 @@ static void gy__tile_chrome(void) {
     gy__dmenu_draw();                          /* the divider menu */
 #endif
     gy__drop_frame();                          /* T1: the drag: its zones, its preview, its drop */
+    gy__att_seen();                            /* T5: the late dot clear (a click on a tab moved the focus after its dot was drawn) */
+    gy__closed_strip();                        /* T5: last, under the window clip */
 }
 
 int gy_tile(const char *name) {
@@ -11654,6 +12467,50 @@ GY__SMALL int gy_tile_master(const char *name, int nmaster, float mfact) {
 }
 #endif
 
+/* T5 (2.11): checks 30-38, after main's, T4's and T2's */
+GY__SMALL static int gy__t5_check(void) {
+    int n, t, k, seen = 0, rtag[GY__REGIONS + 1], rslot[GY__REGIONS + 1];
+    for (k = 0; k <= GY__REGIONS; k++) rtag[k] = rslot[k] = 0;
+    for (n = 0; n < GY__TNODES; n++) {
+        const gy__tnode *T = &gy__c.tn[n];
+        int a;
+        if (!T->used) continue;
+        if (T->leaf && T->ntabs == 0 && !T->slot) return 30;
+        if (T->slot > gy__c.nslots || (T->slot && !T->leaf)) return 30;
+        if (T->slot) {                         /* 31 one leaf a slot; 32 no hider or automatic node above it, never an overlay root */
+            if (seen >> (T->slot - 1) & 1) return 31;
+            seen |= 1 << (T->slot - 1);
+            for (a = T->parent; a >= 0; a = gy__c.tn[a].parent) if (GY__HIDES(a) || gy__c.tn[a].arr >= 4) return 32;
+        }
+        if ((T->slot || T->reg) && !gy__in_tree(n)) return 32;
+        if (T->reg > gy__c.nregs) return 33;   /* 33 a tag at most once, never under another */
+        if (T->reg) {
+            if (rtag[T->reg]++) return 33;
+            for (a = T->parent; a >= 0; a = gy__c.tn[a].parent) if (gy__c.tn[a].reg) return 33;
+        }
+        if (T->slot && gy__in_tree(n)) {
+            if (gy__c.nregs && gy__tn_reg(n) != gy__c.slotreg[T->slot - 1]) return 34;
+            if (gy__c.slotreg[T->slot - 1]) rslot[gy__c.slotreg[T->slot - 1]] = 1;
+        }
+        if (gy__c.nslots ? T->emp != gy__tn_emp_of(n) : T->emp != 0) return 38;   /* 38 the cache (children's cached values, checked bottom up by the loop over all) */
+    }
+    if (gy__c.nregs && gy__c.troot >= 0)       /* 34 every template region tagged once, holding a slot leaf of its own */
+        for (k = 1; k <= gy__c.nregs; k++) if (rtag[k] != 1 || !rslot[k]) return 34;
+    for (t = 0; t < gy__c.ntl; t++) {
+        const gy__tile *L = &gy__c.tl[t];
+        int l = gy__tile_leaf(t);
+        if (gy__t_reg(t) && l >= 0 && !gy__may_land(t, l)) return 35;   /* 35 a region tile is in a tree leaf inside it */
+        if (L->hidden && l >= 0) return 37;    /* 37 hidden: in no leaf; user-closed: hidden, not app_closed (a loaded line may
+                                                  open an app-closed tile, as before T5, so app_closed alone says nothing) */
+        if (L->ucl_order && (!L->hidden || L->app_closed)) return 37;
+    }
+    if (gy__c.tzoom >= 0 && (!gy__in_tree(gy__c.tzoom) || !gy__tn_vis(gy__c.tzoom))) return 36;   /* 36 focus and zoom on visible leaves */
+    if (gy__c.tfocus >= 0 && gy__in_tree(gy__c.tfocus) && !gy__tn_vis(gy__c.tfocus)) return 36;
+#ifndef GUICY_NO_OVERLAY
+    if (gy__c.tfocus_tree >= 0 && gy__c.tfocus_tree < GY__TNODES && gy__c.tn[gy__c.tfocus_tree].used && gy__tn_empty(gy__c.tfocus_tree)) return 36;
+#endif
+    return 0;
+}
 /* the whole tree is sound: 0, else a small error number (the loader, the tests and the fuzz call it) */
 GY__SMALL static int gy__tn_check_walk(int n, int par, int depth, unsigned char *reach, unsigned char *cnt) {
     gy__tnode *t;
@@ -11666,8 +12523,8 @@ GY__SMALL static int gy__tn_check_walk(int n, int par, int depth, unsigned char 
     if (depth > GY__TDEPTH) return 4;
     if (t->leaf) {
         int l = 0;
-        if (t->ntabs < 1 || t->ntabs > GY__TABS) return 5;
-        if (t->active < 0 || t->active >= t->ntabs) return 6;
+        if (t->ntabs < (t->slot ? 0 : 1) || t->ntabs > GY__TABS) return 5;   /* T5: an empty slot leaf may hold 0 tabs */
+        if (t->ntabs ? (t->active < 0 || t->active >= t->ntabs) : t->active != 0) return 6;
         for (k = 0; k < t->ntabs; k++) {
             int tt = t->tabs[k];
             if (tt < 0 || tt >= gy__c.ntl || cnt[tt]++) return 7;
@@ -11738,10 +12595,12 @@ GY__SMALL static int gy__tn_check(void) {
     }
     if (gy__c.tfocus >= 0 && (gy__c.tfocus >= GY__TNODES || !gy__c.tn[gy__c.tfocus].used || !gy__c.tn[gy__c.tfocus].leaf || !gy__tn_shown(gy__c.tfocus))) return 16;
     if (gy__c.tzoom >= 0 && (gy__c.tzoom >= GY__TNODES || !gy__c.tn[gy__c.tzoom].used || !gy__c.tn[gy__c.tzoom].leaf || !gy__tn_shown(gy__c.tzoom))) return 17;
-    return 0;
+    return gy__t5_check();
 }
 
 /* --- the line: gy2:v<n>:H0.500(V0.400([Picker],[Preview|Log]*1),[Settings]) ------------------------- */
+#define GY__LBR 0x7B                           /* T5: the slot braces as numbers (tools/fmascan.py matches braces in the source) */
+#define GY__RBR 0x7D
 #define GY__OUT(ch) do { if (at < cap - 1) b[at] = (char)(ch); at++; } while (0)
 GY__SMALL static int gy__tname_out(const char *s, char *b, int cap, int at) {   /* a name, escaped */
     static const char hex[] = "0123456789ABCDEF";
@@ -11749,7 +12608,8 @@ GY__SMALL static int gy__tname_out(const char *s, char *b, int cap, int at) {   
         unsigned char c = (unsigned char)*s;
         if (c < 0x20 || c == 0x7F) { GY__OUT('\\'); GY__OUT('x'); GY__OUT(hex[c >> 4]); GY__OUT(hex[c & 15]); }
         else {
-            if (c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';') GY__OUT('\\');
+            if (c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';'
+                || c == GY__LBR || c == GY__RBR || c == '<' || c == '>' || c == '!') GY__OUT('\\');   /* T5: { } < > ! too */
             GY__OUT(c);
         }
     }
@@ -11760,6 +12620,18 @@ GY__SMALL static int gy__tsave(int n, char *b, int cap, int at) {
     gy__tnode *t = &gy__c.tn[n];
     int k, c, m = t->nkids, rem = 1000, mn;
     char num[16];
+    if (t->reg && gy__c.nregs && t->reg <= gy__c.nregs) {   /* T5: a region tag right before its node */
+        const char *q = gy__c.regn[t->reg - 1];
+        GY__OUT('<'); for (; *q; q++) GY__OUT(*q); GY__OUT('>');
+    }
+    if (t->leaf && t->slot && gy__c.nslots && t->slot <= gy__c.nslots) {   /* T5: a slot {name} or {name:A|B}*1 */
+        const char *q = gy__c.slotn[t->slot - 1];
+        GY__OUT(GY__LBR); for (; *q; q++) GY__OUT(*q);
+        for (k = 0; k < t->ntabs; k++) { GY__OUT(k ? '|' : ':'); at = gy__tname_out(gy__c.tl[t->tabs[k]].name, b, cap, at); }
+        GY__OUT(GY__RBR);
+        if (t->active && t->ntabs) { gy__fmt(num, sizeof num, "*%d", t->active); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+        return at;
+    }
     if (t->leaf) {
         GY__OUT('[');
         for (k = 0; k < t->ntabs; k++) { if (k) GY__OUT('|'); at = gy__tname_out(gy__c.tl[t->tabs[k]].name, b, cap, at); }
@@ -11881,7 +12753,12 @@ GY__SMALL static int gy__tline(char *b, int cap) {
     gy__fmt(pre, sizeof pre, "gy2:v%d:", gy__c.tversion);
     for (k = 0; pre[k]; k++) GY__OUT(pre[k]);
     if (gy__c.troot >= 0) at = gy__tsave(gy__c.troot, b, cap, at);
-    else GY__OUT('-');                         /* T4: an empty tree with tile overlays */
+    else GY__OUT('-');                         /* T4: an empty tree with tile overlays (T5: or closed tiles) */
+    {   int ord[GY__TILEMAX], n = 0, i, j;     /* T5 (2.4): "!" and the user's closed tiles, oldest first */
+        for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].ucl_order) ord[n++] = i;
+        for (i = 1; i < n; i++) { int x = ord[i]; for (j = i; j > 0 && gy__c.tl[ord[j - 1]].ucl_order > gy__c.tl[x].ucl_order; j--) ord[j] = ord[j - 1]; ord[j] = x; }
+        for (i = 0; i < n; i++) { GY__OUT(i ? '|' : '!'); at = gy__tname_out(gy__c.tl[ord[i]].name, b, cap, at); }
+    }
 #ifndef GUICY_NO_OVERLAY
     no = gy__tline_order(ol);
     for (k = 0; k < no; k++) at = gy__tsave_part(ol[k], b, cap, at);   /* T4's tail, before full's ;u= (one tail order) */
@@ -11905,7 +12782,7 @@ GY__SMALL static int gy__tline(char *b, int cap) {
 GY__SMALL int gy_tiles_save(char *buf, int cap) {
     int n;
     if (cap <= 0) return 0;
-    if (gy__c.troot < 0 && !GY__NTOVL) { buf[0] = 0; return 1; }
+    if (gy__c.troot < 0 && !GY__NTOVL && !gy__ucl_any()) { buf[0] = 0; return 1; }
     n = gy__tline(buf, 0);
     if (n >= cap || n > GY__LINE_MAX) {
         char m[96];
@@ -11928,6 +12805,17 @@ typedef struct gy__tp {
     uint32_t named[GY__TILEMAX];               /* the placed names' hashes, in line order */
     uint64_t reclaim;                          /* build: tile slots it may reuse */
     char why[96];
+    /* T5 (2.4, 2.5): slots, region tags, templates */
+    int tmpl;                                  /* reading a template body (every leaf a slot, no names) */
+    int nmode;                                 /* a name ends at: 0 ] (a leaf), 1 } (a slot), 2 ; or the end (the closed list) */
+    int curreg, hid;                           /* the region tag in force (0 none); hiders or automatic nodes above */
+    unsigned slot_seen;                        /* a line: bit s - 1, template slot s was named */
+    unsigned char reg_tags[GY__REGIONS + 1], reg_slots[GY__REGIONS + 1];   /* per region: tags seen, kept slots inside */
+    int nsl, nrg;                              /* a template body: its slots and regions */
+    char sln[GY__SLOTS][GY__IDENT + 1], rgn[GY__REGIONS][GY__IDENT + 1];
+    unsigned char slreg[GY__SLOTS];
+    int ndrop, drop[GY__TNODES];               /* build: leaves of dropped empty slots, unlinked after the build */
+    char why_slot[96];                         /* a line: the first slot outside its region (refused after the region checks) */
 } gy__tp;
 GY__SMALL static int gy__tp_fail(gy__tp *p, const char *why) { if (!p->why[0]) gy__strcpy(p->why, why, (int)sizeof p->why); return -1; }
 /* a gy2 share: "0." and 1..6 digits, more than 0; *v its value */
@@ -11955,9 +12843,10 @@ GY__SMALL static int gy__tp_name(gy__tp *p, char *nm) {
     }
     for (;;) {
         unsigned char c = (unsigned char)*s;
-        if (c == '|' || c == ']') break;
-        if (c < 0x20 || c == 0x7F) return gy__tp_fail(p, c ? "a raw control byte in a name" : "no ] at the end") + 1;
+        if (c == '|' || (p->nmode == 0 ? c == ']' : p->nmode == 1 ? c == GY__RBR : (c == ';' || c == 0))) break;
+        if (c < 0x20 || c == 0x7F) return gy__tp_fail(p, c ? "a raw control byte in a name" : p->nmode == 1 ? "no closing brace at the end" : "no ] at the end") + 1;
         if (c == '[' || c == '(' || c == ')' || c == ',' || c == '*') return gy__tp_fail(p, "a [ ( ) , or * in a name") + 1;
+        if (p->nmode && (c == ']' || c == GY__LBR || c == GY__RBR || c == '<' || c == '>' || c == '!')) return gy__tp_fail(p, "a raw ], brace, <, > or ! in a name") + 1;   /* T5: raw only inside [ ] (G2 wrote them so) */
         if (c == '\\') {
             c = (unsigned char)*++s;
             if (c == 'x') {
@@ -11968,7 +12857,8 @@ GY__SMALL static int gy__tp_name(gy__tp *p, char *nm) {
                 }
                 if (h < 1 || (h > 0x1F && h != 0x7F)) return gy__tp_fail(p, "a bad \\x in a name") + 1;
                 c = (unsigned char)h; s += 2;
-            } else if (!(c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';'))
+            } else if (!(c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';'
+                         || c == GY__LBR || c == GY__RBR || c == '<' || c == '>' || c == '!'))   /* T5: and its five */
                 return gy__tp_fail(p, "a bad \\ in a name") + 1;
         }
         if (k >= GY__NAME_MAX) return gy__tp_fail(p, "a name longer than 63 bytes") + 1;
@@ -11993,12 +12883,121 @@ GY__SMALL static int gy__tp_tile(gy__tp *p, const char *nm) {
     }
     return -1;
 }
+/* T5: an ident (1..31 of A-Z a-z 0-9 _ -) up to the byte end; 0: refused */
+GY__SMALL static int gy__tp_ident(gy__tp *p, char end, char *out) {
+    const char *s = p->s;
+    int k = 0;
+    while ((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '_' || *s == '-') {
+        if (k >= GY__IDENT) return gy__tp_fail(p, "a slot or region name longer than 31 bytes") + 1;
+        out[k++] = *s++;
+    }
+    out[k] = 0;
+    if (!k) return gy__tp_fail(p, "an empty slot or region name") + 1;
+    if (*s != end && !(end == GY__RBR && *s == ':')) return gy__tp_fail(p, "a bad byte in a slot or region name") + 1;
+    p->s = s;
+    return 1;
+}
+static int gy__tparse1(gy__tp *p, int depth, int parent);
+/* a node with T5's optional region tag before it: <name> */
 GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
+    char id[GY__IDENT + 1], m[96];
+    int r = 0, keep = p->curreg, n, i;
+    if (*p->s != '<') return gy__tparse1(p, depth, parent);
+    if (!p->gy2) return gy__tp_fail(p, "a node that is not [ H or V");
+    p->s++;
+    if (!gy__tp_ident(p, '>', id)) return -1;
+    p->s++;
+    if (p->tmpl) {                             /* a template's own region */
+        for (i = 0; i < p->nrg; i++) if (gy__streq(p->rgn[i], id)) { gy__fmt(m, sizeof m, "region %s twice", id); return gy__tp_fail(p, m); }
+        if (p->nrg >= GY__REGIONS) return gy__tp_fail(p, "more than 8 regions");
+        gy__strcpy(p->rgn[p->nrg++], id, GY__IDENT + 1);
+        r = p->nrg;
+    } else if ((r = gy__reg_of(id)) != 0) {    /* a region the template lacks is dropped (the node stays, untagged) */
+        if (p->reg_tags[r]++) { gy__fmt(m, sizeof m, "region %s twice", id); return gy__tp_fail(p, m); }
+    }
+    if (r && p->curreg) { gy__fmt(m, sizeof m, "region %s inside region %s", id, p->tmpl ? p->rgn[p->curreg - 1] : gy__c.regn[p->curreg - 1]); return gy__tp_fail(p, m); }
+    if (*p->s == '<') return gy__tp_fail(p, "two tags on one node");
+    if (r) p->curreg = r;
+    n = gy__tparse1(p, depth, parent);
+    p->curreg = keep;
+    if (n >= 0 && p->build && r) gy__c.tn[n].reg = (unsigned char)r;
+    return n;
+}
+/* T5: a slot leaf {name} or {name:A|B}*1; a template's has no names */
+GY__SMALL static int gy__tparse_slot(gy__tp *p, int n) {
+    char id[GY__IDENT + 1], nm[GY__NAME_MAX + 1], m[96];
+    int s = 0, i, ntabs = 0, act = 0, k, start = p->nnamed;
+    p->s++;
+    if (!gy__tp_ident(p, GY__RBR, id)) return -1;
+    if (p->tmpl) {
+        if (*p->s != GY__RBR) return gy__tp_fail(p, "a slot with names in a template");
+        for (i = 0; i < p->nsl; i++) if (gy__streq(p->sln[i], id)) { gy__fmt(m, sizeof m, "slot %s twice", id); return gy__tp_fail(p, m); }
+        if (p->nsl >= GY__SLOTS) return gy__tp_fail(p, "more than 32 slots");
+        gy__strcpy(p->sln[p->nsl], id, GY__IDENT + 1); p->slreg[p->nsl++] = (unsigned char)p->curreg;
+        s = p->nsl;
+        if (p->curreg) p->reg_slots[p->curreg] = 1;
+        p->s++;
+        if (p->build) { gy__c.tn[n].slot = (unsigned char)s; }
+        return p->build ? n : 0;
+    }
+    if ((s = gy__slot_of(id)) != 0) {          /* a slot the template has: checked; any other is dropped */
+        int want = gy__c.slotreg[s - 1];
+        if (p->slot_seen >> (s - 1) & 1) { gy__fmt(m, sizeof m, "slot %s twice", id); return gy__tp_fail(p, m); }
+        p->slot_seen |= 1u << (s - 1);
+        if (p->hid) { gy__fmt(m, sizeof m, "slot %s inside a tabbed container", id); return gy__tp_fail(p, m); }
+        if (p->curreg != want && !p->why_slot[0]) gy__fmt(p->why_slot, sizeof p->why_slot, "slot %s outside region %s", id, gy__c.regn[(want ? want : p->curreg) - 1]);   /* said after the region checks */
+        if (want) p->reg_slots[want] = 1;
+    }
+    if (*p->s == ':') {
+        p->s++;
+        p->nmode = 1;
+        for (;;) {
+            uint32_t h;
+            if (!gy__tp_name(p, nm)) { p->nmode = 0; return -1; }
+            h = gy__hash(nm, 0x711E);
+            for (k = 0; k < p->nnamed; k++) if (p->named[k] == h) { p->nmode = 0; gy__fmt(m, sizeof m, "%s twice", nm); return gy__tp_fail(p, m); }
+            if (ntabs >= GY__TABS) { p->nmode = 0; return gy__tp_fail(p, "17 tabs in one stack"); }
+            if (p->nnamed >= GY__TILEMAX) { p->nmode = 0; return gy__tp_fail(p, "65 tiles in the line"); }
+            if (gy__tile_find(h) < 0) p->nnew++;
+            p->named[p->nnamed++] = h;
+            if (p->build) {
+                int t = gy__tp_tile(p, nm);
+                if (t < 0) { p->nmode = 0; return gy__tp_fail(p, "out of tile slots"); }
+                gy__tab_add(n, t); gy__c.tl[t].from_load = 1; gy__c.tl[t].hidden = 0; gy__c.tl[t].ucl_order = 0;
+            }
+            ntabs++;
+            if (*p->s != '|') break;
+            p->s++;
+        }
+        p->nmode = 0;
+    }
+    if (*p->s != GY__RBR) return gy__tp_fail(p, "no closing brace on a slot");
+    p->s++;
+    if (*p->s == '*') {                        /* 1..15, one spelling, only with 2 or more names */
+        p->s++;
+        if (*p->s < '1' || *p->s > '9') return gy__tp_fail(p, "a bad * on a slot");
+        act = *p->s++ - '0';
+        if (act == 1 && *p->s >= '0' && *p->s <= '5') act = 10 + *p->s++ - '0';
+        if (*p->s >= '0' && *p->s <= '9') return gy__tp_fail(p, "a bad * on a slot");
+        if (act >= ntabs) return gy__tp_fail(p, "a * past the slot");
+    }
+    if (ntabs >= 2)
+        for (k = start; k < p->nnamed; k++) { int t = gy__tile_find(p->named[k]); if (t >= 0 && (gy__c.tl[t].lock & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_TABS | GY_LOCK_SPLIT))) p->lockx++; }
+    if (p->build) {
+        gy__c.tn[n].active = act;
+        gy__c.tn[n].slot = (unsigned char)s;
+        if (!s && !ntabs) p->drop[p->ndrop++] = n;   /* an unknown empty slot is not kept */
+    }
+    return p->build ? n : 0;
+}
+GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
     const char *s = p->s;
     int n = -1, ch = *s;
     if (depth > GY__TDEPTH) return gy__tp_fail(p, "deeper than 64");
     if (++p->nodes > GY__TNODES) return gy__tp_fail(p, "more than 128 nodes");
-    if (p->build) { n = gy__tn_new(ch == '['); if (n < 0) return gy__tp_fail(p, "out of nodes"); gy__c.tn[n].parent = parent; }
+    if (p->tmpl && ch != GY__LBR && ch != 'H' && ch != 'V') return gy__tp_fail(p, ch == '[' ? "a [ leaf in a template" : "a template holds only slots and H or V splits");
+    if (p->build) { n = gy__tn_new(ch == '[' || ch == GY__LBR); if (n < 0) return gy__tp_fail(p, "out of nodes"); gy__c.tn[n].parent = parent; }
+    if (ch == GY__LBR && p->gy2) return gy__tparse_slot(p, n);   /* T5 */
     if (ch == '[') {
         char nm[GY__NAME_MAX + 1];
         int ntabs = 0, start = p->nnamed, cap = p->gy2 ? GY__TABS : GY__TABS_AUTO, k, act = 0;
@@ -12021,7 +13020,7 @@ GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
                 if (p->build) {
                     int t = gy__tp_tile(p, nm);
                     if (t < 0) return gy__tp_fail(p, "out of tile slots");
-                    gy__tab_add(n, t); gy__c.tl[t].from_load = 1; gy__c.tl[t].hidden = 0;
+                    gy__tab_add(n, t); gy__c.tl[t].from_load = 1; gy__c.tl[t].hidden = 0; gy__c.tl[t].ucl_order = 0;   /* T5: named in the layout: open */
                 }
                 ntabs++;
             }
@@ -12102,6 +13101,7 @@ GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
         }
         if (*s != '(') return gy__tp_fail(p, "no ( after a split");
         p->s = s + 1;
+        if (ch != 'H' && ch != 'V') p->hid++;   /* T5: no slot under a hider or an automatic node */
         for (;;) {
             if ((c = gy__tparse(p, depth + 1, n)) < 0) return -1;
             if (p->build) {                    /* link it in line order */
@@ -12116,6 +13116,7 @@ GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
             if (!p->gy2 && kids == 2) break;   /* old: exactly two */
             p->s++;
         }
+        if (ch != 'H' && ch != 'V') p->hid--;
         if (*p->s != ')' || kids < 2) return gy__tp_fail(p, kids < 2 ? "one child in a split" : "no ) after a split");
         p->s++;
         if (p->gy2 && nsh != kids - 1) return gy__tp_fail(p, "the shares and the children do not match");
@@ -12237,7 +13238,8 @@ GY__SMALL static int gy__tp_part(gy__tp *p, gy__ovl *v, char *nm) {
                         for (j = 1; j <= 2; j++) { char q = s[j]; h = h * 16 + (q >= '0' && q <= '9' ? q - '0' : q >= 'a' && q <= 'f' ? q - 'a' + 10 : q >= 'A' && q <= 'F' ? q - 'A' + 10 : -999); }
                         if (h < 1 || (h > 0x1F && h != 0x7F)) return gy__tp_fail(p, "a bad \\x in a name");
                         c = (unsigned char)h; s += 2;
-                    } else if (!c || !(c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';' || c == '{' || c == '}'))
+                    } else if (!c || !(c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';' || c == '{' || c == '}'
+                                       || c == '<' || c == '>' || c == '!'))   /* T5's escapes too */
                         return gy__tp_fail(p, "a bad \\ in a name");
                 } else if (c < 0x20 || c == 0x7F || c == '{') return gy__tp_fail(p, "a bad byte in a tab back place");
                 if (k >= GY__NAME_MAX) return gy__tp_fail(p, "a name longer than 63 bytes");
@@ -12387,8 +13389,9 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
 #ifndef GUICY_NO_OVERLAY
     gy__ovl part;                              /* T4: the tail's parts */
     char tabnm[GY__TILEMAX][GY__NAME_MAX + 1];
-    int npart = 0, nwin = 0, empty = 0, slot[GY__OVL], o;
+    int npart = 0, nwin = 0, slot[GY__OVL], o;
 #endif
+    int empty = 0, nclosed = 0, closed0 = 0;  /* T5: "-" (T4's empty tree), the closed list's names */
     if (!gy__init() || !line || !*line) return 0;
     gy__memset(&p, 0, sizeof p);
     p.ntl0 = gy__c.ntl;
@@ -12403,11 +13406,36 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
     } else if (gy__c.tversion != 1) { gy__fmt(p.why, sizeof p.why, "version 1, the app is at %d", gy__c.tversion); goto refuse; }
     if (len > GY__LINE_MAX) { gy__fmt(p.why, sizeof p.why, "longer than %d bytes", GY__LINE_MAX); goto refuse; }
     p.s = s;
-#ifndef GUICY_NO_OVERLAY
-    if (p.gy2 && s[0] == '-' && s[1] == ';') { empty = 1; p.s = s + 1; }   /* T4: an empty tree with tile overlays */
+    if (p.gy2 && s[0] == '-' && (s[1] == ';' || s[1] == '!')) { empty = 1; p.s = s + 1; }   /* T4: an empty tree with tile overlays (T5: or closed tiles) */
     else
-#endif
     if (gy__tparse(&p, 1, -1) < 0) goto refuse;     /* 1. the check pass: nothing written */
+    if (p.gy2 && *p.s == '!') {                /* T5 (2.5 item 3): the user's closed tiles, oldest first */
+        char nm[GY__NAME_MAX + 1], m[96];
+        closed0 = p.nnamed;
+        p.nmode = 2;
+        do {
+            uint32_t h;
+            int k;
+            p.s++;
+            if (!gy__tp_name(&p, nm)) { p.nmode = 0; goto refuse; }
+            h = gy__hash(nm, 0x711E);
+            for (k = 0; k < p.nnamed; k++) if (p.named[k] == h) { gy__fmt(m, sizeof m, k < closed0 ? "%s both open and closed" : "%s twice in the closed list", nm); gy__tp_fail(&p, m); p.nmode = 0; goto refuse; }
+            if (p.nnamed >= GY__TILEMAX) { gy__tp_fail(&p, "65 tiles in the line"); p.nmode = 0; goto refuse; }
+            if (gy__tile_find(h) < 0) p.nnew++;
+            p.named[p.nnamed++] = h;
+            nclosed++;
+        } while (*p.s == '|');
+        p.nmode = 0;
+    }
+    if (gy__c.nregs) {                         /* T5 (2.5 item 2): every template region tagged once, holding a slot of its own */
+        int k;
+        char m[96];
+        for (k = 1; k <= gy__c.nregs; k++) {
+            if (!p.reg_tags[k]) { gy__fmt(m, sizeof m, "region %s is missing", gy__c.regn[k - 1]); gy__tp_fail(&p, m); goto refuse; }
+            if (!p.reg_slots[k]) { gy__fmt(m, sizeof m, "region %s has no slot", gy__c.regn[k - 1]); gy__tp_fail(&p, m); goto refuse; }
+        }
+    }
+    if (p.why_slot[0]) { gy__tp_fail(&p, p.why_slot); goto refuse; }
 #ifndef GUICY_NO_OVERLAY
     for (o = 0; o < GY__OVL; o++) nwin += gy__c.ovl[o].kind == GY__O_WIN;
     while (p.gy2 && p.s[0] == ';' && (p.s[1] == 'F' || p.s[1] == 'A')) {   /* T4's tail: every part, byte by byte */
@@ -12415,7 +13443,9 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
         if (gy__tp_part(&p, &part, tabnm[npart]) < 0) goto refuse;
         npart++;
     }
-    if (empty && !npart) { gy__tp_fail(&p, "an empty tree with no overlay"); goto refuse; }
+    if (empty && !npart && !nclosed) { gy__tp_fail(&p, "an empty tree with no overlay"); goto refuse; }
+#else
+    if (empty && !nclosed) { gy__tp_fail(&p, "an empty tree"); goto refuse; }
 #endif
 #ifdef GUICY_TILING_FULL
     if (p.s[0] == ';' && p.s[1] == 'u' && p.s[2] == '=') {   /* full: the tree (T4: and its tail) ends at ;u= (the user locks) */
@@ -12453,13 +13483,32 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
     gy__c.tleaf_stale = 1;
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = -1;
     p.s = s; p.build = 1; p.nodes = p.nnamed = p.nnew = p.lockx = 0;
-#ifndef GUICY_NO_OVERLAY
+    p.slot_seen = 0; gy__memset(p.reg_tags, 0, sizeof p.reg_tags); gy__memset(p.reg_slots, 0, sizeof p.reg_slots); p.ndrop = 0;
     if (empty) { r = -1; p.s = s + 1; } else
-#endif
     r = gy__tparse(&p, 1, -1);
-#ifndef GUICY_NO_OVERLAY
     if (r < 0 && !empty) goto restore;
-    gy__c.troot = r; gy__c.tfocus = r >= 0 ? gy__first_leaf(r) : -1;
+    gy__c.troot = r;
+    if (nclosed) {                             /* T5: the closed list's tiles, in line order (the first gets the lowest number) */
+        char nm[GY__NAME_MAX + 1];
+        p.nmode = 2;
+        do {
+            p.s++;
+            if (!gy__tp_name(&p, nm) || (t = gy__tp_tile(&p, nm)) < 0) { p.nmode = 0; goto restore; }
+            p.named[p.nnamed++] = gy__c.tl[t].id;
+            gy__c.tl[t].from_load = 1;
+            if (gy__c.tl[t].lock & GY_LOCK_CLOSE) { gy__c.tl[t].ucl_order = 0; if (!gy__c.tl[t].app_closed) gy__c.tl[t].hidden = 0; }   /* the code says it stays open */
+            else { gy__c.tl[t].hidden = 1; gy__c.tl[t].app_closed = 0; gy__c.tl[t].ucl_order = ++gy__c.ucl_next; }
+        } while (*p.s == '|');
+        p.nmode = 0;
+    }
+    for (i = 0; i < p.ndrop; i++) {            /* T5: an empty slot the template lacks is not kept */
+        int dn = p.drop[i], dp = gy__c.tn[dn].parent;
+        if (dp < 0) { gy__tn_free(dn); gy__c.troot = -1; continue; }
+        gy__tn_unlink(dn); gy__tn_free(dn); gy__tn_norm(dp);
+    }
+    if (gy__c.troot >= 0) gy__tn_emp_all(gy__c.troot);
+    gy__c.tfocus = gy__c.troot >= 0 ? gy__first_vis(gy__c.troot) : -1;
+#ifndef GUICY_NO_OVERLAY
     for (i = 0; i < npart; i++) {              /* T4: the slots, right after the tree (before the ;u= apply) */
         gy__ovl *v;
         if (gy__tp_part(&p, &part, tabnm[i]) < 0) goto restore;
@@ -12474,9 +13523,6 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
     }
     gy__t4_ranks(slot, npart);
     gy__ah_sides_now();
-#else
-    if (r < 0) goto restore;
-    gy__c.troot = r; gy__c.tfocus = gy__first_leaf(r);
 #endif
     gy__c.tloaded = 1;
 #ifdef GUICY_TILING_FULL
@@ -12525,16 +13571,18 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
         nm = gy__t4_load_locks(moved, mw);     /* T4: a NO_FLOAT tile in an overlay, a float's tabs beside a TABS tile */
 #endif
         for (t = 0; t < gy__c.ntl; t++)
-            if ((gy__c.tl[t].lock & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_TABS | GY_LOCK_SPLIT)) && gy__tile_leaf(t) >= 0 && gy__in_tree(gy__tile_leaf(t))) {
+            if (((gy__c.tl[t].lock & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_TABS | GY_LOCK_SPLIT)) && gy__tile_leaf(t) >= 0 && gy__in_tree(gy__tile_leaf(t)))
+                || (gy__t_reg(t) && gy__tile_leaf(t) >= 0 && !gy__may_land(t, gy__tile_leaf(t)))) {   /* T5: a region tile outside its region */
                 int l = gy__tile_leaf(t), lp = gy__c.tn[l].parent;
                 mw[nm] = lp >= 0 && gy__c.tn[l].ntabs == 1 && gy__c.tn[lp].arr >= 4 ? gy__c.tn[l].w : 0;
                 gy__tile_remove(t); moved[nm++] = t;
+                gy__c.tl[t].ucl_order = 0;
             }
         gy__c.tunlink_prop = 0;
         for (t = 0; t < nm; t++) { gy__c.tins_w = mw[t]; gy__tile_insert(moved[t]); }
         gy__c.tins_w = 0;
         if (gy__c.troot >= 0) gy__tn_norm(gy__c.troot);
-        if (gy__c.tfocus >= 0 && !gy__tn_shown(gy__c.tfocus)) gy__c.tfocus = gy__first_leaf(gy__c.troot);   /* T2: a re-place may change a monocle's shown child */
+        if (gy__c.tfocus >= 0 && !gy__tn_vis(gy__c.tfocus)) gy__c.tfocus = gy__first_vis(gy__c.troot);   /* T2: a re-place may change a monocle's shown child */
 #ifndef GUICY_NO_OVERLAY
         gy__t4_load_end(slot, npart, tabnm);   /* T4: tab back places by name, the back hashes, the focus */
 #endif
@@ -12550,6 +13598,7 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
     gy__crules_fresh();                        /* T2: the rules stay, their caches go */
 #endif
     gy__tft_sync();
+    if (nclosed) gy__ask(1);                   /* T5: the strip shows once the app has drawn them */
     return 1;
 restore:
     gy__memcpy(gy__c.tn, save.tn, sizeof save.tn); gy__memcpy(gy__c.tl, save.tl, sizeof save.tl);
@@ -12561,6 +13610,52 @@ restore:
 refuse:
     gy__set_error("gy_tiles_load: the saved layout could not be read", p.why[0] ? p.why : "?");
     return 0;
+}
+
+/* --- T5 (1.2, 2.4): templates ----------------------------------------------------------------------- */
+/* read a template body: build 0 checks only (into p), build 1 builds its tree (troot) from the taken one */
+GY__SMALL static int gy__tmpl_parse(gy__tp *p, const char *body, int build) {
+    int r, k;
+    char m[96];
+    gy__memset(p, 0, sizeof *p);
+    p->gy2 = 1; p->tmpl = 1; p->s = body; p->build = build;
+    if ((r = gy__tparse(p, 1, -1)) < 0) return -1;
+    if (*p->s) return gy__tp_fail(p, "junk after the end");
+    for (k = 1; k <= p->nrg; k++) if (!p->reg_slots[k]) { gy__fmt(m, sizeof m, "region %s has no slot", p->rgn[k - 1]); return gy__tp_fail(p, m); }
+    return build ? r : 0;
+}
+static void gy__tmpl_build(void) {             /* the taken template's tree as the layout (gy_tiles_reset) */
+    gy__tp p;
+    int r = gy__tmpl_parse(&p, gy__c.tmpl, 1);
+    gy__c.troot = r;
+    if (r >= 0) { gy__tn_emp_all(r); gy__tlayout(r, gy__tile_area()); }
+    gy__c.tfocus = r >= 0 ? gy__first_vis(r) : -1;
+}
+GY__SMALL int gy_tiles_template(const char *body) {
+    gy__tp p;
+    int i, t;
+    char m[160];
+    if (!gy__init()) return 0;
+    if (!body || !body[0]) {                   /* no template: today's behaviour (a template in force: the layout is reset) */
+        int had = gy__c.tmpl[0] != 0;
+        gy__c.tmpl[0] = 0; gy__c.nslots = gy__c.nregs = 0;
+        if (had) gy_tiles_reset();
+        return 1;
+    }
+    if (gy__strlen(body) > GY__TMPL_MAX) { gy__set_error("gy_tiles_template: longer than 4096 bytes", NULL); return 0; }
+    if (gy__tmpl_parse(&p, body, 0) < 0) {
+        gy__fmt(m, sizeof m, "gy_tiles_template: %s", p.why[0] ? p.why : "?");
+        gy__set_error(m, NULL);
+        return 0;
+    }
+    gy__strcpy(gy__c.tmpl, body, GY__TMPL_MAX + 1);
+    gy__c.nslots = p.nsl; gy__c.nregs = p.nrg;
+    for (i = 0; i < p.nsl; i++) { gy__strcpy(gy__c.slotn[i], p.sln[i], GY__IDENT + 1); gy__c.slotreg[i] = p.slreg[i]; }
+    for (i = 0; i < p.nrg; i++) gy__strcpy(gy__c.regn[i], p.rgn[i], GY__IDENT + 1);
+    for (t = 0; t < gy__c.ntl; t++) gy__rule_slot_check(t);   /* rules made before the template: checked now (1.1) */
+    gy_tiles_reset();
+    gy__c.tgen++;
+    return 1;
 }
 
 static const char *const gy__key_names[] = { "Left", "Right", "Up", "Down", "Plus", "Minus", "Enter", "Esc", "Space", "Tab", "Home", "End", "PgUp", "PgDn", "Delete", "Backspace",
@@ -14278,6 +15373,8 @@ static void gy__carry_take(gy__carry *c, int at_end) {
     c->td_on = gy__c.td.on; c->td_keys = gy__c.td.keys; c->td_target = gy__c.td.target; c->td_zone = gy__c.td.zone;
     c->td_verdict = gy__c.td.verdict; c->td_ctrl = gy__c.td.ctrl; c->td_open = gy__c.td.open; c->tgen = gy__c.tgen;
     c->lay_mask = gy__c.lay_mask; c->ncrules = gy__c.ncrules;
+    c->topt = gy__c.topt; c->ffm_last = gy__c.ffm_last; c->cmore_sel = gy__c.cmore_sel; c->cstrip_was = gy__c.cstrip_was;   /* T5 */
+    c->gap_in = gy__c.gap_in; c->gap_out = gy__c.gap_out;
     c->td_prev = gy__c.td.prev; c->td_prev2 = gy__c.td.prev2;
     c->tloaded = gy__c.tloaded; c->layout_lock = gy__c.layout_lock; c->nowned = gy__c.nowned; c->high_contrast = gy__c.high_contrast;
     c->want_full = gy__c.want_full;
@@ -14993,8 +16090,16 @@ void gy_end(void) {
     }
     /* tiles loaded from the ini that the app never asked for again are dropped */
     if (gy__c.tloaded && gy__c.ntl) {
-        for (i = 0; i < gy__c.ntl; i++) if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__tile_leaf(i) >= 0) { gy__tile_remove(i); gy__ask(1); }
+        for (i = 0; i < gy__c.ntl; i++) {
+            if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__tile_leaf(i) >= 0) { gy__tile_remove(i); gy__ask(1); }
+            if (gy__c.tl[i].from_load && gy__c.tl[i].seen < 0 && gy__c.tl[i].ucl_order) gy__c.tl[i].ucl_order = 0;   /* T5: a closed tile the app no longer has leaves the ! list */
+        }
         gy__c.tloaded = 0;
+    }
+    if (gy__c.strip_drawn) {                   /* T5 (2.8): a strip button for a tile not drawn this frame: one more pass */
+        for (i = 0; i < gy__c.ntl; i++)
+            if ((gy__c.strip_drawn >> i & 1) && gy__c.tl[i].seen != gy__c.frames) { gy__ask(1); break; }
+        gy__c.strip_drawn = 0;
     }
 #ifndef GUICY_NO_OVERLAY
     gy__ovl_end();                             /* W5 core: windows and modals not begun go; the ranks close up */
@@ -15073,6 +16178,7 @@ GY__SMALL static int gy__dib(int w, int h) {
     if (!nb) { gy__set_error("GUICy could not make the window's frame", "CreateDIBSection failed"); return 0; }
     SelectObject(gy__c.memdc, nb);
     if (gy__c.dib) DeleteObject(gy__c.dib);
+    if (gy__c.w != w || gy__c.h != h) gy__c.tgen++;   /* T5: room may change */
     gy__c.dib = nb; gy__c.px = (uint32_t *)bits; gy__c.w = w; gy__c.h = h;
     gy__c.want_full = 1;
 #ifdef GUICY_GPU

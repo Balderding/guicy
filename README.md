@@ -71,6 +71,18 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   the layout (GUICY_TILING_FULL). Locked tiles never leave the layout. Your code: `gy_tile_place`,
   `gy_tile_place_get`, `gy_tile_float_rect`, `gy_tile_float_set`, and `gy_rule.place` to open a tile
   floating, in the scratchpad or folded. They save in the layout line; `GUICY_NO_OVERLAY` leaves them out.
+- **Slots, regions and the closed strip (new in T5):** `gy_tiles_template("H0.250({tools},<docs>V0.700({editor},{log}))")`
+  gives the layout named empty places: a tools column, and a docs region holding an editor over a log. A
+  rule with `.slot = "log"` opens its tile in that place the first time, wherever the focus is; an empty
+  slot takes no room and opens out at its old size when a tile lands in it. A rule with `.region = "docs"`
+  keeps the tile inside that region: no key, drag, drop or saved line takes it out. When the user closes a
+  tile (Alt+Shift+X), a strip along the bottom shows one button per closed tile; a click, Enter on it or
+  Alt+Shift+W (`reopen`) brings it back, and the closed tiles stay closed after a restart (the layout line
+  ends `!Find|Log`). `gy_tile_attention("Log", 1)` puts a gold dot on a tile's tab (and on whatever hides it)
+  until the user looks at it; Alt+Shift+A (`attention`) goes to the oldest. `gy_tiles_gaps(6, 10)` puts gaps
+  between and around the tiles, and `gy_tiles_options` turns the strip, focus follows the mouse and the
+  focus border on or off. An app that adds regions to a layout people already saved should bump
+  `gy_tiles_version`: an older line without the regions is refused and the template comes back.
 - **Layout types (new in T2):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
   arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five

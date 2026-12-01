@@ -170,3 +170,13 @@ t4_hc c48344105dab6296
 t4_125 87fdc90f59237122
 t4_200 075cbca71bbedb99
 full_menu_t4 ac2f93613cf35f89
+t5_slots_fill 2bc44d0343403532
+t5_attention a0405a51c798b838
+t5_closed_strip fb47824884d96481
+t5_closed_more 25222883fa5ed769
+t5_closed_150 18d5bf6bdc844720
+t5_last_tile dc58eec4686be0a0
+t5_last_tmpl 8940d0ec3c2cc400
+t5_gaps f57663a693e97a92
+t5_gaps_150 69e43a821742c8a3
+t5_focus_border fe74afeb870cc473

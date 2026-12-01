@@ -324,6 +324,9 @@ static int sd_set_t1move(void) { if (!t1_open_at(720, 460)) return 0; gy_tile_fo
 #ifdef GUICY_TILING_FULL
 static int sd_set_t1presel(void) { if (!t1_open_at(720, 460)) return 0; return gy_tile_presel("Preview", GY_SIDE_RIGHT); }
 #endif
+/* T5: focus follows the mouse on (a move across a leaf edge moves the focus); the closed strip with 2 buttons */
+static int st5_set_ffm(void) { return t5_open_ex(900, 560, "Tools;Edit;Log;Find;Doc2", GY_TILES_FOCUS_MOUSE | GY_TILES_FOCUS_BORDER, -1, 1); }
+static int st5_set_strip(void) { if (!t5_open_ex(900, 560, "Edit;Log;Find;Tools;Doc2", GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER, -1, 1)) return 0; t5_focus("Find"); t5_tk(GY__TA_CLOSE); t5_focus("Log"); t5_tk(GY__TA_CLOSE); return gy__cstrip_on(); }
 static const sd_scene SD_SCENES[] = {
     { "widgets", sd_set_widgets, scene, &s_check_a, sizeof s_check_a, 420, 250 },
     { "v1", sd_set_v1, v_scene, &V, sizeof V, 640, 520 },
@@ -357,6 +360,8 @@ static const sd_scene SD_SCENES[] = {
 #endif
     { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
     { "w4", sw4_set, w4_ui, &W4, sizeof W4, 640, 420 },                    /* W4 (w4.md 15.2): one of each picker; the walk opens each */
+    { "t5_ffm", st5_set_ffm, t5_draw, &T5, sizeof T5, 900, 560 },     /* T5: focus follows the mouse */
+    { "t5_strip", st5_set_strip, t5_draw, &T5, sizeof T5, 900, 560 },   /* T5: the closed strip, two buttons (the walk clicks them) */
     { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
@@ -1061,24 +1066,27 @@ static int t_speed_carry_fields(void) {
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
     sum = 4 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
-        + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 48 + 16;   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+        + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 128 + 16;   /* T5: lock_msg 128 in both builds */   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     /* W4: + pk_sig (the 4th 8-byte field) */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
     sum += sizeof(unsigned) + sizeof(int);    /* T2: lay_mask, ncrules */
+    sum += 4 * sizeof(int) + 2 * sizeof(float);   /* T5: topt, ffm_last, cmore_sel, cstrip_was; gap_in, gap_out */
 #ifndef GUICY_NO_OVERLAY
     sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
     sum += 6 * sizeof(int);                    /* T4: tfocus_tree, ah_sides, ah_shown, ah_cycle, sc_cycle, ntile_ovl */
 #endif
 #ifdef GUICY_TILING_FULL
-    sum += 6 * sizeof(int) + sizeof(gy__ir) + 48;   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r; lock_msg 96, not 48 */
+    sum += 6 * sizeof(int) + sizeof(gy__ir);   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r (T5: lock_msg is 128 in both) */
     sum += 4 * sizeof(int) + sizeof(gy__ir);   /* T1 full: presel_leaf, presel_side, rdrag_c, dmenu; presel_r */
 #endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
-    sum += sizeof(unsigned short) + 4 + 2;    /* T2: mpm; nmaster, mirror, manual, fb; tspare[2] */
+    sum += sizeof(unsigned short) + 4;        /* T2: mpm; nmaster, mirror, manual, fb */
+    sum += 2 + 4;                              /* T5: slot, reg (T2's tspare[2]); emp, tspare[3] */
     CHECK(sizeof(gy__tnode) == sum, "gy__tnode is %d bytes, its members %d", (int)sizeof(gy__tnode), (int)sum);
     sum = sizeof(uint32_t) + (GY__NAME_MAX + 1) + 4 * sizeof(int) + 2 * sizeof(int) + 2 * sizeof(float) + 40 + 4;   /* G2: the whole name, nshow + spare[3] */
     sum += 2 * sizeof(int);                    /* T4: place, ah_side */
+    sum += 3 * sizeof(unsigned) + sizeof(int) + 2 * (GY__IDENT + 1);   /* T5: att, ucl_order, noroom, noroom_f; rslot, rreg */
 #ifdef GUICY_TILING_FULL
     sum += sizeof(int) + 2 * sizeof(float);   /* full: ulock, uw, uh */
 #endif
@@ -1101,6 +1109,11 @@ static int t_speed_carry_fields(void) {
     v = gy__c.td.open; CF("td.open", gy__c.td.open = v ^ 4, gy__c.td.open = v);
     v = (int)gy__c.tgen; CF("tgen", gy__c.tgen = (unsigned)v + 1, gy__c.tgen = (unsigned)v);
     v = (int)gy__c.lay_mask; CF("lay_mask", gy__c.lay_mask = (unsigned)v ^ 2, gy__c.lay_mask = (unsigned)v);   /* T2 */
+    v = gy__c.topt; CF("topt", gy__c.topt = v ^ 2, gy__c.topt = v);   /* T5 */
+    v = gy__c.ffm_last; CF("ffm_last", gy__c.ffm_last = v + 1, gy__c.ffm_last = v);
+    v = gy__c.cmore_sel; CF("cmore_sel", gy__c.cmore_sel = v + 1, gy__c.cmore_sel = v);
+    {   float gk = gy__c.gap_in; CF("gap_in", gy__c.gap_in = gk + 1, gy__c.gap_in = gk); }
+    v = gy__c.tn[0].slot; CF("a node's slot", gy__c.tn[0].slot = (unsigned char)(v + 1), gy__c.tn[0].slot = (unsigned char)v);
     v = gy__c.tn[0].mpm; CF("a node's mpm", gy__c.tn[0].mpm = (unsigned short)(v + 50), gy__c.tn[0].mpm = (unsigned short)v);
     r0 = gy__c.td.prev; CF("td.prev", gy__c.td.prev.w++, gy__c.td.prev = r0);
     t0 = gy__c.tl[0];
@@ -1108,6 +1121,7 @@ static int t_speed_carry_fields(void) {
     CF("a tile's tab_of", gy__c.tl[0].tab_of[0] = 'x', gy__c.tl[0] = t0);
     CF("a tile's lock", gy__c.tl[0].lock ^= GY_LOCK_MOVE, gy__c.tl[0] = t0);
     CF("a tile's rw", gy__c.tl[0].rw += 1, gy__c.tl[0] = t0);
+    CF("a tile's att", gy__c.tl[0].att += 1, gy__c.tl[0] = t0);   /* T5 */
 #ifdef GUICY_TILING_FULL
     CF("a tile's user lock", gy__c.tl[0].ulock ^= GY_LOCK_MOVE, gy__c.tl[0] = t0);
     CF("a tile's uw", gy__c.tl[0].uw += 1, gy__c.tl[0] = t0);
