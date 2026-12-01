@@ -43,17 +43,11 @@ for %%S in ("default=" "tiling_full=tiling_full" "no_overlay=no_overlay" "full_n
   )
 )
 call :cargo_test "release" "" "--release" || exit /b 1
-rem MinGW gcc: the scalar and SSE2 kernels only. gcc 16 spills AVX2 registers with an aligned vmovdqa to a Win64
-rem stack that is aligned to 16 only, so gy__row_avx2 crashes in a gcc build (a GUICy finding, not the crate's)
 set "GUICY_CC=%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe"
-set "GUICY_ISA=sse2"
-set "GUICY_R1_GCC=1"
 set "SAVE_TARGET=%CARGO_TARGET_DIR%"
 set "CARGO_TARGET_DIR=%ROOT%\work\rust-target-gcc"
 call :cargo_test "gcc" "" "" || exit /b 1
 set "GUICY_CC="
-set "GUICY_ISA="
-set "GUICY_R1_GCC="
 set "CARGO_TARGET_DIR=%SAVE_TARGET%"
 
 python -I "%ROOT%\tools\r1gen.py" --nm "%ROOT%\work\rust-target" "%ROOT%\work\rust-target-gcc" || (echo FAIL R1 step the CRT gate on the built objects & exit /b 1)
