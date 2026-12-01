@@ -151,3 +151,9 @@ Each spec builds its stated default unless the user picks otherwise.
 47. (w6, 2026-11-30) Memory per extra window? **MCP pick:** accept it, report it in BENCH, no cap.
 48. (w2, 2026-12-01) Should Shift+F10 / the Apps key open a right-click menu? **MCP pick:** yes, wherever one exists (title menu, row menus, GY_FIELD_MENU fields), with a test.
 49. (w2/t6, 2026-12-01) The other W2 and T6 defaults? **MCP pick:** they all stand. T6's ring-copy removal must keep t4_save_load and the old-line round trip byte for byte.
+50. (r1, 2026-12-01) Publish the crate on crates.io? **MCP pick:** no. It lives in the repo, and users pin a git commit.
+51. (r1) Which Rust targets? **MCP pick:** GNU only; MSVC later.
+52. (r1) File dialogs and drag-and-drop in R1? **MCP pick:** no, they go on the gap list.
+53. (r1) The crate name? **MCP pick:** `guicy`.
+54. (r1) A public gy_mouse in R1? **MCP pick:** no.
+55. (r1) The minimum Rust version? **MCP pick:** whatever X:\tools\rust holds when R1 is built.
