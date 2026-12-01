@@ -983,6 +983,72 @@ static int t_t4_save_load(void) {
     return 1;
 }
 
+/* --- t4_backplace_roundtrip: a tab back place naming a tile that floats later (bug t4backplace) ------- */
+/* [A|B] in the tree: float A (one tab of two: its back place is +0{B}, B still in that stack), then float B
+   (now a whole leaf). The saver writes A's +0{B}; the load keeps it (it once dropped it: t4backplace), so
+   save, load, save is byte-equal and lowering B then A after the load equals the same before the save. Then
+   B closed instead of floated, and hand lines whose +0{..} names a missing tile, a tree tile, a scratchpad
+   tile, a folded tile and the float's own tab: each loads, check 18-21 and the tree checks hold, A lowers. */
+static int t4_bp_lower(const char *first) {   /* lower first (a float), then A; the line into T4C */
+    if (first) { t4_focus(first); t4_key(GY__TA_FLOAT); }
+    t4_focus("A"); t4_key(GY__TA_FLOAT);
+    t4_save(T4C, sizeof T4C);
+    return gy_tile_place_get("A") == GY_PLACE_TREE && t4_ok();
+}
+static int t_t4_backplace_roundtrip(void) {
+    static char lowered[GY__LINE_MAX + 1];
+    static const struct { const char *line, *what; int keep; } H[] = {
+        { "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{Nope}[A]", "a missing tile", 0 },
+        { "gy2:v1:H0.500([Picker],[B]);F10,10,300,200@H1.000:1+0{B}[A]", "a tree tile", 1 },
+        { "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{B}[A];Fs300,300,400,300[B]", "a scratchpad tile", 1 },
+        { "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{B}[A];AL240[B]", "a folded tile", 1 },
+        { "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{A}[A|B]", "the float's own tab", 1 },
+    };
+    int i, r;
+    if (!t4_open_ex(1540, 950, "Picker;A;B", "gy2:v1:H0.500([Picker],[A|B])")) return 0;
+    t4_focus("A"); t4_key(GY__TA_FLOAT);
+    CHECK(gy_tile_place_get("A") == GY_PLACE_FLOAT && gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "A did not float with B as its tab back place");
+    t4_focus("B"); t4_key(GY__TA_FLOAT);
+    CHECK(gy_tile_place_get("B") == GY_PLACE_FLOAT && gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "B did not float, or A lost its back place");
+    T4_CHECK("both floating");
+    t4_save(T4A, sizeof T4A);
+    CHECK(strstr(T4A, "+0{B}"), "A's tab back place is not in the line: %s", T4A);
+    CHECK(t4_bp_lower("B") && t4_leaf("A") == t4_leaf("B") && gy__c.tn[t4_leaf("A")].ntabs == 2, "before the save: A is not back in B's stack");
+    memcpy(lowered, T4C, sizeof lowered);
+    CHECK(gy_tiles_load(T4A), "the line did not load: %s", gy_last_error());
+    w5_frames(2);
+    T4_CHECK("after the load");
+    CHECK(gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "the load dropped A's tab back place (bug t4backplace)");
+    t4_save(T4B, sizeof T4B);
+    CHECK(!strcmp(T4A, T4B), "bug t4backplace: save, load, save differ: %s, then %s", T4A, T4B);
+    CHECK(t4_bp_lower("B") && !strcmp(T4C, lowered), "a lower after the load: %s, before %s", T4C, lowered);
+    /* B closed after A's lift: the record still names B, and the line round-trips */
+    if (!t4_open_ex(1540, 950, "Picker;A;B", "gy2:v1:H0.500([Picker],[A|B])")) return 0;
+    t4_focus("A"); t4_key(GY__TA_FLOAT);
+    T4.n = 2;                                  /* the app stops drawing B */
+    t4_focus("B"); t4_key(GY__TA_CLOSE);
+    CHECK(gy_tile_place_get("B") < 0 && gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "B closed: place %d, back_tab %d", gy_tile_place_get("B"), gy__c.ovl[t4_o("A")].back_tab);
+    t4_save(T4A, sizeof T4A);
+    CHECK(gy_tiles_load(T4A), "the closed line did not load: %s", gy_last_error());
+    w5_frames(2); t4_save(T4B, sizeof T4B);
+    CHECK(!strcmp(T4A, T4B) && strstr(T4B, "+0{B}"), "B closed: save, load, save differ: %s, then %s", T4A, T4B);
+    CHECK(t4_bp_lower(NULL), "B closed: A did not lower");
+    /* hostile lines */
+    for (i = 0; i < (int)(sizeof H / sizeof H[0]); i++) {
+        if (!t4_open_ex(1540, 950, "Picker;A;B", "gy2:v1:H0.500([Picker],[A])")) return 0;
+        r = t4_hostile(H[i].line, H[i].what);
+        CHECK(r == 1, "%s: %s", H[i].what, r == 2 ? "refused" : "check failed");
+        CHECK((gy__c.ovl[t4_o("A")].back_tab >= 0) == H[i].keep, "%s: back_tab %d", H[i].what, gy__c.ovl[t4_o("A")].back_tab);
+        t4_save(T4B, sizeof T4B);
+        CHECK(gy_tiles_load(T4B), "%s: the saved line did not load", H[i].what);
+        w5_frames(2); t4_save(T4C, sizeof T4C);
+        CHECK(!strcmp(T4B, T4C), "%s: save, load, save differ: %s, then %s", H[i].what, T4B, T4C);
+        CHECK(t4_bp_lower(NULL), "%s: A did not lower (place %d, check %d / %d)", H[i].what, gy_tile_place_get("A"), gy__tn_check(), gy__ovl_check());
+    }
+    LOG("a float whose tab back place names a tile that floats later: save, load, save byte-equal, the lower after the load equals it before; B closed: byte-equal; a missing, tree, scratchpad, folded and own tile: loaded, checked, lowered; ");
+    return 1;
+}
+
 /* --- t4_line_worst: the line caps hold --------------------------------------------------------------- */
 static void t4_wname(char *b, int i) { int k; for (k = 0; k < 63; k++) b[k] = k < 3 ? "WXYZ"[i % 4] + 0 * k : (char)(1 + (k + i) % 30); b[1] = (char)('a' + i / 26); b[2] = (char)('a' + i % 26); b[63] = 0; }
 static char T4W[64][64];

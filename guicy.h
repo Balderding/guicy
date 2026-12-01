@@ -12395,9 +12395,11 @@ GY__SMALL static void gy__t4_load_end(const int *slot, int n, char (*tabnm)[GY__
     for (i = 0; i < n; i++) {
         gy__ovl *v = &gy__c.ovl[slot[i]];
         if (!GY__TKIND(v) || v->root < 0) continue;
-        if (v->back_tab >= 0) {
-            int t = gy__tile_find(gy__hash(tabnm[i], 0x711E)), L = t >= 0 ? gy__tile_leaf(t) : -1;
-            if (L >= 0 && gy__in_tree(L)) v->back_tab = t; else { v->back_tab = -1; v->back_n = 0; }
+        if (v->back_tab >= 0) {                /* kept for any known tile, as the live record is kept (t4backplace): a tile
+                                                  that floats, folds or closes after the lift still names it, and lower (a)
+                                                  asks for a tree stack only when it runs */
+            int t = gy__tile_find(gy__hash(tabnm[i], 0x711E));
+            if (t >= 0) v->back_tab = t; else { v->back_tab = -1; v->back_n = 0; }
         }
         v->back_hash = v->back_tab >= 0 ? gy__back_hash(gy__tn_walk(v->back, v->back_n)) : gy__back_hash(gy__tn_walk(v->back, v->back_n - 1));
     }
