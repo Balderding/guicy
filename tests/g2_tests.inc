@@ -560,7 +560,7 @@ static int t_g2_pools(void) {
         char s[8];
         if (!g2_open(720, 460, "A;B", "gy2:v1:H0.500([A],[B])")) return 0;
         memset(s, 'x', sizeof s);
-        CHECK(!gy_tiles_save(s, sizeof s) && s[7] == 0, "a short buffer: not 0, or no NUL at the end");
+        CHECK(!gy_tiles_save(s, sizeof s) && !memcmp(s, "xxxxxxxx", 8) && strstr(gy_last_error(), "needs 23 bytes"), "a short buffer: not 0, or written (T4: a loud refusal writes nothing)");
     }
     LOG("64 tiles placed, a 65th refused; 16 tabs load, a 17th refused (drop and line); stacks stop at 8, tab_of too; depth 64 both ways; the fullest lock line; short buffer; ");
     return g2_open(1540, 950, g2_tnames(17), NULL);

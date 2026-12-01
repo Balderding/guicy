@@ -457,8 +457,8 @@ static int t_full_line_roundtrip(void) {
     CHECK(gy_tiles_load(FB) == 1 && gy__tn_check() == 0, "the worst line did not load back (%s)", gy_last_error());
     fu_save(FC);
     CHECK(!strcmp(FB, FC), "the worst line did not save back the same");
-    memset(FD, 'x', 36865); memcpy(FD, FB, (size_t)L); FD[36865] = 0;
-    CHECK(gy_tiles_load(FD) == 0, "a 36,865-byte line loaded");
+    memset(FD, 'x', GY_TILES_LINE + 1); memcpy(FD, FB, (size_t)L); FD[GY_TILES_LINE + 1] = 0;   /* T4: the cap is computed (49,152) */
+    CHECK(gy_tiles_load(FD) == 0, "a %d-byte line loaded", GY_TILES_LINE + 1);
     fu_save(FC);
     CHECK(!strcmp(FB, FC), "the refused long line changed the layout");
     LOG("Main's tail round-trips (restart in the documented order; the wrong order drops it); two nested pins keep their sizes through a load and an undo; a closed pin is gone; worst line: tree %d + tail 17666 = %d bytes; ", TL, L);

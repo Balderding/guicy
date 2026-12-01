@@ -61,6 +61,16 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
   Ctrl+Alt+Shift+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
   Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
+- **Floating tiles, the scratchpad, auto-hide tiles (new in T4):** Alt+F2 (key name `float`) lifts the
+  focused tile out of the layout into a card above it; drag its title to move it, an edge or a corner to
+  size it; Alt+F2 again puts it back exactly where it was when nothing there changed. Alt+Shift+F1
+  (`scratch_send`) sends it to the scratchpad, Alt+F1 (`scratch`) shows and hides it (several: one after
+  another). Alt+F5 (`autohide`) folds it into a strip on the nearest edge (its name turned on the left
+  and right); a click on the name shows it over the layout, a click elsewhere or Esc folds it,
+  Alt+Shift+F5 (`autohide_show`) steps through them. The title's right-click menu has Float / Back into
+  the layout (GUICY_TILING_FULL). Locked tiles never leave the layout. Your code: `gy_tile_place`,
+  `gy_tile_place_get`, `gy_tile_float_rect`, `gy_tile_float_set`, and `gy_rule.place` to open a tile
+  floating, in the scratchpad or folded. They save in the layout line; `GUICY_NO_OVERLAY` leaves them out.
 - **Layout types (new in T2):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
   arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five

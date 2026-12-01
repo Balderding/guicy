@@ -9,8 +9,8 @@
             page with its column list open; "+t1": the Drop zones page with a title drag held over a
             zone; "+w5": the Windows page with the Find window and the dialog open; "+t2": the Auto layouts
             page, its five tiles in master and stack; "+w4": the Pickers page with the colour popup open;
-            "+g1": every frame drawn by the GPU, when built
-            with GUICY_GPU)
+            "+t4": the Floats page with Text floating, Canvas shown from the scratchpad and Pictures
+            folded on the left; "+g1": every frame drawn by the GPU, when built with GUICY_GPU)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
@@ -51,13 +51,14 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
-static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void);
+static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void), page_floats(void);
 /* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
 static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Inputs", page_inputs },
     { "Table", page_table }, { "Drop zones", page_drops }, { "Windows", page_windows },
     { "Auto layouts", page_auto },             /* T2 */
     { "Pickers", page_pickers },               /* W4 */
+    { "Floats", page_floats },                 /* T4 */
 };
 #define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
@@ -283,6 +284,7 @@ static void page_set(int p) {                  /* every page's own tiles close, 
     gy_tile_close("Table");
     gy_tile_close("Windows");
     gy_tile_close("Pickers");
+    gy_tile_close("Floats");
     for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
     for (i = 0; i < 4; i++) gy_tile_close(drop_names[i]);
     for (i = 0; i < 4; i++) gy_tile_close(auto_names[i]);
@@ -328,6 +330,10 @@ static void page_auto(void) {                  /* T2: four tiles and the showcas
     int i;
     for (i = 0; i < 4; i++) gy_tile_open(auto_names[i]);
     gy_tiles_load("gy2:v1:H0.200([Guide],M0.200,0.200,0.200,0.200/1/0.550([Plan],[Notes],[Search],[Output],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+}
+static void page_floats(void) {                /* T4: floating tiles, the scratchpad, auto-hide tiles */
+    gy_tile_open("Floats");
+    gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Floats],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
 }
 /* one of the Auto layouts page's tiles */
 static void auto_tile(int i) {
@@ -899,6 +905,25 @@ static void windows_tile(void) {
     gy_text_col(t->text_dim, "%s and the other arrows move the focused window, %s / %s size it", key_of("swap_right"), key_of("grow"), key_of("shrink"));
     gy_text_col(t->text_dim, "Esc closes the dialog, Enter presses its green button");
 }
+static void fold_pictures(void) {              /* T4: folded on the left edge: a rule names the edge for this one fold */
+    gy_tile_rule("Pictures", (gy_rule){ .tab_of = "Canvas", .side = GY_SIDE_LEFT, .place = GY_PLACE_AUTOHIDE });
+    gy_tile_place("Pictures", GY_PLACE_AUTOHIDE);
+    gy_tile_rule("Pictures", (gy_rule){ .tab_of = "Canvas" });
+}
+static void floats_tile(void) {                /* T4: each button through gy_tile_place, so the page works without keys */
+    const gy_theme *t = gy_theme_get();
+    gy_section("Floating tiles, the scratchpad, auto-hide tiles");
+    gy_text_wrap("A tile can leave the layout: float above it, wait in the scratchpad, or fold into a strip on an edge. "
+                 "Locked tiles never leave (the Guide stays).");
+    if (gy_button("Float Text")) gy_tile_place("Text", gy_tile_place_get("Text") == GY_PLACE_FLOAT ? GY_PLACE_TREE : GY_PLACE_FLOAT);
+    if (gy_button("Send Canvas to the scratchpad")) gy_tile_place("Canvas", GY_PLACE_SCRATCH);
+    if (gy_button("Fold Pictures")) { if (gy_tile_place_get("Pictures") == GY_PLACE_AUTOHIDE) gy_tile_place("Pictures", GY_PLACE_TREE); else fold_pictures(); }
+    gy_section("Keys");
+    gy_text_col(t->text_dim, "%s: float the focused tile, again to put it back", key_of("float"));
+    gy_text_col(t->text_dim, "%s sends it to the scratchpad, %s shows it", key_of("scratch_send"), key_of("scratch"));
+    gy_text_col(t->text_dim, "%s folds it to an edge, click its name to show it", key_of("autohide"));
+    gy_text_col(t->text_dim, "%s: step through floats and windows", key_of("window_focus"));
+}
 static void windows_draw(void) {               /* after the tiles: the windows and the dialog sit above them */
     static const float half[2] = { 0.5f, -1 };
     if (win_find_r.w <= 0) win_find_r = (gy_rect){ 360, 600, 340, 170 };
@@ -1001,6 +1026,7 @@ static void ui(void) {
     if (page == 6 && gy_tile("Windows")) windows_tile();
     if (page == 7) { int i; for (i = 0; i < 4; i++) if (gy_tile(auto_names[i])) auto_tile(i); }
     if (page == 8 && gy_tile("Pickers")) pickers_tile();
+    if (page == 9 && gy_tile("Floats")) floats_tile();
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -1108,8 +1134,12 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t4") ? 9 : !strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers; "+t4": Floats */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+w5")) gy_modal_open("delete");   /* the Find window and the dialog open */
+            if (i == 2 && argc >= 6 && !strcmp(argv[5], "+t4")) {   /* Text floating, Canvas shown from the scratchpad, Pictures folded left */
+                gy_tile_place("Text", GY_PLACE_FLOAT); gy_tile_float_set("Text", (gy_rect){ 880, 470, 620, 440 }); gy_tile_place("Pictures", GY_PLACE_TREE); fold_pictures(); gy_tile_place("Canvas", GY_PLACE_SCRATCH);
+                gy_tile_focus("Canvas");
+            }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w3")) {   /* the text box typed in: a click, a few words */
                 gy_rect r;
                 if (gy_tile_rect("Inputs", &r)) {

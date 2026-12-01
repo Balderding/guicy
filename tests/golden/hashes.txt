@@ -159,3 +159,14 @@ w4_font_preview bb97a3bb9c3e6231
 w4_key_capture b2845b6bfcb9ae25
 w4_scale d356a99df0d0766e
 w4_disabled 36aff2876923fe17
+t4_float_toggle 21d66f07510d1254
+t4_float_drag df9255b03e3ebe68
+t4_autohide_left 24c7fbc1b3613d74
+t4_autohide_bottom 78bf8049827ef699
+t4_autohide_left_150 22e4d63d1c3ef739
+t4_autohide_bottom_150 690853db1fb870a8
+t4_turned_text 06a717a3345fec76
+t4_hc c48344105dab6296
+t4_125 543878e3a86ed482
+t4_200 504056b933486009
+full_menu_t4 6a138886dd3bf83d
