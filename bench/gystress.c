@@ -850,8 +850,7 @@ static void scene_input(void) {
    ================================================================================================= */
 static struct { uint32_t col; gy_date d; gy_time t; int find, key; gy_font_choice f; int pickers, cflags; gy_rect cr; } W4S;
 static void w4s_body(void) {
-    typ_body();
-    if (W4S.pickers) {
+    if (W4S.pickers) {   /* first: the typical screen fills the window below */
         gy_color_pick("Colour##w4s", &W4S.col, W4S.cflags); W4S.cr = gy_last_rect();
         gy_date_pick("Date##w4s", &W4S.d, 0);
         gy_time_pick("Time##w4s", &W4S.t, 0);
@@ -859,6 +858,7 @@ static void w4s_body(void) {
         gy_key_pick("Key##w4s", &W4S.key);
         gy_font_pick("Font##w4s", &W4S.f, 0);
     }
+    typ_body();
 }
 static void w4s_reset(int pickers) {
     memset(&W4S, 0, sizeof W4S);
