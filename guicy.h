@@ -3541,8 +3541,12 @@ static int gy__edit_replace(char *buf, int cap, int a, int b, const char *ins, i
         if (filter == 2 && !((ch >= '0' && ch <= '9') || ((ch == '-' || ch == '+') && a + k == 0 && buf[b] != '-' && buf[b] != '+'))) continue;
         tmp[k++] = ch;
     }
-    if (len - (b - a) + k > cap - 1) k = gy__maxi(0, cap - 1 - (len - (b - a)));
-    while (k > 0 && ((unsigned char)tmp[k] & 0xC0) == 0x80 && k < n) k--;   /* never cut a character in half */
+    if (len - (b - a) + k > cap - 1) {         /* cut to the room: never a character in half (tmp[k], the first byte
+                                                  dropped, is one of the k0 written; without a cut it was never read) */
+        int k0 = k;
+        k = gy__maxi(0, cap - 1 - (len - (b - a)));
+        while (k > 0 && k < k0 && ((unsigned char)tmp[k] & 0xC0) == 0x80) k--;
+    }
     gy__memmove(buf + a + k, buf + b, (size_t)(len - b + 1));
     gy__memcpy(buf + a, tmp, (size_t)k);
     return a + k;
