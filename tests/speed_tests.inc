@@ -1005,8 +1005,9 @@ static int t_speed_carry_fields(void) {
     gy__ir r0;
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
-    sum = 3 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
+    sum = 4 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 48 + 16;   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
+    /* W4: + pk_sig (the 4th 8-byte field) */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
 #ifndef GUICY_NO_OVERLAY
     sum += sizeof(uint64_t) + 12 * sizeof(int);   /* W5 core: the overlay hash; ofocus .. ocycle, ospare[2] */
