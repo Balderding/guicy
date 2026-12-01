@@ -2738,3 +2738,20 @@ as defaults). `w_t4_capture` posts Alt+F2, Alt+F5 and Alt+Shift+F1 as WM_SYSKEYD
 - A » for strips whose entries do not fit (they are reached with Alt+Shift+F5).
 - T5 adds its term to `GY__LINE_WORST` and raises full's cap to 51,200; T3 adds its term.
 - The windowed halves: see work\t4\matrix.txt.
+
+### t4 size: why +36 kB against 10.6 (integrator, 2026-12-01)
+How it was measured: guicy.h at ae8b6db against wave-b/t4 6596f05, both built with clang -O2 -ffunction-sections -fdata-sections and read with llvm-objdump -h. The figures are per-function section sizes, with .pdata, .xdata and .bss left out; inlined static functions count in their caller.
+
+Totals: default 315,254 -> 350,827 B (+35,573), full 358,605 -> 397,062 B (+38,457). In the default build, new functions add +21.2 kB, grown ones +15.2 kB, and shrunk ones take away 0.8 kB.
+
+| # | function (default build) | + bytes | what it is |
+|---|---|---|---|
+| 1 | gy__tile_chrome (16.7 -> 23.5 kB) | +6,830 | drawing float cards and auto-hide strips each frame (inlined into chrome) |
+| 2 | gy__leaf_draw (new) | +3,993 | one leaf's card, title bar and tabs, shared by the tree and the floats |
+| 3 | gy__lift, gy__lower, gy__may_lift, gy__tfocus_off (new) | +5,078 | moving a tile between the tree, a float, the scratchpad and a strip |
+| 4 | gy__tline, gy__tp_part, gy__tp_sh, and gy_tiles_load growth | +4,035 | saving and loading the overlays in the layout line |
+| 5 | gy_tile_float_set and _rect, gy_tile_place and _get, gy_tile_rule growth | +2,644 | the public API |
+
+Also: .rdata +1.5 kB, gy__tovl_rect +0.86 kB, gy_begin +0.76 kB.
+
+The estimate counted each feature's logic, but not the drawing (about 10.8 kB, rows 1 and 2) or the overlay save/load (about 4 kB). Every spec's size estimate now has its own lines for drawing and for save/load. Q18 stays as decided: all of T4 is in the default build. There is no size cap, and splitting the scratchpad and auto-hide into FULL only would save perhaps 8-12 kB, which is a guess.
