@@ -125,7 +125,9 @@ void gy_again(void);        /* call during a frame: run this frame's UI once mor
 int  gy_attach(void *hwnd);                   /* draw into the app's window (an HWND); 1 on success */
 int  gy_event(void *hwnd, unsigned msg, uintptr_t wp, intptr_t lp);   /* from the window procedure:
                                                  1 = GUICy took it (return 0 from the procedure). For
-                                                 WM_SETCURSOR that skips DefWindowProc, so the cursor GUICy set stays */
+                                                 WM_SETCURSOR that skips DefWindowProc, so the cursor GUICy set stays.
+                                                 Alt+F4 and Alt+Space (WM_SYSKEYDOWN VK_SPACE, WM_SYSCHAR ' ') are never
+                                                 taken: DefWindowProc closes the window or opens its window menu */
 int  gy_wants_frame(void);                    /* 1: run gy_begin ... gy_end now (input, a timer, gy_wake) */
 
 /* --- the frame without a window (tests, pictures) ---------------------------------------------- */
@@ -340,11 +342,11 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
 /* the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
    arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
    preview and locks as dragging its title) and, with GUICY_TILING_FULL, "equal" (Alt+Shift+E) and
-   "presel_left/right/up/down" (Alt+Ctrl+arrows). T2 adds "layout" (Alt+Space: the focused tile's
-   container takes the next arrangement; ones the locks refuse are skipped) and "layout_back"
-   (Alt+Shift+Space), and with GUICY_TILING_FULL "master" (Alt+Enter: the focused tile becomes the
-   master), "master_more" (Alt+Period) and "master_less" (Alt+Comma). A line without them keeps their
-   defaults. Give it 1024 bytes */
+   "presel_left/right/up/down" (Alt+Ctrl+arrows). T2 adds "layout" (Alt+Shift+Period, the > key: the
+   focused tile's container takes the next arrangement; ones the locks refuse are skipped) and "layout_back"
+   (Alt+Shift+Comma, the < key; never Alt+Space, which is Windows' window menu), and with
+   GUICY_TILING_FULL "master" (Alt+Enter: the focused tile becomes the master), "master_more"
+   (Alt+Period) and "master_less" (Alt+Comma). A line without them keeps their defaults. Give it 1024 bytes */
 int  gy_tile_keys_save(char *buf, int cap);
 int  gy_tile_keys_load(const char *line);
 void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
@@ -424,7 +426,7 @@ int  gy_tile_presel(const char *name, int side);
    shows one child under a tab strip; STACKED shows one child under one title row per child (i3's
    stacking). 4..15 are kept for GUICY_TILING_FULL (T2: 4..8 the automatic arrangements). */
 enum { GY_ARR_H = GY_H, GY_ARR_V = GY_V, GY_ARR_TABBED = 2, GY_ARR_STACKED = 3 };
-/* T2: which arrangements Alt+Space and Alt+Shift+Space visit, as bits (1u << GY_ARR_*). Default: every
+/* T2: which arrangements Alt+Shift+Period and Alt+Shift+Comma visit, as bits (1u << GY_ARR_*). Default: every
    arrangement this build has (H, V, TABBED, STACKED; with GUICY_TILING_FULL also MASTER..MONOCLE).
    Bits for arrangements the build lacks are ignored. With fewer than 2 bits left the two keys do
    nothing and are not taken, so they reach the app. Not saved in the layout line. */
@@ -449,7 +451,7 @@ int  gy_tile_master(const char *name, int nmaster, float mfact);
    free children, use r[i].arr". The biggest count that fits wins; with none, the container keeps its
    arrangement. While the rules are on, a tile opened with the focus in that container joins it as one
    more child. Up to 4 rules a tile, 8 tiles with rules; n = 0 removes them. A rule the locks refuse is
-   skipped quietly. A user's own change (Alt+Space, Alt+Shift+Space, the flip key) turns the rules off
+   skipped quietly. A user's own change (Alt+Shift+Period, Alt+Shift+Comma, the flip key) turns the rules off
    for that container until gy_tiles_reset. 1: stored. 0: refused (count 1..64, arr 0..8, too many). */
 typedef struct gy_count_rule { int count, arr; } gy_count_rule;
 int  gy_tile_count_rules(const char *name, const gy_count_rule *r, int n);
@@ -897,7 +899,7 @@ typedef struct gy__tile {
 enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SWAP_L, GY__TA_SWAP_R, GY__TA_SWAP_U,
        GY__TA_SWAP_D, GY__TA_GROW, GY__TA_SHRINK, GY__TA_FLIP, GY__TA_ZOOM, GY__TA_CLOSE, GY__TA_TAB, GY__TA_RESET,
        GY__TA_TABMENU, GY__TA_MOVE,            /* T1: Alt+Shift+M, move with keys */
-       GY__TA_LAYOUT, GY__TA_LAYOUT_BACK,      /* T2: Alt+Space, Alt+Shift+Space: the next / previous arrangement */
+       GY__TA_LAYOUT, GY__TA_LAYOUT_BACK,      /* T2: Alt+Shift+Period, Alt+Shift+Comma: the next / previous arrangement */
 #ifdef GUICY_TILING_FULL
        GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+L, Alt+Backspace */
        GY__TA_EQUAL, GY__TA_PRESEL_L, GY__TA_PRESEL_R, GY__TA_PRESEL_U, GY__TA_PRESEL_D,   /* T1 full: Alt+Shift+E, Alt+Ctrl+arrows */
@@ -1127,7 +1129,7 @@ typedef struct gy__ctx {
                                                   (-1: none); the highlighted row */
     int tkeys[GY__TA_COUNT];
     int layout_lock, lmin_w, lmin_h;           /* locks: the whole layout; the window's smallest for the locked sizes */
-    unsigned lay_mask;                         /* T2: the arrangements Alt+Space visits (gy_tile_layouts), bit per GY_ARR_* */
+    unsigned lay_mask;                         /* T2: the arrangements Alt+Shift+Period visits (gy_tile_layouts), bit per GY_ARR_* */
     int tunlink_prop;                          /* T2: the loader is taking locked tiles out (an automatic parent spreads their share) */
     float tins_w;                              /* T2: the share the loader's re-placed tile had (insert (a) gives it back; 0: none) */
     int ncrules;                               /* T2: count rule sets in use (always 0 without GUICY_TILING_FULL) */
@@ -4169,7 +4171,7 @@ static const int gy__tkey_def[GY__TA_COUNT] = { GY__TK_A | GY_KEY_LEFT, GY__TK_A
     GY__TK_AS | GY_KEY_LEFT, GY__TK_AS | GY_KEY_RIGHT, GY__TK_AS | GY_KEY_UP, GY__TK_AS | GY_KEY_DOWN,
     GY__TK_A | GY_KEY_PLUS, GY__TK_A | GY_KEY_MINUS, GY__TK_A | 'F', GY__TK_A | 'Z', GY__TK_A | 'W', GY__TK_A | 'T', GY__TK_AS | GY_KEY_BACK,
     GY__TK_AS | 'T', GY__TK_AS | 'M',
-    GY__TK_A | GY_KEY_SPACE, GY__TK_AS | GY_KEY_SPACE   /* T2: layout, layout_back */
+    GY__TK_AS | GY_KEY_PERIOD, GY__TK_AS | GY_KEY_COMMA   /* T2: layout, layout_back (the > and < keys; Alt+Space is Windows' window menu) */
 #ifdef GUICY_TILING_FULL
     , GY__TK_A | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_AC | GY_KEY_LEFT, GY__TK_AC | GY_KEY_RIGHT, GY__TK_AC | GY_KEY_UP, GY__TK_AC | GY_KEY_DOWN
     , GY__TK_A | GY_KEY_ENTER, GY__TK_A | GY_KEY_PERIOD, GY__TK_A | GY_KEY_COMMA   /* T2: master, master_more, master_less */
@@ -7295,7 +7297,7 @@ GY__SMALL int gy_tile_arrange(const char *name, int arr) {
     for (c = leaf; gy__c.tn[c].parent != p; c = gy__c.tn[c].parent) {}
     return gy__arrange_to(p, c, arr, 1);       /* T2: the gate replaces G2's gy__may(p, MOVE | SIZE) (2.4) */
 }
-/* T2: the arrangements Alt+Space visits */
+/* T2: the arrangements Alt+Shift+Period visits */
 void gy_tile_layouts(unsigned mask) { if (!gy__init()) return; gy__c.lay_mask = mask & GY_LAYOUTS_ALL; }
 static unsigned gy__lay_bits(void) { return gy__c.lay_mask & ((2u << GY__ARR_TOP) - 1); }   /* the built ones in the mask */
 static int gy__bits(unsigned m) { int k = 0; for (; m; m &= m - 1) k++; return k; }
@@ -8946,10 +8948,14 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         return 0;
     case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if (msg == WM_SYSKEYDOWN && wp == VK_F4) return 0;   /* Alt+F4 still closes */
+        if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) return 0;   /* Alt+F4 still closes; Alt+Space is Windows':
+                                                  DefWindowProc, then its WM_SYSCHAR ' ' opens the window menu */
         gy_input_key((int)wp, 1); gy__ask(2); return 1;
     case WM_KEYUP: case WM_SYSKEYUP: gy_input_key((int)wp, 0); gy__ask(1); return 1;
-    case WM_SYSCHAR: return 1;                 /* no beep for Alt+key */
+    case WM_SYSCHAR: return wp != ' ';         /* no beep for Alt+key; Alt+Space (' ') goes on to SC_KEYMENU, the window menu */
+    case WM_ENTERMENULOOP: case WM_EXITMENULOOP:   /* a menu's modal loop eats the key ups (Alt's too): nothing stays held */
+        gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update(); gy__ask(1);
+        return 0;
 #ifndef GUICY_NO_IME
     case WM_IME_STARTCOMPOSITION: case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION:
         return gy__ime(hw, msg, lp);           /* taken (no DefWindowProc): GUICy draws the composition */

@@ -15,7 +15,7 @@ static void t2_names(const char *csv) {
     }
 }
 static void t2_scene(void) {
-    static const int ak[] = { GY_KEYCODE(GY_MOD_ALT, GY_KEY_SPACE), GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE), GY_KEYCODE(GY_MOD_ALT, GY_KEY_ENTER),
+    static const int ak[] = { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD), GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA), GY_KEYCODE(GY_MOD_ALT, GY_KEY_ENTER),
                               GY_KEYCODE(GY_MOD_ALT, GY_KEY_PERIOD), GY_KEYCODE(GY_MOD_ALT, GY_KEY_COMMA), GY_KEYCODE(GY_MOD_ALT, GY_KEY_PLUS),
                               GY_KEYCODE(GY_MOD_ALT, GY_KEY_MINUS), GY_KEYCODE(GY_MOD_ALT, 'F'), GY_KEYCODE(GY_MOD_ALT, 'T') };
     int i;
@@ -213,7 +213,7 @@ static int t_t2_one(void) {                    /* one tile: no container, the wh
     return 1;
 }
 
-/* --- t2_cycle: Alt+Space visits all nine in order and back; Alt+Shift+Space backwards --------------------- */
+/* --- t2_cycle: Alt+Shift+Period visits all nine in order and back; Alt+Shift+Comma backwards --------------------- */
 static int t_t2_cycle(void) {
     static const int fw[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 0 }, bw[9] = { 8, 7, 6, 5, 4, 3, 2, 1, 0 };
     int i, p, a;
@@ -223,7 +223,7 @@ static int t_t2_cycle(void) {
     p = t2_root();
     for (a = GY_ARR_MASTER; a <= GY_ARR_MONOCLE; a++) { gy__lp lp = t2_lp(p); CHECK(a == GY_ARR_MONOCLE || t2_guard(a, 4, gy__tile_area(), &lp), "the guard for arr %d", a); }
     for (i = 0; i < 9; i++) {
-        t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+        t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
         sprintf(what, "forward %d", i);
         CHECK(gy__c.tn[t2_root()].arr == fw[i], "%s: arr %d, want %d", what, gy__c.tn[t2_root()].arr, fw[i]);
         if (fw[i] >= 4) CHECK(gy__c.tn[t2_root()].manual == 1, "%s: the cycle did not set manual", what);
@@ -232,14 +232,14 @@ static int t_t2_cycle(void) {
         t2_focus("A");
     }
     for (i = 0; i < 9; i++) {
-        t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE);
+        t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA);
         sprintf(what, "back %d", i);
         CHECK(gy__c.tn[t2_root()].arr == bw[i], "%s: arr %d, want %d", what, gy__c.tn[t2_root()].arr, bw[i]);
         T2_TREE(what);
         if (!t2_round(what)) return 0;
         t2_focus("A");
     }
-    for (i = 0; i < 5; i++) t2_key(GY_MOD_ALT, GY_KEY_SPACE);   /* the golden: GRID */
+    for (i = 0; i < 5; i++) t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);   /* the golden: GRID */
     CHECK(gy__c.tn[t2_root()].arr == GY_ARR_GRID, "not GRID at the end");
     CHECK(T2.app == 0, "the app got %d tile keys", T2.app);
     if (!t2_net0("cycle")) return 0;
@@ -259,7 +259,7 @@ static int t_t2_cycle_default(void) {
     gy__ir hr[4];
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
     t2_focus("A");
-    for (i = 0; i < 4; i++) { t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == fw[i], "press %d: arr %d", i, gy__c.tn[t2_root()].arr); T2_TREE("cycle"); }
+    for (i = 0; i < 4; i++) { t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == fw[i], "press %d: arr %d", i, gy__c.tn[t2_root()].arr); T2_TREE("cycle"); }
     for (i = 0; i < 4; i++) { char nm[2] = { (char)('A' + i), 0 }; hr[i] = t2_r(nm); }
     t2_save(h, sizeof h);
     if (!t2_flat(1540, 950, 4, 'M')) return 0;
@@ -269,15 +269,15 @@ static int t_t2_cycle_default(void) {
     t2_key(GY_MOD_ALT, 'F'); t2_key(GY_MOD_ALT, GY_KEY_PLUS); t2_key(GY_MOD_ALT, GY_KEY_MINUS);
     t2_save(b, sizeof b);
     CHECK(!strcmp(a, b) && T2.app == 0, "Alt+F, Alt+= or Alt+- changed %s to %s (app %d)", a, b, T2.app);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
     t2_save(b, sizeof b);
-    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strchr(b, '/'), "Alt+Space from M: arr %d, line %s", gy__c.tn[t2_root()].arr, b);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strchr(b, '/'), "Alt+Shift+Period from M: arr %d, line %s", gy__c.tn[t2_root()].arr, b);
     if (!t2_flat(1540, 950, 4, 'M')) return 0;
     t2_focus("A");
-    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE);
-    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_STACKED, "Alt+Shift+Space from M: arr %d, want 3", gy__c.tn[t2_root()].arr);
-    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE);
-    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_TABBED, "a second Alt+Shift+Space: arr %d, want 2", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_STACKED, "Alt+Shift+Comma from M: arr %d, want 3", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_TABBED, "a second Alt+Shift+Comma: arr %d, want 2", gy__c.tn[t2_root()].arr);
     /* an edit in a carried container */
     if (!t2_open(1540, 950, "A;B;C;D", T2_O3)) return 0;
     p = t2_root();
@@ -292,7 +292,7 @@ static int t_t2_cycle_default(void) {
     CHECK(gy_tiles_load(a), "it did not load");
     t2_save(b, sizeof b);
     CHECK(!strcmp(a, b), "save, load, save: %s", b);
-    LOG("H, V, TABBED, STACKED, H; M laid out as H, Alt+F / Alt+= / Alt+- eaten, Alt+Space to H, Alt+Shift+Space to 3 then 2; T2_O3 with A closed is %s; ", T2_O3_CLOSED);
+    LOG("H, V, TABBED, STACKED, H; M laid out as H, Alt+F / Alt+= / Alt+- eaten, Alt+Shift+Period to H, Alt+Shift+Comma to 3 then 2; T2_O3 with A closed is %s; ", T2_O3_CLOSED);
     return 1;
 }
 #endif
@@ -303,25 +303,25 @@ static int t_t2_mask(void) {
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
     t2_focus("A");
     gy_tile_layouts(1u << GY_ARR_H | 1u << GY_ARR_V);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_V, "mask H|V: the first press gave %d", gy__c.tn[t2_root()].arr);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H, "mask H|V: the second press gave %d", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_V, "mask H|V: the first press gave %d", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H, "mask H|V: the second press gave %d", gy__c.tn[t2_root()].arr);
     gy_tile_layouts(1u << GY_ARR_V);
     t2_save(a, sizeof a);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
     t2_save(b, sizeof b);
     CHECK(T2.app == 1 && !strcmp(a, b), "one bit: the app got %d keys, the line %s -> %s", T2.app, a, b);
 #ifdef GUICY_TILING_FULL
     T2.app = 0;
     gy_tile_layouts(1u << GY_ARR_H | 1u << GY_ARR_MASTER | 1u << GY_ARR_MONOCLE);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MASTER, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MONOCLE, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MASTER, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MONOCLE, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H, "mask H|M|O: %d", gy__c.tn[t2_root()].arr);
     CHECK(T2.app == 0, "the app got a key");
     LOG("H|V: 1, 0; one bit: the app's key; H|M|O: 4, 8, 0; ");
 #else
     T2.app = 0;
     gy_tile_layouts(0x1F0u);                   /* only the full build's bits: none built here */
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
     CHECK(T2.app == 1, "only full-build bits: the key did not reach the app");
     LOG("H|V: 1, 0; one bit: the app's key; only full-build bits: the app's key; ");
 #endif
@@ -521,7 +521,7 @@ static int t_t2_locked(void) {
         sprintf(what, "%dx%d at %.1f", w, h, (double)sc);
         if (!t2_side_ok(what)) return 0;
         for (j = 0; j < 5; j++) {
-            t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             CHECK(gy__c.tn[t2_root()].arr == from_m[j], "%s: press %d gave %d, want %d", what, j, gy__c.tn[t2_root()].arr, from_m[j]);
             if (!t2_side_ok(what)) return 0;
             T2_TREE(what);
@@ -538,7 +538,7 @@ static int t_t2_locked(void) {
     {   gy__ir s0 = t2_r("Side");
         t2_focus("Side");
         for (j = 0; j < 6; j++) {
-            t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             CHECK(gy__c.tn[t2_root()].arr == root6[j], "(c) press %d gave %d, want %d", j, gy__c.tn[t2_root()].arr, root6[j]);
             CHECK(t2_req(s0, t2_r("Side")), "(c) press %d moved Side", j);
             T2_TREE("(c)");
@@ -550,7 +550,7 @@ static int t_t2_locked(void) {
         CHECK(t2_parent("Pad") == t2_root() && gy__c.tn[t2_root()].nkids == 3, "(d) the tree shape");
         {   gy__ir p0 = t2_r("Pad");
             t2_focus("A"); t2_save(a, sizeof a); gy__c.lock_msg[0] = 0;
-            t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             if (!j) CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MASTER && t2_req(p0, t2_r("Pad")), "(d) Pad first: arr %d, Pad %d,%d,%d,%d (was %d,%d,%d,%d)", gy__c.tn[t2_root()].arr, T2R(t2_r("Pad")), T2R(p0));
             else { t2_save(b, sizeof b); CHECK(!strcmp(a, b) && gy__c.tn[t2_root()].arr == GY_ARR_H && !strcmp(gy__c.lock_msg, "Locked: Pad"), "(d) Pad second: arr %d, note \"%s\"", gy__c.tn[t2_root()].arr, gy__c.lock_msg); } }
     }
@@ -587,7 +587,7 @@ static int t_t2_locked(void) {
         {   float z0 = t2_zoom(), g0 = gy__c.giveway; frames(t2_scene, 4);
             CHECK(t2_req(rp, t2_r("Pad")) && t2_req(rf, t2_r("Fix")), "(f) %dx%d: four quiet frames moved Pad or Fix (zoom %.3f -> %.3f, give-way %.3f -> %.3f)", w, h, (double)z0, (double)t2_zoom(), (double)g0, (double)gy__c.giveway); }
         {   int zoomed = t2_zoom() < 1 || gy__c.giveway < 1;   /* zoomed: H to MASTER changes the need, so the gate refuses it (2.4) */
-            t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             CHECK(gy__c.tn[t2_root()].arr == (zoomed ? GY_ARR_H : GY_ARR_MASTER) && t2_req(rp, t2_r("Pad")) && t2_req(rf, t2_r("Fix")), "(f) %dx%d (zoomed %d): arr %d, Pad %d,%d,%d,%d (was %d,%d,%d,%d), Fix %d,%d,%d,%d (was %d,%d,%d,%d)",
                   w, h, zoomed, gy__c.tn[t2_root()].arr, T2R(t2_r("Pad")), T2R(rp), T2R(t2_r("Fix")), T2R(rf)); }
     }
@@ -595,7 +595,7 @@ static int t_t2_locked(void) {
     if (!t2_open(1540, 950, "Fix;A;B", "gy2:v1:H0.333,0.333([A],[Fix],[B])")) return 0;
     gy_tile_rule("Fix", (gy_rule){ .w = 200, .lock = GY_LOCK_SIZE }); frames(t2_scene, 2);
     t2_focus("A"); gy__c.lock_msg[0] = 0;
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
     CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strcmp(gy__c.lock_msg, "Locked: Fix"), "(g) arr %d, note \"%s\"", gy__c.tn[t2_root()].arr, gy__c.lock_msg);
     /* the golden: MASTER with Side at 1540 x 950 */
     if (!t2_side(1540, 950, 4, 'M')) return 0;
@@ -608,7 +608,7 @@ static int t_t2_locked(void) {
 static unsigned t2_rng;
 static unsigned t2_rand(void) { t2_rng = t2_rng * 1103515245u + 12345u; return t2_rng >> 16; }
 static int t_t2_locked_fuzz(void) {
-    static const int keys[][2] = { { GY_MOD_ALT, GY_KEY_SPACE }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE }, { GY_MOD_ALT, GY_KEY_ENTER }, { GY_MOD_ALT, GY_KEY_PERIOD },
+    static const int keys[][2] = { { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA }, { GY_MOD_ALT, GY_KEY_ENTER }, { GY_MOD_ALT, GY_KEY_PERIOD },
         { GY_MOD_ALT, GY_KEY_COMMA }, { GY_MOD_ALT, GY_KEY_PLUS }, { GY_MOD_ALT, GY_KEY_MINUS }, { GY_MOD_ALT, 'F' }, { GY_MOD_ALT, 'T' }, { GY_MOD_ALT, GY_KEY_LEFT },
         { GY_MOD_ALT, GY_KEY_RIGHT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_UP } };
     static const int ws[6][2] = { { 1540, 950 }, { 1200, 800 }, { 900, 500 }, { 700, 400 }, { 480, 300 }, { 560, 360 } };
@@ -770,7 +770,7 @@ static int t_t2_fallback(void) {
     t2_key(GY_MOD_ALT, 'Z');
     gy_offscreen(1920, 1200); frames(t2_scene, 2); gy_offscreen(320, 220); frames(t2_scene, 2);
     CHECK(gy__c.tzoom == t2_leaf("C") && gy__tn_shown(gy__c.tzoom), "the zoom did not stay on C");
-    /* other ways in: gy_tile_arrange to MONOCLE, Alt+Space from CENTRED, a count rule */
+    /* other ways in: gy_tile_arrange to MONOCLE, Alt+Shift+Period from CENTRED, a count rule */
     for (k = 0; k < 3; k++) {
         if (k == 2) {
             gy_shutdown(); if (!open_at(1920, 1200)) return 0; gy_scale_set(1);
@@ -782,7 +782,7 @@ static int t_t2_fallback(void) {
         } else {
             if (!t2_flat(1920, 1200, 6, k ? 'C' : 'M')) return 0;
             gy_tile_focus("C"); t2_scene();
-            if (!k) gy_tile_arrange("A", GY_ARR_MONOCLE); else t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            if (!k) gy_tile_arrange("A", GY_ARR_MONOCLE); else t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             t2_scene();
         }
         CHECK(gy__c.tn[t2_root()].arr == GY_ARR_MONOCLE && gy__tn_shown(t2_leaf("C")) && gy__c.tfocus == t2_leaf("C"), "way %d: arr %d, C shown %d", k, gy__c.tn[t2_root()].arr, gy__tn_shown(t2_leaf("C")));
@@ -795,7 +795,7 @@ static int t_t2_fallback(void) {
         gy__lp lp = t2_lp(t2_root());
         for (k = GY_ARR_MASTER; k <= GY_ARR_CENTRED; k++) CHECK(!t2_guard(k, 6, gy__tile_area(), &lp), "480 x 500: arr %d does not fall back", k);
         for (k = 0; k < 7; k++) {
-            t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+            t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
             CHECK(gy__c.tn[t2_root()].arr == want[k] && gy__tn_shown(t2_leaf("C")) && gy__c.tfocus == t2_leaf("C"), "cycle step %d: arr %d (want %d), C shown %d", k, gy__c.tn[t2_root()].arr, want[k], gy__tn_shown(t2_leaf("C")));
             T2_TREE("cycle into the fallback");
         } }
@@ -833,8 +833,8 @@ static int t_t2_count_rules(void) {
     }
     frames(t2_scene, 2);
     gy_tile_focus("A"); t2_scene();
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
-    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_SPIRAL && gy__c.tn[t2_root()].manual, "Alt+Space from GRID: arr %d manual %d", gy__c.tn[t2_root()].arr, gy__c.tn[t2_root()].manual);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_SPIRAL && gy__c.tn[t2_root()].manual, "Alt+Shift+Period from GRID: arr %d manual %d", gy__c.tn[t2_root()].arr, gy__c.tn[t2_root()].manual);
     sprintf(T2.names[6], "G"); T2.n = 7;
     gy_tile_focus("A"); frames(t2_scene, 2);
     CHECK(gy__c.tn[t2_root()].nkids == 7 && gy__c.tn[t2_root()].arr == GY_ARR_SPIRAL, "G: %d children, arr %d", gy__c.tn[t2_root()].nkids, gy__c.tn[t2_root()].arr);
@@ -866,7 +866,7 @@ static int t_t2_count_rules(void) {
     gy_tile_rule("Side", (gy_rule){ .w = 200, .lock = 0 }); frames(t2_scene, 2);
     CHECK(gy__c.tn[t2_root()].arr == GY_ARR_GRID, "with the lock gone the rule did not apply (arr %d)", gy__c.tn[t2_root()].arr);
     if (!t2_net0("count rules")) return 0;
-    LOG("A, H(A,B), then C..F linked: MASTER, MASTER, GRID, GRID (E's insert asked a pass); Alt+Space: SPIRAL, manual; G linked; closes keep it; "); LOG("reset: rules on; refused: no note, cached over 100 moves, once a resize, once a lock change, applied after the lock went; ");
+    LOG("A, H(A,B), then C..F linked: MASTER, MASTER, GRID, GRID (E's insert asked a pass); Alt+Shift+Period: SPIRAL, manual; G linked; closes keep it; "); LOG("reset: rules on; refused: no note, cached over 100 moves, once a resize, once a lock change, applied after the lock went; ");
     return 1;
 }
 
@@ -1027,7 +1027,7 @@ static int t2_dirty_run(int on, uint64_t *hs) {
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
     gy_tiles(on);
     t2_focus("A");
-    for (i = 0; i < 9; i++) { t2_key(GY_MOD_ALT, GY_KEY_SPACE); hs[i] = frame_hash(); }
+    for (i = 0; i < 9; i++) { t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); hs[i] = frame_hash(); }
     return 1;
 }
 static int t_t2_dirty(void) {
@@ -1101,7 +1101,7 @@ static int t_t2_line(void) {
 
 /* --- t2_keys_owned, t2_keys_line --------------------------------------------------------------------- */
 static int t_t2_keys_owned(void) {
-    int owned[2] = { GY_KEYCODE(GY_MOD_ALT, GY_KEY_SPACE), GY_KEYCODE(GY_MOD_ALT, GY_KEY_ENTER) };
+    int owned[2] = { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD), GY_KEYCODE(GY_MOD_ALT, GY_KEY_ENTER) };
     char a[1024], b[1024];
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
     t2_focus("A");
@@ -1112,10 +1112,10 @@ static int t_t2_keys_owned(void) {
     CHECK(strstr(gy_last_error(), "master"), "no banner for master: %s", gy_last_error());
 #endif
     t2_save(a, sizeof a);
-    t2_key(GY_MOD_ALT, GY_KEY_SPACE); t2_key(GY_MOD_ALT, GY_KEY_ENTER);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD); t2_key(GY_MOD_ALT, GY_KEY_ENTER);
     t2_save(b, sizeof b);
     CHECK(T2.app == 2 && !strcmp(a, b), "the app got %d of its 2 keys", T2.app);
-    LOG("owning Alt+Space (and Alt+Enter): the banner names layout (master), the keys reach the app; ");
+    LOG("owning Alt+Shift+Period (and Alt+Enter): the banner names layout (master), the keys reach the app; ");
     return 1;
 }
 static int t_t2_keys_line(void) {
@@ -1123,7 +1123,7 @@ static int t_t2_keys_line(void) {
     int i;
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
     CHECK(gy_tile_keys_save(a, sizeof a), "the key line does not fit 1024 bytes");
-    CHECK(strstr(a, "layout=Alt+Space;") && strstr(a, "layout_back=Alt+Shift+Space;"), "%s", a);
+    CHECK(strstr(a, "layout=Alt+Shift+Period;") && strstr(a, "layout_back=Alt+Shift+Comma;"), "%s", a);
 #ifdef GUICY_TILING_FULL
     CHECK(strstr(a, "master=Alt+Enter;") && strstr(a, "master_more=Alt+Period;") && strstr(a, "master_less=Alt+Comma;"), "%s", a);
 #endif
@@ -1236,7 +1236,7 @@ static int t_t2_keys_reserved(void) {
     }
     CHECK(!bad, "%d default keys on reserved chords", bad);
     CHECK(gy_tile_keys_save(line, sizeof line), "the key line does not fit");
-    LOG("%d tile keys and 7 zoom keys, none on the %d reserved chords or a Win key: %s; ", GY__TA_COUNT, (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]), line);
+    if (!g_log[0]) LOG("%d tile keys and 7 zoom keys, none on the %d reserved chords or a Win key: %s; ", GY__TA_COUNT, (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]), line);
     return 1;
 }
 
@@ -1273,8 +1273,9 @@ static LRESULT CALLBACK w_sm_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_ENTERMENULOOP) { w_sm_enter++; SetTimer(h, 7177, 40, NULL); }
     if (m == WM_EXITMENULOOP) { w_sm_exit++; KillTimer(h, 7177); }
     if (m == WM_INITMENUPOPUP && HIWORD(lp)) w_sm_init++;   /* HIWORD: the window menu (the system menu) */
-    if (m == WM_ENTERIDLE && wp == MSGF_MENU && !w_sm_esc) {   /* the menu is up and waiting: Esc, as a user would */
-        w_sm_esc = 1;
+    if (m == WM_ENTERIDLE && wp == MSGF_MENU && w_sm_esc < 4) {   /* the menu is up and waiting: Esc, as a user would (the first
+                                                  closes the popup, the second leaves the menu mode, as in any app) */
+        w_sm_esc++;
         PostMessageW((HWND)lp ? (HWND)lp : h, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
         PostMessageW((HWND)lp ? (HWND)lp : h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u);
     }
@@ -1303,13 +1304,33 @@ static int t_w_sysmenu_alt_space(void) {
     w_pump_frames(w_sm_body);
     SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_old);
     t2_save(b, sizeof b);
-    LOG("SC_KEYMENU %d, menu loop %d/%d, system popup %d, Esc sent %d, timer end %d, mods after the menu %d; ", w_sm_keymenu, w_sm_enter, w_sm_exit,
+    LOG("SC_KEYMENU %d, menu loop %d/%d, system popup %d, Esc presses %d, timer end %d, mods after the menu %d; ", w_sm_keymenu, w_sm_enter, w_sm_exit,
         w_sm_init, w_sm_esc, w_sm_ended, mods_after);
     CHECK(w_sm_keymenu >= 1, "Alt+Space never reached DefWindowProc (no SC_KEYMENU)");
     CHECK(w_sm_enter >= 1 && w_sm_exit == w_sm_enter && w_sm_init >= 1, "the system menu did not open and close");
     CHECK(!w_sm_ended, "Esc did not close the system menu");
     CHECK(mods_after == 0, "a key is left held after the menu (mods %d)", mods_after);
     CHECK(gy__c.tn[gy__c.troot].arr == arr0 && !strcmp(a, b), "the layout changed: %s -> %s", a, b);
-    LOG("Alt+Space opened the system menu, Esc closed it, the layout stayed %s; ", b);
+    /* the rest stays GUICy's: bare Alt, F10, Alt+T (a tile key on a letter) and the layout key (Alt+Shift+Period) never
+       reach DefWindowProc, so no menu mode and no beep (SC_KEYMENU is the beep's path); the layout key cycles */
+    w_sm_keymenu = w_sm_enter = 0;
+    w_sm_old = (WNDPROC)SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_proc);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 0x20380001); PostMessageW(gy__c.hwnd, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u);
+    w_pump_frames(w_sm_body);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_F10, 0x00440001); PostMessageW(gy__c.hwnd, WM_SYSKEYUP, VK_F10, (LPARAM)0xC0440001u);
+    w_pump_frames(w_sm_body);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 0x20380001); PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, 'T', 0x20140001);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYUP, 'T', (LPARAM)0xE0140001u); PostMessageW(gy__c.hwnd, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u);
+    w_pump_frames(w_sm_body);
+    CHECK(gy__c.tn[gy__c.troot].arr == arr0, "bare Alt, F10 or Alt+T moved the layout");
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 0x20380001); PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_SHIFT, 0x202A0001);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_OEM_PERIOD, 0x20340001);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYUP, VK_OEM_PERIOD, (LPARAM)0xE0340001u); PostMessageW(gy__c.hwnd, WM_SYSKEYUP, VK_SHIFT, (LPARAM)0xE02A0001u);
+    PostMessageW(gy__c.hwnd, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u);
+    w_pump_frames(w_sm_body);
+    SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_old);
+    CHECK(!w_sm_keymenu && !w_sm_enter, "bare Alt, F10, Alt+T or Alt+Shift+Period reached DefWindowProc: SC_KEYMENU %d, menu loop %d", w_sm_keymenu, w_sm_enter);
+    CHECK(gy__c.tn[gy__c.troot].arr == GY_ARR_V && gy__c.mods == 0, "Alt+Shift+Period through the messages: arr %d, mods %d", gy__c.tn[gy__c.troot].arr, gy__c.mods);
+    LOG("Alt+Space opened the system menu, Esc closed it, the layout stayed %s; bare Alt, F10, Alt+T, Alt+Shift+Period: no SC_KEYMENU, no menu loop; Alt+Shift+Period gave V; ", b);
     return 1;
 }

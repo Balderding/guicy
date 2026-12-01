@@ -290,7 +290,7 @@ static void auto_tile(int i) {
     if (i == 0) {
         static int a;                          /* the chosen chip (the keys may change the arrangement too) */
         gy_rect r;
-        gy_text_wrap("This container lays its tiles out by itself. Pick an arrangement, or press Alt+Space (Alt+Shift+Space goes back).");
+        gy_text_wrap("This container lays its tiles out by itself. Pick an arrangement, or press Alt+Shift+Period, the > key (Alt+Shift+Comma, the < key, goes back).");
         gy_row(3, (const float[3]){ -1, -1, -1 });
         if (gy_chips(an, 5, &a)) gy_tile_arrange("Plan", GY_ARR_MASTER + a);
         gy_row(0, NULL);

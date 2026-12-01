@@ -362,7 +362,7 @@ static void sd_prewarm(void) {
 static unsigned sd_rng;
 static unsigned sd_rand(void) { sd_rng = sd_rng * 1103515245u + 12345u; return sd_rng >> 16; }
 static int sd_ty0, sd_ty1;                     /* T1: when set, the walk's presses land on these title rows (real title drags) */
-static int sd_cyc;                             /* T2: when set, the walk presses Alt+Space now and then (the layout cycles) */
+static int sd_cyc;                             /* T2: when set, the walk presses the layout key (Alt+Shift+Period) now and then (the layout cycles) */
 /* a seeded walk: n moves (most small, some jumps, a few out of the window), a press every 50 moves held
    for 3 moves (a drag), and the clock moved 0-3,000 ms between steps */
 static void sd_walk_make(unsigned seed, int w, int h, int n) {
@@ -376,10 +376,11 @@ static void sd_walk_make(unsigned seed, int w, int h, int n) {
         if (i % 50 == 10 && sd_ty0) y = sd_rand() % 2 ? sd_ty0 : sd_ty1;   /* T1: a press on a title, then 3 moves of up to 8 px: a real drag */
         if (i % 50 == 10) { e.now = now; e.kind = SD_DOWN; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
         if (i % 50 == 13) { e.now = now; e.kind = SD_UP; e.x = x; e.y = y; e.a = 0; sd_evs[sd_nev++] = e; now += sd_rand() % 50; }
-        if (sd_cyc && i % 50 == 30 && sd_nev < SD_MAXEV - 8) {   /* T2: Alt+Space down and up */
-            static const int ks[4][2] = { { SD_KEY_DOWN, GY_KEY_ALT }, { SD_KEY_DOWN, GY_KEY_SPACE }, { SD_KEY_UP, GY_KEY_SPACE }, { SD_KEY_UP, GY_KEY_ALT } };
+        if (sd_cyc && i % 50 == 30 && sd_nev < SD_MAXEV - 8) {   /* T2: the layout key (Alt+Shift+Period) down and up */
+            static const int ks[6][2] = { { SD_KEY_DOWN, GY_KEY_ALT }, { SD_KEY_DOWN, GY_KEY_SHIFT }, { SD_KEY_DOWN, GY_KEY_PERIOD }, { SD_KEY_UP, GY_KEY_PERIOD },
+                                          { SD_KEY_UP, GY_KEY_SHIFT }, { SD_KEY_UP, GY_KEY_ALT } };
             int q;
-            for (q = 0; q < 4; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
+            for (q = 0; q < 6; q++) { e.now = now; e.kind = ks[q][0]; e.x = x; e.y = y; e.a = ks[q][1]; sd_evs[sd_nev++] = e; now += 10 + sd_rand() % 40; }
         }
         r = sd_rand() % 100;
         if (r < 70) { x += (int)(sd_rand() % 17) - 8; y += (int)(sd_rand() % 17) - 8; }
