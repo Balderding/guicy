@@ -96,7 +96,7 @@ g2_more_dirty a0d03d2c4bc8eab4
 g2_more_idle 8912f72d0e2a9be6
 full_user_padlock 17c1c6b98b8eb930
 full_nary_pinned e8fed9f2a9e8677a
-full_menu 6a138886dd3bf83d
+full_menu f15f78c8c6d3bbc8
 p1_units 37790934538fe7db
 p1_minmax_align f471a0b207aaf5ff
 p1_toolbar_narrow 56f6d13228e859d3
@@ -155,3 +155,4 @@ t4_turned_text 06a717a3345fec76
 t4_hc c48344105dab6296
 t4_125 543878e3a86ed482
 t4_200 504056b933486009
+full_menu_t4 6a138886dd3bf83d

@@ -2281,3 +2281,247 @@ a line without the names keeps the new defaults. No golden changed (every fuzz g
 **demo.c:** the Guide's key lines name the new keys (split over more lines so none is cut at the Guide's
 width; looked at with `--shot` 1000 x 2400). Counts and times: `work\w2a0\matrix.txt` (default 257, full 314,
 one row more than 337ac31 each).
+
+## t4: floating tiles, the scratchpad, auto-hide tiles (plans/t4.md and its reviews, wave B lane A, 2026-12-01)
+
+### What was built (branch wave-b/t4, cut from main ae8b6db)
+
+- **Tile kinds on W5 core's records:** `GY__O_FLOAT` and `GY__O_AUTO` appended to `GY__O_*`; T4's fields at the
+  end of `gy__ovl` (root, side, scratch, the back record: path, arrangement, child count, active, shares, hash,
+  tab back place, share) plus `ord` (the send / fold order); context `tfocus_tree`, `ah_sides`, `ah_shown`,
+  `ah_cycle`, `sc_cycle`, `ntile_ovl` (and `tord`). A float is a band slot (`GY__BAND`), so ranks, raise on press,
+  `window_focus`, the cover rule and the block owners are W5 core's; the shown panel is on `GY__LAY_AUTO`. No new
+  layer. Every mouse test is `gy__hit_ok` / `gy__mouse_in` at the overlay's layer.
+- **Public API (not with GUICY_NO_OVERLAY):** `gy_tile_place`, `gy_tile_place_get`, `gy_tile_float_rect`,
+  `gy_tile_float_set`, `GY_PLACE_*`; `gy_rule.place` at the end of `gy_rule` (every build; ignored without overlays);
+  `gy__tile` gains `place`, `ah_side` (the AUTOHIDE rule's edge, `side` stored NONE, on every call).
+- **Lift and lower:** `gy__may_lift` (NO_FLOAT, a TABS stack, CLOSE for a send, room), `gy__lift` (the back record:
+  tab of several, whole leaf with the parent's shares, a lone root), `gy__lower` (a) tab back, (b) parent survived,
+  exact when `gy__back_hash` matches, (c) wrap of what took the parent's place, (b0) empty tree, (d) the app's
+  placement or "No room: <name> stays floating". `gy__ovl_lock_fix` (rules 1-3) from `gy_tile_rule` and full's
+  user lock (inside its one undo step). `gy_tiles_reset` frees the tile slots first and opens FLOAT / SCRATCH /
+  AUTOHIDE rules again.
+- **The tree's scans:** `gy__in_tree(n)` and `gy__tree_leaf()`; `gy__tn_root_slot` finds tile slots' roots; the
+  root branch of `gy__tile_unplace` goes through it (see "Root unplace").
+- **Drawing:** the leaf loop's body moved unchanged into `gy__leaf_draw(n, r, o)` (old goldens byte-equal); the
+  chrome runs with an empty tree and live slots (`troot < 0 && !ntile_ovl` returns); the strips on layer 0 before
+  the leaves (`gy__tile_base` = main's dock-aware area, `gy__ah_shrink` after it, `gy_begin`'s `dock_area` from the
+  base, the strips in both rounds of the fit's need); floats by rank then the shown panel; single-tab float: its tab
+  is its title (`odrag`), 2+ tabs: T1's drag of the tab; Shift+drag: T1's drop drag (a lower into a zone).
+  Turned glyphs (`gy__glyph_turned`, key | bit 31, the upright bytes transposed) and `gy__text_turned`.
+- **T1 joins:** hook 1 in `gy__swap_gate_q`; the drop target loop skips overlay leaves and then tries the floats top
+  down for their middle zone only; `gy__drop_sim` refuses a float's side zones; the sim saves and restores the
+  slots' roots; a drop that empties a float frees its slot.
+- **Keys:** `float` Alt+F2, `scratch` Alt+F1, `scratch_send` Alt+Shift+F1, `autohide` Alt+F5, `autohide_show`
+  Alt+Shift+F5 in `gy__tkey_def` (after `window_focus`, before full's block); on a focused tile overlay `swap_*`
+  move a float 16 DIPs, `grow`/`shrink` size it (a panel's depth), `close` its tab, `focus_*` back to the tree,
+  `next_tab` steps its tabs, zoom / flip / move / layout eaten; Esc folds a focused panel. FULL: `float`,
+  `scratch_send`, `autohide` join the mid-drag refusal and the undo list; a float drag is one undo step at release
+  (`gy__udrag` has the float term).
+- **Title menu (full, Q10):** `GY__UM_FLOAT`, the row Float / "Back into the layout" between Close and Undo layout
+  with "Locked by the app" / "Locked by you"; the menu opens on a float's tab (on its layer).
+- **The line:** one tail order `gy2:v<n>:` (node | `-`) (`;F…` | `;A…`)* [`;u=…`]; `;u=` written over troot and every
+  tile overlay root, once, last; the loader parses the tail in the check pass, builds the slots right after the
+  tree and before the `;u=` apply, refuses a `;u=` before a part, keeps window slots (floats ranked below them),
+  re-places NO_FLOAT tiles found in an overlay and the tabs beside a TABS tile, drops a TABS tile's tab back place,
+  computes the back hashes from the loaded tree; the restore copy holds the slots.
+- **Line caps, computed:** `GY__LINE_WORST = GY__LW_G2 + GY__LW_FULL + GY__LW_T4` in one place with a
+  `_Static_assert` that the cap holds it; `gy_tiles_save` measures first and refuses loudly (writes nothing,
+  `gy_last_error` "gy_tiles_save needs N bytes").
+- **Checks:** 18 and 19 in `gy__tn_check` (the walk covers every tile root); 20 counts FLOAT and AUTO slots; 21 has
+  the tile part (tfocus a shown tree leaf or a shown tile root, `tfocus_tree` a tree leaf, -1 only with no tree,
+  `ah_shown`).
+- **Demo:** the **Floats** page (page 8, after Auto layouts), three buttons through `gy_tile_place` and hint lines
+  from the bindings; `demo.exe --shot out.png 1540 950 +t4`. gystress `t4`. README: a bullet.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| main ae8b6db, default | 306,433 | 22,648 | **329.1** | 421,512 |
+| wave-b/t4, default | 340,417 | 25,150 | **365.6** | 461,160 |
+| main ae8b6db, GUICY_TILING_FULL | 348,817 | 25,376 | **374.2** | 1,098,472 |
+| wave-b/t4, GUICY_TILING_FULL | 385,585 | 27,962 | **413.5** | 1,347,032 |
+| main ae8b6db, GUICY_GPU | 332,545 | 70,184 | **402.7** | 428,304 |
+| wave-b/t4, GUICY_GPU | 366,561 | 72,702 | **439.3** | 467,952 |
+| wave-b/t4, GUICY_NO_OVERLAY | 279,329 | 21,632 | **301.0** | 414,664 |
+| wave-b/t4, NO_OVERLAY + FULL | 319,857 | 24,444 | **344.3** | 1,091,624 |
+
++36.5 kB default, +39.3 kB full against the spec's 10.6 (11-25 honest range); report only. NO_OVERLAY is +0.2 kB
+over main's 300.8 (gy_rule.place, the tile's two ints, the leaf draw split). `sizeof gy__ovl` 164 -> 548;
+`sizeof gy__c` 347,272 -> 362,192 default (+14.9 kB), 991,392 -> 1,215,208 full (+223.8 kB: the undo ring at the
+new cap). `gy__carry` 1,056 -> 1,080; `gy__tile` 144 -> 152.
+
+### The computed caps
+
+| term | default | full |
+|---|---|---|
+| `GY__LW_G2` (G2's tree: 64 escaped 63-byte names, 63 containers) | 17,024 | 17,024 |
+| `GY__LW_FULL` (`;u=` on every tile) | 0 | 17,666 |
+| `GY__LW_T4` = 32 x `GY__LW_T4_PART` 428 | 13,696 | 13,696 |
+| `GY__LINE_WORST` | **30,720** | **48,386** |
+| cap | `GY__LINE_MAX` **32,768** | `GY_TILES_LINE` **49,152** |
+
+With GUICY_NO_OVERLAY the T4 term is 0 and the caps stay 20,480 / 36,864. `t4_line_worst` builds a line of 32
+chained tree tiles and 32 floats each with a 64-share vector (control-byte names, full: `;u=` on all 64): 29,502 (default) and 46,336 (full)
+bytes; it saves, loads and saves byte-equal; an 8192-byte buffer is refused untouched; 64-level paths poked into
+every float make a line past the cap, which `gy_tiles_save` refuses loudly ("needs 33,535 bytes" default, "needs 50,369 bytes" full), the buffer untouched. The 428 per part assumes the loader's own rule d + p <= 65 for a share vector; a tab
+back place's escaped name can reach 257 bytes, but its path is then bounded by the tree (at most 63 - k levels with
+k floats), which keeps the whole tail under 13,696 (32 x 387 at most for tab back places).
+
+### Tests
+
+| run | gytest (default) | gytest_full |
+|---|---|---|
+| normal | 285 (257 + 28), 0 failed | 343 (314 + 29), 0 failed |
+| `--old-theme` | 285, 0 failed | 343, 0 failed |
+| `--speed-off` | 285, 0 failed | 343, 0 failed |
+| `--no-more` | 264, 0 failed, 3 skipped | 322, 0 failed, 3 skipped |
+| `--windowed` | 23 (12 + 11), 189 s + 150 s of 270 | 25 (13 + 12), 198 s + 193 s of 270 |
+| `--long` | | see matrix.txt |
+| gytest_gpu | 299 (271 + 28), 0 failed; `--gpu` g1_goldens_gpu 285, 0 failed, 0 differ (floats, strips and turned glyphs bit-exact on the GPU) | |
+| GUICY_NO_OVERLAY | gytest_noovl 237, gytest_full_noovl 294, 0 failed (every older row with its old golden) | |
+
+The final matrix, on the last commit with a clean tree, with times: `work\t4\matrix.txt`. Builds: clang and MinGW gcc at
+`-Wall -Wextra -Werror`, default, GUICY_TILING_FULL, GUICY_NO_OVERLAY (both), GUICY_GPU, `build.cmd examples`
+(gcc and clang, C99 too) and `build.cmd native` (fmascan's FAIL for guicy_native_fast.o is report-only, as before).
+
+New rows (default and full): t4_float_toggle, t4_float_drag, t4_float_keys, t4_tree_scans, t4_float_z,
+t4_cover_hit, t4_float_trap, t4_scratch, t4_autohide, t4_autohide_left, t4_autohide_bottom, t4_autohide_left_150,
+t4_autohide_bottom_150, t4_fit_edge, t4_turned_text, t4_locks, t4_hostile_load, t4_save_load, t4_line_worst,
+t4_load_fuzz, t4_clamp, t4_lock_fuzz, t4_hc, t4_dirty, t4_scale, t4_125, t4_200, t4_speed (28); full only:
+t4_title_menu; windowed: w_t4_idle (5 s rest), w_t4_capture. Changed rows: `g2_pools`' short buffer (the loud
+refusal: nothing written, the error names 23 bytes), `full_line_roundtrip` (the refused line is `GY_TILES_LINE + 1`
+bytes), `t2_keys_reserved` (T4's keys are now built defaults, checked as defaults), `speed_carry_fields` (+6 carry
+ints, +2 tile ints). Speed's audits gained three scenes (`t4_float`: a float's title dragged both ways and its
+button; `t4_panel`: a strip entry and Preview; `t4_scratch`: a shown scratchpad tile's button) and the walk presses
+Alt+F1 every 50 moves in them (fixed seeds).
+
+**Goldens.** hashes.txt and hashes-old-theme.txt each add 11 lines (t4_float_toggle, t4_float_drag,
+t4_autohide_left, t4_autohide_bottom, t4_autohide_left_150, t4_autohide_bottom_150, t4_turned_text, t4_hc, t4_125,
+t4_200, full_menu_t4); every older line is byte-equal. The title menu's picture gains the Float row (Q10), so with
+overlays the row `full_menu` is named `full_menu_t4` (its own line) and GUICY_NO_OVERLAY keeps `full_menu` with its
+old line (the row's code is the same). Looked at, each before its line was written:
+- t4_float_toggle (looked at): case 1 with Picker floating, 24 DIPs down and right of its old place, green focus
+  outline, Preview and Log under it.
+- t4_float_drag (looked at): Log lifted from the [Log|Settings] stack and dragged up-left over the middle, shadow
+  below and right, green outline; Settings left in its stack.
+- t4_autohide_left (looked at): the left strip with "Picker" turned (navy: shown) and "Log", Picker's panel shown at
+  its old width over the tiles.
+- t4_autohide_bottom (looked at): the bottom strip with Settings (navy) and Log, Settings' panel shown.
+- t4_autohide_left_150, t4_autohide_bottom_150 (looked at): the same at 150 %, the turned text sharp.
+- t4_turned_text (looked at): three turned entries Picker, Log, Stack on the left strip, read top to bottom.
+- t4_hc (looked at): high contrast: no shadows, black outlines, the panel's blue focus outline, the strip entry
+  highlighted; readable.
+- t4_125, t4_200 (looked at): a float (Settings) and the shown left panel at 125 % and 200 %, nothing cut.
+- full_menu_t4 (looked at): Side's menu with Lock, Close, Float, Undo layout, all greyed, "Locked by the app".
+- Old theme (contact sheet, all 11 looked at): the same pictures in the 11-23 colours, teal focus outlines.
+
+### Proofs
+
+- **Exact round trips** (t4_float_toggle): line, geometry, every tile's path and the parent's shares bit for bit
+  for a 2-child parent, 3 children lifting first / middle / last, a root of two, a lone root, a TABBED child
+  that was active, one tab of a stack, and 3 children at 125 %; changed cases by shape; through a T2 MASTER
+  container in full.
+- **Locks** (t4_locks, t4_hostile_load, t4_lock_fuzz): FLOAT, MOVE, SIZE refuse every lift by key and by code; a
+  TABS stack refuses its tabs (full: a user lock); CLOSE refuses a send and a close, not a float or a fold; the
+  layout lock refuses lifts, lowers, moves and sizes but not show and hide; rule changes lower a tile (rule 1),
+  split a float beside a TABS tile and drop its tab back place (rule 2), make a hidden CLOSE tile a shown float
+  (rule 3); hostile lines are refused unchanged or loaded with every lock back in the tree; the fuzz (1,000 quick,
+  10,000 long, rules changed by code, loads, drops over floats, Ctrl drags) keeps checks 18-21 and the locked
+  tiles' invariants after every event and sees lifts, sends, folds, lowers and refusals.
+- **The every-root writer** (t4_save_load, full): a float's user CLOSE and a scratchpad tile's user TABS survive
+  save and load with `;u=` last; the old one-root writer (a test switch) drops their entries, so the test fails on it.
+- **Speed:** speed_raw_reads and speed_carry_fields green; the three T4 audit scenes 0 mismatches (moves skipped
+  81-83 %).
+
+### Timing (gystress `t4`, offscreen, AVX2, 1540x950, six tiles, median)
+
+| | round 1 | round 2 | round 3 |
+|---|---|---|---|
+| hover, 0 tile overlays | 0.056 | 0.057 | 0.056 |
+| full redraw, 0 tile overlays | 0.892 | 0.893 | 0.904 |
+| hover, only hidden ones (2 scratchpad, 2 folded: novl 4, no block) | 0.047 | 0.049 | 0.049 |
+| full redraw, only hidden ones | 0.825 | 0.818 | 0.826 |
+| hover, 2 floats and a shown panel | 0.057 | 0.057 | 0.057 |
+| full redraw, 2 floats and a shown panel | 1.369 | 1.368 | 1.373 |
+
+Hidden overlays cost nothing on the hover path (no block, so `gy__unblocked` stays on its fast branch; the frame is
+cheaper because four tiles are not drawn: 400 instances against 521, the strips' bands and entries included). With two floats and a panel the hover is the 0-overlay figure; the full redraw draws three more cards over
+the tiles.
+
+### Root unplace
+
+`gy__tile_unplace`'s root branch (`troot = tfocus = -1` for an emptied leaf with parent -1) **was reachable** from
+T4: the close of a single-tab float or panel (key, title menu, `gy_tile_close`, a lock fix's re-place), T1's drop of
+a single-tab float's tile (Shift+drag) in `gy__drop_sim` and `gy__drop_apply`, and the loader's lock block taking a
+NO_FLOAT tile out of a float. It now tests `leaf != troot` first: an overlay root's slot root is cleared through
+`gy__tn_root_slot` (never `troot`), the leaf is freed and the focus left to the caller; `gy__tile_remove`,
+`gy__drop_apply` and the loader then free the emptied slot (`gy__ovl_sweep`), and `gy__drop_sim` saves and restores
+the slots' roots with the tree. Tests: t4_tree_scans (2) (a close keeps `troot` and the tree part byte-equal),
+t4_float_keys (close), t4_float_drag (the Shift+drag lower), t4_hostile_load.
+
+### The scans (the two greps on the built file)
+
+`< GY__TNODES`: `gy__tn_new`, `gy__tn_free_count` (none needed); `gy__tleaf_ok` / `gy__tft_sync` (T4's own, test
+`gy__in_tree`); `gy__tiles_short`, the insert's two pool scans, `gy__tile_neighbour`, T1's `gy__shown_leaves`, T1's
+drop target loop, T1 full's `gy__alt_gestures` and the chrome's leaf loop skip overlay leaves; `gy__pin_marks`
+(T2) none needed (no MOVE or SIZE tile is in an overlay, check 19); `gy__pin_snap` / `_restore` copy every node and
+restore them (right as is); `gy__mgaps` and the divider loop visit containers only; `gy_tiles_reset` and the loader
+clear the pool after freeing the tile slots; `gy__tn_check`'s walks are T4's. `gy__c.tfocus`: tree actions in
+`gy__tile_keys` start from `gy__tree_leaf()` when a tile overlay has the focus or tfocus is an overlay root; the insert
+starts from `gy__tree_leaf()` and sets tfocus only with no focused overlay; the tab list pick, the press rule and
+`gy_tile_focus` set `ofocus` with an overlay root; full's undo restores a shown slot's focus with its slot; T1's and
+T2's other writes (`gy__drop_apply`, `gy__swap_commit`, `gy__hider_pick`, `gy__fz_fix`, the focus net) act on tree
+leaves (the drop clears a tile overlay's `ofocus`).
+
+### Keys and the reserved-key check
+
+| key | action | status |
+|---|---|---|
+| Alt+F2 | float | ok |
+| Alt+F1 | scratch | ok (F1 alone is an app's help key; Alt+F1 is not Windows') |
+| Alt+Shift+F1 | scratch_send | ok |
+| Alt+F5 | autohide | ok |
+| Alt+Shift+F5 | autohide_show | ok |
+
+None is a plain Alt+letter, none is one of `t2_keys_reserved`'s 18 chords (Alt+F4, Alt+Tab, Alt+Space, F10, ...)
+or a Win key, none equals another default (main, T1, T2, W5 core's Alt+F3, full's block): `t2_keys_reserved` and
+`t_tile_clash` pass in every build (T4's keys are no longer in its "planned by a later group" list, they are checked
+as defaults). `w_t4_capture` posts Alt+F2, Alt+F5 and Alt+Shift+F1 as WM_SYSKEYDOWN: taken, they act, no menu.
+
+### Deviations from the spec
+
+- A scratchpad send opens the card centred (as the spec's t4_scratch row expects and i3 does), a float lifts by
+  +24 DIPs. A send starts the scratch cycle over (`sc_cycle = 0`), so the presses after a new send go in send order.
+- One more int in `gy__ovl`'s T4 part, `ord` (the send and fold order the cycles and the strip entries need), and
+  `tord` in the context.
+- The tab back place may have an empty path (a tab lifted from a root-leaf stack): the grammar's path is
+  `(idx ("." idx)*)?` there; its arrangement and share are written as H and 1.000 and never read. A tab back place's
+  name escapes `{` and `}` as well.
+- A float target offers its middle zone as T1's middle box (40 %) at the float's layer, with T1's guide square.
+- Shift+drag on a float with several tabs drags its shown tab (T1 moves one tile).
+- `w_t4_capture`'s menu check is `GetMenu`; the "no system menu" proof for the F keys is that WM_SYSKEYDOWN is taken.
+- t4_float_drag's "3-tab float with a TABS-locked tab" case is unreachable (the loader and the lock fix keep a TABS
+  tile alone in its float; t4_hostile_load and t4_locks prove that), so it is not built; t4_float_trap runs
+  v1_popup_trap untouched, then the edit, the combo and the app key in a float (W3's edit menu is not opened there);
+  t4_float_z picks the combo but does not press its list over the upper float; t4_fit_edge compares a strip with a
+  dock one title wider at 1,400, 1,100, 800 and 500 px: fitz equal, lmin_w equal at 100 % and within 1 % when zoomed
+  (the dock's DIP width rounds differently at 75 %); full's tests 24 and 25 are not extended (t4_title_menu covers
+  the row's states and its pick); the strip entries draw no padlock.
+- gystress `t4` replaces the spec's "beside W5 core's runs" with its own six-tile screen (W5's scene has no tiles).
+
+### Undecided (spec defaults built, plans/QUESTIONS.md 15, 16, 18, 33)
+
+1. Float by dragging out (Q15): no; a title drag released outside every zone cancels; floating is Alt+F2, the
+   title menu and code.
+2. Auto-hide on hover (Q16): no; a click or Enter opens a folded tile.
+3. Scratchpad and auto-hide in the default build (Q18): yes, all of T4 (GUICY_NO_OVERLAY takes it out).
+4. The line caps (Q33, MCP pick): computed, 32,768 / 49,152, a loud refusal past them.
+
+### Open follow-ups
+
+- Size: +36.5 kB against 10.6.
+- A » for strips whose entries do not fit (they are reached with Alt+Shift+F5).
+- T5 adds its term to `GY__LINE_WORST` and raises full's cap to 51,200; T3 adds its term.
+- The windowed halves: see work\t4\matrix.txt.

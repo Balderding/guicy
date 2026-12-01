@@ -584,9 +584,11 @@ void gy_tile_open(const char *name);          /* bring it in (beside the focused
 void gy_tile_close(const char *name);
 void gy_tile_focus(const char *name);
 int  gy_tiles_save(char *buf, int cap);       /* the layout as one line "gy2:v<n>:...", for the app's ini; "" for no
-                                                  layout. 0 when cap is too small (buf then holds a cut, NUL-ended line) */
+                                                  layout. 0 when the line would pass cap (T4: buf is left as it was,
+                                                  gy_last_error names the bytes needed) */
 int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the layout, focus and zoom stay as they were.
-                                                  Reads gy2: lines and the older H/V/[ lines. Uses about 41 KB of stack */
+                                                  Reads gy2: lines and the older H/V/[ lines. Uses about 66 KB of stack
+                                                  (T4: the tile slots' copy); a thread that loads needs 128 KB */
 /* the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
    arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
    preview and locks as dragging its title) and, with GUICY_TILING_FULL, "equal" (Alt+Shift+E) and
@@ -595,7 +597,9 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
    focused tile's container takes the next arrangement; ones the locks refuse are skipped) and "layout_back"
    (Alt+Shift+Comma, the < key; never Alt+Space, which is Windows' window menu), and with
    GUICY_TILING_FULL "master" (Alt+Enter: the focused tile becomes the master), "master_more"
-   (Alt+Period) and "master_less" (Alt+Comma). A line without them keeps their defaults. Give it 1024 bytes */
+   (Alt+Period) and "master_less" (Alt+Comma). W5 core adds "window_focus" (Alt+F3); T4 adds "float"
+   (Alt+F2), "scratch" (Alt+F1), "scratch_send" (Alt+Shift+F1), "autohide" (Alt+F5) and "autohide_show"
+   (Alt+Shift+F5). A line without them keeps their defaults. Give it 1024 bytes */
 int  gy_tile_keys_save(char *buf, int cap);
 int  gy_tile_keys_load(const char *line);
 void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
@@ -689,7 +693,7 @@ int  gy_tile_locks(const char *name, int *user);
 /* one step back (Alt+Backspace): the layout before the last change the user made. Returns 1 when a
    step was undone, 0 when there is none, the layout is locked, a drag is held, or the saved step can
    no longer be read (say the app changed gy_tiles_version since; the history is then cleared).
-   Uses about 79 KB of stack. */
+   Uses about 116 KB of stack. */
 int  gy_layout_undo(void);
 int  gy_layout_undo_count(void);              /* the steps that can be undone, 0..16 */
 /* T1: pseudo keys for gy_keys_owned, like GY_KEY_WHEEL: the app owns Alt+left-drag (a tile moved by
@@ -11671,7 +11675,7 @@ GY__SMALL static int gy__tsave_part(int o, char *b, int cap, int at) {
     return gy__tsave(v->root, b, cap, at);
 }
 #endif
-#ifdef GUICY_TESTS
+#if defined(GUICY_TESTS) && defined(GUICY_TILING_FULL) && !defined(GUICY_NO_OVERLAY)
 static int gy__test_one_root;                   /* t4_save_load: the old writer (;u= over troot only), to see it fail */
 #endif
 /* the whole line into b (cap 0: only measured); its length */

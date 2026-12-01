@@ -417,7 +417,11 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "full_hiders", t_full_hiders, 1 },
     { "full_menu_rows", t_full_menu_rows, 1 },
     { "full_menu_actions", t_full_menu_actions, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "full_menu_t4", t_full_menu, 0 },        /* T4: the title menu has the Float row (full_menu is the picture without it) */
+#else
     { "full_menu", t_full_menu, 0 },
+#endif
     { "p1f_strict", t_p1f_strict, 1 },
     { "p1f_wrap", t_p1f_wrap, 0 },
     { "p1f_sticky", t_p1f_sticky, 0 },

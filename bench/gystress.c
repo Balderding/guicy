@@ -251,6 +251,39 @@ static void scene_w5(void) {
     }
     w5_mode = 0;
 }
+/* --- T4 (t4.md 3): six tiles, the typical screen in one; 0 tile overlays, only hidden ones (two hidden
+   scratchpad tiles, two folded auto-hide tiles: novl 4, no block), two floats and a shown panel ------- */
+static const char *const t4n[6] = { "Main", "A", "B", "C", "D", "E" };
+static void t4_body(void) {
+    int k;
+    for (k = 0; k < 6; k++) if (gy_tile(t4n[k])) { if (!k) typ_body(); else { gy_text("Tile %s", t4n[k]); gy_button("A button"); gy_slider("A slider", &V.sl, 8, 512); } }
+}
+static void scene_t4(void) {
+    static const char *const what[3] = { "0 tile overlays", "4 hidden (2 scratchpad, 2 folded)", "2 floats and a shown panel" };
+    int m;
+    head("T4: six tiles, 1540x950, with 0 tile overlays, 4 hidden ones, 2 floats and a shown panel");
+    for (m = 0; m < 3; m++) {
+        char nm[96];
+        v_reset();
+        if (!open_frame(1540, 950)) return;
+        make_image();
+        gy_input_mouse(-100, -100);
+        frame(t4_body); frame(t4_body);
+        gy_tiles_load("gy2:v1:H0.600([Main],V0.200,0.200,0.200,0.200([A],[B],[C],[D],[E]))");
+        if (m == 1) { gy_tile_place("B", GY_PLACE_SCRATCH); gy_tile_place("C", GY_PLACE_SCRATCH); gy_tile_place("D", GY_PLACE_AUTOHIDE); gy_tile_place("E", GY_PLACE_AUTOHIDE); }
+        if (m == 2) { gy_tile_place("B", GY_PLACE_FLOAT); gy_tile_place("C", GY_PLACE_FLOAT); gy_tile_place("D", GY_PLACE_AUTOHIDE); gy_tile_focus("D");
+                      gy_tile_float_set("B", (gy_rect){ 1000, 500, 300, 200 }); gy_tile_float_set("C", (gy_rect){ 1100, 600, 300, 200 }); }
+        frame(t4_body); frame(t4_body); frame(t4_body);
+        run(t4_body, st_hover, 4, 300);
+        snprintf(nm, sizeof nm, "hover over one button, %s", what[m]);
+        row(nm, 0, 't', "");
+        gy_tiles(0);
+        run(t4_body, st_still, 3, 200);
+        snprintf(nm, sizeof nm, "full redraw, warm, %s", what[m]);
+        row(nm, 0, 't', "");
+        gy_tiles(1);
+    }
+}
 #endif
 
 static void scene_typical(void) {
@@ -921,6 +954,7 @@ int main(int argc, char **argv) {
     if (want(argc, argv, "w3")) scene_w3();
 #ifndef GUICY_NO_OVERLAY
     if (want(argc, argv, "w5")) scene_w5();
+    if (want(argc, argv, "t4")) scene_t4();
 #endif
     if (want(argc, argv, "resize")) scene_resize();
     if (want(argc, argv, "kernels")) scene_kernels();
