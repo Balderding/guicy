@@ -30,8 +30,9 @@ static int fu_stored(const char *nm) { int t = fu_t(nm); return t >= 0 ? gy__c.t
 static float fu_uw(const char *nm) { int t = fu_t(nm); return t >= 0 ? gy__c.tl[t].uw : 0; }
 static void fu_save(char *b) { if (!gy_tiles_save(b, GY_TILES_LINE)) strcpy(b, "(save failed)"); }
 static void fu_key(int mods, int k) { key(fu_scene, mods, k); }
+static void fu_tk(int a) { key_tk(fu_scene, a); }   /* W2a.0: the binding, not a literal chord */
 static void fu_focus(const char *nm) { gy_tile_focus(nm); fu_scene(); }
-static void fu_lock(const char *nm) { fu_focus(nm); fu_key(GY_MOD_ALT, 'L'); }
+static void fu_lock(const char *nm) { fu_focus(nm); fu_tk(GY__TA_LOCK); }
 static void fu_undo(void) { fu_key(GY_MOD_ALT, GY_KEY_BACK); }
 static void fu_reset(void) { fu_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); }
 static int fu_count(void) { return gy_layout_undo_count(); }
@@ -61,8 +62,8 @@ static void m_swap(void) { fu_focus("Main"); fu_key(GY_MOD_ALT | GY_MOD_SHIFT, l
 static void m_grow(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, GY_KEY_PLUS); }
 static void m_shrink(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, GY_KEY_MINUS); }
 static void m_divider(void) { int x, y; fu_div_xy("Main", &x, &y); fu_drag(x, y, x + 90, y); }
-static void m_flip(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, 'F'); }
-static void m_close(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, 'W'); }
+static void m_flip(void) { fu_focus("Main"); fu_tk(GY__TA_FLIP); }
+static void m_close(void) { fu_focus("Main"); fu_tk(GY__TA_CLOSE); }
 static void m_stack(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_drag(x, y, l.x + l.w / 2, l.y + l.h / 2); }
 static void m_stack_into(void) { gy__ir m = l1_r("Main"); int x, y; fu_title_xy("Log", &x, &y); fu_drag(x, y, m.x + m.w / 2, m.y + m.h / 2); }
 static void m_drag_out(void) { gy__ir l = l1_r("Log"); int x, y; fu_title_xy("Main", &x, &y); fu_drag(x, y, l.x + 10, l.y + l.h - 30); }   /* T1: Log's LEFT zone (30 px up: clear of the bottom strip) */
@@ -141,28 +142,28 @@ static int t_full_neutral(void) {
     return 1;
 }
 
-/* 3. allow off: Alt+L is the app's key, no lock; allow on: an unknown name gets 0 and no message */
+/* 3. allow off: the lock key (Alt+Shift+L) is the app's key, no lock; allow on: an unknown name gets 0 and no message */
 static int t_full_allow_off(void) {
     int got = 0, u = -1;
     if (!l1_open(0)) return 0;
     fu_nextra = 0;
     gy_tiles_save(FA, GY_TILES_LINE);
     gy_tile_focus("Main"); l1_scene();
-    gy_input_key(GY_KEY_ALT, 1); gy_input_key('L', 1);
+    hold_tk(GY__TA_LOCK, 1);
     gy_begin();
     if (gy_tile("Side")) {}
     if (gy_tile("Main")) {}
     if (gy_tile("Log")) {}
-    got = gy_key_pressed('L' | GY_MOD_ALT << 16);
+    got = gy_key_pressed(gy__c.tkeys[GY__TA_LOCK]);
     gy_end();
-    gy_input_key('L', 0); gy_input_key(GY_KEY_ALT, 0); l1_scene();
+    hold_tk(GY__TA_LOCK, 0); l1_scene();
     gy_tile_locks("Main", &u);
     gy_tiles_save(FB, GY_TILES_LINE);
-    CHECK(got == 1 && u == 0 && !strcmp(FA, FB), "allow off: the app got Alt+L %d, Main's user bits %d, line %s", got, u, FB);
+    CHECK(got == 1 && u == 0 && !strcmp(FA, FB), "allow off: the app got the lock key %d, Main's user bits %d, line %s", got, u, FB);
     CHECK(gy_tile_user_lock("Main", 1) == 0 && !gy__c.lock_msg[0], "allow off: gy_tile_user_lock gave 1 or a message (%s)", gy__c.lock_msg);
     gy_allow_user_lock(1);
     CHECK(gy_tile_user_lock("Nope", 1) == 0 && !gy__c.lock_msg[0], "an unknown name: 1 or a message (%s)", gy__c.lock_msg);
-    LOG("allow off: Alt+L reached the app, no lock, line equal; an unknown name: 0, no message; ");
+    LOG("allow off: the lock key reached the app, no lock, line equal; an unknown name: 0, no message; ");
     return 1;
 }
 
@@ -171,12 +172,12 @@ static int fu_case(const char *what, void (*act)(void), const char *want) {
     if (!full_open(GY_LOCK_MOVE)) return 0;
     FCHK(l1_tall || fu_l1_tree(), "%s: not the l1 tree", what);   /* at 900 x 800 Log splits Main top to bottom */
     fu_lock("Main");
-    FCHK(fu_u("Main") == GY_LOCK_USER && (l1_tall ? gy__c.tl[fu_t("Main")].uh > 0 : fu_uw("Main") > 0 && gy__c.tl[fu_t("Main")].uh == 0), "%s: Alt+L gave %d, uw %.1f", what, fu_u("Main"), (double)fu_uw("Main"));
+    FCHK(fu_u("Main") == GY_LOCK_USER && (l1_tall ? gy__c.tl[fu_t("Main")].uh > 0 : fu_uw("Main") > 0 && gy__c.tl[fu_t("Main")].uh == 0), "%s: Alt+Shift+L gave %d, uw %.1f", what, fu_u("Main"), (double)fu_uw("Main"));
     fu_save(FA); act(); fu_save(FB);
     FCHK(!strcmp(FA, FB) && fu_msg(want), "%s on Main locked by the user: %s -> %s, message \"%s\"", what, FA, FB, gy__c.lock_msg);
     if (!full_open(GY_LOCK_MOVE)) return 0;
-    fu_lock("Main"); fu_key(GY_MOD_ALT, 'L');
-    FCHK(fu_u("Main") == 0 && fu_msg("Unlocked: Main"), "%s: Alt+L twice left %d (%s)", what, fu_u("Main"), gy__c.lock_msg);
+    fu_lock("Main"); fu_tk(GY__TA_LOCK);
+    FCHK(fu_u("Main") == 0 && fu_msg("Unlocked: Main"), "%s: Alt+Shift+L twice left %d (%s)", what, fu_u("Main"), gy__c.lock_msg);
     fu_save(FA); act(); fu_save(FB);
     FCHK(strcmp(FA, FB) && strncmp(gy__c.lock_msg, "Locked", 6), "%s unlocked: line %s, message \"%s\"", what, FB, gy__c.lock_msg);
     return 1;
@@ -199,7 +200,7 @@ static int t_full_user_lock(void) {
         fu_lock("Main"); p = fu_inner();
         CHECK(gy__may_div(p, 0) == 0, "gy__may_div let the Main/Log divider move");
     }
-    LOG("8 actions: each refused on Main locked by the user (line byte-equal, \"Locked: Main\"), each done after Alt+L again; ");
+    LOG("8 actions: each refused on Main locked by the user (line byte-equal, \"Locked: Main\"), each done after Alt+Shift+L again; ");
     return 1;
 }
 static int t_full_user_padlock(void) {         /* the picture: Main's pill beside Side's code padlock */
@@ -217,15 +218,15 @@ static int t_full_code_final(void) {
     if (!full_open(GY_LOCK_MOVE | GY_LOCK_CLOSE)) return 0;
     fu_lock("Side");
     code = gy_tile_locks("Side", NULL);
-    FCHK(fu_u("Side") == (GY_LOCK_SIZE | GY_LOCK_FLOAT | GY_LOCK_TABS) && code == (GY_LOCK_MOVE | GY_LOCK_CLOSE), "Alt+L on Side: user %d, code %d", fu_u("Side"), code);
-    fu_key(GY_MOD_ALT, 'L');
-    FCHK(fu_u("Side") == 0 && gy_tile_locks("Side", NULL) == (GY_LOCK_MOVE | GY_LOCK_CLOSE), "Alt+L again: user %d", fu_u("Side"));
-    fu_save(FA); fu_key(GY_MOD_ALT, 'W'); fu_save(FB);
-    FCHK(!strcmp(FA, FB) && l1_leaf("Side") >= 0, "Alt+W closed code-locked Side");
+    FCHK(fu_u("Side") == (GY_LOCK_SIZE | GY_LOCK_FLOAT | GY_LOCK_TABS) && code == (GY_LOCK_MOVE | GY_LOCK_CLOSE), "Alt+Shift+L on Side: user %d, code %d", fu_u("Side"), code);
+    fu_tk(GY__TA_LOCK);
+    FCHK(fu_u("Side") == 0 && gy_tile_locks("Side", NULL) == (GY_LOCK_MOVE | GY_LOCK_CLOSE), "Alt+Shift+L again: user %d", fu_u("Side"));
+    fu_save(FA); fu_tk(GY__TA_CLOSE); fu_save(FB);
+    FCHK(!strcmp(FA, FB) && l1_leaf("Side") >= 0, "Alt+Shift+X closed code-locked Side");
     CHECK(!strstr(FA, ";u="), "a line with code locks only has a tail: %s", FA);
     if (!full_open(GY_LOCK_ALL)) return 0;
     fu_lock("Side");
-    FCHK(fu_u("Side") == 0 && fu_msg("Locked: Side"), "Alt+L on GY_LOCK_ALL: user %d, message %s", fu_u("Side"), gy__c.lock_msg);
+    FCHK(fu_u("Side") == 0 && fu_msg("Locked: Side"), "Alt+Shift+L on GY_LOCK_ALL: user %d, message %s", fu_u("Side"), gy__c.lock_msg);
     /* a. the same tile gets a code size */
     if (!full_open(0)) return 0;
     FCHK(fu_l1_tree(), "a: not the l1 tree");
@@ -299,7 +300,7 @@ static int t_full_layout_lock(void) {
     gy_layout_lock(1);
     fu_save(FA);
     fu_lock("Main");
-    CHECK(fu_msg("Locked: the layout") && fu_u("Main") == GY_LOCK_USER, "Alt+L: %s", gy__c.lock_msg);
+    CHECK(fu_msg("Locked: the layout") && fu_u("Main") == GY_LOCK_USER, "Alt+Shift+L: %s", gy__c.lock_msg);
     CHECK(gy_tile_user_lock("Log", 1) == 0 && gy_tile_user_lock("Main", 0) == 0, "gy_tile_user_lock under the layout lock");
     fu_reset();
     FCHK(fu_msg("Locked: the layout") && fu_u("Main") == GY_LOCK_USER, "the reset key: %s, Main %d", gy__c.lock_msg, fu_u("Main"));
@@ -309,7 +310,7 @@ static int t_full_layout_lock(void) {
     fu_save(FB);
     CHECK(!strcmp(FA, FB) && fu_count() == 3 && strstr(FB, ";u="), "the layout lock: %s -> %s, count %d", FA, FB, fu_count());
     gy_layout_lock(0);
-    LOG("the layout lock: Alt+L, the API, the reset key, Alt+Backspace and gy_layout_undo refused; line, locks and count kept; ");
+    LOG("the layout lock: Alt+Shift+L, the API, the reset key, Alt+Backspace and gy_layout_undo refused; line, locks and count kept; ");
     return 1;
 }
 
@@ -333,7 +334,7 @@ static int t_full_size_dips(void) {
     snprintf(t1, sizeof t1, "%.3f", (double)fu_uw("Main"));
     CHECK(l1_r("Main").w == (int)(W * 1.25f + 0.5f) && !strcmp(t0, t1), "at 1.25: Main %d (want %d), uw %s / %s", l1_r("Main").w, (int)(W * 1.25f + 0.5f), t0, t1);
     gy_scale_set(1); frames(fu_scene, 3);
-    fu_key(GY_MOD_ALT, 'L');                   /* unlock, shrink into GUICy's own zoom, lock there */
+    fu_tk(GY__TA_LOCK);                   /* unlock, shrink into GUICy's own zoom, lock there */
     CHECK(fu_u("Main") == 0, "unlock");
     for (W = 700; W > 300 && FZ() >= 1; W -= 20) { gy_offscreen(W, 500); frames(fu_scene, 4); }
     CHECK(FZ() < 1, "no zoom down to %d px", W);
@@ -414,8 +415,8 @@ static int t_full_line_roundtrip(void) {
     CHECK(full_line(FA) == 1, "the two-pin line did not load");
     frames(fu_scene, 2); fu_save(FB);
     FCHK(!strcmp(FA, FB) && l1_r("Side").w == sw && l1_r("Main").w == mw, "two pins: %s -> %s, Side %d/%d, Main %d/%d", FA, FB, l1_r("Side").w, sw, l1_r("Main").w, mw);
-    fu_focus("Log"); fu_key(GY_MOD_ALT, 'W');
-    CHECK(fu_count() == 1 && l1_leaf("Log") < 0, "Alt+W on Log: count %d", fu_count());
+    fu_focus("Log"); fu_tk(GY__TA_CLOSE);
+    CHECK(fu_count() == 1 && l1_leaf("Log") < 0, "Alt+Shift+X on Log: count %d", fu_count());
     fu_undo(); fu_save(FB);
     FCHK(fu_count() == 0 && l1_leaf("Log") >= 0 && !strcmp(FA, FB) && l1_r("Side").w == sw && l1_r("Main").w == mw, "two pins through an undo: %s, count %d", FB, fu_count());
     /* a closed pinned tile holds no pin */
@@ -564,7 +565,7 @@ static int t_full_undo_steps(void) {
         if (k == 1) m_swap();
         else if (k == 2) m_grow();
         else if (k == 3) m_flip();
-        else if (k == 4) { fu_focus("Log"); fu_key(GY_MOD_ALT, 'W'); }
+        else if (k == 4) { fu_focus("Log"); fu_tk(GY__TA_CLOSE); }
         else if (k == 5) a_divider();
         else if (k == 6) a_stack();
         else fu_reset();
@@ -627,18 +628,18 @@ static int t_full_undo_quiet(void) {
     int c0, x, y, n;
     if (!full_open(0)) return 0;
     fu_focus("Main"); fu_key(GY_MOD_ALT, GY_KEY_RIGHT); fu_key(GY_MOD_ALT, GY_KEY_LEFT);
-    fu_key(GY_MOD_ALT, 'Z'); fu_key(GY_MOD_ALT, 'Z'); fu_key(GY_MOD_ALT, 'T');
+    fu_tk(GY__TA_ZOOM); fu_tk(GY__TA_ZOOM); fu_tk(GY__TA_TAB);
     CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0, "focus, zoom and next tab: count %d", fu_count());
     m_lost_drag();
     CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0 && gy__c.td.tile < 0, "a lost title drag: count %d, ubefore_ok %d", fu_count(), gy__c.ubefore_ok);
     gy_tile_close("Log"); fu_scene(); gy_tile_open("Log"); fu_scene();
     CHECK(fu_count() == 0 && gy__c.ubefore_ok == 0, "the app's open and close: count %d", fu_count());
     gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_CLOSE }); fu_scene();
-    fu_focus("Log"); fu_key(GY_MOD_ALT, 'W');
-    CHECK(fu_msg("Locked: Log") && l1_leaf("Log") >= 0 && fu_count() == 0 && gy__c.ubefore_ok == 0, "a refused Alt+W: %s, count %d", gy__c.lock_msg, fu_count());
+    fu_focus("Log"); fu_tk(GY__TA_CLOSE);
+    CHECK(fu_msg("Locked: Log") && l1_leaf("Log") >= 0 && fu_count() == 0 && gy__c.ubefore_ok == 0, "a refused Alt+Shift+X: %s, count %d", gy__c.lock_msg, fu_count());
     /* the last tile's close is a step, and its undo works on an empty tree */
     if (!full_open(0)) return 0;
-    for (n = 0; n < 3; n++) { fu_save(FL[n]); fu_key(GY_MOD_ALT, 'W'); }
+    for (n = 0; n < 3; n++) { fu_save(FL[n]); fu_tk(GY__TA_CLOSE); }
     CHECK(fu_count() == 3 && gy__c.troot == -1 && gy__c.tfocus == -1, "three closes: count %d, root %d", fu_count(), gy__c.troot);
     CHECK(gy_layout_undo() == 1, "the undo on an empty tree failed");
     fu_save(FA);
@@ -673,7 +674,7 @@ static int t_full_undo_quiet(void) {
     fu_div_xy(l1_leaf("Main") >= 0 && l1_r("Main").x < l1_r("Log").x ? "Main" : "Log", &x, &y);
     fu_press(x, y); fu_move(x + 30, y); fu_move(x + 60, y);
     gy_input_key(GY_KEY_ALT, 1); gy_input_key(GY_KEY_PLUS, 1); fu_scene(); gy_input_key(GY_KEY_PLUS, 0); fu_scene();
-    gy_input_key('L', 1); fu_scene(); gy_input_key('L', 0); gy_input_key(GY_KEY_ALT, 0); fu_scene();
+    hold_tk(GY__TA_LOCK, 1); fu_scene(); hold_tk(GY__TA_LOCK, 0); fu_scene();   /* Alt is still held; the lock key adds Shift, then all go */
     CHECK(fu_msg("Let go of the drag first") && fu_u("Main") == 0 && fu_count() == 2, "keys mid divider drag: %s, Main %d, count %d", gy__c.lock_msg, fu_u("Main"), fu_count());
     fu_release();
     CHECK(fu_count() == 3, "the divider drop: count %d", fu_count());
@@ -772,10 +773,10 @@ static int t_full_undo_gate(void) {
 static int t_full_undo_lock(void) {
     if (!full_open(GY_LOCK_MOVE)) return 0;
     fu_save(FA); fu_lock("Main");
-    CHECK(fu_count() == 1, "Alt+L: count %d", fu_count());
+    CHECK(fu_count() == 1, "Alt+Shift+L: count %d", fu_count());
     fu_undo(); fu_save(FB);
     CHECK(fu_u("Main") == 0 && !strcmp(FA, FB) && gy_tile_locks("Side", NULL) == GY_LOCK_MOVE, "the undo of a lock: Main %d, line %s, Side %d", fu_u("Main"), FB, gy_tile_locks("Side", NULL));
-    LOG("Alt+L undone alone; Side's code lock untouched; ");
+    LOG("Alt+Shift+L undone alone; Side's code lock untouched; ");
     return 1;
 }
 
@@ -824,8 +825,8 @@ static int t_full_app_place(void) {
     FCHK(fu_same_leaf("Pin", "Main") && !strcmp(FB, FC), "Pin with the tail cut: %s", FB);
     gy_tiles_load(FA); fu_scene();
     CHECK(fu_count() == 0, "count %d after the load", fu_count());
-    fu_focus("Log"); fu_key(GY_MOD_ALT, 'W');
-    CHECK(fu_count() == 1, "Alt+W on Log: count %d", fu_count());
+    fu_focus("Log"); fu_tk(GY__TA_CLOSE);
+    CHECK(fu_count() == 1, "Alt+Shift+X on Log: count %d", fu_count());
     fu_undo(); fu_save(FB);
     FCHK(fu_count() == 0 && fu_same_leaf("Pin", "Main") && !strcmp(FA, FB), "Pin through an undo: %s", FB);
     LOG("app tiles never enter the pinned stack; a code-locked tab_of tile joins it, by its rule, with or without the tail, through an undo too; ");
@@ -836,7 +837,7 @@ static int t_full_app_place(void) {
 static unsigned fu_rng = 777;
 static unsigned fu_rand(void) { fu_rng = fu_rng * 1103515245u + 12345u; return fu_rng >> 16; }
 static int t_full_fuzz(void) {
-    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z' };
+    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z', 'X', 'N' };   /* W2a.0: X and N reach close and next_tab (Alt+Shift) */
     static const char *const lines[] = { "H0.300([Side],[Main|Log])", "V0.500([Log],H0.700([Main],[Side]))", "[Side|Main|Log]", "H0.9([Main],[Log])", "garbage(",
         "gy2:v1:H0.300([Side],H0.500([Main],[Log]));u=1f,300.000,0.000,Main", "gy2:v1:H0.300,0.300([Side],[Main],[Log]);u=1f,0.000,0.000,Log",
         "gy2:v1:H0.300([Side],H0.500([Main],T0.500([Log],[Main2])))", "gy2:v1:H0.300([Side],H0.500([Main],[Log]));u=1f,1e30,nan,Main|ff,5,5,Side" };
@@ -858,17 +859,17 @@ static int t_full_fuzz(void) {
             if (l >= 0) intree0 |= 1 << j;
             if (t >= 0 && gy__c.tl[t].ulock) lock0 |= 1 << j;
         }
-        if (r < 40) { gy_tile_focus(names[fu_rand() % 3]); fu_key((fu_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[fu_rand() % 10]); kind = 1; }
+        if (r < 40) { gy_tile_focus(names[fu_rand() % 3]); fu_key((fu_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[fu_rand() % 12]); kind = 1; }
         else if (r < 58) { int x0 = (int)(fu_rand() % 900), y0 = (int)(fu_rand() % 500); fu_drag(x0, y0, (int)(fu_rand() % 900), (int)(fu_rand() % 500)); kind = 2; }
-        else if (r < 64) { gy_tile_focus(names[fu_rand() % 3]); fu_key(GY_MOD_ALT, 'L'); kind = 3; }
+        else if (r < 64) { gy_tile_focus(names[fu_rand() % 3]); fu_tk(GY__TA_LOCK); kind = 3; }
         else if (r < 70) { int c0 = fu_count(); fu_undo(); if (fu_count() < c0) undos++; kind = 4; }
         else if (r < 74) {                     /* a key mid-drag */
             int x0 = (int)(fu_rand() % 900), y0 = (int)(fu_rand() % 500), m0 = 0;
             if (fu_rand() & 1 && l1_leaf("Main") >= 0) { gy__ir mr = l1_r("Main"); x0 = fu_rand() & 1 ? mr.x + mr.w + gy__c.rs.split / 2 : mr.x + 20; y0 = fu_rand() & 1 ? mr.y + mr.h / 2 : mr.y + gy__c.rs.title / 2; }   /* often a divider or a title */
             fu_press(x0, y0); fu_move(x0 + 40, y0 + 10);
             if (gy__udrag()) m0 = 1;
-            gy_input_key(GY_KEY_ALT, 1); gy_input_key(fu_rand() & 1 ? GY_KEY_PLUS : 'L', 1); fu_scene();
-            gy_input_key(GY_KEY_PLUS, 0); gy_input_key('L', 0); gy_input_key(GY_KEY_ALT, 0); fu_scene();
+            {   int ka = fu_rand() & 1 ? GY__TA_GROW : GY__TA_LOCK;   /* W2a.0: the bindings (the lock key is Alt+Shift+L) */
+                hold_tk(ka, 1); fu_scene(); hold_tk(ka, 0); fu_scene(); }
             if (m0 && fu_msg("Let go of the drag first")) refused++;
             fu_release(); kind = 2;
         }
@@ -941,12 +942,12 @@ static int fu_dirty_same(const char *what) {
 static int t_full_dirty_exact(void) {
     if (!full_open(0)) return 0;
     fu_lock("Main");
-    CHECK(fu_dirty_same("after Alt+L"), "Alt+L");
+    CHECK(fu_dirty_same("after Alt+Shift+L"), "Alt+Shift+L");
     if (!full_open(0)) return 0;
     fu_lock("Main"); fu_undo();
     CHECK(fu_dirty_same("after Alt+Backspace"), "Alt+Backspace");
     if (!full_open(0)) return 0;
-    fu_lock("Main"); fu_key(GY_MOD_ALT, 'W');
+    fu_lock("Main"); fu_tk(GY__TA_CLOSE);
     CHECK(fu_msg("Locked: Main") && fu_dirty_same("after a refused key"), "a refused key");
     LOG("the pill, an undo and a refusal: dirty-tile frames equal full redraws; ");
     return 1;
@@ -993,8 +994,8 @@ static int t_full_nary(void) {
         }
         gy_offscreen(900, 500); frames(fu_scene, 3);
         fu_save(FA);
-        fu_focus("Tool"); fu_key(GY_MOD_ALT, 'W');
-        FCHK(gy__c.tn[gy__c.troot].nkids == 3 && l1_r("Main").w == (int)(uw * gy__c.scale + 0.5f), "Alt+W on Tool: %d children, Main %d", gy__c.tn[gy__c.troot].nkids, l1_r("Main").w);
+        fu_focus("Tool"); fu_tk(GY__TA_CLOSE);
+        FCHK(gy__c.tn[gy__c.troot].nkids == 3 && l1_r("Main").w == (int)(uw * gy__c.scale + 0.5f), "Alt+Shift+X on Tool: %d children, Main %d", gy__c.tn[gy__c.troot].nkids, l1_r("Main").w);
         fu_undo(); fu_save(FB);
         CHECK(!strcmp(FA, FB), "the undo of Tool's close: %s, want %s", FB, FA); }
     LOG("a row of four: one size held, dividers beside it refused, divider 2 a step by its hashed id, code size first; ");
@@ -1017,7 +1018,7 @@ static int t_full_hiders(void) {
         if (!full_open(0)) return 0;
         CHECK(full_line(hl[k]) == 1, "%s did not load", hl[k]);
         fu_save(FA); fu_lock("Main"); fu_save(FB);
-        FCHK(fu_msg("Can't pin a tile inside tabs: Main") && fu_u("Main") == 0 && !strcmp(FA, FB) && fu_count() == 0, "%c: Alt+L on Main: %s, Main %d, count %d", k ? 'S' : 'T', gy__c.lock_msg, fu_u("Main"), fu_count());
+        FCHK(fu_msg("Can't pin a tile inside tabs: Main") && fu_u("Main") == 0 && !strcmp(FA, FB) && fu_count() == 0, "%c: Alt+Shift+L on Main: %s, Main %d, count %d", k ? 'S' : 'T', gy__c.lock_msg, fu_u("Main"), fu_count());
         CHECK(gy_tile_user_lock("Main", 1) == 0, "the API pinned Main inside tabs");
         snprintf(FC, GY_TILES_LINE, "%s;u=1f,0.000,0.000,Main", hl[k]);
         CHECK(full_line(FC) == 1 && fu_u("Main") == 0, "a tail for Main inside tabs: Main %d", fu_u("Main"));
@@ -1030,7 +1031,7 @@ static int t_full_hiders(void) {
     if (!full_open(0)) return 0;
     m_stack();
     CHECK(fu_tabs("Main") == 2, "no shared stack");
-    fu_focus("Main"); fu_key(GY_MOD_ALT, 'L');
+    fu_focus("Main"); fu_tk(GY__TA_LOCK);
     FCHK(fu_u("Main") == GY_LOCK_USER, "the active tab of a shared stack: %d (%s)", fu_u("Main"), gy__c.lock_msg);
     {   gy__ir m = l1_r("Main"); int x, y;
         fu_save(FA);
@@ -1047,7 +1048,7 @@ static int t_full_hiders(void) {
     CHECK(fu_count() == 1, "the grow: count %d", fu_count());
     fu_undo(); fu_save(FB);
     CHECK(!strcmp(FA, FB), "the undo over a hider: %s, want %s", FB, FA);
-    LOG("Alt+L, the API and the tail refuse a tile inside tabs; the arrange refuses a pinned tile; one tab of a shared stack holds the stack; ");
+    LOG("Alt+Shift+L, the API and the tail refuse a tile inside tabs; the arrange refuses a pinned tile; one tab of a shared stack holds the stack; ");
     return 1;
 }
 
@@ -1090,9 +1091,9 @@ static int t_full_menu_rows(void) {
     m_pick("Unlock");
     CHECK(fu_menu_open("Main") && gy__c.umact == 0 && fu_stored("Main") == l0 && fu_count() == c0, "e: the greyed Unlock ran");
     fu_save(FA);
-    fu_key(GY_MOD_ALT, 'L');
+    fu_tk(GY__TA_LOCK);
     fu_save(FB);
-    CHECK(fu_stored("Main") == 0 && gy_tile_locks("Main", NULL) == GY_LOCK_USER && fu_count() == c0 && !strcmp(FA, FB), "e: Alt+L on hidden bits: stored %d, count %d", fu_stored("Main"), fu_count());
+    CHECK(fu_stored("Main") == 0 && gy_tile_locks("Main", NULL) == GY_LOCK_USER && fu_count() == c0 && !strcmp(FA, FB), "e: Alt+Shift+L on hidden bits: stored %d, count %d", fu_stored("Main"), fu_count());
     CHECK(fu_row_grey("Lock") && fu_hint("Lock", "Locked by the app"), "e: the Lock row after");
     if (!full_open(0)) return 0;
     fu_lock("Main");
@@ -1175,9 +1176,9 @@ static int fu_pair(const char *what, void (*setup)(void), void (*by_key)(void), 
     return 1;
 }
 static void fk_lock_main(void) { fu_lock("Main"); }
-static void fk_unlock_main(void) { fu_focus("Main"); fu_key(GY_MOD_ALT, 'L'); }
+static void fk_unlock_main(void) { fu_focus("Main"); fu_tk(GY__TA_LOCK); }
 static void fs_lock_main(void) { fu_lock("Main"); }
-static void fk_close_log(void) { fu_focus("Log"); fu_key(GY_MOD_ALT, 'W'); }
+static void fk_close_log(void) { fu_focus("Log"); fu_tk(GY__TA_CLOSE); }
 static void fs_grow(void) { m_grow(); }
 static void fk_undo(void) { fu_undo(); }
 static int t_full_menu_actions(void) {
@@ -1251,7 +1252,7 @@ static int t_full_menu_actions(void) {
     return 1;
 }
 
-/* 21. a real window: Alt+L and Alt+Backspace as a keyboard sends them; then 5 s of rest */
+/* 21. a real window: Alt+Shift+L and Alt+Backspace as a keyboard sends them; then 5 s of rest */
 static int wf_menuloop, wf_keymenu;
 static LRESULT CALLBACK wf_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_ENTERMENULOOP) wf_menuloop++;
@@ -1264,6 +1265,16 @@ static void wf_alt_key(HWND h, WPARAM k) {
     PostMessageW(h, WM_SYSKEYDOWN, VK_MENU, 1 | 1u << 29);
     PostMessageW(h, WM_SYSKEYDOWN, k, 1 | 1u << 29);
     PostMessageW(h, WM_SYSKEYUP, k, 1 | 1u << 29 | 1u << 30 | 1u << 31);
+    PostMessageW(h, WM_SYSKEYUP, VK_MENU, 1 | 1u << 29 | 1u << 30 | 1u << 31);
+}
+static void wf_tk(HWND h, int a) {           /* W2a.0: tile action a's binding (Alt, or Alt+Shift, and a key) as a keyboard sends it */
+    int c = gy__c.tkeys[a];
+    if (!(c >> 16 & GY_MOD_SHIFT)) { wf_alt_key(h, (WPARAM)(c & 0xFFFF)); return; }
+    PostMessageW(h, WM_SYSKEYDOWN, VK_MENU, 1 | 1u << 29);
+    PostMessageW(h, WM_SYSKEYDOWN, VK_SHIFT, 1 | 1u << 29);
+    PostMessageW(h, WM_SYSKEYDOWN, (WPARAM)(c & 0xFFFF), 1 | 1u << 29);
+    PostMessageW(h, WM_SYSKEYUP, (WPARAM)(c & 0xFFFF), 1 | 1u << 29 | 1u << 30 | 1u << 31);
+    PostMessageW(h, WM_SYSKEYUP, VK_SHIFT, 1 | 1u << 29 | 1u << 30 | 1u << 31);
     PostMessageW(h, WM_SYSKEYUP, VK_MENU, 1 | 1u << 29 | 1u << 30 | 1u << 31);
 }
 static int t_w_full_idle(void) {
@@ -1287,10 +1298,10 @@ static int t_w_full_idle(void) {
     gy_tile_focus("Main");
     gy__ask(1); wf_frames();
     wf_menuloop = wf_keymenu = 0;
-    wf_alt_key(gy__c.hwnd, 'L');
+    wf_tk(gy__c.hwnd, GY__TA_LOCK);
     for (i = 0; i < 4; i++) { wf_frames(); Sleep(10); }
     gy_tile_locks("Main", &u);
-    CHECK(u == GY_LOCK_USER && gy_layout_undo_count() == 1, "after Alt+L: Main %d, count %d", u, gy_layout_undo_count());
+    CHECK(u == GY_LOCK_USER && gy_layout_undo_count() == 1, "after Alt+Shift+L: Main %d, count %d", u, gy_layout_undo_count());
     wf_alt_key(gy__c.hwnd, VK_BACK);
     for (i = 0; i < 4; i++) { wf_frames(); Sleep(10); }
     gy_tile_locks("Main", &u);
@@ -1308,15 +1319,15 @@ static int t_w_full_idle(void) {
     }
     b = gy_get_stats();
     CHECK(a.frames == b.frames && a.frames_drawn == b.frames_drawn && a.presents == b.presents, "5 s of rest: %d frames, %d drawn, %d presents", b.frames - a.frames, b.frames_drawn - a.frames_drawn, b.presents - a.presents);
-    LOG("posted Alt+L and Alt+Backspace: locked, then undone; no menu loop; 5 s of rest: 0 frames, 0 presents; ");
+    LOG("posted Alt+Shift+L and Alt+Backspace: locked, then undone; no menu loop; 5 s of rest: 0 frames, 0 presents; ");
     return 1;
 }
 
 /* the speed audits' full scenes (full.md 4) */
 static int sd_set_full_pill(void) { if (!full_open(GY_LOCK_MOVE)) return 0; fu_lock("Main"); tick(2100); frames(fu_scene, 2); return 1; }
-static int sd_set_full_msg(void) { if (!full_open(GY_LOCK_MOVE)) return 0; fu_lock("Main"); fu_key(GY_MOD_ALT, 'W'); return 1; }
+static int sd_set_full_msg(void) { if (!full_open(GY_LOCK_MOVE)) return 0; fu_lock("Main"); fu_tk(GY__TA_CLOSE); return 1; }
 static int sd_set_full_div(void) { int x, y; if (!full_open(0)) return 0; fu_div_xy("Main", &x, &y); fu_press(x, y); fu_move(x + 20, y); return 1; }
-static int sd_set_full_stack(void) { if (!full_open(0)) return 0; m_stack(); fu_focus("Main"); fu_key(GY_MOD_ALT, 'L'); tick(2100); frames(fu_scene, 2); return 1; }
+static int sd_set_full_stack(void) { if (!full_open(0)) return 0; m_stack(); fu_focus("Main"); fu_tk(GY__TA_LOCK); tick(2100); frames(fu_scene, 2); return 1; }
 static int sd_set_full_menu(void) {
     gy__ir r;
     if (!full_open(0)) return 0;

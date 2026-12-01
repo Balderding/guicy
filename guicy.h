@@ -634,13 +634,13 @@ void gy_tiles_reset(void);                     /* back to the code layout (the u
 #ifndef GY_TILES_LINE
 #define GY_TILES_LINE 36864                    /* the longest saved line, with full's ;u= tail: 34,690 bytes */
 #endif
-/* 1: the user may lock and unlock tiles (Alt+L on the focused tile, the title's right-click menu, your
-   own menu through gy_tile_user_lock). 0 (the default): Alt+L is not a tile key (the app gets it),
+/* 1: the user may lock and unlock tiles (Alt+Shift+L on the focused tile, the title's right-click menu, your
+   own menu through gy_tile_user_lock). 0 (the default): Alt+Shift+L is not a tile key (the app gets it),
    every user lock is cleared, and lines load without their user locks. Call gy_allow_user_lock(1)
    before gy_tiles_load, or the line's user locks are dropped. It may be the very first GUICy call (it
    sets GUICy up itself); gy_shutdown forgets it. */
 void gy_allow_user_lock(int on);
-/* the user's lock on a tile, as from your own menu: on 1 locks, 0 unlocks. Works like Alt+L and
+/* the user's lock on a tile, as from your own menu: on 1 locks, 0 unlocks. Works like Alt+Shift+L and
    through the same gate. Returns 1 when it changed something, 0 when refused or not allowed
    (gy_allow_user_lock(0), gy_layout_lock(1), no such open tile, nothing left to lock, a drag held,
    or the tile is inside a tabbed or stacked container, which can't hold a pinned tile).
@@ -686,7 +686,7 @@ void gy_tile_layouts(unsigned mask);
    MASTER (dwm's tile: nmaster children in a left column mfact wide, the rest stacked right), GRID (a
    near-square grid with no holes), SPIRAL (each child half of what is left; the first cut mfact),
    CENTRED (masters in the middle, the stack shared out right, left, right...), MONOCLE (one child at a
-   time, the whole area; Alt+T steps it). Tiles locked with MOVE, SIZE or TABS are placed first, as
+   time, the whole area; Alt+Shift+N steps it). Tiles locked with MOVE, SIZE or TABS are placed first, as
    strips of their own size cut off the container's edges, so they keep their rect in every
    arrangement; below the minimum size the free part is drawn tabbed until the window grows again. */
 enum { GY_ARR_MASTER = 4, GY_ARR_GRID = 5, GY_ARR_SPIRAL = 6, GY_ARR_CENTRED = 7, GY_ARR_MONOCLE = 8 };
@@ -1252,7 +1252,7 @@ enum { GY__TA_FOCUS_L, GY__TA_FOCUS_R, GY__TA_FOCUS_U, GY__TA_FOCUS_D, GY__TA_SW
        GY__TA_WINDOW_FOCUS,                    /* W5 core: Alt+F3, the focus through the shown windows */
 #endif
 #ifdef GUICY_TILING_FULL
-       GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+L, Alt+Backspace */
+       GY__TA_LOCK, GY__TA_UNDO,               /* full: Alt+Shift+L, Alt+Backspace */
        GY__TA_EQUAL, GY__TA_PRESEL_L, GY__TA_PRESEL_R, GY__TA_PRESEL_U, GY__TA_PRESEL_D,   /* T1 full: Alt+Shift+E, Ctrl+Alt+Shift+arrows */
        GY__TA_MASTER, GY__TA_MASTER_MORE, GY__TA_MASTER_LESS,   /* T2 full: Alt+Enter, Alt+Period, Alt+Comma */
 #endif
@@ -7118,16 +7118,18 @@ static void gy__zoom_keys_default(void) {
 #define GY__TK_A (GY_MOD_ALT << 16)
 #define GY__TK_AS ((GY_MOD_ALT | GY_MOD_SHIFT) << 16)
 #define GY__TK_ACS ((GY_MOD_ALT | GY_MOD_CTRL | GY_MOD_SHIFT) << 16)   /* presel_*: never Ctrl+Alt+arrows (graphics drivers rotate the screen on them) */
+/* W2a.0 (w2.md 3.4a): no default is a plain Alt+letter, so none ever meets a menu's Alt+letter; flip, zoom, close,
+   next_tab and full's lock are on Alt+Shift (F, Z, X, N, L) */
 static const int gy__tkey_def[GY__TA_COUNT] = { GY__TK_A | GY_KEY_LEFT, GY__TK_A | GY_KEY_RIGHT, GY__TK_A | GY_KEY_UP, GY__TK_A | GY_KEY_DOWN,
     GY__TK_AS | GY_KEY_LEFT, GY__TK_AS | GY_KEY_RIGHT, GY__TK_AS | GY_KEY_UP, GY__TK_AS | GY_KEY_DOWN,
-    GY__TK_A | GY_KEY_PLUS, GY__TK_A | GY_KEY_MINUS, GY__TK_A | 'F', GY__TK_A | 'Z', GY__TK_A | 'W', GY__TK_A | 'T', GY__TK_AS | GY_KEY_BACK,
+    GY__TK_A | GY_KEY_PLUS, GY__TK_A | GY_KEY_MINUS, GY__TK_AS | 'F', GY__TK_AS | 'Z', GY__TK_AS | 'X', GY__TK_AS | 'N', GY__TK_AS | GY_KEY_BACK,
     GY__TK_AS | 'T', GY__TK_AS | 'M',
     GY__TK_AS | GY_KEY_PERIOD, GY__TK_AS | GY_KEY_COMMA   /* T2: layout, layout_back (the > and < keys; Alt+Space is Windows' window menu) */
 #ifndef GUICY_NO_OVERLAY
     , GY__TK_A | GY_KEY_F3                     /* W5 core: window_focus */
 #endif
 #ifdef GUICY_TILING_FULL
-    , GY__TK_A | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_ACS | GY_KEY_LEFT, GY__TK_ACS | GY_KEY_RIGHT, GY__TK_ACS | GY_KEY_UP, GY__TK_ACS | GY_KEY_DOWN
+    , GY__TK_AS | 'L', GY__TK_A | GY_KEY_BACK, GY__TK_AS | 'E', GY__TK_ACS | GY_KEY_LEFT, GY__TK_ACS | GY_KEY_RIGHT, GY__TK_ACS | GY_KEY_UP, GY__TK_ACS | GY_KEY_DOWN
     , GY__TK_A | GY_KEY_ENTER, GY__TK_A | GY_KEY_PERIOD, GY__TK_A | GY_KEY_COMMA   /* T2: master, master_more, master_less */
 #endif
     };
@@ -7158,7 +7160,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
             }
     for (a = 0; a < GY__TA_COUNT; a++) {
 #ifdef GUICY_TILING_FULL
-        if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* Alt+L is then the app's key: no banner */
+        if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* Alt+Shift+L is then the app's key: no banner */
 #endif
         for (i = 0; i < gy__c.nowned; i++)
             if (gy__c.tkeys[a] && gy__c.tkeys[a] == gy__c.owned[i]) {
@@ -7422,7 +7424,7 @@ static int gy__tn_hider_up(int n, int from) {
 }
 GY__FN int gy__tn_under_hider(int n) { return gy__tn_hider_up(n, n) >= 0; }
 /* T2: the nearest ancestor above `from` that hides from's side now (a G2 hider, or a monocle or fallback
-   whose child on that side is free): Alt+T's odometer and the tile list walk these. -1 when none */
+   whose child on that side is free): next_tab's odometer and the tile list walk these. -1 when none */
 static int gy__tn_shower_up(int from) {
     int c = from, p = gy__c.tn[from].parent;
     while (p >= 0 && !(GY__HIDES(p) || (GY__AUTO_HIDES(p) && !gy__pinned(c)))) { c = p; p = gy__c.tn[p].parent; }
@@ -8846,7 +8848,7 @@ GY__SMALL static int gy__uundo(void) {
     gy__ask(1);
     return 1;
 }
-/* the title menu's close: Alt+W's body for tile t */
+/* the title menu's close: close's (Alt+Shift+X) body for tile t */
 GY__SMALL static int gy__uclose(int t) {
     int leaf = t >= 0 && t < gy__c.ntl ? gy__tile_leaf(t) : -1;
     if (leaf < 0) return 0;
@@ -9736,7 +9738,7 @@ GY__SMALL static void gy__tile_keys(void) {
 #endif
         if ((a == GY__TA_LAYOUT || a == GY__TA_LAYOUT_BACK) && !cyc) continue;
 #ifdef GUICY_TILING_FULL
-        if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* then Alt+L is the app's key */
+        if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* then Alt+Shift+L is the app's key */
 #endif
         if (!k || !gy__take_key(k & 0xFFFF, k >> 16)) continue;
 #ifdef GUICY_TILING_FULL
@@ -10981,7 +10983,7 @@ GY__SMALL static int gy__tkey_text(int a, char *out, int cap) {
 void gy_allow_user_lock(int on) {
     if (!gy__init()) return;
     gy__c.user_lock_ok = on != 0;
-    if (on) gy__tile_clash_check();            /* an app that owns Alt+L gets the banner now, and the key is off */
+    if (on) gy__tile_clash_check();            /* an app that owns Alt+Shift+L gets the banner now, and the key is off */
     else { gy__uclear_all(); gy__ask(1); }     /* the ring stays: its lines load without their user locks */
 }
 int gy_tile_user_lock(const char *name, int on) {

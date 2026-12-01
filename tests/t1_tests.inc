@@ -621,8 +621,8 @@ static int t_t1_keys_move(void) {
     CHECK(gy__c.td.target == l1_leaf("Picker") && t1_tab_to(GY__Z_RIGHT), "path B did not reach Picker's RIGHT (target %d, zone %d)", gy__c.td.target, gy__c.td.zone);
     t1_k(0, GY_KEY_ENTER); t1_save(got);
     CHECK(!strcmp(got, want), "path B: %s, the mouse drop gave %s", got, want);
-    /* Esc, Ctrl+Left, Ctrl+Enter, Alt+Z, Ctrl+=: the mode ends, eaten, nothing moves */
-    {   static const int ends[5][2] = { { 0, GY_KEY_ESC }, { GY_MOD_CTRL, GY_KEY_LEFT }, { GY_MOD_CTRL, GY_KEY_ENTER }, { GY_MOD_ALT, 'Z' }, { GY_MOD_CTRL, GY_KEY_PLUS } };
+    /* Esc, Ctrl+Left, Ctrl+Enter, the zoom key, Ctrl+=: the mode ends, eaten, nothing moves */
+    {   static const int ends[5][2] = { { 0, GY_KEY_ESC }, { GY_MOD_CTRL, GY_KEY_LEFT }, { GY_MOD_CTRL, GY_KEY_ENTER }, { -1, GY__TA_ZOOM }, { GY_MOD_CTRL, GY_KEY_PLUS } };   /* -1: a tile action's binding */
         int e;
         for (e = 0; e < 5; e++) {
             float z0;
@@ -631,7 +631,8 @@ static int t_t1_keys_move(void) {
             t1_k(GY_MOD_ALT | GY_MOD_SHIFT, 'M');
             CHECK(gy__c.td.keys, "case %d: no mode", e);
             z0 = gy__c.zoom;
-            t1_k(ends[e][0], ends[e][1]); t1_save(got);
+            if (ends[e][0] < 0) key_tk(t1_f, ends[e][1]); else t1_k(ends[e][0], ends[e][1]);
+            t1_save(got);
             CHECK(!gy__c.td.keys && gy__c.td.tile == -1 && !strcmp(a, got) && gy__c.tzoom == -1 && gy__c.zoom == z0, "key %d+%x: mode %d, line %s, zoom %d / %.2f", ends[e][0], ends[e][1], gy__c.td.keys, got, gy__c.tzoom, (double)gy__c.zoom);
         }
         gy_tile_focus("Log"); t1_f();
@@ -852,9 +853,9 @@ static int t_t1_stale(void) {
         if (k == 2) { T1.extra[0] = "New"; T1.nextra = 1; }
         if (k == 3) gy_tile_close("Picker");
         if (k == 4) gy_tile_close("Log");
-        if (k == 5) { gy_input_key(GY_KEY_ALT, 1); gy_input_key('Z', 1); }
+        if (k == 5) hold_tk(GY__TA_ZOOM, 1);
         t1_f();                                /* the frame after the change */
-        if (k == 5) { gy_input_key('Z', 0); gy_input_key(GY_KEY_ALT, 0); CHECK(gy__c.td.tile == -1 && gy__c.tzoom >= 0, "Alt+Z mid-drag: tile %d, zoom %d", gy__c.td.tile, gy__c.tzoom); }
+        if (k == 5) { hold_tk(GY__TA_ZOOM, 0); CHECK(gy__c.td.tile == -1 && gy__c.tzoom >= 0, "the zoom key mid-drag: tile %d, zoom %d", gy__c.td.tile, gy__c.tzoom); }
         if (k <= 1) CHECK(gy__c.td.verdict != GY__DV_OK, "case %d: the zone still shows after the change", k);
         s0 = gy__test_drop_sims;
         t1_up(); t1_rest();
@@ -865,7 +866,7 @@ static int t_t1_stale(void) {
         if (k == 0 || k == 1) CHECK(!strcmp(a, b), "case %d: something landed: %s", k, b);
         if (k == 2) LOG("a first gy_tile mid-drag: %s; ", strcmp(a, b) && strstr(b, "New") ? "it took its place; the drop landed or not by the fresh rect" : "nothing landed");
     }
-    LOG("a SPLIT lock, the layout lock, a new tile, the target or the dragged tile closed, Alt+Z: the release obeys the live tree; ");
+    LOG("a SPLIT lock, the layout lock, a new tile, the target or the dragged tile closed, Alt+Shift+Z: the release obeys the live tree; ");
     return 1;
 }
 
@@ -1056,10 +1057,10 @@ static int t_t1_fuzz(void) {
             if (t == 3 && !ctrl && !strcmp(a, b) && sh_v == GY__DV_LOCKED) hider++;
             (void)prev2;
         } else if (r < 70) {                   /* tile keys, and the move mode */
-            static const int ks[6][2] = { { GY_MOD_ALT, GY_KEY_RIGHT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT }, { GY_MOD_ALT, 'F' }, { GY_MOD_ALT, GY_KEY_PLUS }, { GY_MOD_ALT, 'Z' }, { GY_MOD_ALT | GY_MOD_SHIFT, 'M' } };
+            static const int ks[6][2] = { { GY_MOD_ALT, GY_KEY_RIGHT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT }, { -1, GY__TA_FLIP }, { GY_MOD_ALT, GY_KEY_PLUS }, { -1, GY__TA_ZOOM }, { GY_MOD_ALT | GY_MOD_SHIFT, 'M' } };   /* -1: a binding */
             int k = (int)(t1z_rand() % 6);
             gy_tile_focus(nm[t1z_rand() % 4]); t1_f();
-            key(t1_f, ks[k][0], ks[k][1]);
+            if (ks[k][0] < 0) key_tk(t1_f, ks[k][1]); else key(t1_f, ks[k][0], ks[k][1]);
             if (gy__c.td.keys) {
                 int s, m = (int)(t1z_rand() % 5);
                 for (s = 0; s < m; s++) key(t1_f, 0, (int[]){ GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_TAB }[t1z_rand() % 5]);
@@ -1378,7 +1379,7 @@ static int t_t1f_divider_menu(void) {
     CHECK(t1_dmenu_pick(2), "open");
     CHECK(l1_leaf("Picker") == l1_leaf("Settings"), "Join as tabs: not one stack");
     if (!t1_open()) return 0;
-    gy_tile_focus("Picker"); t1_f(); t1_k(GY_MOD_ALT, 'F'); t1_save(want);
+    gy_tile_focus("Picker"); t1_f(); t1_ka(GY__TA_FLIP); t1_save(want);
     if (!t1_open()) return 0;
     CHECK(t1_dmenu_pick(3), "open"); t1_save(got);
     CHECK(!strcmp(got, want), "Turn: %s, the flip key %s", got, want);
@@ -1442,7 +1443,7 @@ static int t_t1f_fuzz(void) {
             t1_move((x0 + x) / 2, (y0 + y) / 2); if (ctrl) gy_input_key(GY_KEY_CTRL, 1);
             t1_move(x, y); t1_f();
             sh = gy__c.td.on && gy__c.td.verdict == GY__DV_OK; prev = gy__c.td.prev; zz = gy__c.td.zone;
-            if (t1z_rand() % 8 == 0) { gy_input_key(GY_KEY_ALT, 1); gy_input_key('Z', 1); t1_f(); gy_input_key('Z', 0); gy_input_key(GY_KEY_ALT, 0); sh = 0; }
+            if (t1z_rand() % 8 == 0) { hold_tk(GY__TA_ZOOM, 1); t1_f(); hold_tk(GY__TA_ZOOM, 0); sh = 0; }
             t1_up(); gy_input_key(GY_KEY_CTRL, 0); t1_rest(); t1_save(b);
             if (strcmp(a, b) && !ctrl) {
                 CHECK(sh, "event %d: a drop that was not shown landed", i);
@@ -1490,7 +1491,7 @@ static int t_t1f_fuzz(void) {
                     t1_f();
                 }
             }
-        } else if (r < 80) { gy_tile_focus(nm[t]); t1_f(); key(t1_f, GY_MOD_ALT, t1z_rand() % 2 ? 'Z' : GY_KEY_BACK); }
+        } else if (r < 80) { gy_tile_focus(nm[t]); t1_f(); if (t1z_rand() % 2) key_tk(t1_f, GY__TA_ZOOM); else key(t1_f, GY_MOD_ALT, GY_KEY_BACK); }
         else if (r < 88) { gy_tiles_reset(); t1_f(); }
         else { int w = 700 + (int)(t1z_rand() % 600), h = 420 + (int)(t1z_rand() % 300); gy_offscreen(w, h); t1_f(); t1_f(); }
         t1_f();

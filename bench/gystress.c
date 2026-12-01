@@ -503,10 +503,18 @@ static void tile_body(void) {
         }
     }
 }
-static void keyup_all(void) { gy_input_key(GY_KEY_ALT, 0); gy_input_key(GY_KEY_LEFT, 0); gy_input_key(GY_KEY_RIGHT, 0); gy_input_key(GY_KEY_PLUS, 0); gy_input_key(GY_KEY_MINUS, 0); gy_input_key('F', 0); }
+static void hold_tk(int a, int down) {         /* W2a.0: tile action a's binding (gy__c.tkeys[a]) held or let go, never a literal chord */
+    int c = gy__c.tkeys[a], m = c >> 16;
+    if (!down) gy_input_key(c & 0xFFFF, 0);
+    if (m & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, down);
+    if (m & GY_MOD_ALT) gy_input_key(GY_KEY_ALT, down);
+    if (m & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, down);
+    if (down) gy_input_key(c & 0xFFFF, 1);
+}
+static void keyup_all(void) { gy_input_key(GY_KEY_ALT, 0); gy_input_key(GY_KEY_LEFT, 0); gy_input_key(GY_KEY_RIGHT, 0); gy_input_key(GY_KEY_PLUS, 0); gy_input_key(GY_KEY_MINUS, 0); hold_tk(GY__TA_FLIP, 0); }   /* the flip key lets Shift go too */
 static void st_tile_move(int i) { keyup_all(); gy_input_key(GY_KEY_ALT, 1); gy_input_key((i & 1) ? GY_KEY_LEFT : GY_KEY_RIGHT, 1); }
 static void st_tile_grow(int i) { keyup_all(); gy_input_key(GY_KEY_ALT, 1); gy_input_key((i & 1) ? GY_KEY_MINUS : GY_KEY_PLUS, 1); }
-static void st_tile_flip(int i) { (void)i; keyup_all(); gy_input_key(GY_KEY_ALT, 1); gy_input_key('F', 1); }
+static void st_tile_flip(int i) { (void)i; keyup_all(); hold_tk(GY__TA_FLIP, 1); }
 static void st_tile_still(int i) { (void)i; keyup_all(); gy_input_mouse(-100, -100); }
 
 static void scene_tiling(void) {
@@ -540,7 +548,7 @@ static void scene_tiling(void) {
         run(tile_body, st_tile_grow, 2, 100);
         snprintf(nm, sizeof nm, "%d tiles, layout change (Alt+Plus / Alt+Minus)", ns[k]); row(nm, 0, 't', "");
         run(tile_body, st_tile_flip, 2, 100);
-        snprintf(nm, sizeof nm, "%d tiles, layout change (Alt+F flip)", ns[k]); row(nm, 0, 't', "");
+        snprintf(nm, sizeof nm, "%d tiles, layout change (Alt+Shift+F flip)", ns[k]); row(nm, 0, 't', "");
         keyup_all();
     }
 }
@@ -798,8 +806,8 @@ static void gate_setup(int kind) {
     if (kind == 3) {
         gy_tiles_load("H0.500(V0.500([Tile0|Tile1],[Tile2]),V0.500(H0.500([Tile3|Tile4],[Tile5]),H0.500([Tile6],[Tile7])))");
         frame(gate_body); frame(gate_body);
-        gy_input_key(GY_KEY_ALT, 1); gy_input_key('Z', 1); frame(gate_body);
-        gy_input_key('Z', 0); gy_input_key(GY_KEY_ALT, 0); frame(gate_body); frame(gate_body);
+        hold_tk(GY__TA_ZOOM, 1); frame(gate_body);
+        hold_tk(GY__TA_ZOOM, 0); frame(gate_body); frame(gate_body);
     }
 }
 static void gate_rows(void) {

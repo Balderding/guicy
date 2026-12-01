@@ -144,7 +144,7 @@ static void w5_scene(void) {
     if (!X5.in_tile) for (k = 0; k < 4; k++) w5_win_ui(k);
     if (X5.modal_on) w5_modal_ui();
     if (gy_key_pressed('D')) X5.key_d++;
-    if (gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, 'Z'))) X5.key_zoom++;
+    if (gy_key_pressed(gy__c.tkeys[GY__TA_ZOOM])) X5.key_zoom++;   /* W2a.0: the zoom key as bound */
     if (gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, GY_KEY_RIGHT))) X5.alt_right++;
 }
 static void w5_reset(void) {

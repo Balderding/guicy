@@ -17,11 +17,12 @@ static void t2_names(const char *csv) {
 static void t2_scene(void) {
     static const int ak[] = { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD), GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA), GY_KEYCODE(GY_MOD_ALT, GY_KEY_ENTER),
                               GY_KEYCODE(GY_MOD_ALT, GY_KEY_PERIOD), GY_KEYCODE(GY_MOD_ALT, GY_KEY_COMMA), GY_KEYCODE(GY_MOD_ALT, GY_KEY_PLUS),
-                              GY_KEYCODE(GY_MOD_ALT, GY_KEY_MINUS), GY_KEYCODE(GY_MOD_ALT, 'F'), GY_KEYCODE(GY_MOD_ALT, 'T') };
+                              GY_KEYCODE(GY_MOD_ALT, GY_KEY_MINUS) };
     int i;
     gy_begin();
     for (i = 0; i < T2.n; i++) if (!T2.off[i] && gy_tile(T2.names[i])) gy_text("tile %s", T2.names[i]);
     for (i = 0; i < (int)(sizeof ak / sizeof ak[0]); i++) if (gy_key_pressed(ak[i])) T2.app++;   /* a key the tile keys took never reaches the app */
+    if (gy_key_pressed(gy__c.tkeys[GY__TA_FLIP]) || gy_key_pressed(gy__c.tkeys[GY__TA_TAB])) T2.app++;   /* W2a.0: flip and next_tab as bound */
     gy_end();
 }
 static int t2_open_s(int w, int h, float sc, const char *names, const char *line) {
@@ -71,6 +72,7 @@ static int t2_req(gy__ir a, gy__ir b) { return a.x == b.x && a.y == b.y && a.w =
 #define T2R(r) (r).x, (r).y, (r).w, (r).h
 static void t2_save(char *b, int cap) { if (!gy_tiles_save(b, cap)) strcpy(b, "(save failed)"); }
 static void t2_key(int mods, int k) { key(t2_scene, mods, k); }
+static void t2_tk(int a) { key_tk(t2_scene, a); }   /* W2a.0: the binding, not a literal chord */
 static void t2_focus(const char *nm) { gy_tile_focus(nm); t2_scene(); }
 static int t2_root(void) { return gy__c.troot; }
 static __attribute__((unused)) int t2_parent(const char *nm) { int l = t2_leaf(nm); return l >= 0 ? gy__c.tn[l].parent : -1; }
@@ -266,9 +268,9 @@ static int t_t2_cycle_default(void) {
     for (i = 0; i < 4; i++) { char nm[2] = { (char)('A' + i), 0 }; CHECK(t2_req(hr[i], t2_r(nm)), "M laid out as H: %s differs", nm); }
     t2_save(a, sizeof a);
     t2_focus("A");
-    t2_key(GY_MOD_ALT, 'F'); t2_key(GY_MOD_ALT, GY_KEY_PLUS); t2_key(GY_MOD_ALT, GY_KEY_MINUS);
+    t2_tk(GY__TA_FLIP); t2_key(GY_MOD_ALT, GY_KEY_PLUS); t2_key(GY_MOD_ALT, GY_KEY_MINUS);
     t2_save(b, sizeof b);
-    CHECK(!strcmp(a, b) && T2.app == 0, "Alt+F, Alt+= or Alt+- changed %s to %s (app %d)", a, b, T2.app);
+    CHECK(!strcmp(a, b) && T2.app == 0, "Alt+Shift+F, Alt+= or Alt+- changed %s to %s (app %d)", a, b, T2.app);
     t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
     t2_save(b, sizeof b);
     CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strchr(b, '/'), "Alt+Shift+Period from M: arr %d, line %s", gy__c.tn[t2_root()].arr, b);
@@ -284,15 +286,15 @@ static int t_t2_cycle_default(void) {
     for (i = 0; i < 4; i++) { char nm[2] = { (char)('A' + i), 0 }; CHECK(gy__tn_shown(t2_leaf(nm)), "%s is not shown", nm); }
     t2_focus("A");
     CHECK(gy__c.tn[p].active == 3, "focusing A moved active to %d", gy__c.tn[p].active);
-    t2_key(GY_MOD_ALT, 'W'); t2_scene();
-    T2_TREE("after Alt+W");
+    t2_tk(GY__TA_CLOSE); t2_scene();
+    T2_TREE("after Alt+Shift+X");
     CHECK(gy__c.tn[t2_root()].active == 2, "active %d after A closed, want 2", gy__c.tn[t2_root()].active);
     t2_save(a, sizeof a);
     CHECK(!strcmp(a, T2_O3_CLOSED), "the line after A closed: %s, want %s", a, T2_O3_CLOSED);
     CHECK(gy_tiles_load(a), "it did not load");
     t2_save(b, sizeof b);
     CHECK(!strcmp(a, b), "save, load, save: %s", b);
-    LOG("H, V, TABBED, STACKED, H; M laid out as H, Alt+F / Alt+= / Alt+- eaten, Alt+Shift+Period to H, Alt+Shift+Comma to 3 then 2; T2_O3 with A closed is %s; ", T2_O3_CLOSED);
+    LOG("H, V, TABBED, STACKED, H; M laid out as H, Alt+Shift+F / Alt+= / Alt+- eaten, Alt+Shift+Period to H, Alt+Shift+Comma to 3 then 2; T2_O3 with A closed is %s; ", T2_O3_CLOSED);
     return 1;
 }
 #endif
@@ -483,16 +485,16 @@ static int t_t2_flip(void) {
     int p;
     if (!t2_flat(1540, 950, 3, 'M')) return 0;
     h0 = frame_hash(); a0 = t2_r("A"); p = t2_root();
-    t2_focus("A"); t2_key(GY_MOD_ALT, 'F');
+    t2_focus("A"); t2_tk(GY__TA_FLIP);
     lp = t2_lp(p);
-    CHECK(gy__c.tn[p].mirror == 1, "Alt+F did not mirror");
+    CHECK(gy__c.tn[p].mirror == 1, "Alt+Shift+F did not mirror");
     gy__lay_auto(GY_ARR_MASTER, 3, gy__c.tn[p].body, &lp, out, NULL);
     CHECK(t2_req(t2_r("A"), out[0]) && out[0].w == gy__c.tn[p].body.w, "mirrored: the master is not on top");
-    t2_key(GY_MOD_ALT, 'F'); gy_input_mouse(-100, -100); frames(t2_scene, 2);
+    t2_tk(GY__TA_FLIP); gy_input_mouse(-100, -100); frames(t2_scene, 2);
     gy_tile_focus("B"); frames(t2_scene, 2); gy_tile_focus("A"); frames(t2_scene, 2);
-    CHECK(gy__c.tn[p].mirror == 0 && t2_req(t2_r("A"), a0), "Alt+F again: not back");
+    CHECK(gy__c.tn[p].mirror == 0 && t2_req(t2_r("A"), a0), "Alt+Shift+F again: not back");
     (void)h0;
-    LOG("Alt+F: master on top; again: back; ");
+    LOG("Alt+Shift+F: master on top; again: back; ");
     return 1;
 }
 
@@ -609,7 +611,7 @@ static unsigned t2_rng;
 static unsigned t2_rand(void) { t2_rng = t2_rng * 1103515245u + 12345u; return t2_rng >> 16; }
 static int t_t2_locked_fuzz(void) {
     static const int keys[][2] = { { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA }, { GY_MOD_ALT, GY_KEY_ENTER }, { GY_MOD_ALT, GY_KEY_PERIOD },
-        { GY_MOD_ALT, GY_KEY_COMMA }, { GY_MOD_ALT, GY_KEY_PLUS }, { GY_MOD_ALT, GY_KEY_MINUS }, { GY_MOD_ALT, 'F' }, { GY_MOD_ALT, 'T' }, { GY_MOD_ALT, GY_KEY_LEFT },
+        { GY_MOD_ALT, GY_KEY_COMMA }, { GY_MOD_ALT, GY_KEY_PLUS }, { GY_MOD_ALT, GY_KEY_MINUS }, { -1, GY__TA_FLIP }, { -1, GY__TA_TAB }, { GY_MOD_ALT, GY_KEY_LEFT },   /* -1: a binding */
         { GY_MOD_ALT, GY_KEY_RIGHT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT }, { GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_UP } };
     static const int ws[6][2] = { { 1540, 950 }, { 1200, 800 }, { 900, 500 }, { 700, 400 }, { 480, 300 }, { 560, 360 } };
     static const float scs[3] = { 1, 1.5f, 2 };
@@ -630,9 +632,9 @@ static int t_t2_locked_fuzz(void) {
             if (r < 55) {                      /* a tile key on a random tile */
                 int k = (int)(t2_rand() % (sizeof keys / sizeof keys[0]));
                 gy_tile_focus(T2.names[t2_rand() % 5]); t2_scene();
-                t2_key(keys[k][0], keys[k][1]);
+                if (keys[k][0] < 0) t2_tk(keys[k][1]); else t2_key(keys[k][0], keys[k][1]);
             } else if (r < 63) {               /* close a free tile, never the last free one */
-                if (free > 1) { int k = (int)(t2_rand() % (unsigned)T2.n); if (strcmp(T2.names[k], "Side") && t2_leaf(T2.names[k]) >= 0) { t2_focus(T2.names[k]); t2_key(GY_MOD_ALT, 'W'); } }
+                if (free > 1) { int k = (int)(t2_rand() % (unsigned)T2.n); if (strcmp(T2.names[k], "Side") && t2_leaf(T2.names[k]) >= 0) { t2_focus(T2.names[k]); t2_tk(GY__TA_CLOSE); } }
                 else { user = 0; goto open_one; }
             } else if (r < 70) {               /* open one (code) */
                 user = 0;
@@ -767,7 +769,7 @@ static int t_t2_fallback(void) {
     gy_offscreen(320, 220); frames(t2_scene, 3);
     CHECK(gy__tn_shown(t2_leaf("C")) && gy__c.tfocus == t2_leaf("C"), "320 x 220: C shown %d, focused %d", gy__tn_shown(t2_leaf("C")), gy__c.tfocus == t2_leaf("C"));
     T2_TREE("focus C");
-    t2_key(GY_MOD_ALT, 'Z');
+    t2_tk(GY__TA_ZOOM);
     gy_offscreen(1920, 1200); frames(t2_scene, 2); gy_offscreen(320, 220); frames(t2_scene, 2);
     CHECK(gy__c.tzoom == t2_leaf("C") && gy__tn_shown(gy__c.tzoom), "the zoom did not stay on C");
     /* other ways in: gy_tile_arrange to MONOCLE, Alt+Shift+Period from CENTRED, a count rule */
@@ -838,7 +840,7 @@ static int t_t2_count_rules(void) {
     sprintf(T2.names[6], "G"); T2.n = 7;
     gy_tile_focus("A"); frames(t2_scene, 2);
     CHECK(gy__c.tn[t2_root()].nkids == 7 && gy__c.tn[t2_root()].arr == GY_ARR_SPIRAL, "G: %d children, arr %d", gy__c.tn[t2_root()].nkids, gy__c.tn[t2_root()].arr);
-    for (i = 6; i >= 4; i--) { char nm[2] = { (char)('A' + i), 0 }; t2_focus(nm); t2_key(GY_MOD_ALT, 'W'); }
+    for (i = 6; i >= 4; i--) { char nm[2] = { (char)('A' + i), 0 }; t2_focus(nm); t2_tk(GY__TA_CLOSE); }
     CHECK(gy__c.tn[t2_root()].arr == GY_ARR_SPIRAL && gy__c.tn[t2_root()].manual && gy__c.tn[t2_root()].nkids == 4, "after the closes: arr %d", gy__c.tn[t2_root()].arr);
     t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); frames(t2_scene, 2);
     {   int pa = t2_parent("A"), q = pa >= 0 ? gy__free_count(pa) : 0;
@@ -925,8 +927,8 @@ static int t_t2_monocle_step(void) {
     t2_focus("A");
     for (i = 0; i < 4; i++) {
         char nm[2] = { want[i], 0 };
-        t2_key(GY_MOD_ALT, 'T');
-        CHECK(gy__tn_shown(t2_leaf(nm)) && gy__c.tfocus == t2_leaf(nm) && t2_req(s0, t2_r("Side")), "Alt+T %d: %s not shown and focused", i, nm);
+        t2_tk(GY__TA_TAB);
+        CHECK(gy__tn_shown(t2_leaf(nm)) && gy__c.tfocus == t2_leaf(nm) && t2_req(s0, t2_r("Side")), "Alt+Shift+N %d: %s not shown and focused", i, nm);
     }
     if (gy__test_no_more) { gy_tile_focus("C"); t2_scene(); goto picked; }   /* --no-more: no tile list (the same end state by focus) */
     t2_key(GY_MOD_ALT | GY_MOD_SHIFT, 'T');
@@ -942,7 +944,7 @@ picked:
     CHECK(gy__tn_shown(t2_leaf("C")) && t2_text_on("3/4") && t2_req(s0, t2_r("Side")), "the pick: C shown %d, title 3/4 %d", gy__tn_shown(t2_leaf("C")), t2_text_on("3/4"));
     {   gy__ir A = gy__tile_area(); CHECK(t2_req(s0, ((gy__ir){ A.x, A.y, 200, A.h })) && t2_req(t2_r("C"), gy__c.tn[p].body), "Side or C not where they belong"); }
     T2_TREE("monocle");
-    LOG("Alt+T: B, C, D, A; the list: 1 tab + divider + 4 children (no Side); the pick shows C, 3/4; ");
+    LOG("Alt+Shift+N: B, C, D, A; the list: 1 tab + divider + 4 children (no Side); the pick shows C, 3/4; ");
     return 1;
 }
 
@@ -1234,6 +1236,9 @@ static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -
     for (i = 0; i < (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]); i++) if (T2_RESERVED[i].code == code) return i;
     return -1;
 }
+/* W2a.0 (w2.md 3.4a): no default tile key is a plain Alt+letter, so no default can meet a menu's Alt+letter.
+   1 when code is Alt (no Ctrl, no Shift) with A..Z */
+static int w2a0_plain_alt_letter(int code) { return code >> 16 == GY_MOD_ALT && (code & 0xFFFF) >= 'A' && (code & 0xFFFF) <= 'Z'; }
 static int t_t2_keys_reserved(void) {
     char line[1024];
     int a, bad = 0;
@@ -1243,14 +1248,92 @@ static int t_t2_keys_reserved(void) {
         CHECK(gy__c.tkeys[a] == gy__tkey_def[a], "%s: the live key is not the table's", gy__tkey_names[a]);
         if (r >= 0) { LOG("%s is on %s; ", gy__tkey_names[a], r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
         if (t2_planned(gy__tkey_def[a])) { LOG("%s is on a key a later group plans (%x); ", gy__tkey_names[a], gy__tkey_def[a]); bad++; }
+        if (w2a0_plain_alt_letter(gy__tkey_def[a])) { LOG("%s is a plain Alt+letter, which a menu letter can meet (%x); ", gy__tkey_names[a], gy__tkey_def[a]); bad++; }   /* W2a.0 */
     }
     for (a = 0; a < 7; a++) {
         int r = t2_reserved(gy__c.zkeys[a]);
         if (r >= 0) { LOG("zoom key %d is on %s; ", a, r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
     }
-    CHECK(!bad, "%d default keys on reserved or planned chords", bad);
+    CHECK(!bad, "%d default keys on reserved or planned chords or a plain Alt+letter", bad);
     CHECK(gy_tile_keys_save(line, sizeof line), "the key line does not fit");
     if (!g_log[0]) LOG("%d tile keys and 7 zoom keys, none on the %d reserved chords or a Win key: %s; ", GY__TA_COUNT, (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]), line);
+    return 1;
+}
+
+/* W2a.0 (w2.md 3.4a, section 4 w2_default_keys): the moved defaults work, the old chords are free and reach the
+   app, the default table has no duplicate and no plain Alt+letter, and an old key line keeps what it says */
+static struct { int old[4]; } W2A;
+static void w2a_scene(void) {
+    static const char *const names[] = { "Picker", "Preview", "Log", "Settings" };
+    static const char old[4] = { 'F', 'Z', 'W', 'T' };
+    int i;
+    gy_begin();
+    for (i = 0; i < 4; i++) if (gy_tile(names[i])) gy_text("%s", names[i]);
+    for (i = 0; i < 4; i++) if (gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, old[i]))) W2A.old[i]++;
+    gy_end();
+}
+static int t_w2_default_keys(void) {
+    static const char old[4] = { 'F', 'Z', 'W', 'T' };
+    char k[1024], a[512], b[512];
+    int i, j, dup = 0, plain = 0, s0, s1, act0;
+    if (!tiles_open(1400, 1000)) return 0;      /* room: at 720 x 460 a flip would leave a tile under its minimum (refused) */
+    memset(&W2A, 0, sizeof W2A);
+    frames(w2a_scene, 2);
+    CHECK(gy_tile_keys_save(k, sizeof k), "the key line does not fit");
+    CHECK(strstr(k, "flip=Alt+Shift+F;") && strstr(k, "zoom=Alt+Shift+Z;") && strstr(k, "close=Alt+Shift+X;") && strstr(k, "next_tab=Alt+Shift+N;"), "the new defaults are not in the line: %s", k);
+#ifdef GUICY_TILING_FULL
+    CHECK(strstr(k, "lock=Alt+Shift+L;") != NULL, "lock is not on Alt+Shift+L: %s", k);
+#endif
+    for (i = 0; i < GY__TA_COUNT; i++) {       /* the rule, and no two actions on one key, in every build line */
+        if (w2a0_plain_alt_letter(gy__tkey_def[i])) { LOG("%s is a plain Alt+letter (%x); ", gy__tkey_names[i], gy__tkey_def[i]); plain++; }
+        for (j = i + 1; j < GY__TA_COUNT; j++) if (gy__tkey_def[i] && gy__tkey_def[i] == gy__tkey_def[j]) { LOG("%s and %s share a key; ", gy__tkey_names[i], gy__tkey_names[j]); dup++; }
+    }
+    CHECK(!plain && !dup, "%d plain Alt+letter defaults, %d shared keys", plain, dup);
+    /* the old chords: no line change, each reaches the app */
+    gy_tile_focus("Picker"); frames(w2a_scene, 2);
+    gy_tiles_save(a, sizeof a);
+    for (i = 0; i < 4; i++) key(w2a_scene, GY_MOD_ALT, old[i]);
+    gy_tiles_save(b, sizeof b);
+    CHECK(!strcmp(a, b) && gy__c.tzoom == -1, "an old chord moved the layout: %s -> %s, zoom %d", a, b, gy__c.tzoom);
+    CHECK(W2A.old[0] == 1 && W2A.old[1] == 1 && W2A.old[2] == 1 && W2A.old[3] == 1, "the old chords reached the app %d %d %d %d times", W2A.old[0], W2A.old[1], W2A.old[2], W2A.old[3]);
+    /* the new chords (written out here: this test is the one place that names them) */
+    for (i = 0; i < 4; i++) {                  /* the first tile whose split may flip (a flip that leaves a tile too small is refused) */
+        static const char *const nm[4] = { "Picker", "Preview", "Log", "Settings" };
+        gy_tile_focus(nm[i]); frames(w2a_scene, 2);
+        key(w2a_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'F');
+        gy_tiles_save(b, sizeof b);
+        if (strcmp(a, b)) break;
+    }
+    CHECK(strcmp(a, b), "Alt+Shift+F did not flip any tile's split: %s", b);
+    key(w2a_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'Z');
+    CHECK(gy__c.tzoom >= 0, "Alt+Shift+Z did not zoom");
+    key(w2a_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'Z');
+    CHECK(gy__c.tzoom == -1, "Alt+Shift+Z again did not unzoom");
+    for (i = s0 = 0; i < gy__c.ntl; i++) s0 += gy__tile_leaf(i) >= 0;
+    gy_tile_focus("Settings"); frames(w2a_scene, 2);
+    key(w2a_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'X');
+    for (i = s1 = 0; i < gy__c.ntl; i++) s1 += gy__tile_leaf(i) >= 0;
+    CHECK(s1 == s0 - 1, "Alt+Shift+X did not close a tile: %d -> %d", s0, s1);
+    CHECK(gy_tiles_load("H0.500([Picker|Preview],[Log])"), "the stack line did not load");
+    gy_tile_focus("Picker"); frames(w2a_scene, 2);
+    act0 = gy__c.tn[gy__c.tfocus].active;
+    key(w2a_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'N');
+    CHECK(gy__c.tfocus >= 0 && gy__c.tn[gy__c.tfocus].active != act0, "Alt+Shift+N did not step the stack (active %d)", act0);
+    /* an old key line keeps what it says; a line without those names keeps the new defaults */
+    CHECK(gy_tile_keys_load("flip=Alt+F;zoom=Alt+Z;close=Alt+W;next_tab=Alt+T"), "an old key line did not load");
+    gy_tile_keys_save(k, sizeof k);
+    CHECK(strstr(k, "flip=Alt+F;") && strstr(k, "zoom=Alt+Z;") && strstr(k, "close=Alt+W;") && strstr(k, "next_tab=Alt+T;"), "the old line's keys are not kept: %s", k);
+    gy_tile_focus("Log"); frames(w2a_scene, 2);   /* Log: the stack line's [Log] beside the [Picker|Preview] stack */
+    gy_tiles_save(a, sizeof a);
+    key(w2a_scene, GY_MOD_ALT, 'F');
+    gy_tiles_save(b, sizeof b);
+    CHECK(strcmp(a, b), "an old line's Alt+F did not flip: %s", b);
+    gy_shutdown();                             /* the keys back to the defaults */
+    if (!tiles_open(720, 460)) return 0;
+    CHECK(gy_tile_keys_load("move=Alt+Shift+M"), "a line without the four names did not load");
+    gy_tile_keys_save(k, sizeof k);
+    CHECK(strstr(k, "flip=Alt+Shift+F;") && strstr(k, "next_tab=Alt+Shift+N;"), "a line without the four names lost the new defaults: %s", k);
+    if (!g_log[0]) LOG("flip, zoom, close, next_tab on Alt+Shift+F, Z, X, N; Alt+F, Z, W, T free and seen by the app; no plain Alt+letter, no shared key in %d defaults; an old line keeps its keys; ", GY__TA_COUNT);
     return 1;
 }
 
@@ -1325,7 +1408,8 @@ static int t_w_sysmenu_alt_space(void) {
     CHECK(!w_sm_ended, "Esc did not close the system menu");
     CHECK(mods_after == 0, "a key is left held after the menu (mods %d)", mods_after);
     CHECK(gy__c.tn[gy__c.troot].arr == arr0 && !strcmp(a, b), "the layout changed: %s -> %s", a, b);
-    /* the rest stays GUICy's: bare Alt, F10, Alt+T (a tile key on a letter) and the layout key (Alt+Shift+Period) never
+    /* the rest stays GUICy's: bare Alt, F10, Alt+T (a plain Alt+letter: no tile key since W2a.0,
+       but GUICy's all the same, so no beep) and the layout key (Alt+Shift+Period) never
        reach DefWindowProc, so no menu mode and no beep (SC_KEYMENU is the beep's path); the layout key cycles */
     w_sm_keymenu = w_sm_enter = 0;
     w_sm_old = (WNDPROC)SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_proc);

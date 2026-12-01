@@ -34,8 +34,8 @@ static void l1_drag(int x0, int y0, int x1, int y1) {
 static void a_swap(void) { l1_focus("Side"); key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_RIGHT); }
 static void a_grow(void) { l1_focus("Side"); key(l1_scene, GY_MOD_ALT, GY_KEY_PLUS); }
 static void a_divider(void) { gy__ir r = l1_r("Side"); int x = r.x + r.w + gy__c.rs.split / 2; l1_drag(x, r.y + r.h / 2, x + 90, r.y + r.h / 2); }
-static void a_flip(void) { l1_focus("Side"); key(l1_scene, GY_MOD_ALT, 'F'); }
-static void a_close(void) { l1_focus("Side"); key(l1_scene, GY_MOD_ALT, 'W'); }
+static void a_flip(void) { l1_focus("Side"); key_tk(l1_scene, GY__TA_FLIP); }
+static void a_close(void) { l1_focus("Side"); key_tk(l1_scene, GY__TA_CLOSE); }
 static void a_stack(void) {                    /* Main's title dropped on the middle of Side */
     gy__ir m = l1_r("Main"), s = l1_r("Side");
     l1_drag(m.x + 20, m.y + gy__c.rs.title / 2, s.x + s.w / 2, s.y + s.h / 2);
@@ -107,8 +107,8 @@ static int t_l1_layout_lock(void) {
     gy_tiles_save(a, sizeof a);
     l1_focus("Main"); key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_RIGHT);
     l1_focus("Log"); key(l1_scene, GY_MOD_ALT, GY_KEY_PLUS);
-    l1_focus("Log"); key(l1_scene, GY_MOD_ALT, 'W');
-    l1_focus("Main"); key(l1_scene, GY_MOD_ALT, 'F');
+    l1_focus("Log"); key_tk(l1_scene, GY__TA_CLOSE);
+    l1_focus("Main"); key_tk(l1_scene, GY__TA_FLIP);
     gy_tiles_save(b, sizeof b);
     if (strcmp(a, b)) { LOG("with the layout locked the line changed: %s -> %s; ", a, b); return 0; }
     gy_layout_lock(0);
@@ -145,7 +145,7 @@ static int t_l1_reset(void) {
     gy_tiles_save(c, sizeof c);
     l1_focus("Main"); key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_RIGHT);
     l1_focus("Log"); key(l1_scene, GY_MOD_ALT, GY_KEY_PLUS);
-    l1_focus("Log"); key(l1_scene, GY_MOD_ALT, 'W');
+    l1_focus("Log"); key_tk(l1_scene, GY__TA_CLOSE);
     gy_tiles_save(b, sizeof b);
     if (!strcmp(c, b)) { LOG("the user's changes did nothing; "); return 0; }
     key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK);
@@ -260,7 +260,7 @@ static int t_l1_split_lock(void) {
 static unsigned l1_rng = 12345;
 static unsigned l1_rand(void) { l1_rng = l1_rng * 1103515245u + 12345u; return l1_rng >> 16; }
 static int t_l1_fuzz(void) {
-    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z' };
+    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z', 'X', 'N' };   /* W2a.0: X and N reach close and next_tab (Alt+Shift) */
     static const char *const lines[] = { "H0.300([Side],[Main|Log])", "V0.500([Log],H0.700([Main],[Side]))", "[Side|Main|Log]", "H0.9([Main],[Log])", "garbage(" };
     static const char *const names[] = { "Side", "Main", "Log" };
     char before[512], now[512];
@@ -272,7 +272,7 @@ static int t_l1_fuzz(void) {
         if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
         r = l1_rand() % 100;
         gy_tiles_save(before, sizeof before);
-        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); key(l1_scene, (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
+        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); key(l1_scene, (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 12]); }
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500); l1_drag(x0, y0, (int)(l1_rand() % 900), (int)(l1_rand() % 500)); }
         else if (r < 82) { gy_tiles_load(lines[l1_rand() % 5]); frames(l1_scene, 2); }
         else if (r < 86) { key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); }

@@ -22,7 +22,7 @@
    table of 100,000 rows whose columns shrink and then hide behind a » that lists them, and a list.
    The Drop zones page shows what a title drag does: the tile under the pointer shows five zones and a
    tinted preview of the exact place.
-   The user may pin tiles of their own (Alt+L, or a right-click
+   The user may pin tiles of their own (Alt+Shift+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #ifndef GUICY_TILING_FULL                      /* (build.cmd's demo_full.exe sets it on the command line too) */
@@ -224,17 +224,19 @@ static void guide_tile(void) {
     gy_text_col(t->text_dim, "Alt+arrows: focus a tile");
     gy_text_col(t->text_dim, "Alt+Shift+arrows: swap tiles");
     gy_text_col(t->text_dim, "Alt+= / Alt+-: grow, shrink");
-    gy_text_col(t->text_dim, "Alt+F flip, Alt+Z zoom, Alt+W close");
-    gy_text_col(t->text_dim, "Alt+T next tab, Alt+Shift+T all tabs");
+    gy_text_col(t->text_dim, "Alt+Shift+F flip, Alt+Shift+Z zoom");
+    gy_text_col(t->text_dim, "Alt+Shift+X close, Alt+Shift+N next tab");
+    gy_text_col(t->text_dim, "Alt+Shift+T all tabs");
     gy_text_col(t->text_dim, "Alt+Shift+Backspace reset");
     gy_text_col(t->text_dim, "Drag a title onto a tile: split it or stack a tab");
     gy_text_col(t->text_dim, "Hold Ctrl as you let go: swap the two tiles");
     gy_text_col(t->text_dim, "Alt+Shift+M: move the focused tile with keys");
 
     gy_section("Your own locks and undo");
-    gy_text_wrap("Alt+L pins the focused tile for you (the green padlock): it stays where it is, at its size. "
+    gy_text_wrap("Alt+Shift+L pins the focused tile for you (the green padlock): it stays where it is, at its size. "
                  "Right-click a title for Lock, Close and Undo layout. Rows the app's own locks forbid are greyed.");
-    gy_text_col(t->text_dim, "Alt+L lock or unlock, Alt+Backspace undo");
+    gy_text_col(t->text_dim, "Alt+Shift+L lock or unlock");
+    gy_text_col(t->text_dim, "Alt+Backspace undo");
     gy_row(2, two);
     if (gy_button("Undo layout")) gy_layout_undo();
     gy_tip("Alt+Backspace does it too");
@@ -337,7 +339,7 @@ static void auto_tile(int i) {
         gy_text_col(t->text_dim, "Alt+Period / Alt+Comma: one master more or less.");
         gy_text_col(t->text_dim, "Alt+= / Alt+-: a wider or narrower master area.");
         gy_text_col(t->text_dim, "Drag the gap beside the master; double-click: back to 55 %%.");
-        gy_text_col(t->text_dim, "Alt+F: mirror it. Alt+T: the next tile in monocle.");
+        gy_text_col(t->text_dim, "Alt+Shift+F: mirror it. Alt+Shift+N: the next tile in monocle.");
     } else if (i == 2) {
         gy_text_wrap("Tiles the code locks keep their place and size in every arrangement: the Guide panel never moves.");
         gy_text_wrap("When the window is too small for every tile, the free ones are shown as tabs until it grows again.");
@@ -568,7 +570,7 @@ static void containers_tile(void) {
     gy_text_wrap("The notes stack holds twelve tabs. The tabs that fit are shown around the one you picked; "
                  "the » button at the right end lists them all. Alt+Shift+T opens the same list from the keys, "
                  "with every tabbed or stacked container around the stack.");
-    gy_text_col(t->text_dim, "Alt+T steps the tabs, then the containers' branches.");
+    gy_text_col(t->text_dim, "Alt+Shift+N steps the tabs, then the containers' branches.");
     gy_section("Names");
     gy_text_wrap("A tile's whole name is saved, up to 63 bytes: two tiles may both show the name Notes and still keep their own places.");
     if (gy_button_accent("Back to the showcase")) page_set(0);
@@ -943,7 +945,7 @@ static void setup(void) {
     /* the developer's rules, before the first frame: Guide on the left, 300 DIPs, locked */
     gy_tile_rule("Guide", (gy_rule){ .side = GY_SIDE_LEFT, .w = 300, .lock = GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE });
     gy_tile_rule("Pictures", (gy_rule){ .tab_of = "Canvas" });
-    gy_allow_user_lock(1);                     /* the user's own pins: Alt+L and the title menu */
+    gy_allow_user_lock(1);                     /* the user's own pins: Alt+Shift+L and the title menu */
     gy_font_add("Segoe UI", 22, 1);            /* font 1: a bold heading */
     isa_sel = gy_isa_set(GY_ISA_AVX2);         /* the best the CPU has */
     make_themes();

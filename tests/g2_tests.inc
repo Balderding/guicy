@@ -38,7 +38,7 @@ static void g2_scene(void) {
     if (gy_key_pressed(GY_KEY_UP)) G.up++;
     if (gy_key_pressed(GY_KEYCODE(GY_MOD_CTRL, 'S'))) G.ctrl_s++;
     if (gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, GY_KEY_LEFT)) || gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, GY_KEY_RIGHT)) || gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, GY_KEY_PLUS))
-        || gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, 'T')) || gy_key_pressed(GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'T')) || gy_key_pressed(GY_KEYCODE(GY_MOD_ALT, 'F'))) G.alt_keys++;
+        || gy_key_pressed(gy__c.tkeys[GY__TA_TAB]) || gy_key_pressed(gy__c.tkeys[GY__TA_TABMENU]) || gy_key_pressed(gy__c.tkeys[GY__TA_FLIP])) G.alt_keys++;
     gy_end();
 }
 static int g2_open(int w, int h, const char *names, const char *line) {
@@ -352,8 +352,8 @@ static int t_g2_keys_nary(void) {
         key(g2_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_RIGHT);
         nb = g2_r("B"); nc = g2_r("C");
         CHECK(!memcmp(&rb, &nc, sizeof rb) && !memcmp(&rc, &nb, sizeof rc) && g2_focus_is("B"), "Alt+Shift+Right did not swap B and C"); }
-    key(g2_scene, GY_MOD_ALT, 'F');
-    CHECK(gy__c.tn[gy__c.troot].arr == GY_V, "Alt+F did not flip the row");
+    key_tk(g2_scene, GY__TA_FLIP);
+    CHECK(gy__c.tn[gy__c.troot].arr == GY_V, "Alt+Shift+F did not flip the row");
     CHECK(G.alt_keys == 0, "%d tile keys reached the app", G.alt_keys);
     G2_CHECK_TREE("keys");
     LOG("Alt+= on child 1 and the last child moved 0.05; Alt+arrows walked 0..3 and back; swap and flip; no key reached the app; ");
@@ -672,10 +672,10 @@ static int t_g2_tabbed(void) {
     CHECK(g2_shown("A") && g2_shown("B") && g2_r("A").y == gy__c.tn[h].body.y && g2_r("A").x < g2_r("B").x && g2_focus_is("A"), "a click on \"A +1\": A and B side by side in the body, focus on A");
     gy_tile_focus("C"); g2_scene();
     CHECK(g2_shown("C") && !g2_shown("A"), "gy_tile_focus(\"C\") did not show C");
-    key(g2_scene, GY_MOD_ALT, 'T');           /* C has one tab: the hider steps (odometer) */
-    CHECK(g2_shown("A") && g2_focus_is("A"), "Alt+T on C: %s focused", g2_focus_name());
-    key(g2_scene, GY_MOD_ALT, 'T');
-    CHECK(g2_shown("C") && g2_focus_is("C"), "Alt+T on A: %s focused", g2_focus_name());
+    key_tk(g2_scene, GY__TA_TAB);           /* C has one tab: the hider steps (odometer) */
+    CHECK(g2_shown("A") && g2_focus_is("A"), "Alt+Shift+N on C: %s focused", g2_focus_name());
+    key_tk(g2_scene, GY__TA_TAB);
+    CHECK(g2_shown("C") && g2_focus_is("C"), "Alt+Shift+N on A: %s focused", g2_focus_name());
     key(g2_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'T');
     CHECK(gy__more_is_open(), "Alt+Shift+T did not open the list");
     if (!g2_rows_are("C;-;A +1;C")) return 0;
@@ -691,22 +691,22 @@ static int t_g2_tabbed(void) {
         key(g2_scene, GY_MOD_ALT, GY_KEY_LEFT);
         CHECK(g2_focus_is("A"), "Alt+Left after the list closed did not move the focus");
     }
-    {   /* nested: from A, Alt+T gives B, C, A; the list holds both hiders, innermost first */
+    {   /* nested: from A, Alt+Shift+N gives B, C, A; the list holds both hiders, innermost first */
         static const char *const order = "BCA";
         if (!g2_open(1540, 950, "A;B;C", "gy2:v1:T0.500(T0.500([A],[B]),[C])")) return 0;
         gy_tile_focus("A"); g2_scene();
-        for (i = 0; i < 3; i++) { char want[2] = { order[i], 0 }; key(g2_scene, GY_MOD_ALT, 'T'); CHECK(g2_focus_is(want) && g2_shown(want), "nested Alt+T %d: %s, want %s", i, g2_focus_name(), want); }
+        for (i = 0; i < 3; i++) { char want[2] = { order[i], 0 }; key_tk(g2_scene, GY__TA_TAB); CHECK(g2_focus_is(want) && g2_shown(want), "nested Alt+Shift+N %d: %s, want %s", i, g2_focus_name(), want); }
         key(g2_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'T');
         if (!g2_rows_are("A;-;A;B;-;A +1;C")) return 0;
         key(g2_scene, 0, GY_KEY_END); key(g2_scene, 0, GY_KEY_ENTER);
         CHECK(g2_shown("C") && g2_focus_is("C"), "picking \"C\" did not show [C]");
     }
-    {   /* STACKED in TABBED, three levels: every leaf by Alt+T alone */
+    {   /* STACKED in TABBED, three levels: every leaf by Alt+Shift+N alone */
         int seen = 0;
         if (!g2_open(1540, 950, "A;B;C;D;E", "gy2:v1:T0.500(S0.500([A],[B]),T0.500([C],S0.500([D],[E])))")) return 0;
         gy_tile_focus("A"); g2_scene();
-        for (i = 0; i < 5; i++) { seen |= 1 << (g2_focus_name()[0] - 'A'); CHECK(gy__tn_shown(gy__c.tfocus), "the focus on a hidden leaf"); key(g2_scene, GY_MOD_ALT, 'T'); }
-        CHECK(seen == 31 && g2_focus_is("A"), "Alt+T reached %x of the 5 leaves, ends on %s", seen, g2_focus_name());
+        for (i = 0; i < 5; i++) { seen |= 1 << (g2_focus_name()[0] - 'A'); CHECK(gy__tn_shown(gy__c.tfocus), "the focus on a hidden leaf"); key_tk(g2_scene, GY__TA_TAB); }
+        CHECK(seen == 31 && g2_focus_is("A"), "Alt+Shift+N reached %x of the 5 leaves, ends on %s", seen, g2_focus_name());
     }
     {   /* STACKED: three title rows, the shown one navy, B in the body */
         int s, need, mx = 0, c;
@@ -722,8 +722,8 @@ static int t_g2_tabbed(void) {
         }
         CHECK(x && g2_shown("A"), "Tab did not reach row 0, or Enter did not show A");
         gy_tile_focus("A"); g2_scene();
-        key(g2_scene, GY_MOD_ALT, 'T'); CHECK(g2_focus_is("B"), "Alt+T A -> %s", g2_focus_name());
-        key(g2_scene, GY_MOD_ALT, 'T'); CHECK(g2_focus_is("C"), "Alt+T B -> %s", g2_focus_name());
+        key_tk(g2_scene, GY__TA_TAB); CHECK(g2_focus_is("B"), "Alt+Shift+N A -> %s", g2_focus_name());
+        key_tk(g2_scene, GY__TA_TAB); CHECK(g2_focus_is("C"), "Alt+Shift+N B -> %s", g2_focus_name());
         need = gy__tneed(s, GY_V);
         for (c = gy__c.tn[s].first; c >= 0; c = gy__c.tn[c].next) mx = gy__maxi(mx, gy__tneed(c, GY_V));
         CHECK(need == mx + 3 * gy__c.rs.title, "the STACKED need on V is %d, want %d", need, mx + 3 * gy__c.rs.title);
@@ -734,13 +734,13 @@ static int t_g2_tabbed(void) {
         if (!g2_open(1540, 950, "A;B;C;D;E", "gy2:v1:H0.500(T0.500(V0.500([A],[B]),[C]),S0.500([D],[E]))")) return 0;
         for (i = 0; i < 100; i++) { rs = rs * 1103515245u + 12345u; key(g2_scene, GY_MOD_ALT, ks[(rs >> 16) % 4]); CHECK(gy__tn_shown(gy__c.tfocus), "Alt+arrow %d put the focus on a hidden leaf", i); }
     }
-    {   /* zoom follows the focus through Alt+T; nothing of a hider takes a click or a Tab while zoomed */
+    {   /* zoom follows the focus through Alt+Shift+N; nothing of a hider takes a click or a Tab while zoomed */
         int stops = 0, k0;
         if (!g2_open(1540, 950, "A;B;C", "gy2:v1:T0.500(H0.500([A],[B]),[C])")) return 0;
         gy_tile_focus("A"); g2_scene();
-        key(g2_scene, GY_MOD_ALT, 'Z');
-        CHECK(gy__c.tzoom == g2_leaf("A"), "Alt+Z did not zoom A");
-        key(g2_scene, GY_MOD_ALT, 'T');           /* A (one tab, in a row): the hider steps to C */
+        key_tk(g2_scene, GY__TA_ZOOM);
+        CHECK(gy__c.tzoom == g2_leaf("A"), "Alt+Shift+Z did not zoom A");
+        key_tk(g2_scene, GY__TA_TAB);           /* A (one tab, in a row): the hider steps to C */
         CHECK(gy__c.tzoom == g2_leaf("C") && g2_shown("C"), "the zoom did not follow the focus to C (tzoom %d)", gy__c.tzoom);
         h = g2_hider_n();
         k0 = gy__c.tn[h].active;
@@ -748,7 +748,7 @@ static int t_g2_tabbed(void) {
         CHECK(gy__c.tn[h].active == k0, "a click on the strip switched branches while zoomed");
         for (i = 0; i < 6; i++) { key(g2_scene, 0, GY_KEY_TAB); if (gy__c.kfocus == gy__id3(GY__K_MORE, h, 1) || gy__c.kfocus == gy__id3(GY__K_TTAB, h, 0)) stops++; }
         CHECK(!stops, "Tab stopped on the hider's strip while zoomed");
-        key(g2_scene, GY_MOD_ALT, 'Z');
+        key_tk(g2_scene, GY__TA_ZOOM);
     }
     {   /* active upkeep: closing child 0 keeps the shown branch; closing the shown one shows the next */
         if (!g2_open(1540, 950, "A;B;C;D", "gy2:v1:T0.250,0.250,0.250*2([A],[B],[C],[D])")) return 0;
@@ -768,7 +768,7 @@ static int t_g2_tabbed(void) {
         CHECK(h > g2_leaf("A") || h > g2_leaf("B"), "the hider is not above its first child in index");
         CHECK(g2_text("A", 0, gy__c.tn[h].body.y, &x, &y), "the shown child's title bar is not drawn");
     }
-    LOG("TABBED: labels, branch by click, focus, Alt+T odometer, list rows and pick; nested and 3 levels by keys; STACKED rows, Tab, need; focus never hidden; zoom follows; active upkeep; chrome order; ");
+    LOG("TABBED: labels, branch by click, focus, Alt+Shift+N odometer, list rows and pick; nested and 3 levels by keys; STACKED rows, Tab, need; focus never hidden; zoom follows; active upkeep; chrome order; ");
     return g2_open(1540, 950, "A;B;C;D;E", "gy2:v1:H0.500(T0.500*1(V0.500([A],[B]),[C]),S0.500*1([D],[E]))");
 }
 
@@ -1105,14 +1105,14 @@ static int t_g2_more_stable(void) {
     g2_shown_tabs(L, &lo2, &hi2);
     CHECK(gy__c.tn[L].active == hi - 1 && lo2 == lo && hi2 == hi, "a click on a shown tab moved the range %d..%d -> %d..%d", lo, hi, lo2, hi2);
     gy_tile_focus(g2_tabnames[hi - 1]); g2_scene();
-    key(g2_scene, GY_MOD_ALT, 'T'); key(g2_scene, GY_MOD_ALT, 'T');   /* to hi + 1 */
+    key_tk(g2_scene, GY__TA_TAB); key_tk(g2_scene, GY__TA_TAB);   /* to hi + 1 */
     g2_scene();
     g2_shown_tabs(L, &lo2, &hi2);
-    CHECK(gy__c.tn[L].active == hi + 1 && hi2 == hi + 1, "Alt+T past hi: active %d, shown %d..%d", gy__c.tn[L].active, lo2, hi2);
+    CHECK(gy__c.tn[L].active == hi + 1 && hi2 == hi + 1, "Alt+Shift+N past hi: active %d, shown %d..%d", gy__c.tn[L].active, lo2, hi2);
     room = g2_more_rect(L).x - 2 * gy__c.rs.line - (gy__c.tn[L].r.x + gy__c.rs.inset);
     for (i = lo2; i <= hi2; i++) wsum += g2_tw(g2_tabnames[i]) + (i > lo2 ? 2 * gy__c.rs.line : 0);
-    CHECK(lo2 > lo && wsum + 2 * gy__c.rs.line + g2_tw(g2_tabnames[lo2 - 1]) > room, "Alt+T past hi did not move the range by the fewest tabs (%d..%d)", lo2, hi2);
-    LOG("16 tabs: %d..%d shown; a click on a shown tab keeps it; Alt+T past hi gives %d..%d; ", lo, hi, lo2, hi2);
+    CHECK(lo2 > lo && wsum + 2 * gy__c.rs.line + g2_tw(g2_tabnames[lo2 - 1]) > room, "Alt+Shift+N past hi did not move the range by the fewest tabs (%d..%d)", lo2, hi2);
+    LOG("16 tabs: %d..%d shown; a click on a shown tab keeps it; Alt+Shift+N past hi gives %d..%d; ", lo, hi, lo2, hi2);
     return 1;
 }
 
@@ -1441,7 +1441,7 @@ static int t_g2_load_fuzz(void) {
 /* L1 on N-ary, tabbed and stacked trees: l1_fuzz's mix plus G2's own events */
 static int g2_path(const char *nm, unsigned char *p) { int l = l1_leaf(nm); return l >= 0 ? gy__tn_path(l, p, 64) : -1; }
 static int t_g2_lock_fuzz(void) {
-    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z' };
+    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z', 'X', 'N' };   /* W2a.0: X and N reach close and next_tab (Alt+Shift) */
     static const char *const lines[] = { "H0.300([Side],[Main|Log])", "gy2:v1:H0.300,0.300([Side],[Main],[Log])", "gy2:v1:H0.200(T0.500*1([Main],[Log]),[Side])",
         "gy2:v1:S0.333,0.333([Main],[Log],[Side])", "gy2:v1:T0.500(S0.500([Main],[Log]),[Side])", "gy2:v1:V0.250,0.250,0.250([Main],[Log],[Side],[Main])", "garbage(" };
     static const char *const names[] = { "Side", "Main", "Log" };
@@ -1457,7 +1457,7 @@ static int t_g2_lock_fuzz(void) {
         for (n = 0; n < GY__TNODES; n++) leaves0 += gy__c.tn[n].used && gy__c.tn[n].leaf;
         d0 = g2_path("Side", p0);
         g2_save(before, sizeof before);
-        if (r < 40) { gy_tile_focus(names[g2_rand() % 3]); key(l1_scene, (g2_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[g2_rand() % 10]); }
+        if (r < 40) { gy_tile_focus(names[g2_rand() % 3]); key(l1_scene, (g2_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[g2_rand() % 12]); }
         else if (r < 60) { int x0 = (int)(g2_rand() % 900), y0 = (int)(g2_rand() % 500); l1_drag(x0, y0, (int)(g2_rand() % 900), (int)(g2_rand() % 500)); }
         else if (r < 66) { int x = (int)(g2_rand() % 900), y = (int)(g2_rand() % 120); gy_input_mouse(x, y); l1_scene(); gy_input_button(0, 1); l1_scene(); gy_input_button(0, 0); l1_scene(); gy_input_mouse(-100, -100); l1_scene(); }   /* strip and row clicks */
         else if (r < 70) { key(l1_scene, GY_MOD_ALT | GY_MOD_SHIFT, 'T'); if (gy__more_is_open()) { int k = (int)(g2_rand() % 4); while (k--) key(l1_scene, 0, GY_KEY_DOWN); key(l1_scene, 0, g2_rand() & 1 ? GY_KEY_ENTER : GY_KEY_ESC); nk++; } }

@@ -301,7 +301,7 @@ static int sd_set_tstack(void) {
     gy_input_mouse(-100, -100); frames(t_scene, 2);
     return 1;
 }
-static int sd_set_tzoom(void) { if (!tiles_open(720, 460)) return 0; key(t_scene, GY_MOD_ALT, 'Z'); return 1; }
+static int sd_set_tzoom(void) { if (!tiles_open(720, 460)) return 0; key_tk(t_scene, GY__TA_ZOOM); return 1; }
 static int sd_set_split_lock(void) { gy_shutdown(); if (!open_at(600, 200)) return 0; sp_pos = 0; gy_input_mouse(-100, -100); frames(sp_scene, 2); return 1; }
 static int sd_set_layout_lock(void) { if (!l1_open(GY_LOCK_MOVE)) return 0; gy_layout_lock(1); frames(l1_scene, 2); return 1; }
 static int sd_set_demo(void) { SDD.clicks = 0; SDD.pixel = 0; SDD.tex = 1; SDD.size = 1; if (!open_at(1540, 950)) return 0; gy_input_mouse(-100, -100); frames(sd_demo_ui, 2); return 1; }
@@ -853,6 +853,7 @@ static void oe_key(int mods, int k) {
     if (mods & GY_MOD_ALT) oe_do(SD_KEY_UP, 0, 0, GY_KEY_ALT);
     if (mods & GY_MOD_CTRL) oe_do(SD_KEY_UP, 0, 0, GY_KEY_CTRL);
 }
+static void oe_tk(int a) { int c = gy__c.tkeys[a]; oe_key(c >> 16, c & 0xFFFF); }   /* W2a.0: the binding, not a literal chord */
 static void oe_type(const char *s) { while (*s) oe_do(SD_CHAR, 0, 0, (unsigned char)*s++); }
 static void oe_app(void) { gy__ask(1); oe_do(SD_NONE, 0, 0, 0); }   /* an app's own change, then its gy_wake */
 static void oe_drag(int x0, int y0, int x1, int y1) { oe_move(x0, y0); oe_button(0, 1); oe_move((x0 + x1) / 2, (y0 + y1) / 2); oe_move(x1, y1); oe_button(0, 0); oe_move(-100, -100); }
@@ -882,17 +883,17 @@ static void oe_popup_trap(void) {
 }
 static void oe_tile_keys(void) {
     oe_key(GY_MOD_ALT, GY_KEY_RIGHT); oe_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT);
-    oe_key(GY_MOD_ALT, 'F'); oe_key(GY_MOD_ALT, GY_KEY_PLUS); oe_key(0, 'D');
+    oe_tk(GY__TA_FLIP); oe_key(GY_MOD_ALT, GY_KEY_PLUS); oe_key(0, 'D');
 }
 static void oe_l1_fuzz(void) {                 /* l1_fuzz's 10,000 events */
-    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z' };
+    static const int keys[] = { GY_KEY_LEFT, GY_KEY_RIGHT, GY_KEY_UP, GY_KEY_DOWN, GY_KEY_PLUS, GY_KEY_MINUS, 'F', 'W', 'T', 'Z', 'X', 'N' };   /* W2a.0: X and N reach close and next_tab (Alt+Shift) */
     static const char *const lines[] = { "H0.300([Side],[Main|Log])", "V0.500([Log],H0.700([Main],[Side]))", "[Side|Main|Log]", "H0.9([Main],[Log])", "garbage(" };
     static const char *const names[] = { "Side", "Main", "Log" };
     int i;
     l1_rng = 12345;
     for (i = 0; i < QN(10000); i++) {
         unsigned r = l1_rand() % 100;
-        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); oe_app(); oe_key((l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 10]); }
+        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); oe_app(); oe_key((l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 12]); }
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500), x1 = (int)(l1_rand() % 900); oe_drag(x0, y0, x1, (int)(l1_rand() % 500)); }
         else if (r < 82) { gy_tiles_load(lines[l1_rand() % 5]); oe_app(); }
         else if (r < 86) { oe_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); }

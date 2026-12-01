@@ -362,6 +362,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t2_keys_owned", t_t2_keys_owned, 1 },
     { "t2_keys_line", t_t2_keys_line, 1 },
     { "t2_keys_reserved", t_t2_keys_reserved, 1 },   /* the key review (2026-11-30) */
+    { "w2_default_keys", t_w2_default_keys, 1 },   /* W2a.0: no default tile key is a plain Alt+letter (w2.md 3.4a) */
     { "t2_cycle_key", t_t2_cycle_key, 1 },
     { "t2_old", t_t2_old, 1 },
 #ifndef GUICY_TILING_FULL

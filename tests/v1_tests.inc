@@ -24,6 +24,16 @@ static void key(scene_fn f, int mods, int k) {
     if (mods & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 0);
     f();
 }
+/* W2a.0: press tile action a's bound key (gy__c.tkeys[a]), never a literal chord, so a test follows the default */
+static void key_tk(scene_fn f, int a) { int c = gy__c.tkeys[a]; key(f, c >> 16, c & 0xFFFF); }
+static void hold_tk(int a, int down) {         /* the binding's mods and key held (down 1) or let go (down 0), no frame */
+    int c = gy__c.tkeys[a], m = c >> 16;
+    if (!down) gy_input_key(c & 0xFFFF, 0);
+    if (m & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, down);
+    if (m & GY_MOD_ALT) gy_input_key(GY_KEY_ALT, down);
+    if (m & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, down);
+    if (down) gy_input_key(c & 0xFFFF, 1);
+}
 static void type(scene_fn f, const char *s) { while (*s) gy_input_char((unsigned char)*s++); f(); }
 
 /* --- the v1 widget scene ----------------------------------------------------------------------- */
@@ -319,7 +329,7 @@ static int t_tile_keys(void) {
     gy_tiles_save(b, sizeof b);
     LOG("before %s; after %s; ", a, b);
     CHECK(strcmp(a, b), "Alt+Shift+Left changed nothing");
-    key(t_scene, GY_MOD_ALT, 'F');             /* flip the split */
+    key_tk(t_scene, GY__TA_FLIP);             /* flip the split */
     key(t_scene, GY_MOD_ALT, GY_KEY_PLUS);     /* grow */
     key(t_scene, 0, 'D');
     CHECK(T.key_d == 1, "the app's D key did not arrive with tiling on");
@@ -329,7 +339,7 @@ static int t_tile_keys(void) {
 
 static int t_tile_zoom(void) {
     if (!tiles_open(720, 460)) return 0;
-    key(t_scene, GY_MOD_ALT, 'Z');
+    key_tk(t_scene, GY__TA_ZOOM);
     return 1;
 }
 
@@ -355,7 +365,7 @@ static int t_tile_restore(void) {
     char a[512], b[512];
     uint64_t h1;
     if (!tiles_open(720, 460)) return 0;
-    key(t_scene, GY_MOD_ALT, GY_KEY_RIGHT); key(t_scene, GY_MOD_ALT, 'F');
+    key(t_scene, GY_MOD_ALT, GY_KEY_RIGHT); key_tk(t_scene, GY__TA_FLIP);
     gy_tiles_save(a, sizeof a);
     frames(t_scene, 2);
     h1 = frame_hash();
@@ -577,7 +587,7 @@ static int t_old_layouts(void) {
         for (i = 0; i < 5; i++) {
             if (c[i].many) { if (!open_at(c[i].w, c[i].h)) return 0; gy_input_mouse(-100, -100); many_n = 32; frames(many_scene, 3); }
             else if (!tiles_open(c[i].w, c[i].h)) return 0;
-            if (c[i].keys == 1) { key(t_scene, GY_MOD_ALT, GY_KEY_RIGHT); key(t_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT); key(t_scene, GY_MOD_ALT, 'F'); }
+            if (c[i].keys == 1) { key(t_scene, GY_MOD_ALT, GY_KEY_RIGHT); key(t_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT); key_tk(t_scene, GY__TA_FLIP); }
             if (c[i].keys == 2) { gy_input_mouse(30, 245); t_scene(); gy_input_button(0, 1); t_scene(); gy_input_mouse(90, 113); t_scene(); gy_input_mouse(90, 115); t_scene(); gy_input_button(0, 0); t_scene(); }
             gy_tiles_save(line, sizeof line);
             gy_shutdown();
@@ -609,8 +619,8 @@ static int t_fix_tile_min(void) {
     if (!tiles_open(720, 460)) return 0;
     key(t_scene, GY_MOD_ALT, GY_KEY_RIGHT);    /* the same moves that made the 108 px tile */
     key(t_scene, GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_LEFT);
-    key(t_scene, GY_MOD_ALT, 'F');
-    CHECK(tiles_worst() == 0, "Alt+F left a tile %d px under the minimum", tiles_worst());
+    key_tk(t_scene, GY__TA_FLIP);
+    CHECK(tiles_worst() == 0, "Alt+Shift+F left a tile %d px under the minimum", tiles_worst());
     for (i = 0; i < 20; i++) key(t_scene, GY_MOD_ALT, GY_KEY_MINUS);
     CHECK(tiles_worst() == 0, "Alt+Minus left a tile %d px under the minimum", tiles_worst());
     for (i = 0; i < 20; i++) key(t_scene, GY_MOD_ALT, GY_KEY_PLUS);
