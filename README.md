@@ -44,6 +44,9 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   that stays fast with a 10 MB text.
 - **Tiling:** each part of a tool lives in its own tile. Tiles split, stack as tabs, swap, grow,
   zoom and close with Alt keys or the mouse, and the layout saves as one line for an ini file.
+  No default tile key is a plain Alt+letter, so none can meet a menu's Alt+letter: flip is Alt+Shift+F,
+  zoom Alt+Shift+Z, close Alt+Shift+X and the next tab Alt+Shift+N (Alt+F, Alt+Z, Alt+W and Alt+T until
+  W2a.0; a keys line saved before keeps the keys it holds, `flip=`, `zoom=`, `close=`, `next_tab=`).
   A container holds any number of tiles side by side, top to bottom, tabbed or stacked
   (`gy_tile_arrange`); a stack whose tabs don't fit shows a » that lists them all (Alt+Shift+T).
   Up to 64 tiles, 16 tabs a stack, names up to 63 bytes.
@@ -62,7 +65,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
   arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
   automatic ones (`GY_ARR_MASTER`, `GRID`, `SPIRAL`, `CENTRED`, `MONOCLE`): master and stack, a grid,
-  a spiral, a centred master and one tile at a time (Alt+T steps it). Alt+Enter (`master`) makes the
+  a spiral, a centred master and one tile at a time (Alt+Shift+N steps it). Alt+Enter (`master`) makes the
   focused tile the master, Alt+Period / Alt+Comma (`master_more`, `master_less`) add or remove one,
   Alt+= / Alt+- step the master area by 5 %, the flip key mirrors it, and the gap beside the master
   drags (a double-click puts 55 % back); `gy_tile_master` sets them from code. A tile locked with
@@ -87,8 +90,8 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   ![Locked side panel with a padlock](docs/img/tiles-locked.png)
 
 - **The user's own locks and layout undo (`#define GUICY_TILING_FULL`):** with GUICY_TILING_FULL the
-  user may add locks of their own (`gy_allow_user_lock(1)`); they never weaken yours. Alt+L (default)
-  pins the focused tile: it can't be moved, resized, closed or stacked onto until Alt+L again, and its
+  user may add locks of their own (`gy_allow_user_lock(1)`); they never weaken yours. Alt+Shift+L (default)
+  pins the focused tile: it can't be moved, resized, closed or stacked onto until Alt+Shift+L again, and its
   title shows a green padlock. Every layout change the user makes can be stepped back with
   Alt+Backspace (default; 16 steps). A right-click on a tile's title opens a menu: Lock or Unlock,
   Close, Undo layout. Rows your locks forbid are greyed and say Locked by the app. Both keys can be

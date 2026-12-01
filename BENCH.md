@@ -165,8 +165,8 @@ What the scripted tests prove (all hidden, offscreen):
 - `v1_combo_pick`: a pick changes the value, a click outside closes the list without changing it.
 - **`v1_popup_trap`** (Master Control's case from pixelhunter): open and close a combo (by Esc, by a click outside, by a pick), a tooltip, a context menu (by a click outside, and by an item), and the app's own popup (by Esc). Afterwards typing into an edit box arrives ("ok"), and the app's own key arrives.
 - `tile_layout`: four tiles fill the window, the focused one outlined.
-- `tile_keys`: Alt+Right moves the focus, Alt+Shift+Left swaps, Alt+F flips, Alt+Plus grows; the app's D key still arrives, and no tile key reaches the app.
-- `tile_zoom`: Alt+Z fills the window with one tile.
+- `tile_keys`: Alt+Right moves the focus, Alt+Shift+Left swaps, Alt+Shift+F flips (Alt+F before W2a.0), Alt+Plus grows; the app's D key still arrives, and no tile key reaches the app.
+- `tile_zoom`: Alt+Shift+Z (Alt+Z before W2a.0) fills the window with one tile.
 - `tile_stack`: dragging Log's title onto the middle of Picker stacks them as tabs.
 - `tile_restore`: the saved line loads in a new context and saves back the same. A tile the app no longer has is dropped.
 - `tile_online`: a tile the app opens by itself joins the layout without taking the keys.
@@ -2238,3 +2238,46 @@ nooverlay test exes: gytest_noovl 236, gytest_full_noovl 293, 0 failed. g1check 
 showcase stack; Guide in its locked place; the chips and the new key text), +w5 (the Find window, the locked
 Note and the Delete dialog over the scrim) and +t1 (Draft's title held over Outline's left zone, the tinted
 preview, Sources' line "Ctrl+Alt+Shift+arrows"). No golden failed, so no picture changed in the merge.
+
+## W2a.0: the moved default tile keys (plans/w2.md 3.4a, Master Control's wave C change 21, 2026-12-01)
+
+Branch wave-c/w2a0, cut from main 337ac31. The rule (Q25 c): a menu letter is Alt+letter, so no default tile
+key is a plain Alt+letter (Alt with no Ctrl or Shift, A..Z). Five defaults in `gy__tkey_def` move:
+
+| action (ini name) | build | old default | new default |
+|---|---|---|---|
+| `flip` | all | Alt+F | Alt+Shift+F |
+| `zoom` | all | Alt+Z | Alt+Shift+Z |
+| `close` | all | Alt+W | Alt+Shift+X |
+| `next_tab` | all | Alt+T | Alt+Shift+N |
+| `lock` | full | Alt+L | Alt+Shift+L |
+
+**Clashes.** 3.4a decides them: close takes X ("close" mark), not W, because Alt+Shift+W is T5's `reopen`;
+next_tab takes N ("next"), not T, because Alt+Shift+T is G2's `tab_menu`. Alt+Shift+F, Z, X, N and L are used
+by no default and no plan (Alt+Shift+M `move`, E `equal`, T `tab_menu` stay; T5's A and W, T3's P and 1..9,
+T4's Alt+F1/F2/F5 and their Shift forms stay free) and are none of `t2_keys_reserved`'s Windows chords. So no
+planned key moved: plans/t5.md only had its "Alt+W's opposite" wording and its l1_fuzz note brought up to date;
+t3.md and t4.md are unchanged (T3's `pin` was already Alt+Shift+P, T5's `attention` Alt+Shift+A). T6's Alt+R,
+O, Y still wait for T6 to take Alt+Shift (w2.md 3.4a's second table).
+
+**Old ini lines** keep what they say (`gy_tile_keys_load` is unchanged): a line saved before holds
+`flip=Alt+F;zoom=Alt+Z;close=Alt+W;next_tab=Alt+T`, and those keys work as before; a line without the names
+gets the new defaults.
+
+**Tests.** Every test, bench and helper that pressed one of the five old chords as a tile key now presses the
+binding (`gy__c.tkeys[GY__TA_*]`) through `key_tk` / `hold_tk` (v1_tests.inc), `fu_tk`, `t2_tk`, `oe_tk`, `wf_tk`
+(full's windowed test posts Alt+Shift+L as real messages) and `t1_ka`: 67 press sites in tests/*.inc, 3 app-side
+counters of g2, t2 and w5 (they read the bound key), and gystress's flip and zoom rows (`hold_tk`; `keyup_all`
+lets Shift go too; the row is "layout change (Alt+Shift+F flip)"). The four fuzz key tables (`t_l1_fuzz`,
+`oe_l1_fuzz`, `t_g2_lock_fuzz`, `t_full_fuzz`) gain 'X' and 'N' (12 keys, `% 12`), 'W' and 'T' stay (t5.md's note).
+Kept on purpose: t1's `gy_tile_keys_load("flip=Alt+F;")` (an old line), `w_sysmenu_alt_space`'s posted Alt+T (now a
+plain Alt+letter that is no tile key: it still never reaches DefWindowProc), and `w2_default_keys`' own literal
+old and new chords. `t2_keys_reserved` now also fails on a plain Alt+letter default, in every build line. New row
+`w2_default_keys` (counts only): the four new keys in the line (and lock in full), no plain Alt+letter and no
+shared key in `gy__tkey_def`, Alt+F/Z/W/T change no line and reach the app, Alt+Shift+F flips, Alt+Shift+Z zooms
+and unzooms, Alt+Shift+X closes, Alt+Shift+N steps a 2-tab stack, an old line keeps its keys and its Alt+F flips,
+a line without the names keeps the new defaults. No golden changed (every fuzz golden byte-equal).
+
+**demo.c:** the Guide's key lines name the new keys (split over more lines so none is cut at the Guide's
+width; looked at with `--shot` 1000 x 2400). Counts and times: `work\w2a0\matrix.txt` (default 257, full 314,
+one row more than 337ac31 each).
