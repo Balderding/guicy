@@ -149,3 +149,5 @@ Each spec builds its stated default unless the user picks otherwise.
 45. (w6, 2026-11-30) Should tiles drag between windows? **MCP pick:** not in W6.
 46. (w6, 2026-11-30) What if P is still over 3 % after hoisting? **MCP pick:** default AND full shipping must both be within 3 % on every scene, or W6 stops and reports.
 47. (w6, 2026-11-30) Memory per extra window? **MCP pick:** accept it, report it in BENCH, no cap.
+48. (w2, 2026-12-01) Should Shift+F10 / the Apps key open a right-click menu? **MCP pick:** yes, wherever one exists (title menu, row menus, GY_FIELD_MENU fields), with a test.
+49. (w2/t6, 2026-12-01) The other W2 and T6 defaults? **MCP pick:** they all stand. T6's ring-copy removal must keep t4_save_load and the old-line round trip byte for byte.
