@@ -1918,3 +1918,43 @@ The 0-overlay hover cost is main's within the run-to-run noise BENCH already rec
   the card / title drawing folded with the tile title code would cut more.
 - G1: its GPU path must size its layer handling by `GY__LAYERS` (40 now).
 - The windowed run: both halves well under 270 s (matrix.txt).
+
+### Merge into main (merge/w5, 2026-11-30)
+
+Merged over main 7ed2748 (speed, G2, full, P1, W3, G1, W1, T1). The T1 joins (W5 core lands second):
+- `WM_CAPTURECHANGED`: T1's text (`own_release`, the button-up first) with both `gy__drop_cancel()` and
+  `gy__ovl_cancel()`; `WM_KILLFOCUS` runs both too.
+- `gy_modal_open` ends a title drag by `gy__drop_cancel()` (td.tile -1, td.on 0; the move mode and full's
+  Alt+right-drag too). T1 pushes an undo step only when a drop lands, so a cancelled drag pushes nothing
+  (`w5_modal_cancels` checks the drag was on, is off after the open, and full's undo ring is unchanged).
+- T1's zone tests (guide squares, full's edge strips, the middle box), the drop target, full's Alt+press /
+  Alt+right-press on a body and the divider menu's right-click go through `gy__hit_ok`: `w5_cover_hit`
+  fails without it (a tab released over the window changed the line, 11 tint instances).
+- T1's two tint sites drew on the literal layer 2, which is a window layer now: they draw on
+  `GY__LAY_TIP` and go back to the layer they found (no picture changes; the layer grep finds none).
+- `GY__TA_MOVE` then `GY__TA_WINDOW_FOCUS`, then full's block (Alt+Shift+M, Alt+F3; full's Alt+Shift+E);
+  in T1's move mode the zoom and window keys do not run (they are the mode's other keys).
+- Id kinds: T1's assert plus two more: full's 0x6220 below `GY__K_ODRAG` 0x6230, and W5 core's block
+  ending at or below T4's 0x6238. No clash.
+- `gy__move_matters`: `GY__DRAG_HELD()` and the `odrag >= 0` line, both. `tdrag`: 0 uses left.
+- G1 needed no change: its GPU path draws the shared `ord` list (sorted by `GY__LAYERS` in gy__render),
+  the shader reads no layer, and g1_tests' references count `GY__LAYERS + 1`. `gytest_gpu --gpu` draws
+  every w5 off-screen row (windows, modals, scrim, HC, 125 %, 200 %) on the GPU against the CPU.
+- W5's speed scenes `sdw_*` are `sw5_*` (W1 has `sdw_ui`); W5's second `own_release` member is gone.
+- The demo's Windows page is page 6 (after Drop zones), `--shot ... +w5`.
+
+Looked at (merge, 2026-11-30), from `gytest --shots` and `--old-theme --shots`:
+- w5_window_basic (default): the Find window (title, x, the What edit with "needle", Next / Done) over
+  Picker and Settings, shadowed, nothing cut; Picker's green focus edge under it.
+- w5_modal (default): the whole window dimmed, "Delete?" centred with its gold title, the Name edit focused
+  (green ring, "picture.png" selected), Cancel and a green OK; the Delete... button under the scrim.
+- w5_hc (default): high contrast: grey scrim, the Find window and the dialog outlined in black, OK blue,
+  no shadows; readable.
+- w5_125 (default): the same window and dialog at 125 %, sharp text, nothing overlapping or cut.
+- w5_200 (default): at 200 %, the same, every edge and text crisp.
+- w5_window_basic (old theme): the same window in the teal-era greys, teal focus edge on Picker.
+- w5_modal (old theme): the same dialog, teal OK and teal focus ring on the edit.
+- w5_hc (old theme): equal to the default one (high contrast takes the system colours), as its hash says.
+- w5_125 (old theme): the 125 % scene with the teal OK; nothing cut.
+- w5_200 (old theme): the 200 % scene with the teal OK; nothing cut.
+None looked wrong; no line re-baselined.
