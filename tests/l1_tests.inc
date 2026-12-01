@@ -180,6 +180,65 @@ static int t_l1_too_small(void) {
     return ok;
 }
 
+/* the zoom settles: Pad (MOVE), Fix (SIZE 200), A and B at 900 x 500 x 1.5 once swung 80 / 85 % on
+   every frame (the need rounds differently at the two zooms). Ten quiet frames: the zoom is the same on
+   frames 3-10 and no frame after the 2nd asks for a pass. Then a sweep of window sizes: each settles in
+   3 frames (the next 3 keep the zoom and ask nothing); the whole grid with --long, every 7th width quick,
+   on the AVX2 pass only */
+static const char *zs_names[4] = { "Pad", "Fix", "A", "B" };
+static void zs_scene(void) {
+    int i;
+    gy_begin();
+    for (i = 0; i < 4; i++) if (gy_tile(zs_names[i])) gy_text("tile %s", zs_names[i]);
+    gy_end();
+}
+static int zs_open(int w, int h) {
+    gy_shutdown();
+    if (!open_at(w, h)) return 0;
+    gy_scale_set(1.5f);
+    gy_input_mouse(-100, -100);
+    if (!gy_tiles_load("gy2:v1:H0.300,0.300,0.200([Pad],[Fix],[A],[B])")) { LOG("did not load: %s; ", gy_last_error()); return 0; }
+    gy_tile_rule("Pad", (gy_rule){ .lock = GY_LOCK_MOVE });
+    gy_tile_rule("Fix", (gy_rule){ .w = 200, .lock = GY_LOCK_SIZE });
+    return 1;
+}
+static float zs_fit(void) { return gy__c.fitz > 0 ? gy__c.fitz : 1; }
+static int t_l1_zoom_settles(void) {
+    float z[11], zmin = 1, zmax = 0;
+    char seq[160];
+    int i, at = 0, asked = 0, w, h, bad = 0, n = 0, slow = 0, step = g_long ? 1 : 7;
+    if (g_isa == GY_ISA_AVX2) {                /* the sweep has no pixels: once, on the first kernel, before the scene all three draw */
+        if (!zs_open(600, 400)) return 0;
+        for (h = 400; h <= 900; h += 10) {
+            for (w = 600; w <= 1400; w += step) {
+                float z3;
+                int k, ok = 1;
+                gy_offscreen(w, h);
+                for (k = 0; k < 3; k++) { gy__c.passes = 0; zs_scene(); }
+                z3 = zs_fit();
+                for (k = 0; k < 3; k++) { gy__c.passes = 0; zs_scene(); if (zs_fit() != z3 || gy__c.passes || gy__c.fit_want != gy__c.fitz) ok = 0; }
+                n++;
+                if (!ok) { if (slow < 4) LOG("%dx%d: no rest after 3 frames (zoom %.0f -> %.0f %%); ", w, h, (double)(z3 * 100), (double)(zs_fit() * 100)); slow++; }
+                if (z3 < zmin) zmin = z3;
+                if (z3 > zmax) zmax = z3;
+            }
+        }
+        if (slow) LOG("sweep: %d of %d sizes did not settle in 3 frames; ", slow, n);
+        else LOG("sweep (%s): %d sizes 600-1400 x 400-900, each at rest after 3 frames, zoom %.0f-%.0f %%; ", g_long ? "every px" : "every 7th px", n, (double)(zmin * 100), (double)(zmax * 100));
+    }
+    if (!zs_open(900, 500)) return 0;
+    for (i = 1; i <= 10; i++) {
+        gy__c.passes = 0; zs_scene();
+        z[i] = zs_fit();
+        at += snprintf(seq + at, sizeof seq - (size_t)at, "%s%.0f", i > 1 ? "," : "", (double)(z[i] * 100));
+        if (i > 2 && (gy__c.passes || gy__c.fit_want != gy__c.fitz)) asked++;
+    }
+    for (i = 4; i <= 10; i++) if (z[i] != z[3]) bad = 1;
+    if (bad || asked) { LOG("900x500 x1.5: zoom by frame %s %%, %d of frames 3-10 asked for a pass; ", seq, asked); return 0; }
+    LOG("900x500 x1.5: zoom %.0f %% from frame 3 on (%s), give-way %.2f, no pass asked; ", (double)(z[3] * 100), seq, (double)gy__c.giveway);
+    return !slow;
+}
+
 /* a locked gy_split divider: no drag, no double-click reset */
 static float sp_pos;
 static void sp_scene(void) { gy_begin(); gy_split("pane", GY_H | GY_SPLIT_LOCK, &sp_pos, 200); gy_text("left"); gy_pane(); gy_text("right"); gy_split_end(); gy_end(); }
