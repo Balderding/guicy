@@ -52,9 +52,9 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
   Alt+Ctrl+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
   Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
-- **Layout types (new in T2):** Alt+Space (key name `layout`) gives the focused tile's container the
-  next arrangement, Alt+Shift+Space (`layout_back`) the one before; arrangements the locks refuse are
-  skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
+- **Layout types (new in T2):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
+  tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
+  arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
   automatic ones (`GY_ARR_MASTER`, `GRID`, `SPIRAL`, `CENTRED`, `MONOCLE`): master and stack, a grid,
   a spiral, a centred master and one tile at a time (Alt+T steps it). Alt+Enter (`master`) makes the
   focused tile the master, Alt+Period / Alt+Comma (`master_more`, `master_less`) add or remove one,
@@ -62,13 +62,15 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   drags (a double-click puts 55 % back); `gy_tile_master` sets them from code. A tile locked with
   MOVE, SIZE or TABS keeps its exact place and size in every arrangement (a SIZE lock also keeps the
   tile's place when the arrangement changes); a change that would move it is refused, which can make
-  Alt+Space skip the automatic arrangements for such a tile. When the window is too small, the free
+  the layout key skip the automatic arrangements for such a tile. When the window is too small, the free
   tiles are drawn as tabs until it grows again. `gy_tile_count_rules` picks an arrangement by the tile
   count ("3 or more: master and stack"); a container with rules gathers the tiles opened into it, and
   a user's own change turns its rules off until the layout reset. A line saved by the full build loads
-  in any build (the default build lays an automatic container out side by side and keeps it). Alt+Space
-  and Alt+Enter are common app keys: list them in `gy_keys_owned` and the tile key turns off with a
-  banner. Give `gy_tile_keys_save` 1024 bytes; the `,` and `.` keys are named Comma and Period there.
+  in any build (the default build lays an automatic container out side by side and keeps it). Alt+Enter
+  is a common app key (full screen): list it in `gy_keys_owned` and the tile key turns off with a banner.
+  No default key is one Windows keeps (Alt+F4, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Esc, F10, the Win keys):
+  Alt+Space always opens the window's own menu (Move, Size, Minimize, Close), as in any program.
+  Give `gy_tile_keys_save` 1024 bytes; the `,` and `.` keys are named Comma and Period there.
 - **Developer locks:** a rule pins a tile to a side of the window at a fixed size, and locks can stop
   the user moving, resizing, closing or stacking it. A lock can't be undone by the user: not by key,
   click or a hand-edited saved line. Only a window too small for the locked sizes, even after GUICy

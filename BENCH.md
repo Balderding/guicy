@@ -1125,7 +1125,8 @@ log line; two 19 kB tree copies, two line saves, two layouts of a 4-tile tree). 
 
 ### What was built (branch wave-b/t2, cut from wave-b/t1 d08542f)
 
-- **Every build:** Alt+Space (`layout`) and Alt+Shift+Space (`layout_back`) step the focused tile's container
+- **Every build:** Alt+Shift+Period (`layout`) and Alt+Shift+Comma (`layout_back`; Alt+Space and
+  Alt+Shift+Space until the key review below) step the focused tile's container
   through the arrangements the build has (H, V, TABBED, STACKED; full: also the five below), skipping the ones the
   gate refuses; `gy_tile_layouts(mask)` picks them (fewer than 2: the keys are the app's). The gate
   `gy__may_arrange` (with `gy__psnap`, `gy__pin_snap` / `_same` / `_restore`) replaces G2's `gy__may(p, MOVE | SIZE)`
@@ -1188,7 +1189,8 @@ The default key line is 365 bytes in the default build.
 | `--windowed` | 13, 0 failed, 195 s | 15 (+ `w_t2_idle`), 0 failed, 246 s |
 | `--long` | | 218, 0 failed, 1,616 s |
 
-(The final matrix, on the last commit with a clean tree, is in `work\t2\matrix.txt`.) `--windowed` stays under
+(The final matrix, on the last commit with a clean tree, is in `work\t2\matrix.txt`; after the key review
+below the counts are 2 more in every off-screen run and 1 more under `--windowed`, in `work\t2\keyfix_matrix.txt`.) `--windowed` stays under
 270 s, so it is not split. New rows, both builds: t2_mask, t2_line, t2_keys_owned, t2_keys_line, t2_old; default
 only: t2_cycle_default; full only: t2_pure, t2_master, t2_grid, t2_spiral, t2_centred, t2_monocle, t2_one,
 t2_cycle, t2_master_keys, t2_master_drag, t2_flip, t2_locked, t2_locked_fuzz, t2_fallback, t2_count_rules,
@@ -1222,7 +1224,7 @@ second "Locked: Pad"; make-master past Side keeps its path, rect and the shares;
 t2_locked_fuzz (10,000 events `--long`, 1,000 quick, 4 seeds): gy__tn_check 0, the focus net 0, Side at
 `200 x scale x giveway` on the left, its path kept, the gate's restored copy equals a fresh layout, the line round
 trips. t2_count_rules: a refused rule runs the gate once per resize and lock change, never on 100 mouse moves.
-Speed's audits walk two T2 scenes (MASTER with a pinned Side; the GRID fallback) with Alt+Space every 50 moves
+Speed's audits walk two T2 scenes (MASTER with a pinned Side; the GRID fallback) with the layout key every 50 moves
 and title presses: 0 mismatches quick and `--long`; moves skipped 96-97 %.
 
 **Timing (t2_bench, one forced frame of 64 tiles, offscreen 1540 x 950, AVX2):** H 68 us, MASTER 30 us, MONOCLE
@@ -1259,6 +1261,64 @@ about 8 a frame as 2.5 predicts): +0.3 ms a resize frame.
   T1, outside T4 18-21, T5 30-38, T3 40-49).
 - `build\demo_full.exe` equals `demo.exe` (demo.c sets GUICY_TILING_FULL itself, now behind `#ifndef`).
 - Section 8 (where the five live) is undecided: the spec's default, option A (GUICY_TILING_FULL only), is built.
+
+### Key review (2026-11-30)
+
+Master Control found that T2's `layout` default, Alt+Space, is Windows' own key for a window's menu (Move, Size,
+Minimize, Close), and that GUICy's window procedure took every WM_SYSKEYDOWN but Alt+F4 and every WM_SYSCHAR, so
+Alt+Space never opened that menu in a GUICy window. Both are fixed; the tests came first and failed on 7eb4c5c
+(`work\t2\keyfix_before.txt`).
+
+- **New keys:** `layout` = Alt+Shift+Period (the > key), `layout_back` = Alt+Shift+Comma (the < key), in
+  `gy__tkey_def`. One chord each, a forward / back pair on two keys side by side on every keyboard layout, beside
+  the full build's Alt+Period / Alt+Comma (`master_more` / `master_less`), which differ by Shift. Not letters, so
+  W2 3.4a's move of plain Alt+letter keys to Alt+Shift+letter can reach neither. Typed text gets no `>` or `<`:
+  the WM_SYSCHAR of an Alt chord is still taken.
+- **The window procedure (`gy__handle`):** WM_SYSKEYDOWN VK_SPACE is not taken (as Alt+F4 already was), so it
+  goes to DefWindowProc; WM_SYSCHAR ' ' is not taken, so DefWindowProc sends WM_SYSCOMMAND SC_KEYMENU and the
+  window menu opens. WM_ENTERMENULOOP / WM_EXITMENULOOP clear the held keys (the menu's loop eats Alt's key up;
+  without this Alt stayed held after the menu: `w_sysmenu_alt_space` failed with "mods 4"). Everything else is as
+  before: bare Alt and F10 are GUICy keys (fed to `gy_input_key`, F10 readable with `gy_key_pressed`) and never
+  enter Windows' menu mode (no WM_SYSKEYUP reaches DefWindowProc, so no SC_KEYMENU); Alt+letter tile keys work
+  and do not beep (their WM_SYSCHAR is still taken, and that is the beep's path). An app with `gy_attach` gets 0
+  from `gy_event` for these two messages and passes them to its own DefWindowProc.
+- **Tests (both builds):** `t2_keys_reserved` (every default in `gy__tkey_def` and the seven zoom keys against 14
+  reserved chords and the Win / Apps keys), `t2_cycle_key` (Alt+Space and Alt+Shift+Space leave the layout;
+  Alt+Shift+Period gives V, Alt+Shift+Comma H), `w_sysmenu_alt_space` (windowed, on gytest's own desktop, the
+  window procedure wrapped: a posted Alt+Space gives SC_KEYMENU, the menu loop and WM_INITMENUPOPUP of the window
+  menu; two posted Esc presses close it, as in any program, and the 1 s safety timer never fires; no key is held
+  after, the layout line is unchanged; then bare Alt, F10, Alt+T and the layout key through the messages give no
+  SC_KEYMENU and no menu loop, and the layout key gives V). The older T2 rows, speed's walk (Alt, Shift, Period)
+  and the demo's text use the new keys. No picture changed, so no golden line moved.
+
+**The reserved-key check.** Reserved: Alt+F4, Alt+Tab, Alt+Shift+Tab, Alt+Esc, Alt+Shift+Esc, Alt+Space,
+Alt+Shift+Space (DefWindowProc opens the window menu for WM_SYSCHAR ' ' with Shift too), Ctrl+Esc,
+Ctrl+Shift+Esc, F10, Shift+F10, PrintScreen, Alt+PrintScreen, Ctrl+Alt+Del, Win+anything (and the Apps key);
+Alt+Enter is noted, not reserved.
+
+| key | action | from | status |
+|---|---|---|---|
+| Alt+Left / Right / Up / Down | focus_* | main | ok (Alt+Left is a browser's Back: an app key) |
+| Alt+Shift+arrows | swap_* | main | ok |
+| Alt+Plus / Alt+Minus | grow / shrink | main | ok (Alt+Minus opens a child window's menu only in MDI programs) |
+| Alt+F, Alt+Z, Alt+W, Alt+T | flip, zoom, close, next_tab | main | ok (menu mnemonics need a menu bar; W2 moves them) |
+| Alt+Shift+Backspace | reset | main | ok |
+| Alt+Shift+T | tab_menu | main | ok |
+| Alt+Shift+M | move | T1 | ok |
+| Alt+Space -> **Alt+Shift+Period** | layout | T2 | moved: Alt+Space is the window menu |
+| Alt+Shift+Space -> **Alt+Shift+Comma** | layout_back | T2 | moved: the window menu too |
+| Alt+L, Alt+Backspace | lock, undo | full | ok |
+| Alt+Shift+E | equal | T1 full | ok |
+| Alt+Ctrl+arrows | presel_* | T1 full | ok for Windows (some Intel graphics drivers rotated the screen on them; noted, not moved) |
+| Alt+Enter | master | T2 full | ok, noted: a common app full-screen key (and the console's), not Windows' for a GUI window; `gy_keys_owned` gives it to the app |
+| Alt+Period / Alt+Comma | master_more / master_less | T2 full | ok |
+| Alt+F3 | window_focus | W5 core (wt-mw5, read only) | ok |
+| Ctrl+Plus, Ctrl+numpad +, Ctrl+Minus, Ctrl+numpad -, Ctrl+0, Ctrl+numpad 0, Ctrl+wheel | zoom | main | ok |
+
+Alt+Shift alone is Windows' default input-language switch; like main's Alt+Shift+arrows and T1's Alt+Shift+M, a
+chord with a third key does not switch. Clashes: the new keys equal no other default (main, T1, T2, full), none of
+W5 core's (Alt+F3), and W1 adds no keys; w3's keys are Ctrl keys (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+A,
+Ctrl+Tab), none with Alt. `t_tile_clash` and `t2_keys_reserved` pass in both builds.
 
 ### Open follow-ups
 
