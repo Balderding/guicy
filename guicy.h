@@ -1475,6 +1475,13 @@ typedef struct gy__tb {
 
 /* --- W4: the pickers' state (plans/w4.md 2.1): one popup is open and one edit box has the keys, so one
    block serves every picker. A member pk of the context */
+typedef struct gy__cimg {                      /* a colour body's three images and what they show */
+    int img_sv, img_hue, img_alpha;            /* image ids (0: not made) */
+    int sv_px, bar_px, alpha_px;               /* the sizes they were made for (device px) */
+    double sv_h;                               /* the hue the SV image shows */
+    uint32_t alpha_rgb;                        /* the RGB the alpha image shows */
+    gy_color alpha_c0, alpha_c1;               /* its checker's two theme colours */
+} gy__cimg;
 typedef struct gy__pk {
     uint32_t id;                               /* the picker whose popup is open (== popup_id while open), 0: none */
     int kind;                                  /* GY__PK_* */
@@ -1495,11 +1502,8 @@ typedef struct gy__pk {
     int *match;                                /* the matching item numbers, in shown order (HeapAlloc, grows) */
     int nmatch, cap_match, mn;                 /* matches, buffer size, the n they were made for */
     int hlrow;                                 /* find, font: the highlighted row (index into the matches), -1 none */
-    int img_sv, img_hue, img_alpha;            /* the colour images (0: not made) */
-    int sv_px, bar_px, alpha_px;               /* the sizes they were made for (device px) */
-    double sv_h;                               /* the hue the SV image shows */
-    uint32_t alpha_rgb;                        /* the RGB the alpha image shows */
-    gy_color alpha_c0, alpha_c1;               /* its checker's two theme colours */
+    gy__cimg ci;                               /* the colour popup's images */
+    struct { uint32_t id; int seen; gy__cimg ci; } inl[4];   /* inline colour bodies' own images (the 4 drawn last) */
     int img_err;                               /* the image table was full: said once until the next open */
     const uint32_t *sw; int nsw;               /* gy_color_swatches for the next picker */
     int swhl;                                  /* the highlighted swatch */
@@ -10527,8 +10531,7 @@ static int gy__img_sized(int *img, int w, int h) {   /* 1: (re)made now; 0: as i
 }
 /* the three colour images, made again only when a size, the hue, the RGB or the checker's colours
    changed; each new content bumps that image's generation once */
-static int gy__color_images(int S, int B, double h, uint32_t rgb, int alpha) {
-    gy__pk *p = &gy__c.pk;
+static int gy__color_images(gy__cimg *p, int S, int B, double h, uint32_t rgb, int alpha) {
     int x, y, k, ok = 1;
     uint32_t *px;
     k = gy__img_sized(&p->img_sv, S, S);
@@ -10566,10 +10569,24 @@ static int gy__color_images(int S, int B, double h, uint32_t rgb, int alpha) {
             p->alpha_rgb = rgb; p->alpha_c0 = GY__T.field; p->alpha_c1 = GY__T.panel; p->alpha_px = S;
         }
     }
-    if (!ok && !p->img_err) { p->img_err = 1; gy__set_error("gy_color_pick", "the image table is full: the gradients are not drawn"); }
+    if (!ok && !gy__c.pk.img_err) { gy__c.pk.img_err = 1; gy__set_error("gy_color_pick", "the image table is full: the gradients are not drawn"); }
     return ok;
 }
 
+/* an inline colour body's own images (so a popup open beside it shows its own hue): the slot of id, or
+   the one drawn longest ago, whose images go */
+static gy__cimg *gy__pk_inl(uint32_t id) {
+    gy__pk *p = &gy__c.pk;
+    int i, o = 0;
+    for (i = 0; i < 4; i++) if (p->inl[i].id == id) { p->inl[i].seen = gy__c.frames; return &p->inl[i].ci; }
+    for (i = 1; i < 4; i++) if (p->inl[i].seen < p->inl[o].seen) o = i;
+    if (p->inl[o].ci.img_sv) gy_image_free(p->inl[o].ci.img_sv);
+    if (p->inl[o].ci.img_hue) gy_image_free(p->inl[o].ci.img_hue);
+    if (p->inl[o].ci.img_alpha) gy_image_free(p->inl[o].ci.img_alpha);
+    gy__memset(&p->inl[o], 0, sizeof p->inl[o]);
+    p->inl[o].id = id; p->inl[o].seen = gy__c.frames;
+    return &p->inl[o].ci;
+}
 /* a swatch: the colour over a 2 x 2 checker of field / panel (when not opaque), a 1-line border */
 static void gy__swatch(gy__ir r, uint32_t argb, gy_color border) {
     if ((argb >> 24) < 255) {
@@ -10673,7 +10690,7 @@ static int gy__ckeys(gy__st *st, uint32_t *argb, int part, int flags, const uint
 /* the body: SV square, bars, hex field, value text, swatches; the mouse (drags, swatch clicks). Keys are
    the caller's (gy__ckeys). popup 1: inside the open popup (the hex part claims the keys while pk.part is
    on it); 0: inline (each part a Tab stop) */
-static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t *argb, int flags, const uint32_t *sw, int popup, int hexpart) {
+static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t *argb, int flags, const uint32_t *sw, int popup, int hexpart, gy__cimg *ci) {
     gy__pk *p = &gy__c.pk;
     int ret = 0, imgs, alpha = flags & GY_COLOR_ALPHA, S = L->S, i, pid = 0;
     uint32_t hid = GY__PK_HID(id), rgb;
@@ -10705,9 +10722,9 @@ static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t 
         }
     }
     rgb = *argb & 0xFFFFFF;
-    imgs = gy__color_images(S, L->B, (double)st->f0, rgb, alpha);
+    imgs = gy__color_images(ci, S, L->B, (double)st->f0, rgb, alpha);
     /* draw: the images (made at the rect's device size: 1:1, nearest), the markers */
-    if (imgs) { gy__imagexy(p->img_sv, L->sv, 0); gy__imagexy(p->img_hue, L->hue, 0); if (alpha) gy__imagexy(p->img_alpha, L->al, 0); }
+    if (imgs) { gy__imagexy(ci->img_sv, L->sv, 0); gy__imagexy(ci->img_hue, L->hue, 0); if (alpha) gy__imagexy(ci->img_alpha, L->al, 0); }
     else { gy__rectf(L->sv, GY_RGB(rgb >> 16, (rgb >> 8) & 255, rgb & 255), 0); gy__rectf(L->hue, GY__T.field, 0); if (alpha) gy__rectf(L->al, GY__T.field, 0); }
     {   float rr = (float)gy__px(0.45f), cx = (float)L->sv.x + (float)st->f1 * (float)(S - 1) + 0.5f, cy = (float)L->sv.y + (1.0f - (float)st->f2) * (float)(S - 1) + 0.5f;
         int mh = gy__px(0.3f), my;
@@ -10839,7 +10856,7 @@ int gy_color_pick(const char *label, uint32_t *argb, int flags) {
             }
             ret |= GY_PICK_DONE; gy__c.focus = 0; gy__ask(1);
         }
-        ret |= gy__color_body(id, &L, st, argb, flags, sw, 0, 0);
+        ret |= gy__color_body(id, &L, st, argb, flags, sw, 0, 0, gy__pk_inl(id));
         gy__c.last = b; gy__c.last_id = id;
         return ret;
     }
@@ -10906,7 +10923,7 @@ int gy_color_pick(const char *label, uint32_t *argb, int flags) {
             (void)gy__pk_tab();
             part = pl[gy__clampi(p->part, 0, np - 1)];
             if (part != 3) ret |= gy__ckeys(st, argb, part, flags, sw, nsw, 0);
-            ret |= gy__color_body(id, &L, st, argb, flags, sw, 1, part == 3);
+            ret |= gy__color_body(id, &L, st, argb, flags, sw, 1, part == 3, &p->ci);
             gy__popup_lay_end();
         }
     }

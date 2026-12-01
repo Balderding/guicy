@@ -1477,7 +1477,7 @@ static int t_g1_w4_color(void) {
     ok = g1_compare_run("the colour popup, 20 hue-drag frames", g1w4_scene, 26, 640, 420, GY_RENDER_GPU);
     LOG("uploads during the hue drag: %lld bytes in %lld frames (%lld a frame; the SV image is %d x %d x 4 = %d bytes); ",
         (long long)(gy__c.g1.t_img_up - g1w4_up0), (long long)g1w4_frames, (long long)(g1w4_frames ? (gy__c.g1.t_img_up - g1w4_up0) / g1w4_frames : 0),
-        gy__c.pk.sv_px, gy__c.pk.sv_px, gy__c.pk.sv_px * gy__c.pk.sv_px * 4);
+        gy__c.pk.ci.sv_px, gy__c.pk.ci.sv_px, gy__c.pk.ci.sv_px * gy__c.pk.ci.sv_px * 4);
     w4_os_off();
     return g1_done(ok);
 }

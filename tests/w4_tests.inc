@@ -203,13 +203,13 @@ static int w4_color_open_run(int flags) {
     CHECK(pr.x >= 0 && pr.y >= 0 && pr.x + pr.w <= 640 && pr.y + pr.h <= 420, "the popup %d,%d %dx%d is not inside the window", pr.x, pr.y, pr.w, pr.h);
     w4_color_lay(&L, flags, 0);
     S = L.S;
-    CHECK(gy__c.pk.img_sv && gy__c.pk.img_hue && (!(flags & GY_COLOR_ALPHA) == !gy__c.pk.img_alpha), "images: sv %d hue %d alpha %d", gy__c.pk.img_sv, gy__c.pk.img_hue, gy__c.pk.img_alpha);
-    px = gy__c.img[gy__c.pk.img_sv].px;
-    CHECK(gy__c.img[gy__c.pk.img_sv].w == S && px[0] == 0xFFFFFFFFu, "SV (0,0) is %08x (size %d, want %d)", px[0], gy__c.img[gy__c.pk.img_sv].w, S);
+    CHECK(gy__c.pk.ci.img_sv && gy__c.pk.ci.img_hue && (!(flags & GY_COLOR_ALPHA) == !gy__c.pk.ci.img_alpha), "images: sv %d hue %d alpha %d", gy__c.pk.ci.img_sv, gy__c.pk.ci.img_hue, gy__c.pk.ci.img_alpha);
+    px = gy__c.img[gy__c.pk.ci.img_sv].px;
+    CHECK(gy__c.img[gy__c.pk.ci.img_sv].w == S && px[0] == 0xFFFFFFFFu, "SV (0,0) is %08x (size %d, want %d)", px[0], gy__c.img[gy__c.pk.ci.img_sv].w, S);
     CHECK((px[S - 1] & 0xFFFFFF) == gy__hsv_u((double)gy__state(w4_id("Colour"))->f0, 1, 1), "SV (s-1,0) is not the hue's full colour");
     for (x = 0; x < S; x++) if (px[(S - 1) * S + x] != 0xFF000000u) ok = 0;
     CHECK(ok, "SV's last row is not all black");
-    px = gy__c.img[gy__c.pk.img_hue].px;
+    px = gy__c.img[gy__c.pk.ci.img_hue].px;
     CHECK(px[0] == 0xFFFF0000u && px[(S - 1) * L.B] == 0xFFFF0000u, "hue rows 0 and s-1: %08x %08x", px[0], px[(S - 1) * L.B]);
     LOG("popup %d,%d %dx%d, SV %d px, bar %d px; ", pr.x, pr.y, pr.w, pr.h, S, L.B);
     return 1;
@@ -233,7 +233,7 @@ W4T(t_w4_color_drag) {
         st = gy__state(id);
         gy_input_mouse(L.sv.x + 10, L.sv.y + 10); w4_ui();
         gy_input_button(0, 1); w4_ui();
-        sv0 = (int)gy__c.img[gy__c.pk.img_sv].gen; al0 = fl ? (int)gy__c.img[gy__c.pk.img_alpha].gen : 0;
+        sv0 = (int)gy__c.img[gy__c.pk.ci.img_sv].gen; al0 = fl ? (int)gy__c.img[gy__c.pk.ci.img_alpha].gen : 0;
         for (i = 1; i <= 5; i++) {
             int x = 10 + i * 7, y = 10 + i * 5;
             gy_input_mouse(L.sv.x + x, L.sv.y + y); w4_ui();
@@ -241,9 +241,9 @@ W4T(t_w4_color_drag) {
             CHECK((W4.col & 0xFFFFFF) == gy__hsv_u((double)st->f0, (double)x / (double)(S - 1), 1.0 - (double)y / (double)(S - 1)), "frame %d: %08x", i, W4.col);
             CHECK((uint32_t)st->i0 == W4.col, "frame %d: the slot's i0 is not the value", i);
         }
-        CHECK((int)gy__c.img[gy__c.pk.img_sv].gen == sv0, "an SV drag remade the SV image");
-        if (fl) CHECK((int)gy__c.img[gy__c.pk.img_alpha].gen == al0 + 5, "the alpha image changed %d times in 5 SV-drag frames", (int)gy__c.img[gy__c.pk.img_alpha].gen - al0);
-        else CHECK(!gy__c.pk.img_alpha, "an alpha image without the flag");
+        CHECK((int)gy__c.img[gy__c.pk.ci.img_sv].gen == sv0, "an SV drag remade the SV image");
+        if (fl) CHECK((int)gy__c.img[gy__c.pk.ci.img_alpha].gen == al0 + 5, "the alpha image changed %d times in 5 SV-drag frames", (int)gy__c.img[gy__c.pk.ci.img_alpha].gen - al0);
+        else CHECK(!gy__c.pk.ci.img_alpha, "an alpha image without the flag");
         gy_input_mouse(L.sv.x + S + 40, L.sv.y + S + 40); w4_ui();   /* off the square: clamped */
         CHECK(st->f1 == 1.0f && st->f2 == 0.0f && (W4.col & 0xFFFFFF) == 0, "a drag off the square: s %f v %f, %08x", (double)st->f1, (double)st->f2, W4.col);
         gy_input_button(0, 0); w4_ui();
@@ -252,10 +252,10 @@ W4T(t_w4_color_drag) {
         gy_input_mouse(L.sv.x + 30, L.sv.y + 30); gy_input_button(0, 1); w4_ui();   /* a colour with saturation, so the hue shows */
         gy_input_button(0, 0); w4_ui();
         gy_input_mouse(L.hue.x + 2, L.hue.y + 4); w4_ui(); gy_input_button(0, 1); w4_ui();
-        sv0 = (int)gy__c.img[gy__c.pk.img_sv].gen; al0 = fl ? (int)gy__c.img[gy__c.pk.img_alpha].gen : 0;
+        sv0 = (int)gy__c.img[gy__c.pk.ci.img_sv].gen; al0 = fl ? (int)gy__c.img[gy__c.pk.ci.img_alpha].gen : 0;
         for (i = 1; i <= 4; i++) { gy_input_mouse(L.hue.x + 2, L.hue.y + 4 + i * 9); w4_ui(); }
-        CHECK((int)gy__c.img[gy__c.pk.img_sv].gen == sv0 + 4, "4 hue-drag frames bumped the SV image %d times", (int)gy__c.img[gy__c.pk.img_sv].gen - sv0);
-        if (fl) CHECK((int)gy__c.img[gy__c.pk.img_alpha].gen == al0 + 4, "4 hue-drag frames bumped the alpha image %d times", (int)gy__c.img[gy__c.pk.img_alpha].gen - al0);
+        CHECK((int)gy__c.img[gy__c.pk.ci.img_sv].gen == sv0 + 4, "4 hue-drag frames bumped the SV image %d times", (int)gy__c.img[gy__c.pk.ci.img_sv].gen - sv0);
+        if (fl) CHECK((int)gy__c.img[gy__c.pk.ci.img_alpha].gen == al0 + 4, "4 hue-drag frames bumped the alpha image %d times", (int)gy__c.img[gy__c.pk.ci.img_alpha].gen - al0);
         gy_input_button(0, 0); w4_ui();
         /* close after a change: no DONE on the closing frame, a frame asked for, DONE once on the next, then 0 */
         gy_input_mouse(3, 416); gy_input_button(0, 1); gy__c.passes = 0; w4_ui();
@@ -431,7 +431,7 @@ W4T(t_w4_color_fit) {
     gy__cbody_lay(&L, 0, 0, S10, GY_COLOR_ALPHA, 0);
     room = gy__maxi(220 - (W4.r[0].y + W4.r[0].h + 2 * GY__S.line), W4.r[0].y - 2 * GY__S.line);
     S = gy__maxi(gy__px(4.0f), room - (L.h + 2 * GY__S.radius - S10));
-    CHECK(gy__c.img[gy__c.pk.img_sv].w == S && S < S10, "SV %d px, want max(4 em, room - rest) = %d", gy__c.img[gy__c.pk.img_sv].w, S);
+    CHECK(gy__c.img[gy__c.pk.ci.img_sv].w == S && S < S10, "SV %d px, want max(4 em, room - rest) = %d", gy__c.img[gy__c.pk.ci.img_sv].w, S);
     CHECK(pr.y >= 0 && pr.y + pr.h <= 220, "the popup %d..%d is not inside 220 px", pr.y, pr.y + pr.h);
     LOG("at 220 px: SV %d px (10 em is %d), popup %d,%d %dx%d; ", S, S10, pr.x, pr.y, pr.w, pr.h);
     return 1;
@@ -1100,8 +1100,8 @@ W4T(t_w4_scale) {
         if (!w4_open((int)(640 * fs[k]), (int)(420 * fs[k]))) { tf_off(); return 0; }
         gy_scale_set(fs[k]); frames(w4_ui, 2);
         w4_click(w4_cx(W4.r[0]), w4_cy(W4.r[0])); pops[0] = w4_pop();
-        CHECK(gy__c.img[gy__c.pk.img_sv].w == gy__px(10.0f), "factor %.2f: SV %d px, want %d", (double)fs[k], gy__c.img[gy__c.pk.img_sv].w, gy__px(10.0f));
-        if (k == 0) S1 = gy__c.img[gy__c.pk.img_sv].w;
+        CHECK(gy__c.img[gy__c.pk.ci.img_sv].w == gy__px(10.0f), "factor %.2f: SV %d px, want %d", (double)fs[k], gy__c.img[gy__c.pk.ci.img_sv].w, gy__px(10.0f));
+        if (k == 0) S1 = gy__c.img[gy__c.pk.ci.img_sv].w;
         w4_key(0, GY_KEY_ESC); w4_press_out();
         {   gy__ir r = W4.r[1]; w4_click(r.x + r.w - GY__S.check / 2 - GY__S.radius, w4_cy(r)); pops[1] = w4_pop(); w4_key(0, GY_KEY_ESC); }
         w4_click(w4_cx(W4.r[3]), w4_cy(W4.r[3])); pops[2] = w4_pop(); w4_key(0, GY_KEY_ESC);
@@ -1120,7 +1120,7 @@ W4T(t_w4_scale) {
     if (!w4_open(1280, 840)) return 0;       /* the golden: the scene at 2 with the colour popup open (the real font) */
     gy_scale_set(2); frames(w4_ui, 2);
     w4_click(w4_cx(W4.r[0]), w4_cy(W4.r[0]));
-    CHECK(gy__c.img[gy__c.pk.img_sv].w == 2 * S1, "the SV image at 2: %d px", gy__c.img[gy__c.pk.img_sv].w);
+    CHECK(gy__c.img[gy__c.pk.ci.img_sv].w == 2 * S1, "the SV image at 2: %d px", gy__c.img[gy__c.pk.ci.img_sv].w);
     return 1;
 }
 
