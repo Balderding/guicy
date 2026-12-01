@@ -517,6 +517,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t4_locks", t_t4_locks, 1 },
     { "t4_hostile_load", t_t4_hostile_load, 1 },
     { "t4_save_load", t_t4_save_load, 1 },
+    { "t4_backplace_roundtrip", t_t4_backplace_roundtrip, 1 },
     { "t4_line_worst", t_t4_line_worst, 1 },
     { "t4_load_fuzz", t_t4_load_fuzz, 1 },
     { "t4_clamp", t_t4_clamp, 1 },
@@ -650,6 +651,17 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
+/* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
+   passes is a FAIL (the bug is fixed: take its row out). The last row is the end mark. */
+static const struct { const char *test, *bug; } KNOWN_FAIL[] = {
+    { "t4_backplace_roundtrip", "t4backplace: a tab back place naming a tile that floats later is dropped by the load" },
+    { NULL, NULL }
+};
+static const char *known_bug(const char *name) {
+    int i;
+    for (i = 0; KNOWN_FAIL[i].test; i++) if (!strcmp(KNOWN_FAIL[i].test, name)) return KNOWN_FAIL[i].bug;
+    return NULL;
+}
 
 static uint64_t fnv64(const uint32_t *px, int n, int w, int h) {
     uint64_t x = 1469598103934665603ull;
@@ -777,6 +789,11 @@ int main(int argc, char **argv) {
                 r2 = g1_goldens_one(TESTS[k].fn, render, &hs);
                 gy__test_g1_skip_check = 0;
                 g1_hist_add(&g1_total, &hs);
+                if (known_bug(TESTS[k].name)) {    /* a known bug: as in the CPU run */
+                    if (r2 < 0) printf("KNOWN-FAIL %s (bug %s): %s\n", TESTS[k].name, known_bug(TESTS[k].name), g_log);
+                    else { bad++; printf("FAIL %s: marked known-fail (bug %s) but it ran (%d): take its KNOWN_FAIL row out\n", TESTS[k].name, known_bug(TESTS[k].name), r2); }
+                    fflush(stdout); continue;
+                }
                 if (r2 == 1 || (render == GY_RENDER_WARP && r2 == 0)) {   /* WARP: reported, not judged */
                     if (r2 != 1) bad++;
                     printf("%s %s [%llu ms]: exact %ld (%ld differ), fuzzy %ld (1 off %ld, 2+ off %ld, %ld with 2+ partial writes)\n", r2 == 1 ? "PASS" : "INFO",
@@ -859,6 +876,11 @@ int main(int argc, char **argv) {
         }
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
         snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
+        if (known_bug(TESTS[i].name)) {        /* a known bug: its failure is reported, a pass is a FAIL */
+            if (!ok) printf("KNOWN-FAIL %s %s (bug %s): %s%s\n", TESTS[i].name, md, known_bug(TESTS[i].name), g_log, gy_last_error());
+            else { printf("FAIL %s %s: marked known-fail (bug %s) but it passed: take its KNOWN_FAIL row out\n", TESTS[i].name, md, known_bug(TESTS[i].name)); fails++; }
+            gy_shutdown(); continue;
+        }
         if (!ok) { printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
         if (h[0] != h[1] || h[1] != h[2]) {
             printf("FAIL %s %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name, md,

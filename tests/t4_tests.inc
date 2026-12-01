@@ -983,6 +983,27 @@ static int t_t4_save_load(void) {
     return 1;
 }
 
+/* --- t4_backplace_roundtrip: a tab back place naming a tile that floats later (bug t4backplace) ------- */
+/* [A|B] in the tree: float A (one tab of two: its back place is +0{B}, B still in that stack), then float B
+   (now a whole leaf). The saver writes A's +0{B}; the line must load with it and save byte-equal. */
+static int t_t4_backplace_roundtrip(void) {
+    if (!t4_open_ex(1540, 950, "Picker;A;B", "gy2:v1:H0.500([Picker],[A|B])")) return 0;
+    t4_focus("A"); t4_key(GY__TA_FLOAT);
+    CHECK(gy_tile_place_get("A") == GY_PLACE_FLOAT && gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "A did not float with B as its tab back place");
+    t4_focus("B"); t4_key(GY__TA_FLOAT);
+    CHECK(gy_tile_place_get("B") == GY_PLACE_FLOAT && gy__c.ovl[t4_o("A")].back_tab == t4_t("B"), "B did not float, or A lost its back place");
+    T4_CHECK("both floating");
+    t4_save(T4A, sizeof T4A);
+    CHECK(strstr(T4A, "+0{B}"), "A's tab back place is not in the line: %s", T4A);
+    CHECK(gy_tiles_load(T4A), "the line did not load: %s", gy_last_error());
+    w5_frames(2);
+    T4_CHECK("after the load");
+    t4_save(T4B, sizeof T4B);
+    CHECK(!strcmp(T4A, T4B), "bug t4backplace: save, load, save differ: %s, then %s", T4A, T4B);
+    LOG("a float whose tab back place names a tile that floats later: save, load, save byte-equal; ");
+    return 1;
+}
+
 /* --- t4_line_worst: the line caps hold --------------------------------------------------------------- */
 static void t4_wname(char *b, int i) { int k; for (k = 0; k < 63; k++) b[k] = k < 3 ? "WXYZ"[i % 4] + 0 * k : (char)(1 + (k + i) % 30); b[1] = (char)('a' + i / 26); b[2] = (char)('a' + i % 26); b[63] = 0; }
 static char T4W[64][64];
