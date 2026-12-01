@@ -558,6 +558,8 @@ def nm_gate(objs, nm):
                 continue
             if s.startswith('__imp_'):
                 imp.setdefault(s[6:], []).append(o)
+            elif s not in NM_OK and re.fullmatch(r'(?:[A-Z]|lstr)[A-Za-z0-9]*', s):
+                imp.setdefault(s, []).append(o)    # gcc calls some Win32 functions directly (the import library's thunk)
             elif s not in NM_OK:
                 bad.append('%s: %s' % (os.path.basename(o), s))
     if imp:

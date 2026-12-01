@@ -16,28 +16,31 @@ fn crt_imports() {
     {
         let t = std::fs::read_to_string(env!("GUICY_R1_UNDEF")).expect("the object's undefined symbols");
         let ok = ["memcpy", "memmove", "memset", "memcmp", "strlen", "___chkstk_ms"];   // memcmp: use_crt; strlen: clang makes one of a loop in full + no_overlay
-        let (mut win32, mut mem, mut bad) = (0, Vec::new(), Vec::new());
+        let (mut win32_n, mut mem, mut bad) = (0, Vec::new(), Vec::new());
         for line in t.lines() {
             let Some(s) = line.split_whitespace().last() else { continue };
             if s == "U" {
                 continue;
             }
+            // Win32 names are CamelCase; kernel32's lstr* family (lstrcmpiW) is the one lowercase exception. clang
+            // calls them through __imp_ pointers, gcc also directly (the import library's thunk)
+            let win32 = |api: &str| (api.starts_with(|c: char| c.is_ascii_uppercase()) || api.starts_with("lstr")) && api.chars().all(|c| c.is_ascii_alphanumeric());
             if let Some(api) = s.strip_prefix("__imp_") {
-                // Win32 names are CamelCase; kernel32's lstr* family (lstrcmpiW) is the one lowercase exception
-                let named = api.starts_with(|c: char| c.is_ascii_uppercase()) || api.starts_with("lstr");
-                if named && api.chars().all(|c| c.is_ascii_alphanumeric()) {
-                    win32 += 1;
+                if win32(api) {
+                    win32_n += 1;
                 } else {
                     bad.push(s.to_string()); // __imp__errno, __imp_malloc, __imp___acrt_iob_func ...: a CRT import
                 }
+            } else if win32(s) {
+                win32_n += 1;
             } else if ok.contains(&s) {
                 mem.push(s.to_string());
             } else {
                 bad.push(s.to_string());
             }
         }
-        println!("crt: {} ({}): {} Win32 imports, plus {:?}; {} other", env!("GUICY_R1_OBJ"), env!("GUICY_R1_CC"), win32, mem, bad.len());
+        println!("crt: {} ({}): {} Win32 imports, plus {:?}; {} other", env!("GUICY_R1_OBJ"), env!("GUICY_R1_CC"), win32_n, mem, bad.len());
         assert!(bad.is_empty(), "GUICy's object needs CRT symbols: {bad:?}");
-        assert!(win32 > 50, "too few Win32 imports read ({win32}): llvm-nm's output changed?");
+        assert!(win32_n > 50, "too few Win32 imports read ({win32_n}): nm's output changed?");
     }
 }
