@@ -141,3 +141,7 @@ Each spec builds its stated default unless the user picks otherwise.
 37. (t3, 2026-11-30) Which tile kinds follow a workspace? **MCP pick:** plain floats belong to their workspace; scratchpad tiles and auto-hide strips show on every workspace (they are tools, not content).
 38. (t3, 2026-11-30) Should hidden workspaces show attention? **MCP pick:** no marker until T6's overview, and the attention key still switches. T6 adds that the overview and the workspace switcher show the attention dot.
 39. (t3, 2026-11-30) The older three stand: FULL only; the band; switching allowed under gy_layout_lock.
+40. (t5, 2026-11-30) Slots inside T2's automatic containers? **MCP pick:** not allowed (the default).
+41. (t5, 2026-11-30) Focus follows the mouse into floats and W5 windows? **MCP pick:** no, tree tiles only. Floats and windows need a click, so a modal never loses focus to a stray mouse move.
+42. (t5, 2026-11-30) The bottom edge? **MCP pick:** two bands, with the closed strip above the auto-hide strip.
+43. (t5, 2026-11-30) Full's line cap? **MCP pick:** raise GY_TILES_LINE to 51,200. From now on the cap is COMPUTED: the worst-case line is a named sum in one place, and a static assert (or test) fails if a group's worst case passes it. The loud refusal stays as the runtime guard.
