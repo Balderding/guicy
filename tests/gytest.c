@@ -246,6 +246,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "l1_hostile_load", t_l1_hostile_load, 0 },
     { "l1_reset", t_l1_reset, 0 },
     { "l1_too_small", t_l1_too_small, 0 },
+    { "l1_zoom_settles", t_l1_zoom_settles, 1 },
     { "l1_split_lock", t_l1_split_lock, 0 },
     { "l1_fuzz", t_l1_fuzz, 0 },
     { "g2_old_convert", t_g2_old_convert, 0 },
