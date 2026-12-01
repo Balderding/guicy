@@ -161,6 +161,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "w3_tests.inc"
 #include "w1_tests.inc"
 #include "w5_tests.inc"
+#include "w4_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -458,6 +459,41 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w5_speed", t_w5_speed, 1 },
     { "w5_lock_fuzz", t_w5_lock_fuzz, 1 },
 #endif
+    { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
+    { "w4_color_math", t_w4_color_math, 1 },
+    { "w4_color_open", t_w4_color_open, 0 },
+    { "w4_color_alpha", t_w4_color_alpha, 0 },
+    { "w4_color_drag", t_w4_color_drag, 1 },
+    { "w4_color_keys", t_w4_color_keys, 1 },
+    { "w4_color_inline", t_w4_color_inline, 0 },
+    { "w4_color_clip", t_w4_color_clip, 1 },
+    { "w4_color_fit", t_w4_color_fit, 0 },
+    { "w4_date_math", t_w4_date_math, 1 },
+    { "w4_date_field", t_w4_date_field, 1 },
+    { "w4_date_orders", t_w4_date_orders, 0 },
+    { "w4_date_popup", t_w4_date_popup, 0 },
+    { "w4_date_sunday", t_w4_date_sunday, 0 },
+    { "w4_time_field", t_w4_time_field, 0 },
+    { "w4_find_filter", t_w4_find_filter, 0 },
+    { "w4_find_counts", t_w4_find_counts, 1 },
+    { "w4_find_keys", t_w4_find_keys, 1 },
+    { "w4_combo_same", t_w4_combo_same, 1 },
+    { "w4_font_list", t_w4_font_list, 1 },
+    { "w4_font_real", t_w4_font_real, 1 },
+    { "w4_font_pick", t_w4_font_pick, 1 },
+    { "w4_font_preview", t_w4_font_preview, 0 },
+    { "w4_key_capture", t_w4_key_capture, 0 },
+    { "w4_key_names", t_w4_key_names, 1 },
+    { "w4_scale", t_w4_scale, 0 },
+    { "w4_disabled", t_w4_disabled, 0 },
+    { "w4_contrast", t_w4_contrast, 1 },
+    { "w4_dirty", t_w4_dirty, 1 },
+    { "w4_idle_counts", t_w4_idle_counts, 1 },
+    { "w4_fold_refuse", t_w4_fold_refuse, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "w4_modal", t_w4_modal, 1 },
+#endif
+    { "w4_keys_free", t_w4_keys_free, 1 },
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
@@ -483,6 +519,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "g1_images_change", t_g1_images_change, 1 },
     { "g1_images_many", t_g1_images_many, 1 },
     { "g1_atlas_grow", t_g1_atlas_grow, 1 },
+    { "g1_w4_color", t_g1_w4_color, 1 },       /* W4: the colour popup on the GPU, its uploads */
 #endif
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
@@ -502,6 +539,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_w3_clipboard", t_w_w3_clipboard, 1 },
     { "w_w3_repeat_idle", t_w_w3_repeat_idle, 1 },
     { "w_w1_idle", t_w_w1_idle, 1 },
+    { "w_w4_keys", t_w_w4_keys, 1 },             /* W4: real key messages; 5 s of rest */
+    { "w_w4_idle", t_w_w4_idle, 1 },
     { "w_t1_drag", t_w_t1_drag, 1 },
 #ifndef GUICY_NO_OVERLAY
     { "w_w5_idle", t_w_w5_idle, 1 },

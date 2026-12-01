@@ -1436,6 +1436,7 @@ typedef struct gy__g1_t {
     int gpu_frames;
 #ifdef GUICY_TESTS
     const char *fail_name; int fail_after; HRESULT fail_hr;   /* the device-loss hook */
+    int64_t t_img_up;                          /* W4: image bytes uploaded so far */
     int selftest_bad, worker_hold_ms, kit_bias, force_occl, force_path, cpu_full_refused, threads;
     int waits, wait_timeouts, waits_idle; int64_t wait_qpc;
     float (*fake_ms)(int cls, int path);   /* the chooser test's clock */
@@ -10204,7 +10205,13 @@ static int gy__key_text(int k, char *out, int cap) {
     for (i = 0; i < (int)(sizeof gy__key_codes / sizeof gy__key_codes[0]); i++) if (gy__key_codes[i] == key) { gy__strcpy(kn, gy__key_names[i], 16); break; }
     if (!kn[0]) {
         if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9')) { kn[0] = (char)key; kn[1] = 0; }
-        else gy__fmt(kn, sizeof kn, "VK%X", (unsigned)key);
+        else {
+            static const char hx[] = "0123456789ABCDEF";
+            int n = 2, sh, on = 0;
+            kn[0] = 'V'; kn[1] = 'K';
+            for (sh = 12; sh >= 0; sh -= 4) { int d = (key >> sh) & 15; if (d || on || !sh) { kn[n++] = hx[d]; on = 1; } }
+            kn[n] = 0;
+        }
     }
     gy__fmt(out, cap, "%s%s%s%s", m & GY_MOD_CTRL ? "Ctrl+" : "", m & GY_MOD_ALT ? "Alt+" : "", m & GY_MOD_SHIFT ? "Shift+" : "", kn);
     return gy__strlen(out);
@@ -10741,7 +10748,7 @@ static int gy__color_body(uint32_t id, const gy__cbody *L, gy__st *st, uint32_t 
     }
     if (alpha) gy__fmt(vt, sizeof vt, "R %d  G %d  B %d  A %d", (int)(rgb >> 16), (int)((rgb >> 8) & 255), (int)(rgb & 255), (int)(*argb >> 24));
     else gy__fmt(vt, sizeof vt, "R %d  G %d  B %d", (int)(rgb >> 16), (int)((rgb >> 8) & 255), (int)(rgb & 255));
-    gy__draw_text_n(L->val.x, gy__text_y(L->val), vt, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
+    gy__draw_text_n(L->val.x, gy__text_y(L->val), vt, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
     for (i = 0; i < L->nsw; i++) {             /* the swatches: a click takes one */
         int hot, held;
         uint32_t v = sw[i];
@@ -10792,7 +10799,7 @@ int gy_color_pick(const char *label, uint32_t *argb, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label), hid = GY__PK_HID(id);
     const uint32_t *sw = p->sw;
-    int nsw = p->sw ? p->nsw : 0, ret = gy__pk_collect(id), hot = 0, held = 0, lw, nofold = gy__in_fold_cell(), pl[5], np;
+    int nsw = p->sw ? p->nsw : 0, ret = gy__pk_collect(id), hot = 0, held = 0, lw, nofold, pl[5], np;
     gy__st *st = gy__state(id);                /* f0 hue, f1 sat, f2 val; i0 the colour they were made from; i1 the dragged part; i2 made */
     gy__ir r;
     char hx[12];
@@ -10837,6 +10844,7 @@ int gy_color_pick(const char *label, uint32_t *argb, int flags) {
         return ret;
     }
     r = gy__next();
+    nofold = gy__in_fold_cell();
     gy_color_hex(*argb, flags & GY_COLOR_ALPHA, hx, sizeof hx);
     {   int lw0 = gy__text_w(label, gy__label_end(label)), lg = lw0 ? lw0 + GY__S.gap : 0, fw = GY__S.inset + GY__S.check + GY__S.gap + gy__text_w("#WWWWWWWW", NULL) + GY__S.inset;
         GY__NAT(lg + fw, lg + fw); }
@@ -11140,6 +11148,7 @@ static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, 
     gy__draw_icon(GY__I_RIGHT, c->next.x + (c->next.w - GY__S.check) / 2, c->next.y + (c->next.h - GY__S.check) / 2, GY__S.check, GY__T.text);
     gy__fmt(t, sizeof t, "%s %d", gy__month_name(*om), *oy);
     gy__draw_text_n(c->head.x + (c->head.w - gy__text_w(t, NULL)) / 2, gy__text_y(c->head), t, NULL, GY__T.heading);
+    gy__rectf((gy__ir){ c->names.x, c->names.y, c->names.w, c->grid.y + c->grid.h - c->names.y }, GY__T.field, (float)GY__S.radius);   /* the well under the days */
     for (i = 0; i < 7; i++) {                  /* the day names */
         const char *n = gy__day_name(sun ? (i + 6) % 7 : i);
         gy__draw_text_n(c->names.x + i * c->cell + (c->cell - gy__text_w(n, NULL)) / 2, gy__text_y(c->names), n, NULL, GY__T.text_dim);
@@ -11176,7 +11185,7 @@ int gy_date_pick(const char *label, gy_date *d, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy_date lo = p->range_set ? p->lo : (gy_date){ 1601, 1, 1 }, hi = p->range_set ? p->hi : (gy_date){ 9999, 12, 31 }, was = *d;
-    int ret = gy__pk_collect(id), lw, nofold = gy__in_fold_cell(), hot, held;
+    int ret = gy__pk_collect(id), lw, nofold, hot, held;
     gy__ir r;
     p->range_set = 0;
     if (flags & GY_DATE_INLINE) {              /* the calendar in the layout: four Tab stops */
@@ -11215,6 +11224,7 @@ int gy_date_pick(const char *label, gy_date *d, int flags) {
         return ret;
     }
     r = gy__next();
+    nofold = gy__in_fold_cell();
     {   int lw0 = gy__text_w(label, gy__label_end(label)), lg = lw0 ? lw0 + GY__S.gap : 0, fw = 2 * GY__S.inset + gy__text_w("0000-00-00", NULL) + GY__S.check + GY__S.radius;
         GY__NAT(lg + fw, lg + fw); }
     r = gy__pk_label(r, label, &lw);
@@ -11364,6 +11374,11 @@ static void gy__find_match(int n, const char *(*item)(void *, int), void *u) {
     }
 }
 static int gy__find_row(int i) { return gy__c.pk.q[0] ? gy__c.pk.match[i] : i; }   /* the item a shown row holds */
+/* the list's rows: 10, fewer when the window has no room for them (the popup never passes the window) */
+static int gy__find_rows(gy__ir f, int extra_h) {
+    int room = gy__maxi(gy__c.h - (f.y + f.h + 2 * GY__S.line), f.y - 2 * GY__S.line) - 4 * GY__S.radius - (extra_h ? GY__S.gap + extra_h : 0);
+    return gy__clampi((room + GY__S.gap) / (GY__S.row_h + GY__S.gap), 1, 10);
+}
 typedef void (*gy__pk_extra_fn)(uint32_t id, void *ctx);
 enum { GY__FIND_CHANGED = 1, GY__FIND_DONE = 2, GY__FIND_ESC = 8 };
 /* the find combo's core, shared with the font picker: the closed field (or the search box while open),
@@ -11424,7 +11439,7 @@ static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int
         }
         if (mv) {                              /* the highlighted row in view before the rows are drawn */
             gy__st *ls = gy__state(lid);
-            int kk = gy__maxi(1, gy__mini(k, 10)), view = kk * GY__S.row_h + (kk - 1) * GY__S.gap, y0 = p->hlrow * pitch;
+            int kk = gy__maxi(1, gy__mini(k, gy__find_rows(r, extra_h))), view = kk * GY__S.row_h + (kk - 1) * GY__S.gap, y0 = p->hlrow * pitch;
             if (ls->f0 > (float)y0) ls->f0 = (float)y0;
             if (ls->f0 < (float)(y0 + GY__S.row_h - view)) ls->f0 = (float)(y0 + GY__S.row_h - view);
             if (p->hlrow != was) gy__ask(1);
@@ -11458,7 +11473,7 @@ static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int
         gy__lay *l;
         gy__st *ls = gy__state(lid);
         if (p->mgen != p->qgen || p->mn != n) gy__find_match(n, item, u);
-        k = p->nmatch; kk = gy__maxi(1, gy__mini(k, 10));
+        k = p->nmatch; kk = gy__maxi(1, gy__mini(k, gy__find_rows(r, extra_h)));
         hpx = kk * GY__S.row_h + (kk - 1) * GY__S.gap + 2 * GY__S.radius;
         pr = gy__pk_place(r, r.w, hpx + 2 * GY__S.radius + (extra_h ? GY__S.gap + extra_h : 0));
         gy__popup_lay(pr);
@@ -11468,7 +11483,7 @@ static int gy__find_core(uint32_t id, const char *label, gy__ir r, int *sel, int
             gy__ir rr = gy__next();
             gy__draw_text_n(rr.x + GY__S.gap, gy__text_y(rr), "No match", NULL, GY__T.text_dim);
         } else {
-            int view = gy__c.clips[l->clip].h, off = (int)ls->f0;
+            int view = (int)ls->f2, off = (int)ls->f0;
             first = gy__clampi(off / pitch, 0, k - 1);
             last = gy__clampi((off + view - 1) / pitch, first, k - 1);
             l->cur_y += first * pitch; l->tail += (k - 1 - last) * pitch;
@@ -11724,6 +11739,7 @@ int gy_key_pick(const char *label, int *key) {
         if (gy__take_key(GY_KEY_ENTER, 0) || gy__take_key(GY_KEY_SPACE, 0)) { p->kcap = id; p->kcap_seen = gy__c.frames; st->i0 = *key; gy__ask(1); }
         else if (gy__take_key(GY_KEY_DELETE, 0) || gy__take_key(GY_KEY_BACK, 0)) { if (*key) { *key = 0; ret |= GY_PICK_CHANGED | GY_PICK_DONE; } gy__ask(1); }
     }
+    gy__kfocus_drop(id, r);
     waiting = p->kcap == id;
     gy__box(r, hot ? GY__T.field_hot : GY__T.field, waiting || hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
     if (waiting) gy__draw_text_n(r.x + GY__S.inset, gy__text_y(r), "Press a key", NULL, GY__T.text_dim);
@@ -15095,6 +15111,9 @@ static int gy__g1_images(const int *ord, int n) {
                 cx->lpVtbl->UpdateSubresource(cx, (ID3D11Resource *)g->imgb, 0, &bx, im->px, 0, 0);
             }
             rec->gen = im->gen; rec->state = 1;
+#ifdef GUICY_TESTS
+            g->t_img_up += (int64_t)words * 4;    /* W4: the bytes uploaded (g1_w4_color) */
+#endif
         }
         if (!need) return 1;
         {   /* the store is full: a bigger one, and every image goes up again as it is drawn */

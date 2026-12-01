@@ -352,7 +352,8 @@ static const sd_scene SD_SCENES[] = {
     { "full_stack", sd_set_full_stack, fu_scene, NULL, 0, 900, 500 },     /* a two-tab stack with one tab pinned */
     { "full_menu", sd_set_full_menu, fu_scene, NULL, 0, 900, 500 },       /* the title menu open, a greyed row's hint */
 #endif
-    { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
+    { "w1_table", sdw_set, sdw_ui, &SDW, sizeof SDW, 420, 300 },
+    { "w4", sw4_set, w4_ui, &W4, sizeof W4, 640, 420 },                    /* W4 (w4.md 15.2): one of each picker; the walk opens each */          /* W1 (w1.md 3.8): 100,000 rows, a frozen column, a » */
     { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
@@ -364,7 +365,7 @@ static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 
 
 static void sd_openers(const struct sd_scene *sc, float factor) {
     sd_nopen = 0;
-    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3)) return;
+    if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3) && strcmp(sc->name, "w4")) return;
     gy_shutdown();
     if (!sc->setup()) return;
     gy_scale_set(factor); sc->ui(); sc->ui();
@@ -391,6 +392,18 @@ static void sd_openers(const struct sd_scene *sc, float factor) {
         return;
     }
 #endif
+    if (!strcmp(sc->name, "w4")) {             /* W4: the colour field, the calendar button, the find, font and key fields */
+        gy__ir d = W4.r[1];
+        memset(sd_opens, 0, sizeof sd_opens);
+        sd_opens[0].x = w4_cx(W4.r[0]); sd_opens[0].y = w4_cy(W4.r[0]);
+        sd_opens[1].x = d.x + d.w - GY__S.check / 2 - GY__S.radius; sd_opens[1].y = w4_cy(d);
+        sd_opens[2].x = w4_cx(W4.r[3]); sd_opens[2].y = w4_cy(W4.r[3]);
+        sd_opens[3].x = w4_cx(W4.r[5]); sd_opens[3].y = w4_cy(W4.r[5]);
+        sd_opens[4].x = W4.r[4].x + 10; sd_opens[4].y = w4_cy(W4.r[4]);
+        sd_nopen = 5;
+        gy_shutdown();
+        return;
+    }
     if (!strcmp(sc->name, "p1_row")) {         /* the » */
         gy__irow *r = p1_row("sdp_row");
         if (r) { sd_opens[0].x = r->more.x + r->more.w / 2; sd_opens[0].y = r->more.y + r->more.h / 2; sd_opens[0].button = 0; sd_nopen = 1; }
@@ -547,6 +560,7 @@ static int sd_audit_all(int flags, int want_moves, int want_settles, int nmoves)
         LOG("%s: %d moves, %d skipped (%.0f %%, %d cancels), %d settles skipped, %d checks, hits_max %d%s; ", SD_SCENES[s].name, mv, sk,
             mv ? 100.0 * sk / mv : 0.0, ca, st, ck, hm, hm >= GY__HITS ? " (hit list full: no move skips)" : "");
         if (bad) ok = 0;
+        w4_os_off();                           /* W4's scene put its OS stubs in */
         if (want_moves && sk == 0) { LOG("%s: no move was skipped; ", SD_SCENES[s].name); ok = 0; }
         if (want_settles && st == 0) { LOG("%s: no settle was skipped; ", SD_SCENES[s].name); ok = 0; }
     }
