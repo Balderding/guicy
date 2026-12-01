@@ -97,7 +97,11 @@ def diff(a, b):                                 # proof (3): the three kernels a
     fa, fb = functions(a), functions(b)
     small = small_names()
     names = sorted(n for n in set(fa) | set(fb) if re.match(r'gy__(fill|row|glyph)_(scalar|sse2|avx2)$', base(n)) or base(n) in small)
-    differ = [n for n in names if fa.get(n) != fb.get(n)]
+    def body(f, n):                             # the padding nops after a function's last instruction (the next
+        ins = list(f.get(n) or [])              # function's alignment, set by its size) are not its code
+        while ins and re.match(r'(nop|xchg\s+%ax,\s*%ax|data16|cs nopw)\b', ins[-1]): ins.pop()
+        return ins if n in f else None
+    differ = [n for n in names if body(fa, n) != body(fb, n)]
     print('fmascan diff: %d kernel and GY__SMALL functions compared, %d differ%s' % (len(names), len(differ), (': ' + ', '.join(differ[:40])) if differ else ''))
     return len(differ)
 
