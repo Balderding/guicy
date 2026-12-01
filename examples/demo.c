@@ -8,7 +8,8 @@
             toolbar's » menu open; "+w3": the Inputs page, the text box typed in; "+w1": the Table
             page with its column list open; "+t1": the Drop zones page with a title drag held over a
             zone; "+w5": the Windows page with the Find window and the dialog open; "+t2": the Auto layouts
-            page, its five tiles in master and stack; "+g1": every frame drawn by the GPU, when built
+            page, its five tiles in master and stack; "+w4": the Pickers page with the colour popup open;
+            "+g1": every frame drawn by the GPU, when built
             with GUICY_GPU)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
@@ -21,7 +22,9 @@
    search, number and read-only fields, and a multi-line text box with word wrap, undo and the IME. The Table page (W1) shows a sortable, scrolling
    table of 100,000 rows whose columns shrink and then hide behind a » that lists them, and a list.
    The Drop zones page shows what a title drag does: the tile under the pointer shows five zones and a
-   tinted preview of the exact place.
+   tinted preview of the exact place. The Pickers page (W4) shows a colour picker (closed and inline), a
+   date picker (closed and inline), a time field, a searchable combo over 100,000 items, a key picker
+   and a font picker.
    The user may pin tiles of their own (Alt+Shift+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
@@ -48,12 +51,13 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
-static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void);
+static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void);
 /* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
 static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Inputs", page_inputs },
     { "Table", page_table }, { "Drop zones", page_drops }, { "Windows", page_windows },
     { "Auto layouts", page_auto },             /* T2 */
+    { "Pickers", page_pickers },               /* W4 */
 };
 #define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
@@ -278,6 +282,7 @@ static void page_set(int p) {                  /* every page's own tiles close, 
     gy_tile_close("Inputs");
     gy_tile_close("Table");
     gy_tile_close("Windows");
+    gy_tile_close("Pickers");
     for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
     for (i = 0; i < 4; i++) gy_tile_close(drop_names[i]);
     for (i = 0; i < 4; i++) gy_tile_close(auto_names[i]);
@@ -309,6 +314,10 @@ static void page_containers(void) {            /* the tiles of the page, then it
 static void page_windows(void) {               /* inner windows and a modal dialog (W5 core) */
     gy_tile_open("Windows");
     gy_tiles_load("gy2:v1:H0.200([Guide],H0.700([Windows],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
+}
+static void page_pickers(void) {               /* colour, date, time, find, key, font (W4) */
+    gy_tile_open("Pickers");
+    gy_tiles_load("gy2:v1:H0.200([Guide],H0.720([Pickers],T0.333,0.333([Widgets],[Text],[Canvas|Pictures])))");
 }
 static void page_drops(void) {                 /* four tiles to drag about (T1) */
     int i;
@@ -919,6 +928,64 @@ static void windows_draw(void) {               /* after the tiles: the windows a
     }
 }
 
+/* --- the Pickers page (W4): one of each picker and what it holds ----------------------------------- */
+static uint32_t pk_colour = 0xFF68C470u, pk_tint = 0xC03C78DCu, pk_inline = 0xFFE6BE5Au;
+static gy_date pk_day = { 2026, 11, 28 }, pk_due = { 2026, 12, 1 }, pk_cal = { 2026, 12, 24 };
+static gy_rect pk_colour_r;
+static gy_time pk_alarm = { 7, 30, 0 }, pk_meet = { 14, 15, 30 };
+static int pk_fruit = 3, pk_row = 4242, pk_key = GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, 'K'), pk_key2 = GY_KEYCODE(GY_MOD_ALT, GY_KEY_LEFT);
+static gy_font_choice pk_font = { "Segoe UI", 15, 0 };
+static char pk_last[96] = "Pick something: the line here says what changed";
+static const char *pk_big(void *u, int i) {    /* 100,000 items from a callback: only the shown rows and one pass per search change */
+    static char b[32];
+    (void)u;
+    snprintf(b, sizeof b, "Row %06d", i);
+    return b;
+}
+static void pk_said(const char *what, int r) { if (r & GY_PICK_DONE) snprintf(pk_last, sizeof pk_last, "%s: done", what); else if (r & GY_PICK_CHANGED) snprintf(pk_last, sizeof pk_last, "%s: changed", what); }
+static void pickers_tile(void) {
+    static const float two[2] = { 0.5f, -1 };
+    static const uint32_t sw[8] = { 0xFF68C470u, 0xFFE6BE5Au, 0xFF3C78DCu, 0xFF8C64D2u, 0xFFF0F0F0u, 0xFF202020u, 0xFFD2643Cu, 0x803C78DCu };
+    const gy_theme *t = gy_theme_get();
+    char b[64];
+    int r;
+    gy_scroll_begin("##pickers", 0);
+    gy_text_col(t->heading, "Pickers");
+    gy_text_wrap("Every picker is one call a frame. Click one, or Tab to it and press Enter, Space or F4. "
+                 "Esc puts the value back; Enter or a pick finishes.");
+    gy_row(2, two);
+    gy_color_swatches(sw, 8);
+    pk_said("Colour", gy_color_pick("Colour", &pk_colour, 0));
+    pk_colour_r = gy_last_rect();
+    gy_color_swatches(sw, 8);
+    pk_said("Tint", gy_color_pick("Tint", &pk_tint, GY_COLOR_ALPHA));
+    pk_said("Date", gy_date_pick("Date", &pk_day, 0));
+    gy_date_range((gy_date){ 2026, 1, 1 }, (gy_date){ 2027, 12, 31 });
+    pk_said("Due", gy_date_pick("Due (2026-2027)", &pk_due, GY_DATE_DMY));
+    pk_said("Alarm", gy_time_pick("Alarm", &pk_alarm, 0));
+    pk_said("Meeting", gy_time_pick("Meeting", &pk_meet, GY_TIME_SECONDS | GY_TIME_12H));
+    pk_said("Fruit", gy_combo_find("Fruit", &pk_fruit, "Apricot\0Banana\0Cherry\0Date\0Elderberry\0Fig\0Grape\0Kiwi\0Lemon\0Mango\0Melon\0Pear\0"));
+    pk_said("Row", gy_combo_find_n("Row (100,000)", &pk_row, 100000, pk_big, NULL));
+    r = gy_key_pick("Shortcut", &pk_key); pk_said("Shortcut", r);
+    if (r & GY_PICK_CLASH) snprintf(pk_last, sizeof pk_last, "Shortcut: that is one of GUICy's own keys too");
+    pk_said("Tile key", gy_key_pick("Tile key", &pk_key2));
+    pk_said("Font", gy_font_pick("Font", &pk_font, 0));
+    gy_row(0, NULL);
+    gy_text_col(t->text_dim, "%s", pk_last);
+    gy_color_hex(pk_colour, 0, b, sizeof b);
+    {   char line[320];                        /* the C library's snprintf: gy_text's own printf has no field widths */
+        snprintf(line, sizeof line, "Colour %s, date %d-%02d-%02d, alarm %02d:%02d, font %s %d%s", b, pk_day.y, pk_day.m, pk_day.d, pk_alarm.h, pk_alarm.m,
+                 pk_font.face, pk_font.px, pk_font.bold ? " bold" : "");
+        gy_text("%s", line); }
+    gy_section("Inline");
+    gy_row(2, two);
+    pk_said("Inline colour", gy_color_pick("##inline", &pk_inline, GY_COLOR_INLINE));
+    pk_said("Calendar", gy_date_pick("##cal", &pk_cal, GY_DATE_INLINE | GY_DATE_SUNDAY));
+    gy_row(0, NULL);
+    gy_text_col(t->text_dim, "Inline: each part is its own Tab stop (the square, the bars, the hex field; the calendar's buttons and grid).");
+    gy_scroll_end();
+}
+
 /* --- one frame of the whole UI --------------------------------------------------------------------- */
 static void ui(void) {
     if (gy_key_pressed('A')) animate = !animate;   /* the app's own key (not while typing) */
@@ -933,6 +1000,7 @@ static void ui(void) {
     if (page == 5) { int i; for (i = 0; i < 4; i++) if (gy_tile(drop_names[i])) drop_tile(i); }
     if (page == 6 && gy_tile("Windows")) windows_tile();
     if (page == 7) { int i; for (i = 0; i < 4; i++) if (gy_tile(auto_names[i])) auto_tile(i); }
+    if (page == 8 && gy_tile("Pickers")) pickers_tile();
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -1040,7 +1108,7 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+w5")) gy_modal_open("delete");   /* the Find window and the dialog open */
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w3")) {   /* the text box typed in: a click, a few words */
                 gy_rect r;
@@ -1068,6 +1136,15 @@ int main(int argc, char **argv) {
                     gy_input_button(0, 1); gy_begin(); ui(); gy_end();
                     gy_input_mouse(x + 30, y + 10); gy_begin(); ui(); gy_end();
                     gy_input_mouse((int)(o.x + o.w * 0.12f), (int)(o.y + o.h * 0.5f)); gy_begin(); ui(); gy_end();
+                }
+            }
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w4")) {   /* the colour popup open: a click on the Colour field */
+                gy_rect r = pk_colour_r;
+                if (r.w > 0) {
+                    gy_input_mouse((int)(r.x + r.w / 2), (int)(r.y + r.h / 2)); gy_begin(); ui(); gy_end();
+                    gy_input_button(0, 1); gy_begin(); ui(); gy_end();
+                    gy_input_button(0, 0); gy_begin(); ui(); gy_end();
+                    gy_input_mouse(-100, -100);
                 }
             }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+p1")) {   /* the toolbar's » menu open: a click on it */

@@ -2281,3 +2281,185 @@ a line without the names keeps the new defaults. No golden changed (every fuzz g
 **demo.c:** the Guide's key lines name the new keys (split over more lines so none is cut at the Guide's
 width; looked at with `--shot` 1000 x 2400). Counts and times: `work\w2a0\matrix.txt` (default 257, full 314,
 one row more than 337ac31 each).
+
+## w4: pickers (plans/w4.md, wave C, 2026-11-30)
+
+### What was built (branch wave-c/w4, cut from merge/w5 8009c23)
+
+Six pickers in guicy.h, each a normal widget (one call a frame, DIP sizes, theme colours, Tab stops
+through the new `gy__kfocus_walk`, `GY_PICK_CHANGED` / `GY_PICK_DONE`):
+- `gy_color_pick`: a popup or `GY_COLOR_INLINE`, with an SV square, a hue bar, an optional alpha bar, a
+  hex field and swatches.
+- `gy_date_pick`: a segmented typeable field and a calendar popup, or `GY_DATE_INLINE`. ISO / DMY /
+  MDY order, Monday or Sunday first, `gy_date_range`.
+- `gy_time_pick`: 24 h or 12 h, seconds optional.
+- `gy_combo_find` / `gy_combo_find_n`: a search box over the list, a match cache, 100,000 or more
+  callback items.
+- `gy_key_pick`: captures a key with its modifiers and shows a clash note.
+- `gy_font_pick`: the installed faces, a size, bold, and a live preview in a reserved 17th font slot.
+
+Shared parts:
+- The `GY__POP_*` enum. W4 owns it, with W2's names and numbers.
+- The `gy__kfocus` split.
+- The inner field flag `GY__FIELD_INNER`.
+- One key-name writer and reader (`gy__key_text` / `gy__key_from`), also used by
+  `gy_tile_keys_save/load` and full's `gy__tkey_text`.
+- `gy__font_fill`: the one font split, which W6 adapts to.
+- `gy__atlas_reset`, `gy__glyph_drop_font`, `gy__scroll_begin_px`, and `pk_sig` in `gy__carry`.
+
+Demo: a "Pickers" page (pages[7]). `demo.exe --shot out.png 1540 950 +w4` opens it with the colour
+popup open.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| merge/w5 8009c23, default | 301,761 | 22,101 | **323.9** | 418,408 |
+| wave-c/w4, default | 356,097 | 25,853 | **382.0** | 420,008 |
+| merge/w5, GUICY_TILING_FULL | 326,401 | 23,833 | **350.2** | 1,095,016 |
+| wave-c/w4, GUICY_TILING_FULL | 380,289 | 27,569 | **407.9** | 1,096,616 |
+| merge/w5, GUICY_GPU | 327,937 | 69,653 | **397.6** | 425,200 |
+| wave-c/w4, GUICY_GPU | 382,257 | 73,405 | **455.7** | 426,800 |
+
+- Growth: +58.1 kB default, +57.7 full, +58.1 GPU. The spec estimated 13.2 kB. Reported only; there is
+  no cap.
+- The first build was +102 kB, because the take-key and hit-test helpers inline into every key and
+  part. Marking the 33 big picker functions (one call a frame each) `GY__SMALL` halved it, with the
+  same pixels.
+- The largest functions (-ffunction-sections): `gy__color_body` 6.6 kB, `gy__calendar` 5.0,
+  `gy_date_pick` 4.8, `gy_color_pick` 4.2, `gy__find_core` 4.0, `gy__seg` 3.1, `gy_key_pick` 2.9.
+- `sizeof gy__carry` +8 (pk_sig).
+
+### Tests (matrix on 77adbb6; the final commit's matrix is in work/w4/matrix.txt)
+
+| run | gytest (default) | gytest_full | gytest_gpu |
+|---|---|---|---|
+| normal | 280 (247 + 33), 0 failed, 92 s | 317 (284 + 33), 0 failed, 120 s | 295, 0 failed, 114 s |
+| `--old-theme` | 280, 0 failed | 317, 0 failed | |
+| `--speed-off` | 280, 0 failed | 317, 0 failed | |
+| `--no-more` | 259, 0 failed, 3 skipped | 296, 0 failed, 3 skipped | |
+| `--windowed` | 22 (20 + 2), 0 failed, 336 s (halves about 167 + 169 s) | 23, 0 failed, 366 s | |
+| `--long` | | 317, 0 failed, 2,085 s | |
+| `--gpu` | | | g1_goldens_gpu 280 tests, 0 failed; every pixel exact or 0 off |
+
+- The W5 merge's known `w3_filters` FAIL under `--no-more` did not show on this base.
+- The speed audits walk the new `w4` scene. Its openers are the colour field, the calendar button and
+  the find, font and key fields.
+  - Move audit: 567 moves, 467 skipped (82 %), 79 settles skipped, 375 checks, 0 mismatches.
+  - Settle audit: 375 settles skipped, 0 mismatches.
+- `w4_keys_free`:
+  - The 26 W4 keys hit no reserved chord: Alt+F4, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Esc, F10,
+    Alt+Enter, Alt+PrtScn. Win+* never reaches a window.
+  - They hit no `tkeys[]` (Alt+F3 included) and no `zkeys[]`.
+  - The reserved, tile and zoom keys were sent to each of the six closed pickers; none took them.
+
+### Goldens (14 new, both themes; existing lines byte-equal, both files only add lines)
+
+Each picture was looked at (work\out\NAME.bmp as PNG) before its line was written. The old-theme set
+was looked at as one contact sheet.
+
+| golden (default and old theme) | looked at |
+|---|---|
+| w4_scene | yes |
+| w4_color_open | yes |
+| w4_color_alpha | yes |
+| w4_color_inline | yes |
+| w4_color_fit | yes |
+| w4_date_orders | yes |
+| w4_date_popup | yes |
+| w4_date_sunday | yes |
+| w4_time_field | yes |
+| w4_find_filter | yes |
+| w4_font_preview | yes (popup with size, bold, preview) |
+| w4_key_capture | yes ("Press a key") |
+| w4_scale | yes (factor 2 with the popup) |
+| w4_disabled | yes |
+
+### Proofs
+
+- HSV: all 16,777,216 RGB triples round-trip exactly, through doubles and through the slot's floats.
+- GPU: every W4 off-screen test on the GPU equals the CPU, 0 off.
+- `g1_w4_color`: a 20-frame hue drag uploads 100,800 bytes a frame, measured. That is the 150 x 150 SV
+  image (90,000) plus the 18 x 150 alpha bar (10,800).
+- `w4_font_preview`:
+  - The atlas fills to 7 pages through the allocator. The next preview change asks for a reset.
+  - `gy_begin` resets it with no new perm memory and clears every ASCII cache.
+  - GDI objects stay flat over 50 preview changes.
+  - The app keeps all 16 font slots.
+
+### Timing (gystress w4, offscreen, AVX2, 1540x950)
+
+| case | median ms |
+|---|---|
+| idle_frame: typical screen, no picker, 2,000 frames (min / median / max) | 0.0102 / 0.0106 / 0.0437 |
+| idle_bench before W4 (8009c23), two runs, median | 0.0113, 0.0110 |
+| idle_bench with W4, two runs, median | 0.0104, 0.0103 (no slower: inside the run-to-run spread) |
+| the typical screen + six pickers: hover / full redraw | 0.050 / 0.569 |
+| pickers_hue_drag frame, factor 1 / 2 (121 SV remakes) | 0.208 / 0.601 |
+| the SV image rebuilt alone, factor 1 / 2 | 0.050 / 0.195 (under 1 ms at factor 2: plan B not needed) |
+| pickers_sv_drag frame with alpha, factor 1 / 2 (121 alpha remakes) | 0.151 / 0.267 |
+| the alpha image rebuilt alone, factor 1 / 2 | 0.014 / 0.056 |
+| upload, computed: SV 90,000 / 360,000 bytes a remake, alpha 10,800 / 43,200 | measured on the GPU: see Proofs |
+
+### Deviations from the spec
+
+1. **Placement** (critic P1 3). The font helpers sit above `gy__font_make` and the key names after
+   `gy__key_codes`. `gy__pk_keys` is in the popup section. The Pickers section comes before "The
+   frame".
+2. **Text colours on popups.**
+   - The colour body's value text is `text`: text_dim on `tip` is 4.41 : 1 in the old theme.
+   - The calendar's day names and grid sit on a `field` well, so text_dim reads in both themes.
+3. **`w4_contrast` exemptions.** It skips `text_off` (and counts it). In the old theme only, it also
+   skips `accent_text` on the teal accent (3.62 : 1). That is the old theme's own pair, the same as its
+   chosen chip.
+4. **Typed years.**
+   - A year typed into a range completes when one more digit could only pass hi (2.7's rule). So "203"
+     in a 2026 range completes as 2026. The test row's "2030 shows while typing" contradicts the rule.
+   - "20" then Right or Enter clamps to 1601. The test text says 2020, but [1601, 9999] gives 1601.
+5. **The first Down highlights row 0**, so the test's "Down x3: the fourth face" is Down x4.
+6. **Find counts.**
+   - The hint is read before the search box takes a typed letter. So one typed letter costs
+     1 + n + rows, not n + rows.
+   - An empty search makes no match pass (2.8). So Backspace to empty costs only the hint and the rows.
+7. **The face list** is made at the first `gy_font_pick` call, not at the first popup.
+8. **Popup sizes.**
+   - The colour popup is as wide as max(SV + bars, hex field + value text).
+   - The find and font lists show 10 rows, or fewer when the window has no room. A popup never passes
+     the window.
+9. **Inline colour bodies keep their own three images** (for the 4 drawn last); the popup has its own
+   set. With the one shared set of 2.4, a popup open beside an inline body showed the inline body's
+   hue.
+10. **A click on a last- or next-month day** moves the shown month and the highlight. It does not pick.
+11. **Upload bytes** are measured in `gytest_gpu` (`g1_w4_color`). gystress is built without
+    `GUICY_GPU`, so it reports them computed. This keeps the intent of EVAL change 32, not its letter.
+12. **`gy_tile_keys_load`** of a raw byte 0x80 or above now gives that byte. Before, it gave a negative
+    key.
+13. **The calendar day cells' ids** are made with an add. With an xor, the code held a "D3D" byte run,
+    which g1check's scan of the non-GPU objects refuses.
+14. **Test checks lighter than the spec's rows** (follow-ups):
+    - `w4_dirty` compares every frame with a full redraw and checks that a hover dirties 0 tiles. It
+      does not check the exact tile set from the rects.
+    - `w4_font_preview` does not compare the theme and app text pixels across the 50 changes, nor the
+      perm growth per change.
+    - `w4_scale` allows for label widths in whole glyphs. Cell edges are exact to 2 px; popups to
+      8 px + w/12.
+    - The 200,000-row exact checks read the list slot's offsets, not the rects in the draw list.
+
+### Undecided (spec defaults built)
+
+- The date order: ISO by default, with `GY_DATE_DMY` / `GY_DATE_MDY` (no locale read).
+- The first day of the week: Monday, with `GY_DATE_SUNDAY` (no locale read).
+
+### Open follow-ups
+
+- Size: +58 kB against the 13.2 estimated. More `GY__SMALL`, or an out-of-line take-key helper, would
+  cut it.
+- Merge with T2:
+  - `gy__tkey_def` replaces `gy__tile_keys_default`.
+  - T2's `Comma` / `Period` names are spelled as W4's: keep one.
+  - W2 and T6 cite `GY__POP_*`.
+- W6:
+  - Adapt to `gy__font_fill(f, face, wface, dip, bold)`.
+  - Append `activate` after W4's two `gy__os` fields.
+  - `gy_pick_names` is app-wide.
+- The lighter test rows of deviation 14.
