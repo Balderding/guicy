@@ -3,7 +3,7 @@
 //! The C side is built against the UCRT headers of X:\tools\gcc\mingw64 while Rust's GNU target links msvcrt.
 //! That is safe because GUICy's object uses no CRT state at all: its undefined symbols are only Win32 API
 //! imports (`__imp_` + a CamelCase gdi32 / user32 / kernel32 name, or kernel32's `lstr*`) and the stateless `memcpy`, `memmove`,
-//! `memset`, `strlen` (clang turns a loop into it in the full + no_overlay build) and libgcc's `___chkstk_ms`. So no FILE *, no malloc / free pair, no errno, no locale can be split
+//! `memset`, `memcmp` (use_crt), `strlen` (clang turns a loop into it in the full + no_overlay build) and libgcc's `___chkstk_ms`. So no FILE *, no malloc / free pair, no errno, no locale can be split
 //! across the two runtimes: GUICy allocates with HeapAlloc / VirtualAlloc and frees what it allocated itself.
 //! This test checks the built object of every feature set; `r1gen.py --check` checks the public API's types
 //! (no CRT type in any prototype or struct) and `r1gen.py --nm` (in test.cmd) which DLL exports each import.
@@ -15,7 +15,7 @@ fn crt_imports() {
     #[cfg(guicy_r1tests)]
     {
         let t = std::fs::read_to_string(env!("GUICY_R1_UNDEF")).expect("the object's undefined symbols");
-        let ok = ["memcpy", "memmove", "memset", "strlen", "___chkstk_ms"];   // strlen: clang makes one of a loop in the full + no_overlay build
+        let ok = ["memcpy", "memmove", "memset", "memcmp", "strlen", "___chkstk_ms"];   // memcmp: use_crt; strlen: clang makes one of a loop in full + no_overlay
         let (mut win32, mut mem, mut bad) = (0, Vec::new(), Vec::new());
         for line in t.lines() {
             let Some(s) = line.split_whitespace().last() else { continue };

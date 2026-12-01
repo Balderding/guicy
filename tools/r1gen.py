@@ -54,7 +54,7 @@ REV = {'c_int': 'int', 'c_uint': 'unsigned', 'f32': 'float', 'u32': 'uint32_t', 
 CRT_WORDS = {'FILE', 'fpos_t', 'va_list', '__builtin_va_list', '__gnuc_va_list', 'locale_t', '_locale_t', 'errno',
              'errno_t', 'time_t', 'clock_t', 'jmp_buf', 'div_t', 'ldiv_t', 'mbstate_t', 'wint_t', 'wchar_t', 'size_t',
              'ptrdiff_t', 'malloc', 'calloc', 'realloc', 'free', 'fopen', 'fclose', 'setlocale', 'localeconv'}
-NM_OK = {'memcpy', 'memmove', 'memset', 'strlen', '___chkstk_ms'}   # stateless; clang makes strlen of a loop in full + noovl
+NM_OK = {'memcpy', 'memmove', 'memset', 'memcmp', 'strlen', '___chkstk_ms'}   # stateless; memcmp with use_crt, strlen made of a loop by clang in full + noovl
 NM_OK_DLL = {'gdi32', 'user32', 'kernel32'}
 RUST_KW = {'as', 'break', 'const', 'continue', 'crate', 'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in',
            'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub', 'ref', 'return', 'self', 'Self', 'static', 'struct', 'super',
