@@ -376,6 +376,55 @@ fn tables_and_rules() {
 }
 
 #[test]
+fn t5_tiles() {
+    let _l = lock();
+    let mut g = off(600, 400);
+    assert!(!g.tiles_template(Some("H0.500({left}")), "a broken template was taken");
+    assert!(g.tiles_template(Some("H0.500({left},<docs>V0.500({right},{log}))")));
+    {
+        let (sl, rg) = (String::from("left"), String::from("docs"));
+        g.tile_rule("A", &Rule { slot: Some(&sl), ..Default::default() });
+        g.tile_rule("B", &Rule { slot: Some("right"), region: Some(&rg), ..Default::default() });
+    }
+    let opt = sys::GY_TILES_CLOSED_STRIP | sys::GY_TILES_FOCUS_BORDER;
+    assert_eq!(g.tiles_options_get(), opt);
+    g.tiles_options(opt | sys::GY_TILES_FOCUS_MOUSE);
+    assert_eq!(g.tiles_options_get(), opt | sys::GY_TILES_FOCUS_MOUSE);
+    g.tiles_options(opt);
+    g.tiles_gaps(4.0, 2.0);
+    let mut seen = (false, false, false);
+    for i in 0..3 {
+        g.draw(|ui| {
+            let a = ui.tile("A");
+            if a {
+                ui.text("A");
+            }
+            let b = ui.tile("B");
+            if b {
+                ui.text("B");
+            }
+            if i == 1 {
+                ui.tile_focus("A");
+            }
+            if i == 2 {
+                seen = (a && b, ui.tile_attention("B", true), ui.tile_attention_get("B"));
+            }
+        });
+    }
+    assert_eq!(seen, (true, true, true), "both slots shown, B's dot set");
+    let line = g.tiles_save().expect("a layout line");
+    assert!(line.contains("{left") && line.contains("<docs>"), "{line}");
+    assert!(g.tiles_closed().is_empty(), "nothing closed by the user");
+    let r = g.draw(|ui| {
+        ui.tile_attention("B", false);
+        (ui.tile_attention_get("B"), ui.tile_reopen("A"))
+    });
+    assert_eq!(r, Some((false, false)), "the dot gone; A is not user-closed");
+    assert!(g.tiles_template(None));
+    println!("template, slot and region rules, options, gaps, attention, closed, reopen: {line}");
+}
+
+#[test]
 fn label_trait() {
     fn takes<L: Label + ?Sized>(_: &L) {}
     takes("str");

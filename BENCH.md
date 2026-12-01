@@ -3036,7 +3036,10 @@ the sum in every build. `t5_line_worst` builds T4's worst line (32 chained tree 
 names, 32 floats with 64-share vectors, full: `;u=` on all 64) with every tree leaf a slot of a 31-byte name
 and 8 of them tagged with 31-byte regions: 30,790 bytes default, 47,624 full (T4's 29,502 / 46,336 + 1,288),
 save, load, save byte-equal, under the sum and the cap; and a live layout of 32 slots, 8 tags, 64 names of 63
-control bytes, 12 closed, 5 floating (full: user locks on 44): 18,079 / 29,768 bytes, byte-equal. The loud
+control bytes, 12 closed, 8 floating (full: user locks on 44): 19,496 / 30,902 bytes, byte-equal (merge, 2026-12-01:
+with main's t4backplace fix the float loop no longer skips tiles that share a leaf, so 8 float instead of 5 and the
+line grows by 1,417 / 1,134 bytes; still far under `GY__LINE_WORST`, which the 30,790 / 47,624-byte line above
+bounds, so the caps stand). The loud
 refusal stays T4's: `t4_line_worst`'s poked 64-level paths now use two-digit indexes so the line still passes
 full's new cap ("needs ..." and the buffer untouched).
 
@@ -3117,6 +3120,7 @@ closed strip are two bands; full's cap 51,200.
 
 - T3: the template is workspace 1's; checks 33's tag test and 34 read tree 0 only; T3's check walk must call
   `gy__t5_check` per root; the strip is window-wide; `;u=` and T4's tail stay after the `!` part.
-- T4: a float's tab back place that names a tile which floats later is written and dropped on load, so such a
-  line saves differently after a load (found by `t5_line_worst`).
+- T4: a float's tab back place that names a tile which floats later was written and dropped on load, so such a
+  line saved differently after a load (found by `t5_line_worst`). Fixed on main by t4backplace; at the merge
+  `t5_line_worst` dropped its workaround (it floated whole leaves only) and still saves, loads and saves byte-equal.
 - The tile tabs still hit-test under the app's clip at its first `gy_tile` (the strip and FFM do not).

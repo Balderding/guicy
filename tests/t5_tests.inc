@@ -1069,7 +1069,7 @@ static int t_t5_line_worst(void) {
     for (i = 52; i < GY__TILEMAX; i++) { gy_tile_focus(T5W[i]); t5_wframe(); key_tk(t5_wframe, GY__TA_CLOSE); }
     frames(t5_wframe, 2);
 #ifndef GUICY_NO_OVERLAY
-    for (i = 40; i < 52 && nf < 8; i++) if (t5_leaf(T5W[i]) >= 0 && gy__c.tn[t5_leaf(T5W[i])].ntabs == 1 && gy_tile_place(T5W[i], GY_PLACE_FLOAT)) nf++;   /* whole leaves (a tab back place to a tile that floats later is T4's to keep) */
+    for (i = 40; i < 52 && nf < 8; i++) if (t5_leaf(T5W[i]) >= 0 && gy_tile_place(T5W[i], GY_PLACE_FLOAT)) nf++;
     frames(t5_wframe, 2);
 #endif
 #ifdef GUICY_TILING_FULL

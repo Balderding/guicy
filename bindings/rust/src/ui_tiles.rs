@@ -4,7 +4,8 @@ use crate::text::{self, Label};
 use crate::{Gui, Rect, Theme, Ui};
 use core::ffi::c_int;
 
-/// A tile's developer rule (`gy_rule`, with a Rust string for `tab_of`: no raw pointer in safe code)
+/// A tile's developer rule (`gy_rule`, with Rust strings for `tab_of`, `slot` and `region`: no raw pointer in
+/// safe code)
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Rule<'a> {
     /// `GY_SIDE_*`: the whole window's side it opens on
@@ -18,15 +19,49 @@ pub struct Rule<'a> {
     pub lock: i32,
     /// `GY_PLACE_*` (where it opens the first time; ignored with `no_overlay`)
     pub place: i32,
+    /// the template slot it opens in, first of all (`tiles_template`)
+    pub slot: Option<&'a str>,
+    /// the template region it must stay inside (a lock)
+    pub region: Option<&'a str>,
 }
 
 impl Gui {
-    /// a tile's rule (make the rules before `tiles_load`); GUICy copies `tab_of`
+    /// a tile's rule (make the rules before `tiles_load`); GUICy copies `tab_of`, `slot` and `region`
     pub fn tile_rule(&mut self, name: &str, r: &Rule) {
         let n = self.s.p(0, name);
         let t = self.s.opt(1, r.tab_of);
-        let raw = sys::gy_rule { side: r.side, w: r.w, h: r.h, tab_of: t, lock: r.lock, place: r.place };
+        let sl = self.s.opt(2, r.slot);
+        let rg = self.s.opt(3, r.region);
+        let raw = sys::gy_rule { side: r.side, w: r.w, h: r.h, tab_of: t, lock: r.lock, place: r.place, slot: sl, region: rg };
         unsafe { sys::gy_tile_rule(n, raw) }
+    }
+    /// a layout of named empty places (`{slot}`, `<region>` in the gy2 grammar); call it before `tile_rule`
+    /// and `tiles_load`. `None` or "": no template. `false`: refused (the old template stays; `last_error`
+    /// says why)
+    pub fn tiles_template(&mut self, body: Option<&str>) -> bool {
+        let b = self.s.opt(0, body);
+        unsafe { sys::gy_tiles_template(b) != 0 }
+    }
+    /// which of `GY_TILES_CLOSED_STRIP`, `GY_TILES_FOCUS_MOUSE`, `GY_TILES_FOCUS_BORDER` are on
+    pub fn tiles_options(&mut self, flags: i32) {
+        unsafe { sys::gy_tiles_options(flags) }
+    }
+    pub fn tiles_options_get(&self) -> i32 {
+        unsafe { sys::gy_tiles_options_get() }
+    }
+    /// gaps in DIPs between neighbouring tiles and around the tile area (each 0..32)
+    pub fn tiles_gaps(&mut self, inner: f32, outer: f32) {
+        unsafe { sys::gy_tiles_gaps(inner, outer) }
+    }
+    /// the tiles the user closed (never the ones the app closed), newest first, as their whole labels
+    pub fn tiles_closed(&self) -> Vec<String> {
+        let n = unsafe { sys::gy_tiles_closed(core::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let mut p: Vec<*const core::ffi::c_char> = vec![core::ptr::null(); n as usize];
+        let got = unsafe { sys::gy_tiles_closed(p.as_mut_ptr(), n) }.clamp(0, n) as usize;
+        p[..got].iter().map(|&q| text::from_c(q)).collect()
     }
     /// the layout as one line for the app's ini ("" for no layout); `None` when it would not fit even the
     /// header's biggest line
@@ -147,6 +182,22 @@ impl<'g> Ui<'g> {
     pub fn tile_arrange<L: Label + ?Sized>(&mut self, name: &L, arr: i32) -> bool {
         let p = self.gui.s.p(0, name);
         unsafe { sys::gy_tile_arrange(p, arr) != 0 }
+    }
+    /// `true`: the tile has news (a gold dot on its tab until the user focuses it); `false`: the dot goes.
+    /// Returns whether a dot is now set
+    pub fn tile_attention<L: Label + ?Sized>(&mut self, name: &L, on: bool) -> bool {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_tile_attention(p, on as c_int) != 0 }
+    }
+    /// `true` while its dot is set
+    pub fn tile_attention_get<L: Label + ?Sized>(&mut self, name: &L) -> bool {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_tile_attention_get(p) != 0 }
+    }
+    /// bring back a tile the user closed, as a click on its button in the closed strip
+    pub fn tile_reopen<L: Label + ?Sized>(&mut self, name: &L) -> bool {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_tile_reopen(p) != 0 }
     }
     /// the tile's content rect when shown this frame
     pub fn tile_rect<L: Label + ?Sized>(&mut self, name: &L) -> Option<Rect> {

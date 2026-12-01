@@ -109,9 +109,10 @@ parameter is stored). All of them read their strings during the call only, excep
 | `gy_attach` | the HWND | `unsafe fn Gui::attach`: the window must outlive the `Gui` |
 | `gy_list`, `gy_combo_find_n` | the callback and its `user`, during the call | a closure context on the stack of the call |
 
-Copied during the call (checked): `gy_tile_rule`'s `tab_of`, `gy_keys_owned`, `gy_items_begin`'s items,
+Copied during the call (checked): `gy_tile_rule`'s `tab_of`, `slot` and `region`, `gy_tiles_template`'s body, `gy_keys_owned`, `gy_items_begin`'s items,
 `gy_splitn`'s panes (its `sizes` are read and written during the call), `gy_tile_count_rules`, `gy_theme_set`,
-`gy_error`, `gy_section_sticky`, `gy_font_add`, tile names, combo / chips / radios / split-button items.
+`gy_error`, `gy_section_sticky`, `gy_font_add`, tile names, combo / chips / radios / split-button items. `gy_tiles_closed` hands back pointers into GUICy's own
+storage; `Gui::tiles_closed` copies them into `String`s at once.
 
 ## A window procedure of your own
 
