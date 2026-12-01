@@ -2925,3 +2925,24 @@ of the 12 objects.
   one argument list, which gcc evaluates in a different order from clang. Each draw is now its own statement, in
   clang's order (so clang's events and the golden are unchanged), and the generator is reset at the start.
   `oe_l1_fuzz` got the same sequencing.
+
+## t4backplace: a tab back place to a tile that floats later was lost on load (fix/t4backplace, 2026-12-01)
+
+- **The bug** (found by T5's `t5_line_worst`): [A|B] in the tree, float A (one tab of two, so its back place
+  is `+0{B}`), then float B. `gy_tiles_save` wrote A's `@H1.000:1+0{B}`; `gy_tiles_load` dropped it, so save,
+  load, save was not byte-equal (`...F797,28,763,942@H1.000:1+0{B}[A];...` came back as `...F797,28,763,942[A];...`)
+  and A no longer went back into B's stack after a load.
+- **The cause:** the loader, not the saver. The live record keeps naming B when B floats, folds or closes after
+  the lift (nothing clears it), and lower step (a) asks for a tree stack only when it runs. But
+  `gy__t4_load_end` kept a loaded `+idx{tile}` only when the tile was already in a tree leaf
+  (`gy__in_tree(L)`), a lower-time test applied at load time.
+- **The fix:** `gy__t4_load_end` keeps the tab back place for any known tile (`gy__tile_find` >= 0), and drops
+  it (with its path, as before) only when the name is unknown. The line format and the saver are unchanged, so
+  no saved line changes; only a load of such a line keeps more. A TABS-locked float still loses its tab back
+  place in the lock block, as before.
+- **Test:** `t4_backplace_roundtrip` (first committed marked known-fail through gytest's new `KNOWN_FAIL`
+  table, which prints KNOWN-FAIL and fails a known-fail test that passes). It checks the round trip, that
+  lowering B then A after the load gives the same line as before the save, the same with B closed instead of
+  floated, and hand lines whose `+0{..}` names a missing tile (dropped), a tree tile, a scratchpad tile, a
+  folded tile and the float's own tab (kept): each loads, checks 18-21 and the tree checks hold, it saves,
+  loads and saves byte-equal, and A lowers. The matrix is in work\t4bp\matrix.txt.

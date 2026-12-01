@@ -654,7 +654,6 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
    passes is a FAIL (the bug is fixed: take its row out). The last row is the end mark. */
 static const struct { const char *test, *bug; } KNOWN_FAIL[] = {
-    { "t4_backplace_roundtrip", "t4backplace: a tab back place naming a tile that floats later is dropped by the load" },
     { NULL, NULL }
 };
 static const char *known_bug(const char *name) {
