@@ -873,8 +873,8 @@ int main(int argc, char **argv) {
         if (no_more && !strcmp(TESTS[i].name, "fix_tile_many")) {   /* its golden is its » picture since G2 */
             printf("SKIP %s: needs the tab list button (--no-more draws none)\n", TESTS[i].name); skipped++; continue;
         }
-        if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more"))) {   /* W1: they open the column list */
-            printf("SKIP %s: opens the table's column list (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
+        if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more") || !strcmp(TESTS[i].name, "t5_closed_more"))) {   /* W1: they open the column list; T5: the closed strip's list */
+            printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
         gy__test_more_count = 0;
