@@ -2176,3 +2176,65 @@ Ctrl+Tab), none with Alt. `t_tile_clash` and `t2_keys_reserved` pass in both bui
   85 % every frame (the pad rounds differently at the two zooms, so each zoom asks for the other).
 - A swap that keeps both pinned rects is still refused (see deviations).
 - The fallback strip's tabs have no keyboard step of their own beyond Alt+T and the tile list.
+
+### Merge into main (merge/t2, 2026-11-30)
+
+Merged over main d621c3a (speed, G2, full, P1, W3, G1, W1, T1, W5 core, the zoom fix). git's default (myers)
+diff gave 69 hunks in guicy.h, most of them the same T1 code seen out of line; the merge used
+`-X diff-algorithm=histogram`, which leaves 7 there (plus 16 in the other files). T1's commits were shared
+history, as expected. The resolutions:
+- **Keys (`GY_KEY_*`, `GY__TA_*`, `gy__tkey_def`, `gy__tkey_names`):** main's F1..F12 codes and T2's Comma /
+  Period, both. The order is `... GY__TA_MOVE, GY__TA_LAYOUT, GY__TA_LAYOUT_BACK`, then W5 core's
+  `GY__TA_WINDOW_FOCUS` under `#ifndef GUICY_NO_OVERLAY`, then the full block; every name and binding kept.
+  W5 core's Alt+F3 went into T2's one table (main's `int k[]` in `gy__tile_keys_default` is gone; the
+  function copies the table). `gy__key_names` / `gy__key_codes`: main's list with the F keys, then Comma, Period.
+- **`gy__tile_keys`:** W5 core's modal / window-drag gate first, then T2's `cyc`; both skips in the loop
+  (`window_focus` belongs to gy_begin, the cycle keys to the app with fewer than 2 arrangements).
+- **`gy__ovl_keys` (the focused window's keys):** it now skips `layout` / `layout_back` when the build has fewer
+  than 2 arrangements (then they are the app's), as gy__tile_keys does. With 2 or more they are eaten while a
+  window has the focus, like zoom, flip, move (and full's equal, presel, master).
+- **The fit:** auto-merged. `gy__tiles_fit_calc` keeps the zoom fix's step-up through `gy__fit_at`; T2's gate
+  (`gy__pin_snap` / `gy__pin_same`) calls that same calc before and after, so it compares the fixed fit.
+  `l1_zoom_settles` and every t2 gate row pass (`t2_locked`, `t2_locked_fuzz`, `t2_count_rules`, `t2_insert`).
+  The L1 follow-up T2 listed (the 80 / 85 % swing) is the zoom fix's, closed on main.
+- **Carry and node:** `gy__carry` holds T2's `lay_mask, ncrules` beside W5 core's block; `speed_carry_fields`
+  sums both (carry 1056 bytes default; `gy__tnode` 156 = G2's 148 + T2's 8) and passes in every build.
+- **The window procedure:** auto-merged: T2's WM_SYSKEYDOWN VK_SPACE, WM_SYSCHAR ' ' and the menu-loop reset
+  beside W5 core's capture / focus cancels and w3's IME messages. `w_sysmenu_alt_space`, `w_w3_*` and `w_w5_*`
+  pass in every windowed run.
+- **Hit tests:** T2 adds no mouse test to `gy__drop_sim` or `gy__swap_gate_q`; its master gaps go through
+  `gy__button_logic`, whose `gy__mouse_in` is gated by `gy__unblocked`, so a window above blocks them. The
+  count of raw `gy__at(` / `gy__inside(` calls is main's (17); the layer grep finds nothing.
+- **Tests:** gytest's lists and speed's scenes keep both sides (T2's `t2_master` / `t2_fallback` scenes and the
+  walk's layout key; W5's scenes). `t2_keys_line` named F1 (0x70) as a key with no name; main names F1..F12,
+  so the row now takes F13 (0x7C) for that case and checks that Alt+F1 round-trips by its name. The key line
+  is 392 bytes default, 628 full (with the move below), so the 1024-byte buffers stay.
+- **demo.c:** T2's Auto layouts page is page 7, after Windows (6); `--shot ... +t2`. build.cmd: demo_full.exe
+  in the echo line. Goldens: the union (147 lines in each file; main's 138 byte-equal, T2's 9 added).
+- **The presel key move (Master Control, separate commit):** `presel_*` = Ctrl+Alt+Shift+arrows (see the Key
+  review table). Ctrl+Alt+arrows are reserved in `t2_keys_reserved`, which now also refuses the keys T3, T4
+  and T5 plan; `t1f_presel` and `t1f_fuzz` press the binding.
+
+**Counts (the final commit, clean tree, `work\mt2\matrix.txt`):**
+
+| run | gytest | gytest_full | gytest_gpu |
+|---|---|---|---|
+| normal | 256 (248 + 8), 0 failed, 92 s | 313 (285 + 28), 0 failed, 125 s | 270 (262 + 8), 0 failed, 111 s |
+| `--old-theme` | 256, 0 failed | 313, 0 failed | 270, 0 failed |
+| `--speed-off` | 256, 0 failed | 313, 0 failed | 270, 0 failed |
+| `--no-more` | 235, 0 failed, 3 skipped | 292, 0 failed, 3 skipped | 249, 0 failed, 3 skipped |
+| `--windowed` | 21 (11 + 10), 172 s + 149 s of 270 | 23 (12 + 11), 193 s + 177 s of 270 | 35 (18 + 17), 283 s + 90 s of 600 |
+| `--long` | | 313, 0 failed, 2,151 s (another agent's tests ran beside it) | |
+| `--gpu` | | | g1_goldens_gpu: 256, 0 failed, 0 differ |
+
+T2 adds 8 rows to a default off-screen run (6 + `t2_keys_reserved` + `t2_cycle_key`) and 28 to a full one
+(26 + the same two), and `w_sysmenu_alt_space` (+1) to every windowed run, `w_t2_idle` (+1) to full's. The
+nooverlay test exes: gytest_noovl 236, gytest_full_noovl 293, 0 failed. g1check passes (in the build).
+
+**Size (text + data, 1,000-byte kB, main d621c3a -> merge):** default 324.5 -> 329.1 (+4.6), full 350.9 ->
+374.2 (+23.3), gpu 398.2 -> 402.7 (+4.5), gpu+full 424.6 -> 447.9 (+23.3), nooverlay 296.2 -> 300.8 (+4.6).
+
+**Looked at (merge):** `demo_full.exe --shot` +t2 (Plan as the master beside Notes, Search, Output and the
+showcase stack; Guide in its locked place; the chips and the new key text), +w5 (the Find window, the locked
+Note and the Delete dialog over the scrim) and +t1 (Draft's title held over Outline's left zone, the tinted
+preview, Sources' line "Ctrl+Alt+Shift+arrows"). No golden failed, so no picture changed in the merge.
