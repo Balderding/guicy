@@ -1203,3 +1203,113 @@ static int t_w_t2_idle(void) {
     return 1;
 }
 #endif
+
+/* --- Key review (2026-11-30): no default key shadows a key Windows keeps; Alt+Space is Windows' system menu --- */
+/* the chords Windows (or its shell) keeps: a tile key on one of them would shadow it or never arrive.
+   Alt+Shift+Space is here too: DefWindowProc opens the system menu for WM_SYSCHAR ' ' whatever Shift does */
+static const struct { int code; const char *name; } T2_RESERVED[] = {
+    { GY_KEYCODE(GY_MOD_ALT, 0x73), "Alt+F4" }, { GY_KEYCODE(GY_MOD_ALT, GY_KEY_TAB), "Alt+Tab" },
+    { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_TAB), "Alt+Shift+Tab" }, { GY_KEYCODE(GY_MOD_ALT, GY_KEY_ESC), "Alt+Esc" },
+    { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_ESC), "Alt+Shift+Esc" }, { GY_KEYCODE(GY_MOD_ALT, GY_KEY_SPACE), "Alt+Space" },
+    { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE), "Alt+Shift+Space" }, { GY_KEYCODE(GY_MOD_CTRL, GY_KEY_ESC), "Ctrl+Esc" },
+    { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, GY_KEY_ESC), "Ctrl+Shift+Esc" }, { GY_KEYCODE(0, 0x79), "F10" },
+    { GY_KEYCODE(GY_MOD_SHIFT, 0x79), "Shift+F10" }, { GY_KEYCODE(0, 0x2C), "PrintScreen" },
+    { GY_KEYCODE(GY_MOD_ALT, 0x2C), "Alt+PrintScreen" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DELETE), "Ctrl+Alt+Del" } };
+static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
+    int i, k = code & 0xFFFF;
+    if (k == 0x5B || k == 0x5C || k == 0x5D) return 99;
+    for (i = 0; i < (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]); i++) if (T2_RESERVED[i].code == code) return i;
+    return -1;
+}
+static int t_t2_keys_reserved(void) {
+    char line[1024];
+    int a, bad = 0;
+    if (!t2_flat(720, 460, 3, 'H')) return 0;
+    for (a = 0; a < GY__TA_COUNT; a++) {
+        int r = t2_reserved(gy__tkey_def[a]);
+        CHECK(gy__c.tkeys[a] == gy__tkey_def[a], "%s: the live key is not the table's", gy__tkey_names[a]);
+        if (r >= 0) { LOG("%s is on %s; ", gy__tkey_names[a], r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
+    }
+    for (a = 0; a < 7; a++) {
+        int r = t2_reserved(gy__c.zkeys[a]);
+        if (r >= 0) { LOG("zoom key %d is on %s; ", a, r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
+    }
+    CHECK(!bad, "%d default keys on reserved chords", bad);
+    CHECK(gy_tile_keys_save(line, sizeof line), "the key line does not fit");
+    LOG("%d tile keys and 7 zoom keys, none on the %d reserved chords or a Win key: %s; ", GY__TA_COUNT, (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]), line);
+    return 1;
+}
+
+/* the new cycle keys step the arrangement; Alt+Space (and Alt+Shift+Space) never do */
+static int t_t2_cycle_key(void) {
+    char a[1024], b[1024];
+    if (!t2_flat(1540, 950, 4, 'H')) return 0;
+    t2_focus("A");
+    t2_save(a, sizeof a);
+    t2_key(GY_MOD_ALT, GY_KEY_SPACE);
+    t2_save(b, sizeof b);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strcmp(a, b), "Alt+Space moved the layout: arr %d, %s", gy__c.tn[t2_root()].arr, b);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE);
+    t2_save(b, sizeof b);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strcmp(a, b), "Alt+Shift+Space moved the layout: arr %d, %s", gy__c.tn[t2_root()].arr, b);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_PERIOD);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_V, "Alt+Shift+Period: arr %d, want V", gy__c.tn[t2_root()].arr);
+    t2_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_COMMA);
+    t2_save(b, sizeof b);
+    CHECK(gy__c.tn[t2_root()].arr == GY_ARR_H && !strcmp(a, b), "Alt+Shift+Comma: arr %d, %s", gy__c.tn[t2_root()].arr, b);
+    LOG("Alt+Space and Alt+Shift+Space leave H as it is; Alt+Shift+Period gives V, Alt+Shift+Comma H again; ");
+    return 1;
+}
+
+/* windowed: Alt+Space through the real messages reaches DefWindowProc, which opens the system menu; Esc closes
+   it; the layout stays and no key is left held. The window procedure is wrapped to see what DefWindowProc sends
+   back (WM_SYSCOMMAND SC_KEYMENU, then the menu loop's messages); a 40 ms timer ends a menu Esc did not close */
+static void w_pump_frames(void (*body)(void));
+static WNDPROC w_sm_old;
+static int w_sm_keymenu, w_sm_enter, w_sm_init, w_sm_exit, w_sm_esc, w_sm_ticks, w_sm_ended;
+static void w_sm_body(void) { int i; for (i = 0; i < T2.n; i++) if (gy_tile(T2.names[i])) gy_text("%s", T2.names[i]); }
+static LRESULT CALLBACK w_sm_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_SYSCOMMAND && (wp & 0xFFF0) == SC_KEYMENU) w_sm_keymenu++;
+    if (m == WM_ENTERMENULOOP) { w_sm_enter++; SetTimer(h, 7177, 40, NULL); }
+    if (m == WM_EXITMENULOOP) { w_sm_exit++; KillTimer(h, 7177); }
+    if (m == WM_INITMENUPOPUP && HIWORD(lp)) w_sm_init++;   /* HIWORD: the window menu (the system menu) */
+    if (m == WM_ENTERIDLE && wp == MSGF_MENU && !w_sm_esc) {   /* the menu is up and waiting: Esc, as a user would */
+        w_sm_esc = 1;
+        PostMessageW((HWND)lp ? (HWND)lp : h, WM_KEYDOWN, VK_ESCAPE, 0x00010001);
+        PostMessageW((HWND)lp ? (HWND)lp : h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u);
+    }
+    if (m == WM_TIMER && wp == 7177 && ++w_sm_ticks >= 25) { KillTimer(h, 7177); w_sm_ended = 1; EndMenu(); }   /* 1 s: never stuck */
+    return CallWindowProcW(w_sm_old, h, m, wp, lp);
+}
+static int t_w_sysmenu_alt_space(void) {
+    char a[1024], b[1024];
+    int arr0, mods_after;
+    gy_scale_set(1);
+    if (!gy_open(&(gy_desc){ .title = "gytest w_sysmenu_alt_space", .w = 900, .h = 600 })) { LOG("gy_open: %s; ", gy_last_error()); return 0; }
+    gy_isa_set(g_isa);
+    memset(&T2, 0, sizeof T2); t2_names(t2_csv(4, 0));
+    CHECK(gy_tiles_load(t2_flat_line(4, 'H', 0)), "load: %s", gy_last_error());
+    w_pump_frames(w_sm_body);
+    gy_tile_focus("A"); gy__ask(1); w_pump_frames(w_sm_body);
+    t2_save(a, sizeof a); arr0 = gy__c.tn[gy__c.troot].arr;
+    w_sm_keymenu = w_sm_enter = w_sm_init = w_sm_exit = w_sm_esc = w_sm_ticks = w_sm_ended = 0;
+    w_sm_old = (WNDPROC)SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_proc);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_MENU, 0x20380001);
+    PostMessageW(gy__c.hwnd, WM_SYSKEYDOWN, VK_SPACE, 0x20390001);   /* TranslateMessage makes the WM_SYSCHAR ' ' */
+    w_pump_frames(w_sm_body);                  /* the menu, when it opens, runs (and ends) inside this pump */
+    mods_after = gy__c.mods;
+    PostMessageW(gy__c.hwnd, WM_SYSKEYUP, VK_SPACE, (LPARAM)0xE0390001u);
+    PostMessageW(gy__c.hwnd, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u);
+    w_pump_frames(w_sm_body);
+    SetWindowLongPtrW(gy__c.hwnd, GWLP_WNDPROC, (LONG_PTR)w_sm_old);
+    t2_save(b, sizeof b);
+    LOG("SC_KEYMENU %d, menu loop %d/%d, system popup %d, Esc sent %d, timer end %d, mods after the menu %d; ", w_sm_keymenu, w_sm_enter, w_sm_exit,
+        w_sm_init, w_sm_esc, w_sm_ended, mods_after);
+    CHECK(w_sm_keymenu >= 1, "Alt+Space never reached DefWindowProc (no SC_KEYMENU)");
+    CHECK(w_sm_enter >= 1 && w_sm_exit == w_sm_enter && w_sm_init >= 1, "the system menu did not open and close");
+    CHECK(!w_sm_ended, "Esc did not close the system menu");
+    CHECK(mods_after == 0, "a key is left held after the menu (mods %d)", mods_after);
+    CHECK(gy__c.tn[gy__c.troot].arr == arr0 && !strcmp(a, b), "the layout changed: %s -> %s", a, b);
+    LOG("Alt+Space opened the system menu, Esc closed it, the layout stayed %s; ", b);
+    return 1;
+}

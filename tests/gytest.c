@@ -318,6 +318,8 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "t2_line", t_t2_line, 1 },
     { "t2_keys_owned", t_t2_keys_owned, 1 },
     { "t2_keys_line", t_t2_keys_line, 1 },
+    { "t2_keys_reserved", t_t2_keys_reserved, 1 },   /* the key review (2026-11-30) */
+    { "t2_cycle_key", t_t2_cycle_key, 1 },
     { "t2_old", t_t2_old, 1 },
 #ifndef GUICY_TILING_FULL
     { "t2_cycle_default", t_t2_cycle_default, 1 },
@@ -407,6 +409,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "w_g2_idle", t_w_g2_idle, 1 },
     { "w_p1_idle", t_w_p1_idle, 1 },
     { "w_t1_drag", t_w_t1_drag, 1 },
+    { "w_sysmenu_alt_space", t_w_sysmenu_alt_space, 1 },
 #ifdef GUICY_TILING_FULL
     { "w_full_idle", t_w_full_idle, 1 },
     { "w_t2_idle", t_w_t2_idle, 1 },
