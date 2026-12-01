@@ -29,8 +29,15 @@ fn fnv64(gui: &Gui) -> u64 {
     }
     x
 }
+/// test.cmd's MinGW gcc run sets GUICY_R1_GCC=1 and GUICY_ISA=sse2: gcc 16 spills AVX2 registers with an aligned
+/// vmovdqa to a stack that Win64 aligns to 16 only (gy__row_avx2 crashes, a GUICy finding, plans/r1.md report),
+/// so that run checks the scalar and SSE2 kernels
+fn gcc_run() -> bool {
+    std::env::var("GUICY_R1_GCC").as_deref() == Ok("1")
+}
 fn env_clean() {
-    assert!(std::env::var_os("GUICY_ISA").is_none() && std::env::var_os("GUICY_RENDER").is_none(), "GUICY_ISA / GUICY_RENDER set: the goldens assume neither");
+    assert!(std::env::var_os("GUICY_RENDER").is_none(), "GUICY_RENDER set: the goldens assume CPU kernels");
+    assert!(std::env::var_os("GUICY_ISA").is_none() || gcc_run(), "GUICY_ISA set: the goldens assume it is not");
 }
 fn shot(gui: &mut Gui, name: &str) {
     let d = root().join("work/out/rust");
@@ -41,10 +48,11 @@ fn shot(gui: &mut Gui, name: &str) {
 fn check(name: &str, mut run: impl FnMut(i32) -> Gui) -> u64 {
     env_clean();
     let mut hs = Vec::new();
-    for isa in 0..3 {
+    let kernels = if gcc_run() { 2 } else { 3 };
+    for isa in 0..kernels {
         let mut g = run(isa);
         hs.push(fnv64(&g));
-        if isa == 2 {
+        if isa == kernels - 1 {
             shot(&mut g, name);
         }
     }
@@ -53,7 +61,7 @@ fn check(name: &str, mut run: impl FnMut(i32) -> Gui) -> u64 {
         Some(want) => assert_eq!(hs[0], want, "{name}: {:016x}, golden {want:016x} (picture in work/out/rust/{name}.bmp)", hs[0]),
         None => panic!("{name}: no golden line; the frame {:016x} is in work/out/rust/{name}.bmp (look at it first)", hs[0]),
     }
-    println!("{name}: {:016x} = golden (3 kernels)", hs[0]);
+    println!("{name}: {:016x} = golden ({kernels} kernels{})", hs[0], if gcc_run() { ", gcc: AVX2 left out" } else { "" });
     hs[0]
 }
 fn open(w: i32, h: i32, isa: i32) -> Gui {
@@ -292,7 +300,7 @@ fn r1_hello() {
     let h = check("r1_hello", hello_rust);
     #[cfg(guicy_r1tests)]
     {
-        let _g = open(320, 120, 2);
+        let _g = open(320, 120, if gcc_run() { 1 } else { 2 });
         let c = unsafe { r1_c_hello(0) };
         assert_eq!(c, h, "r1_hello: C {c:016x}, Rust {h:016x}");
         println!("r1_hello: C's twin {c:016x} = Rust's");
@@ -308,7 +316,7 @@ fn r1_modal() {
     let h = check("r1_modal", modal_rust);
     #[cfg(guicy_r1tests)]
     {
-        let _g = open(420, 250, 2);
+        let _g = open(420, 250, if gcc_run() { 1 } else { 2 });
         let c = unsafe { r1_c_modal() };
         assert_eq!(c, h, "r1_modal: C {c:016x}, Rust {h:016x}");
         println!("r1_modal: C's twin {c:016x} = Rust's");
