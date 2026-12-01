@@ -272,6 +272,11 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
   not tested yet.
+- gcc users of 0.6.0 and older: on an AVX2 CPU, a MinGW gcc build at `-O1`, `-O2` or `-Os` could crash in
+  the AVX2 pixel kernels. gcc copied a 32-byte vector to the stack with an aligned move, and Win64 only aligns the
+  stack to 16 bytes. This is fixed after 0.6.0: the helpers are always inlined, and `build.cmd gcc` checks gcc's
+  output at every optimisation level. To work around it in an older version, build with `-O3`, or add
+  `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md (gccavx).
 - `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
   script; see the top of the file.
 - `build\gytest.exe` runs 100 tests off screen. Each draws its picture with all three pixel kernels,

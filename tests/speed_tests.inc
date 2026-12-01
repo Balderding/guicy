@@ -950,7 +950,7 @@ static void oe_l1_fuzz(void) {                 /* l1_fuzz's 10,000 events */
     l1_rng = 12345;
     for (i = 0; i < QN(10000); i++) {
         unsigned r = l1_rand() % 100;
-        if (r < 50) { gy_tile_focus(names[l1_rand() % 3]); oe_app(); oe_key((l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT, keys[l1_rand() % 12]); }
+        if (r < 50) { int m, k; gy_tile_focus(names[l1_rand() % 3]); oe_app(); m = (l1_rand() & 1 ? GY_MOD_SHIFT : 0) | GY_MOD_ALT; k = keys[l1_rand() % 12]; oe_key(m, k); }   /* left to right (gccavx) */
         else if (r < 75) { int x0 = (int)(l1_rand() % 900), y0 = (int)(l1_rand() % 500), x1 = (int)(l1_rand() % 900); oe_drag(x0, y0, x1, (int)(l1_rand() % 500)); }
         else if (r < 82) { gy_tiles_load(lines[l1_rand() % 5]); oe_app(); }
         else if (r < 86) { oe_key(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_BACK); }
