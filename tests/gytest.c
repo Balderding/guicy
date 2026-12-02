@@ -21,6 +21,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
 
 static int g_isa;                              /* the kernels the current run uses */
 static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
@@ -166,6 +169,59 @@ static int t_r1_text_long(void) {
     return 1;
 }
 
+/* 0.6.1 (fmt_args): gy__vfmt reads flags, width, precision and length, and every conversion takes its own argument,
+   so a later %s never reads the wrong one. 0.6.0 sent "%5d", "%lld", "%X", "%zu" and "%p" to its default case,
+   which took no argument, so the next %s read the number as a pointer (a crash). The desync cases put a pointer to
+   "BUG" where the number goes, so a desync prints BUG instead of crashing. The rest is checked against the C
+   library's snprintf, plus INT_MIN, inf, nan and a value beyond 2^64 (undefined behaviour in 0.6.0's code) */
+static int t_fmt_args(void) {
+    static const char bug[] = "BUG";
+    const intptr_t p = (intptr_t)bug;
+    char b[512], e[512];
+    int bad = 0, n;
+    volatile double big = 1e300, zero = 0;
+    double f_inf = big * big, f_nan = zero / zero;
+#define FMT_IS(want, ...) do { gy__vfmt_test(b, sizeof b, __VA_ARGS__); \
+        if (strcmp(b, (want))) { if (bad < 8) LOG("\"%s\" gave \"%s\", not \"%s\"; ", #__VA_ARGS__, b, (want)); bad++; } } while (0)
+#define FMT_CRT(...) do { snprintf(e, sizeof e, __VA_ARGS__); FMT_IS(e, __VA_ARGS__); } while (0)
+    /* the desync cases: the number's slot holds a pointer to "BUG" */
+    snprintf(e, sizeof e, "%5d OK", (int)p);                  FMT_IS(e, "%5d %s", (long long)p, "OK");
+    snprintf(e, sizeof e, "%-6d| OK", (int)p);                FMT_IS(e, "%-6d| %s", (long long)p, "OK");
+    snprintf(e, sizeof e, "%lld OK", (long long)p);           FMT_IS(e, "%lld %s", (long long)p, "OK");
+    snprintf(e, sizeof e, "%X OK", (unsigned)p);              FMT_IS(e, "%X %s", (long long)p, "OK");
+    snprintf(e, sizeof e, "%zu OK", (size_t)p);               FMT_IS(e, "%zu %s", (size_t)p, "OK");
+    snprintf(e, sizeof e, "0x%llx OK", (unsigned long long)p); FMT_IS(e, "%p %s", (const void *)bug, "OK");
+    /* INT_MIN, inf, nan, beyond 2^64 */
+    snprintf(e, sizeof e, "%d", INT_MIN);                     FMT_IS(e, "%d", INT_MIN);
+    snprintf(e, sizeof e, "%lld", LLONG_MIN);                 FMT_IS(e, "%lld", LLONG_MIN);
+    FMT_IS("inf", "%f", f_inf); FMT_IS("-inf", "%.2f", -f_inf); FMT_IS("nan", "%f", f_nan); FMT_IS("  inf|", "%5.1f|", f_inf);
+    snprintf(e, sizeof e, "%.1f", 1e20);                      FMT_IS(e, "%.1f", 1e20);
+    n = gy__vfmt_test(b, sizeof b, "%.0f", 1e300);
+    if (n != 301 || b[0] < '1' || b[0] > '9') { LOG("%%.0f of 1e300: %d bytes, \"%.12s...\"; ", n, b); bad++; }
+    /* flags, width, precision and length, beside the C library */
+    FMT_CRT("%d|%i|%u", INT_MAX, -7, 4000000000u); FMT_CRT("%x|%X|%#x|%#X|%o", 0xBEEFu, 0xBEEFu, 255u, 255u, 8u);
+    FMT_CRT("%5d|%-5d|%05d|%+d|% d|%+d", 42, 42, -42, 5, 5, -5); FMT_CRT("%.3d|%.0d|%5.3d|%-8.4x|", 7, 0, -7, 0xabu);
+    FMT_CRT("%*d|%-*d|%*d|%.*d", 6, 42, 6, 42, -6, 42, 4, 3);
+    FMT_CRT("%llu|%llx|%lld", ULLONG_MAX, 0x123456789abcull, -1234567890123ll);
+    FMT_CRT("%hd|%hhd|%hhu|%hu", (short)-12345, (signed char)-44, (unsigned char)200, (unsigned short)65000);
+    FMT_CRT("%zu|%jd|%td|%ld|%lu", (size_t)123456789, (intmax_t)-5, (ptrdiff_t)-9, -123L, 4000000000ul);
+    FMT_CRT("%5s|%-5s|%.2s|%.*s|%s", "ab", "ab", "abcdef", 3, "abcdef", "");
+    FMT_CRT("%c|%3c|%-3c|", 'x', 'y', 'z');
+    FMT_CRT("%f|%.2f|%8.3f|%-8.1f|%08.2f|%+.1f|%.0f|%f", 3.14159, 1.25, 3.14159, -2.5, -1.5, 1.0, 3.0, 0.0);
+    FMT_CRT("%s=%d;%.2f|%x %u%%", "k", 5, 1.5, 255u, 7u);  /* the formats GUICy itself uses */
+    FMT_IS("%q|OK", "%q|%s", "OK");                           /* not a C conversion: written out, takes no argument */
+    FMT_IS("abc", "abc%");
+    if (bad) { LOG("%d case(s) wrong", bad); return 0; }
+    /* C conversions GUICy does not format: written out, and their argument is taken, so the %s after them is right */
+    FMT_IS("%e|%g|%a|OK", "%e|%g|%a|%s", 1.5, 2.5, 3.5, "OK");
+    FMT_IS("%Le|OK", "%Le|%s", (long double)1.5, "OK");
+    if (bad) { LOG("%d case(s) wrong", bad); return 0; }
+#undef FMT_CRT
+#undef FMT_IS
+    LOG("every conversion took its own argument; flags, width, precision and length as the C library; INT_MIN, inf, nan and 1e300 printed; ");
+    return 1;
+}
+
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
     GY_RGB(30,31,34), GY_RGB(40,41,45), GY_RGB(50,52,57), GY_RGB(64,66,72), GY_RGB(224,226,230), GY_RGB(160,164,172), GY_RGB(100,103,110),
@@ -280,6 +336,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
     { "r1_text_long", t_r1_text_long, 1 },        /* 0.6.1: the gy__vfmt fix */
+    { "fmt_args", t_fmt_args, 1 },                /* 0.6.1: gy__vfmt takes every argument */
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
     { "x1_no_font", t_x1_no_font, 0 },
