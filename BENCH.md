@@ -3506,15 +3506,30 @@ Risk 1: no `&` in a menu label of bbb_kit, voxup or pixelhunter (none of them ca
   moved it up over the bar); a submenu still uses the whole window.
 - The mouse opens a submenu at once only when it moves onto the row (`hot_id`), so a submenu closed by Esc or
   Left stays closed under a resting mouse.
-- In a W1 row, `gy_context_begin`'s owner mixes in the row's id: before, every row's menu had one owner, so the
-  first row drawn ran the menu opened on another row (needed for `w2_ctx_key`'s "row 3's menu").
+- The W1 row-menu owner is not a W2 change: it is a bug fix in shipped W1 code, in its own commits (the test
+  `w1_row_ctx_owner`, failing on main 0a8ed59 with "rows that ran the menu: 1 0 0 0 0 0", then the fix).
 - Two top menus with one letter in mode 1: each press highlights the next of them after `hot` (from File, f
   gives the second one first).
 - `w_w2_real_keys` subclasses the window proc (as `w_sysmenu_alt_space` does) instead of a `WH_CALLWNDPROCRET`
   hook, and does not repeat the Alt+Space menu loop (`w_sysmenu_alt_space` covers it).
-- `w2_kinds` has no G2 » list case; the hover and full-redraw bench scenes were not re-run.
-- A long menu's scroll thumb is drawn in `divider`, which does not show on the popup ground; the wheel and the
-  keys scroll it.
+- The hover and full-redraw bench scenes were not re-run.
+
+### Follow-ups: tests thinner than section 4 (for the post-T3 rebase commit)
+
+- `w2_kinds`: the G2 » list case (the list open, F10 and an Alt tap refused, its keys still its own).
+- `w2_tiles_under_bar`: the fit zoom below 1 (`lmin_h` with the bar at fz 0.75, the window at exactly that size).
+- `w2_clash`: the Window and Tools menus against an old ini's `close=Alt+W;next_tab=Alt+T`.
+- `w2_dropdown`: `nblock_cur` after the measure pass's rollback, and a window button under the drop-down not hot.
+- `w2_alt`: the Alt+PrintScreen case (only a `WM_SYSKEYUP VK_SNAPSHOT`).
+- `w_w2_real_keys`: the Alt+Space case through the window menu, and the `WH_CALLWNDPROCRET` hook form.
+- A menu's scroll thumb is drawn in `border` (Master Control): `divider` is the popup ground's colour. Only
+  `w2_long`'s picture moved (both lines rewritten after the picture was looked at: the thumb now shows at the
+  bottom right of View). `w2_popup_contrast` fails when any menu part (row text, dim text, divider, thumb, check
+  and radio marks, arrow, shortcut, the text on a hot, held or open fill) is within 1.5 : 1 of the colour under
+  it, in today's theme; before the thumb change it failed on the thumb (1.00 : 1) and on nothing else.
+
+Known limit of the old theme: text_dim on tip is 4.41:1 (under AA); the old theme exists only to prove
+byte-equality with old pictures.
 
 ### Deferred to the commit after T3 (R9.5, R9.13)
 

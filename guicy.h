@@ -7240,7 +7240,8 @@ static void gy__scroll_close(gy__lay *l, float content, int any_wheel) {
         if (held && bar.h > thumb.h) {
             st->f0 = gy__clampf((float)(gy__myr() - bar.y - thumb.h / 2) / (float)(bar.h - thumb.h) * (st->f1 - st->f2), 0, st->f1 - st->f2);
         }
-        gy__rectf(thumb, hot || held ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
+        gy__rectf(thumb, hot || held ? GY__T.accent : gy__c.mb.depth >= 0 ? GY__T.border : GY__T.divider, (float)(3 * GY__S.line));   /* W2: a menu's
+                                                  thumb in border (divider is the popup ground's colour) */
     }
 }
 

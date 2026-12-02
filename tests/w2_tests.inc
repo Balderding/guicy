@@ -1171,6 +1171,66 @@ static int t_w2_ctx_key(void) {
     return 1;
 }
 
+/* w2_popup_contrast (Master Control's ruling a): no part of an open menu is drawn within 1.5 : 1 of the colour under
+   it, in today's theme: row text, dim text (shortcuts, arrows), dividers, the scroll thumb, check and radio marks,
+   and the text on a hot, held or open fill against that fill. Each instance drawn after the popup's ground box and
+   wholly inside it is checked against the last opaque box under its middle (the fill, else the ground) */
+static int w2_pc_bad;
+static void w2_pc_check(const char *what, gy__ir r) {
+    int g = -1, i, j;
+    for (i = 0; i < gy__c.ninst; i++) {
+        const gy__inst *s = &gy__c.inst[i];
+        if (s->kind == GY__K_BOX && s->col0 == GY__T.tip && s->x0 == r.x && s->y0 == r.y && s->x1 == r.x + r.w && s->y1 == r.y + r.h) g = i;
+    }
+    if (g < 0) { LOG("%s: no popup ground found; ", what); w2_pc_bad++; return; }
+    for (i = g + 1; i < gy__c.ninst; i++) {
+        const gy__inst *s = &gy__c.inst[i];
+        gy_color ground = GY__T.tip;
+        int cx = (s->x0 + s->x1) / 2, cy = (s->y0 + s->y1) / 2;
+        double c;
+        if (s->x0 < r.x || s->y0 < r.y || s->x1 > r.x + r.w || s->y1 > r.y + r.h) continue;   /* not this popup's (a child's shadow) */
+        if (s->kind == GY__K_BOX && (s->col0 == GY__T.tip || s->col0 == GY__T.button_hot || s->col0 == GY__T.button_down || s->col0 == GY__T.select)) continue;   /* grounds and fills */
+        if ((s->col0 >> 24) == 0) continue;    /* a border-only box (its own border is the popup's) */
+        for (j = i - 1; j > g; j--) {
+            const gy__inst *b = &gy__c.inst[j];
+            if (b->kind == GY__K_BOX && (b->col0 >> 24) == 255 && cx >= b->x0 && cx < b->x1 && cy >= b->y0 && cy < b->y1) { ground = b->col0; break; }
+        }
+        c = contrast(s->col0, ground);
+        if (c < 1.5) { LOG("%s: instance %d (kind %d, %08x on %08x) is %.2f : 1; ", what, i, s->kind, (unsigned)s->col0, (unsigned)ground, c); w2_pc_bad++; }
+    }
+}
+static int t_w2_popup_contrast(void) {
+    gy__mlev *L = gy__c.mlev;
+    gy__ir t;
+    w2_pc_bad = 0;
+    if (!w2_open(800, 600)) return 0;
+    M.wrap = 1; M.size = 1; frames(w2_ui, 2);
+    w2_title_click(0); w2_hover_txt("Open...");
+    w2_pc_check("File, Open hot", L[0].r);
+    t = w2_txt("New");
+    gy_input_mouse(W2CX(t), W2CY(t)); w2_ui(); gy_input_button(0, 1); frames(w2_ui, 2);
+    CHECK(w2_fills(GY__T.button_down, L[0].r) == 1, "no held row");
+    w2_pc_check("File, New held", L[0].r);
+    gy_input_mouse(700, 550); w2_ui(); gy_input_button(0, 0); frames(w2_ui, 2);
+    w2_hover_txt("Recent"); w2_hover_txt("More");
+    w2_pc_check("Recent", L[1].r); w2_pc_check("More", L[2].r);
+    w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+    w2_key(GY_MOD_ALT, 'F'); frames(w2_ui, 2);
+    w2_pc_check("File by keys (the open title, cues)", L[0].r);
+    w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+    M.ctx_on = 1; frames(w2_ui, 2);
+    w2_rclick(w2_txt("Context area")); w2_hover_txt("Sub");
+    w2_pc_check("the context menu", L[0].r); w2_pc_check("its submenu", L[1].r);
+    gy_shutdown();
+    if (!w2_open(800, 400)) return 0;
+    M.view_rows = 60; frames(w2_ui, 2);
+    w2_title_click(2); w2_key(0, GY_KEY_END); frames(w2_ui, 2);
+    CHECK(L[0].scrolled, "View is not scrolled");
+    w2_pc_check("View scrolled (the thumb)", L[0].r);
+    CHECK(gy__test_theme || !w2_pc_bad, "%d popup parts within 1.5 : 1 of their ground", w2_pc_bad);
+    return 1;
+}
+
 /* w_w2_real_keys (windowed): real key messages start no system menu loop, no SC_KEYMENU and no WM_CONTEXTMENU */
 static WNDPROC w2w_old;
 static int w2w_enter, w2w_keymenu, w2w_ctx;

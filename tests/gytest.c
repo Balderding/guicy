@@ -759,6 +759,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_scale", t_w2_scale, 1 },
     { "w2_alt_digit", t_w2_alt_digit, 1 },
     { "w2_ctx_key", t_w2_ctx_key, 1 },
+    { "w2_popup_contrast", t_w2_popup_contrast, 1 },   /* Master Control: no menu part within 1.5 : 1 of its ground */
 #ifndef GUICY_NO_OVERLAY
     { "w2_modal", t_w2_modal, 1 },
     { "w2_window", t_w2_window, 0 },
