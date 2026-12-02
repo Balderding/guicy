@@ -732,3 +732,55 @@ skipped by speed's move filter, so they cost near nothing on both. Scratch progr
 - A one-tab child of a tabbed container still shows its own title bar under the strip (risk 5).
 - The full-build worst-line case of g2_load_bounds (with full's `;u=` tail) is for full's round, as
   g2.md 4.3 says when G2 lands first.
+
+## 0.6.1: two bug fixes on 0.6.0 (release/0.6.1, 2026-12-01)
+
+0.6.1 is 0.6.0 plus two fixes and the version string; no new features.
+
+### gccavx: gcc builds could crash in the AVX2 kernels (backport of e3c3b98)
+
+With MinGW gcc 16 at `-O1`, `-O2` or `-Os`, gcc did not inline the AVX2 helpers `gy__avx_over8` and
+`gy__avx_over16`. The Win64 ABI passes a `__m256i` argument by hidden reference to a copy on the stack, and gcc
+writes that copy with an aligned `vmovdqa %ymm, N(%rsp)`. Win64 only promises a 16-byte aligned stack, and MinGW
+gcc cannot realign it to 32 (GCC bug 54412). So a gcc-built app on an AVX2 CPU could fault in `gy__fill_avx2`,
+`gy__row_avx2`, `gy__glyph_avx2` or `gy__avx_over8`, depending on how the stack happened to be aligned. At `-O3`
+gcc inlined them; clang inlines them at every level and was never affected.
+
+The fix: every helper that takes or returns a `__m256i` is `GY__AVX2_INL`
+(`static inline __attribute__((target("avx2"), always_inline))`), and the SSE2 helpers are `GY__SSE2_INL`
+(always inlined; a 16-byte copy was safe, but it cost a call every 4 pixels).
+
+`tools\avxscan.py gate` compiles guicy.h with gcc at -O1/-O2/-O3/-Os for the default and FULL builds (0.6 has no
+GPU build, so 8 objects, not main's 12) and fails on any aligned ymm/zmm move against rsp/rbp and on any
+out-of-line `gy__avx_*` helper. `build.cmd gcc` runs it, then builds `build\gytest_gcc.exe` with plain `gcc -O2`
+(no `-march`, no `-Wa` workaround) and scans that too.
+
+| header | gcc -O1 | -O2 | -O3 | -Os | gate |
+|---|---|---|---|---|---|
+| 0.6.0 (default and FULL) | 16 moves in 4 functions, 2 helpers out of line | 6 moves in `gy__fill_avx2`, `gy__row_avx2`; `gy__avx_over8` out of line | clean | 16 moves in 4 functions, 2 helpers out of line | 30 failures, exit 30 |
+| 0.6.1 | clean | clean | clean | clean | 0 failures, exit 0 |
+
+`gytest_gcc.exe` runs every test with the AVX2 kernels live: each test opens its frame with
+`gy_isa_set(GY_ISA_AVX2)` and fails unless that returns AVX2, which it does only when `gy__cpu_best` finds AVX2.
+0.6.0's `l1_fuzz` passes under gcc as it is, so main's statement-order change to it is not needed here.
+
+Workarounds for 0.6.0 and 0.5.0: build with `-O3`, or add `-Wa,-muse-unaligned-vector-move`, or set
+`GUICY_ISA=sse2` in the environment.
+
+### vfmt: a %s longer than the buffer hung (from ae85f97)
+
+`GY__PUT(ch)` evaluated `ch` only while there was room, so `GY__PUT(*s++)` stopped moving `s` once the buffer was
+full and the `%s` loop never ended. `gy_text` and `gy_text_col` format into 1024 bytes, so any `%s` argument
+longer than 1023 bytes hung the frame at `-O2`; at `-O0`, `n` overflowed and the write went out of bounds (an
+access violation, 0xC0000005). The same path formats the "Locked: <name>" note into 48 bytes, so by reading the
+code a refused locked divider id or tile name longer than 39 bytes would hang the same way.
+
+The fix evaluates `ch` exactly once. The new gytest row `r1_text_long` (main's, counts only) formats a 4096-byte
+`%s` into 16 bytes and draws it with `gy_text` and `gy_text_col`:
+
+| header | clang -O2 | clang -O0 |
+|---|---|---|
+| 0.6.0 | hangs (killed after 60 s) | access violation |
+| 0.6.1 | PASS | PASS |
+
+Workaround for 0.6.0: pass long text through `gy_text_wrap`, or cut it to 1023 bytes before formatting.

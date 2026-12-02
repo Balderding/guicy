@@ -27,8 +27,8 @@ int main(void) {
 clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 ```
 
-Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.6.0.exe` from the release.
+Version 0.6.1 (0.6.0 plus two bug fixes, no new features; see "Fixed in 0.6.1" below). `examples/demo.c` shows
+every feature in one window: `build\demo.exe`, or download `guicy-demo-0.6.1.exe` from the release.
 
 ## What is in it
 
@@ -117,10 +117,24 @@ window) bypasses the move filter, as before: it decides itself when to run frame
   not tested yet.
 - `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 100 tests off screen. Each draws its picture with all three pixel kernels,
+- `build.cmd gcc` checks gcc's output (toolsvxscan.py, below) and builds `build\gytest_gcc.exe`, the tests built
+  with plain `gcc -O2`.
+- `build\gytest.exe` runs 101 tests off screen. Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 11 more with real windows on a desktop of its own, so
   they never take your focus.
+
+## Fixed in 0.6.1
+
+- **gcc builds could crash on AVX2 CPUs.** With MinGW gcc at `-O1`, `-O2` or `-Os`, gcc left two AVX2 helpers out
+  of line and copied a 32-byte vector to the stack with an aligned move, but Win64 only aligns the stack to 16
+  bytes. A gcc-built app on an AVX2 CPU could crash in the row, fill and glyph kernels. clang builds and gcc
+  `-O3` were never affected. The helpers are now always inlined, and `build.cmd gcc` checks gcc's output at every
+  optimisation level. To work around it in 0.6.0 or 0.5.0: build with `-O3`, or add
+  `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment.
+- **A long `%s` hung.** `gy_text("%s", s)` or `gy_text_col` with a string longer than 1023 bytes looped forever
+  at `-O2` (and wrote out of bounds at `-O0`). Now the text is cut at the buffer. To work around it in 0.6.0:
+  pass long text through `gy_text_wrap`, or cut it to 1023 bytes yourself before formatting.
 
 ## Not in this version
 
