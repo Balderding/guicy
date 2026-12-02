@@ -529,6 +529,11 @@ static int t_w2_alt(void) {
     CHECK(B->mode == 0, "AltGr (Alt up first): mode %d", B->mode);
     gy_input_key(GY_KEY_ALT, 1); w2_ui(); gy_input_key(GY_KEY_ALT, 1); gy_input_button(0, 1); w2_ui(); gy_input_button(0, 0); gy_input_key(GY_KEY_ALT, 0); frames(w2_ui, 2);
     CHECK(B->mode == 0, "a held Alt's repeat after a press: mode %d", B->mode);
+    gy_input_key(GY_KEY_ALT, 1); w2_ui(); gy_input_key(VK_SNAPSHOT, 0); w2_ui(); gy_input_key(GY_KEY_ALT, 0); frames(w2_ui, 2);
+    CHECK(B->mode == 0, "Alt+PrintScreen (only a key-up of VK_SNAPSHOT) ended in a tap: mode %d", B->mode);   /* BENCH w2a follow-up */
+    w2_alt_tap();
+    CHECK(B->mode == 1, "a lone Alt tap after Alt+PrintScreen: mode %d", B->mode);
+    w2_key(0, GY_KEY_ESC);
     /* the same-frame keys: the edit box has the caret; Alt+F, Down and a typed 'o' in one frame on a never-opened File */
     w2_click_txt("x");
     CHECK(gy__c.focus, "the edit box did not take the caret");
@@ -1450,6 +1455,16 @@ static void w2w_body(void) {
     if (gy_tile("Main")) { w2_main_body(); }
 }
 static void w2w_send(HWND h, UINT m, WPARAM wp, LPARAM lp) { SendMessageW(h, m, wp, lp); }
+static int w2w_henter, w2w_hkeymenu, w2w_hsys;
+static LRESULT CALLBACK w2w_hook(int code, WPARAM wp, LPARAM lp) {   /* WH_CALLWNDPROCRET: each sent message and its result */
+    if (code == HC_ACTION) {
+        const CWPRETSTRUCT *c = (const CWPRETSTRUCT *)lp;
+        if (c->message == WM_ENTERMENULOOP) w2w_henter++;
+        if (c->message == WM_SYSCOMMAND && (c->wParam & 0xFFF0) == SC_KEYMENU) w2w_hkeymenu++;
+        if ((c->message == WM_SYSKEYDOWN || c->message == WM_SYSKEYUP || c->message == WM_SYSCHAR) && c->lResult == 0) w2w_hsys++;   /* answered: 0 */
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
 static int t_w_w2_real_keys(void) {
     HWND h;
     int s0;
@@ -1500,6 +1515,38 @@ static int t_w_w2_real_keys(void) {
     SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)w2w_old);
     LOG("menu loops %d, SC_KEYMENU %d, WM_CONTEXTMENU %d, passed to DefWindowProc %d, %llu ms; ", w2w_enter, w2w_keymenu, w2w_ctx, gy__test_sysdef - s0, (unsigned long long)(GetTickCount64() - t0));
     CHECK(!w2w_enter && !w2w_keymenu && !w2w_ctx && gy__test_sysdef == s0, "Windows' own menu started");
+    w2w_send(h, WM_KEYDOWN, VK_ESCAPE, 0x00010001); w2w_send(h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u); w_pump_frames(w2w_body);
+    {   /* the WH_CALLWNDPROCRET hook form (BENCH w2a follow-up): what the window proc returned, seen from outside it */
+        HHOOK hk = SetWindowsHookExW(WH_CALLWNDPROCRET, w2w_hook, NULL, GetCurrentThreadId());
+        CHECK(hk, "SetWindowsHookExW failed (%lu)", (unsigned long)GetLastError());
+        w2w_henter = w2w_hkeymenu = w2w_hsys = 0;
+        w2w_send(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001); w2w_send(h, WM_SYSKEYUP, VK_MENU, (LPARAM)0xC0380001u); w_pump_frames(w2w_body);
+        w2w_send(h, WM_KEYDOWN, VK_ESCAPE, 0x00010001); w2w_send(h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u); w_pump_frames(w2w_body);
+        w2w_send(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001); w2w_send(h, WM_SYSKEYDOWN, 'F', 0x20210001); w2w_send(h, WM_SYSCHAR, 'f', 0x20210001);
+        w2w_send(h, WM_SYSKEYUP, 'F', (LPARAM)0xE0210001u); w2w_send(h, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u); w_pump_frames(w2w_body);
+        w2w_send(h, WM_SYSKEYDOWN, VK_F10, 0x00440001); w2w_send(h, WM_SYSKEYUP, VK_F10, (LPARAM)0xC0440001u); w_pump_frames(w2w_body);
+        UnhookWindowsHookEx(hk);
+        CHECK(w2w_hsys >= 6 && !w2w_henter && !w2w_hkeymenu, "the hook saw %d system key messages answered, %d menu loops, %d SC_KEYMENU", w2w_hsys, w2w_henter, w2w_hkeymenu);
+        CHECK(gy__c.mb.mode == 0, "after Alt+F and F10: mode %d", gy__c.mb.mode);
+    }
+    {   /* Alt+Space through the window menu (BENCH w2a follow-up): Windows' menu opens and closes (w_sm_proc, the
+           Esc presses and the 1 s timer of w_sysmenu_alt_space), and the Alt that opened it leaves no tap */
+        w_sm_keymenu = w_sm_enter = w_sm_init = w_sm_exit = w_sm_esc = w_sm_ticks = w_sm_ended = 0;
+        w_sm_old = (WNDPROC)SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)w_sm_proc);
+        PostMessageW(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001);
+        PostMessageW(h, WM_SYSKEYDOWN, VK_SPACE, 0x20390001);
+        w_pump_frames(w2w_body);
+        PostMessageW(h, WM_SYSKEYUP, VK_SPACE, (LPARAM)0xE0390001u);
+        PostMessageW(h, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u);
+        w_pump_frames(w2w_body);
+        SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)w_sm_old);
+        CHECK(w_sm_keymenu >= 1 && w_sm_enter >= 1 && w_sm_exit == w_sm_enter && !w_sm_ended, "Alt+Space with the bar: SC_KEYMENU %d, loop %d/%d, timer end %d",
+              w_sm_keymenu, w_sm_enter, w_sm_exit, w_sm_ended);
+        CHECK(gy__c.mb.mode == 0 && !gy__c.mb.alt_tap, "after the window menu: mode %d, a tap %d", gy__c.mb.mode, gy__c.mb.alt_tap);
+        w2w_send(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001); w2w_send(h, WM_SYSKEYUP, VK_MENU, (LPARAM)0xC0380001u); w_pump_frames(w2w_body);
+        CHECK(gy__c.mb.mode == 1, "a lone Alt after the window menu: mode %d", gy__c.mb.mode);
+        w2w_send(h, WM_KEYDOWN, VK_ESCAPE, 0x00010001); w2w_send(h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u); w_pump_frames(w2w_body);
+    }
     return 1;
 }
 
