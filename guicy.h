@@ -12709,7 +12709,7 @@ GY__SMALL static int gy__tsave(int n, char *b, int cap, int at) {
         GY__OUT(GY__LBR); for (; *q; q++) GY__OUT(*q);
         for (k = 0; k < t->ntabs; k++) { GY__OUT(k ? '|' : ':'); at = gy__tname_out(gy__c.tl[t->tabs[k]].name, b, cap, at); }
         GY__OUT(GY__RBR);
-        if (t->active && t->ntabs) { gy__fmt(num, sizeof num, "*%d", t->active); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+        if (t->active && t->ntabs) { gy__fmt(num, sizeof num, "*%d", t->active); at = gy__tnum_out(num, b, cap, at); }
         return at;
     }
     if (t->leaf) {
