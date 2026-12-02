@@ -1309,6 +1309,33 @@ static int t_t4_lock_fuzz(void) {
     return 1;
 }
 
+#ifdef GUICY_TILING_FULL
+/* --- t4_load_fixpoint: a loaded line loads to itself (bug t3-load-fixpoint; t4_lock_fuzz seed 0x7a4f5) ---- */
+static int t_t4_load_fixpoint(void) {
+    static const char *const L[2] = { "gy2:v1:[Preview|Fixed|Log]!Settings", "gy2:v1:H0.500([Preview|Log],[Fixed])!Settings" };
+    static char B[4096], C[4096], D[4096];
+    int k;
+    for (k = 0; k < 2; k++) {                  /* the fuzz's rules at its step 8104: Log SIZE, Fixed MOVE + CLOSE, Settings TABS */
+        if (!t4_open_ex(1540, 950, "Picker;Preview;Log;Settings;Fixed;Extra;Late;Tab", NULL)) return 0;
+        T4.each = t4_rules_fz;
+        gy_tile_rule("Tab", (gy_rule){ .tab_of = "Settings" });
+        gy_tile_rule("Late", (gy_rule){ .lock = GY_LOCK_MOVE, .tab_of = "Settings" });
+        gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_SIZE });
+        gy_tile_rule("Extra", (gy_rule){ .lock = GY_LOCK_TABS });
+        gy_tiles_reset(); w5_frames(3);
+        gy_tile_close("Picker"); gy_tile_close("Extra"); gy_tile_close("Late"); gy_tile_close("Tab"); w5_frames(2);
+        CHECK(gy_tiles_load(L[k]), "%s: %s", L[k], gy_last_error());
+        t4_save(B, sizeof B);
+        CHECK(gy_tiles_load(B), "its save %s did not load", B);
+        t4_save(C, sizeof C);
+        CHECK(!strcmp(B, C), "%s loads to %s, which loads to %s: not a fixed point", L[k], B, C);
+        CHECK(gy_tiles_load(C), "again"); t4_save(D, sizeof D);
+        CHECK(!strcmp(C, D), "third load %s", D);
+    }
+    LOG("the fuzz's line and its parent load to fixed points: %s; ", B);
+    return 1;
+}
+#endif
 /* --- t4_hc: high contrast --------------------------------------------------------------------------------- */
 static int t_t4_hc(void) {
     gy__os_t keep = gy__os;

@@ -961,38 +961,77 @@ static void t3_rules_fz(void) {
     gy_tile_rule("Help", (gy_rule){ .tab_of = "Log" });
     gy_tile_pin("Tool", 1);
 }
+static const char *const t3_fznm[6] = { "Side", "Main", "Log", "Help", "Tool", "Pad" };
+static int t3_fz_sent, t3_fz_pinned, t3_fz_switched, t3_fz_noroom;
+/* one event of t3_fuzz, all of it from its random word x (so a list of words replays a run) */
+static void t3_fz_event(unsigned x) {
+    const char *const *nm = t3_fznm;
+    int r = (int)(x >> 16) % 40, k = (int)(x >> 8) % 6, w0 = gy_tile_workspace(nm[k]);
+    if (r < 6) { t3_ws(1 + (int)(x >> 4) % 3); t3_fz_switched++; }
+    else if (r < 12) { t3_focus(nm[k]); t3_send(1 + (int)(x >> 4) % 3); if (gy_tile_workspace(nm[k]) != w0) t3_fz_sent++; }
+    else if (r < 16) { t3_focus(nm[k]); t3_pin(); if (gy_tile_workspace(nm[k]) != w0) t3_fz_pinned++; }
+    else if (r < 20) t3_tk(GY__TA_FOCUS_L + (int)(x >> 4) % 4);
+    else if (r < 23) t3_tk(GY__TA_SWAP_L + (int)(x >> 4) % 4);
+    else if (r < 25) t3_tk((x >> 4) & 1 ? GY__TA_GROW : GY__TA_SHRINK);
+    else if (r < 27) { gy_tile_close(nm[k]); frames(t3_scene, 2); gy_tile_open(nm[k]); frames(t3_scene, 2); }
+    else if (r < 29) { (void)gy_tile_send(nm[k], 1 + (int)(x >> 4) % 3); frames(t3_scene, 1); }
+    else if (r < 30) { gy_workspaces(1 + (int)(x >> 4) % 3); frames(t3_scene, 1); gy_workspaces(3); }
+    else if (r < 31) { t3_tk(GY__TA_UNDO); }
+    else if (r < 32) { static char b[GY__LINE_MAX + 1]; if (gy_tiles_save(b, sizeof b)) (void)gy_tiles_load(b); frames(t3_scene, 1); }
+    else if (r < 33) { t3_tk(GY__TA_ZOOM); }
+    else if (r < 34) { t3_drop(nm[k], nm[(k + 1) % 6], GY__Z_LEFT + (int)(x >> 4) % 5); }
+    else { tick(16); t3_scene(); }
+    if (!strncmp(gy__c.lock_msg, "No room", 7)) t3_fz_noroom++;
+}
+static int t3_fz_bad(int i) {                  /* the invariants after event i; 0 held */
+    int k;
+    if (gy__tn_check()) { LOG("event %d: check %d; ", i, gy__tn_check()); return 1; }
+    if (gy_tile_workspace("Tool") != 0) { LOG("event %d: the code pin left the band (%d); ", i, gy_tile_workspace("Tool")); return 1; }
+    for (k = 0; k < 6; k++) if (t3_t(t3_fznm[k]) >= 0 && !gy__c.tl[t3_t(t3_fznm[k])].hidden && gy__c.tl[t3_t(t3_fznm[k])].seen >= 0 && gy__tile_leaf(t3_t(t3_fznm[k])) < 0) { LOG("event %d: %s in no leaf; ", i, t3_fznm[k]); return 1; }
+    return 0;
+}
 static int t_t3_fuzz(void) {
-    static const char *const nm[6] = { "Side", "Main", "Log", "Help", "Tool", "Pad" };
     unsigned x = fz_begin("t3_fuzz", 0x7F3Eu);
-    int i, n = QN(10000), sent = 0, pinned = 0, switched = 0, noroom = 0;
-    if (!t3_open_ex(3, 1000, 600, "Side;Main;Log;Help;Tool;Pad", t3_rules_fz, NULL)) return 0;
+    int i, n = QN(10000);
+    const char *rec = getenv("T3FZREC");      /* a test aid: each event's word to this file (ddmin's input) */
+    FILE *rf = rec ? fopen(rec, "w") : NULL;
+    t3_fz_sent = t3_fz_pinned = t3_fz_switched = t3_fz_noroom = 0;
+    if (!t3_open_ex(3, 1000, 600, "Side;Main;Log;Help;Tool;Pad", t3_rules_fz, NULL)) { if (rf) fclose(rf); return 0; }
     for (i = 0; i < n; i++) {
-        int r, k, w0;
-        FZ_AT(i);
-        x = x * 1103515245u + 12345u; r = (int)(x >> 16) % 40;
-        k = (int)(x >> 8) % 6;
-        w0 = gy_tile_workspace(nm[k]);
-        if (r < 6) { t3_ws(1 + (int)(x >> 4) % 3); switched++; }
-        else if (r < 12) { t3_focus(nm[k]); t3_send(1 + (int)(x >> 4) % 3); if (gy_tile_workspace(nm[k]) != w0) sent++; }
-        else if (r < 16) { t3_focus(nm[k]); t3_pin(); if (gy_tile_workspace(nm[k]) != w0) pinned++; }
-        else if (r < 20) t3_tk(GY__TA_FOCUS_L + (int)(x >> 4) % 4);
-        else if (r < 23) t3_tk(GY__TA_SWAP_L + (int)(x >> 4) % 4);
-        else if (r < 25) t3_tk((x >> 4) & 1 ? GY__TA_GROW : GY__TA_SHRINK);
-        else if (r < 27) { gy_tile_close(nm[k]); frames(t3_scene, 2); gy_tile_open(nm[k]); frames(t3_scene, 2); }
-        else if (r < 29) { (void)gy_tile_send(nm[k], 1 + (int)(x >> 4) % 3); frames(t3_scene, 1); }
-        else if (r < 30) { gy_workspaces(1 + (int)(x >> 4) % 3); frames(t3_scene, 1); gy_workspaces(3); }
-        else if (r < 31) { t3_tk(GY__TA_UNDO); }
-        else if (r < 32) { char b[GY__LINE_MAX + 1]; if (gy_tiles_save(b, sizeof b)) (void)gy_tiles_load(b); frames(t3_scene, 1); }
-        else if (r < 33) { t3_tk(GY__TA_ZOOM); }
-        else if (r < 34) { t3_drop(nm[k], nm[(k + 1) % 6], GY__Z_LEFT + (int)(x >> 4) % 5); }
-        else { tick(16); t3_scene(); }
-        if (!strncmp(gy__c.lock_msg, "No room", 7)) noroom++;
-        if (gy__tn_check()) { LOG("event %d (%d): check %d; ", i, r, gy__tn_check()); return 0; }
-        if (gy_tile_workspace("Tool") != 0) { LOG("event %d: the code pin left the band (%d); ", i, gy_tile_workspace("Tool")); return 0; }
-        for (k = 0; k < 6; k++) if (t3_t(nm[k]) >= 0 && !gy__c.tl[t3_t(nm[k])].hidden && gy__c.tl[t3_t(nm[k])].seen >= 0 && gy__tile_leaf(t3_t(nm[k])) < 0) { LOG("event %d: %s in no leaf; ", i, nm[k]); return 0; }
+        if (!fz_at(i)) { if (rf) fclose(rf); return 0; }
+        x = x * 1103515245u + 12345u;
+        if (rf) { fprintf(rf, "0x%08x\n", x); fflush(rf); }
+        t3_fz_event(x);
+        if (t3_fz_bad(i)) { if (rf) fclose(rf); return 0; }
     }
-    LOG("%d events: %d switches, %d sends, %d pins, %d no-room notes; every check held; ", n, switched, sent, pinned, noroom);
-    CHECK(sent && pinned && switched, "the walk never sent (%d), pinned (%d) or switched (%d)", sent, pinned, switched);
+    if (rf) fclose(rf);
+    LOG("%d events: %d switches, %d sends, %d pins, %d no-room notes; every check held; ", n, t3_fz_switched, t3_fz_sent, t3_fz_pinned, t3_fz_noroom);
+    CHECK(t3_fz_sent && t3_fz_pinned && t3_fz_switched, "the walk never sent (%d), pinned (%d) or switched (%d)", t3_fz_sent, t3_fz_pinned, t3_fz_switched);
+    return 1;
+}
+/* --- t3_fuzz_7f3e: t3_fuzz seed 0x7f3e cut to the 4 events that still break check 18 (bug t3-hidden-drop):
+   show the empty workspace 2; close and open Log (it opens there, its root); Pad focused (workspace 1 shown
+   again) and pinned; a drop of Log, still on hidden workspace 2, on Help's left zone */
+static int t_t3_fuzz_7f3e(void) {
+    static const unsigned w[4] = { 0xed5cb3fbu, 0x3e714c18u, 0x2bce47e2u, 0xa3b98630u };
+    int i;
+    if (!t3_open_ex(3, 1000, 600, "Side;Main;Log;Help;Tool;Pad", t3_rules_fz, NULL)) return 0;
+    for (i = 0; i < 4; i++) { t3_fz_event(w[i]); if (t3_fz_bad(i)) return 0; }
+    CHECK(gy_tile_workspace("Log") == 2, "the hidden tile moved: Log on %d", gy_tile_workspace("Log"));
+    LOG("a drop of a tile on a hidden workspace is refused; every check held; ");
+    return 1;
+}
+/* a list of event words from a file (T3FZLIST): replays them; fails as the fuzz would (ddmin's oracle) */
+static int t_t3_fz_list(void) {
+    const char *p = getenv("T3FZLIST");
+    FILE *f = p ? fopen(p, "r") : NULL;
+    unsigned x;
+    int i = 0;
+    if (!f) { LOG("no T3FZLIST; "); return 1; }
+    if (!t3_open_ex(3, 1000, 600, "Side;Main;Log;Help;Tool;Pad", t3_rules_fz, NULL)) { fclose(f); return 0; }
+    while (fscanf(f, "%x", &x) == 1) { t3_fz_event(x); if (t3_fz_bad(i)) { fclose(f); return 0; } i++; }
+    fclose(f);
+    LOG("%d events held; ", i);
     return 1;
 }
 /* --- the windowed row: idle stays at 0 after a real switch (w_full_idle's window and helpers) ----------- */

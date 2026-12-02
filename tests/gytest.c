@@ -92,7 +92,6 @@ static int fz_at(int step) {
     memcpy(&gy__c, fz_ctx, sizeof gy__c);
     if (ok && !re && strcmp(fz_a, fz_b)) { fz_diff(why, (int)sizeof why, "save, load, save", fz_a, fz_b); ok = 0; }
     else if (ok && strcmp(fz_b, fz_c)) { fz_diff(why, (int)sizeof why, "a loaded line is not a fixed point: load, save, load, save", fz_b, fz_c); ok = 0; }
-    if (!ok) snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "%s seed 0x%x step %d: %s; ", g_fz_name ? g_fz_name : "fuzz", g_fz_seed, step - 1, why);
     return ok;
 }
 #define FZ_AT(i) do { if (!fz_at(i)) return 0; } while (0)
@@ -586,6 +585,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t4_load_fuzz", t_t4_load_fuzz, 1 },
     { "t4_clamp", t_t4_clamp, 1 },
     { "t4_lock_fuzz", t_t4_lock_fuzz, 1 },
+#ifdef GUICY_TILING_FULL
+    { "t4_load_fixpoint", t_t4_load_fixpoint, 1 },   /* bug t3-load-fixpoint (T3 lock block) */
+#endif
     { "t4_hc", t_t4_hc, 0 },
     { "t4_dirty", t_t4_dirty, 1 },
     { "t4_scale", t_t4_scale, 1 },
@@ -683,6 +685,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #endif
     { "t3_slots", t_t3_slots, 1 },
     { "t3_fuzz", t_t3_fuzz, 1 },
+    { "t3_fz_list", t_t3_fz_list, 1 },          /* a test aid: replays T3FZLIST (no list: nothing) */
+    { "t3_fuzz_7f3e", t_t3_fuzz_7f3e, 1 },      /* bug t3-hidden-drop */
 #endif
     { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
     { "w4_color_math", t_w4_color_math, 1 },
@@ -810,6 +814,10 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
    passes is a FAIL (the bug is fixed: take its row out). The last row is the end mark. */
 static const struct { const char *test, *bug; } KNOWN_FAIL[] = {
+#ifdef GUICY_TILING_FULL
+    { "t4_load_fixpoint", "t3-load-fixpoint: the loader's lock block re-places code-locked tiles through gy__ws_insert, whose back lays the tree out between two inserts; main's loop does not, so a line with a SIZE tile and a MOVE tile in one stack loads to a line that loads differently again (t4_lock_fuzz seed 0x7a4f5 step 8104)" },
+    { "t3_fuzz_7f3e", "t3-hidden-drop: T1's drop gate takes a drop of a tile on a hidden workspace; its raw remove clears that workspace's root slot, which gy__tsim_out does not put back, so a used root belongs to no slot (check 18; t3_fuzz seed 0x7f3e step 1229)" },
+#endif
     { NULL, NULL }
 };
 static const char *known_bug(const char *name) {
