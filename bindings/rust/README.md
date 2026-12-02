@@ -88,7 +88,7 @@ them while another crate asks for `no_overlay` fails to compile, never at run ti
   `resume_unwind` after the C call returns. This needs `panic = "unwind"`.
 - **CRT:** the C side is built against the UCRT headers, Rust's GNU target links msvcrt. No CRT object crosses:
   GUICy's object imports only Win32 functions of gdi32 / user32 / kernel32 and the stateless `memcpy`,
-  `memmove`, `memset` (and `memcmp` with `use_crt`, `strlen` that clang makes of a loop in the full + no_overlay build) (`tests/crt.rs` and `r1gen.py --nm` check every build), and no public type is a CRT one
+  `memmove`, `memset` (and `memcmp` with `use_crt`; no `strlen` since the nocrt fix) (`tests/crt.rs` and `r1gen.py --nm` check every build), and no public type is a CRT one
   (`r1gen.py --check`): no `FILE *`, no `malloc` / `free` pair, no `errno`, no locale.
 - **Images:** an `Image` holds its `Gui`'s generation; after that `Gui` is gone, `update` refuses and `Drop` frees
   nothing (a stale id is never freed or drawn against a new `Gui`). `update(&px)` passes the slice's pointer:
