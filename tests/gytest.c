@@ -29,6 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+#include <stddef.h>
+#include <stdint.h>
 
 static int g_isa;                              /* the kernels the current run uses */
 static int g_trace;                            /* --trace: l1_fuzz writes its trace (g2.md 4.1) */
@@ -611,6 +614,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "r1_drag_moves", t_r1_drag_moves, 1 },
     { "r1_wake", t_r1_wake, 1 },
     { "r1_text_long", t_r1_text_long, 1 },
+    { "fmt_args", t_fmt_args, 1 },                /* 0.6.1: gy__vfmt takes every argument (a bug fix) */
     { "speed_same_list", t_speed_same_list, 0 },
     { "speed_move_filter", t_speed_move_filter, 1 },
     { "speed_move_audit", t_speed_move_audit, 1 },
