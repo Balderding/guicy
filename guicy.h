@@ -968,17 +968,19 @@ void gy__asm_stosd(uint32_t *d, int n, uint32_t s);
 #define GY__STOSD_MIN 512
 #endif
 
-/* SSE2: 4 pixels at a time in 16-bit lanes */
-static __m128i gy__sse_div255(__m128i x) {
+/* SSE2: 4 pixels at a time in 16-bit lanes. The helpers that take a __m128i are always inlined too (gccavx): a
+   16-byte copy is safe on Win64's stack, but gcc -O1/-O2/-Os left them out of line, a call per 4 pixels */
+#define GY__SSE2_INL static inline __attribute__((always_inline))
+GY__SSE2_INL __m128i gy__sse_div255(__m128i x) {
     x = _mm_add_epi16(x, _mm_set1_epi16(128));
     return _mm_srli_epi16(_mm_add_epi16(x, _mm_srli_epi16(x, 8)), 8);
 }
-static __m128i gy__sse_over16(__m128i d, __m128i s) {   /* 2 pixels, 16-bit lanes */
+GY__SSE2_INL __m128i gy__sse_over16(__m128i d, __m128i s) {   /* 2 pixels, 16-bit lanes */
     __m128i a = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s, 0xFF), 0xFF);
     __m128i ia = _mm_sub_epi16(_mm_set1_epi16(255), a);
     return _mm_add_epi16(s, gy__sse_div255(_mm_mullo_epi16(d, ia)));
 }
-static __m128i gy__sse_over4(__m128i d, __m128i s) {
+GY__SSE2_INL __m128i gy__sse_over4(__m128i d, __m128i s) {
     __m128i z = _mm_setzero_si128();
     __m128i lo = gy__sse_over16(_mm_unpacklo_epi8(d, z), _mm_unpacklo_epi8(s, z));
     __m128i hi = gy__sse_over16(_mm_unpackhi_epi8(d, z), _mm_unpackhi_epi8(s, z));
@@ -1020,18 +1022,23 @@ static void gy__glyph_sse2(uint32_t *d, const unsigned char *cov, int n, uint32_
     gy__glyph_scalar(d + i, cov + i, n - i, col);
 }
 
-/* AVX2: 8 pixels at a time */
+/* AVX2: 8 pixels at a time.
+   gccavx: every helper that takes or returns a __m256i is always inlined (GY__AVX2_INL), so no __m256i ever crosses a
+   call. The Win64 ABI passes a __m256i by hidden reference to a stack copy, which gcc writes with an aligned vmovdqa;
+   Win64 only promises a 16-byte aligned stack and MinGW gcc cannot realign it to 32 (GCC bug 54412), so an out-of-line
+   helper faulted at random in a gcc build. tools\avxscan.py gate (build.cmd gcc) proves no such move is left. */
 #define GY__AVX2 __attribute__((target("avx2")))
-GY__AVX2 static __m256i gy__avx_div255(__m256i x) {
+#define GY__AVX2_INL static inline __attribute__((target("avx2"), always_inline))
+GY__AVX2_INL __m256i gy__avx_div255(__m256i x) {
     x = _mm256_add_epi16(x, _mm256_set1_epi16(128));
     return _mm256_srli_epi16(_mm256_add_epi16(x, _mm256_srli_epi16(x, 8)), 8);
 }
-GY__AVX2 static __m256i gy__avx_over16(__m256i d, __m256i s) {
+GY__AVX2_INL __m256i gy__avx_over16(__m256i d, __m256i s) {
     __m256i a = _mm256_shufflehi_epi16(_mm256_shufflelo_epi16(s, 0xFF), 0xFF);
     __m256i ia = _mm256_sub_epi16(_mm256_set1_epi16(255), a);
     return _mm256_add_epi16(s, gy__avx_div255(_mm256_mullo_epi16(d, ia)));
 }
-GY__AVX2 static __m256i gy__avx_over8(__m256i d, __m256i s) {
+GY__AVX2_INL __m256i gy__avx_over8(__m256i d, __m256i s) {
     __m256i z = _mm256_setzero_si256();
     __m256i lo = gy__avx_over16(_mm256_unpacklo_epi8(d, z), _mm256_unpacklo_epi8(s, z));
     __m256i hi = gy__avx_over16(_mm256_unpackhi_epi8(d, z), _mm256_unpackhi_epi8(s, z));

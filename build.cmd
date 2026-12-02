@@ -3,6 +3,10 @@ rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW targe
 rem   build.cmd          gytest.exe and probe_dwrite.exe, plus build\guicy.o (the library alone)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
 rem   build.cmd examples examples\hello.c and fifteen.c from a bare folder, with clang and with MinGW gcc
+rem   build.cmd gcc      the gccavx gate (0.6.1): tools\avxscan.py compiles guicy.h with MinGW gcc at -O1/-O2/-O3/-Os for
+rem                      the default and FULL builds and fails on any aligned ymm move against the stack (a crash on
+rem                      Win64); then gytest_gcc.exe, a plain gcc -O2 test host (no -march, no assembler workaround) that
+rem                      runs the AVX2 kernels for real: run it like gytest.exe
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -16,6 +20,7 @@ set W=-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
 set D=
 if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
+if /i "%1"=="gcc" goto gcc
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -28,6 +33,15 @@ rem the twin with speed's per-frame code compiled out (plans/speed.md 4.5): tool
 clang %CLANG_FLAGS% %W% -DGY__SPEED_OUT -static -o build\gystress_out.exe bench\gystress.c -lgdi32 -luser32 -lpsapi || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyspike.exe bench\gyspike.c -ld3d11 -ldxgi -ldxguid -lgdi32 -luser32 || exit /b 1
 echo built build\gytest.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\gybench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o
+exit /b 0
+
+:gcc
+rem gccavx (BENCH.md): no __m256i may cross a call in a gcc build; the scan proves it on 8 objects
+python -I tools\avxscan.py gate || exit /b 1
+rem without -Werror: gytest.c has format-truncation warnings under gcc (the library objects above keep it)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+python -I tools\avxscan.py scan build\gytest_gcc.exe || exit /b 1
+echo built (gcc) build\gytest_gcc.exe; the avxscan gate passed
 exit /b 0
 
 :examples
