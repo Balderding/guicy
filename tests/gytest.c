@@ -815,7 +815,6 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
    passes is a FAIL (the bug is fixed: take its row out). The last row is the end mark. */
 static const struct { const char *test, *bug; } KNOWN_FAIL[] = {
 #ifdef GUICY_TILING_FULL
-    { "t4_load_fixpoint", "t3-load-fixpoint: the loader's lock block re-places code-locked tiles through gy__ws_insert, whose back lays the tree out between two inserts; main's loop does not, so a line with a SIZE tile and a MOVE tile in one stack loads to a line that loads differently again (t4_lock_fuzz seed 0x7a4f5 step 8104)" },
     { "t3_fuzz_7f3e", "t3-hidden-drop: T1's drop gate takes a drop of a tile on a hidden workspace; its raw remove clears that workspace's root slot, which gy__tsim_out does not put back, so a used root belongs to no slot (check 18; t3_fuzz seed 0x7f3e step 1229)" },
 #endif
     { NULL, NULL }

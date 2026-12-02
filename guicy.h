@@ -14959,7 +14959,9 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
         gy__c.tunlink_prop = 0;
         for (t = 0; t < nm; t++) {
             gy__c.tins_w = mw[t];
-            if (W->tgt[t] == -2) { gy__tile_insert(moved[t]); continue; }
+            if (W->tgt[t] == -2 || W->tgt[t] == gy__c.ws) { gy__tile_insert(moved[t]); continue; }   /* the live tree: main's insert, no
+                                                  visit (bug t3-load-fixpoint: gy__ws_back's layout between two inserts let the
+                                                  second see rects the first did not, so the line no longer loaded to itself) */
             if (W->tgt[t] == GY__WS_PIN && !gy__c.pside && W->wl.band >= 0) { gy__c.pside = W->wl.side; gy__c.pshare = W->wl.share; }   /* the line's band */
             if (!gy__ws_insert(moved[t], W->tgt[t], (gy__ir){ 0, 0, 0, 0 })) { gy__fmt(P->why, sizeof P->why, "no room for %s", gy__c.tl[moved[t]].name); goto restore; }
         }
