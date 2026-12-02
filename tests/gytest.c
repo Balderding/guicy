@@ -407,6 +407,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w1_table_more", t_w1_table_more, 0 },
     { "w1_table_125", t_w1_table_125, 0 },
     { "w1_list", t_w1_list, 0 },
+    { "w1_row_ctx_owner", t_w1_row_ctx_owner, 1 },   /* W1 bug: every row's right-click menu had one owner */
     { "t1_threshold", t_t1_threshold, 1 },     /* T1 (plans/t1.md 4): drop zones for title drags */
     { "t1_zone_geom", t_t1_zone_geom, 1 },
     { "t1_zone_left", t_t1_zone_left, 0 },

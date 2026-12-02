@@ -1260,3 +1260,46 @@ static int sdw_set(void) {
     gy_input_mouse(-100, -100); frames(sdw_ui, 3);
     return 1;
 }
+
+/* w1_row_ctx_owner: each row's right-click menu is its own. A table row calls gy_context_begin after its cell; a
+   right-click on row 3 opens row 3's menu, and on the next frames only row 3's code runs it (the bug: every row's
+   menu had the one owner last_id ^ 0xC0E7u, so the first row drawn, row 0, ran the menu opened on row 3) */
+static struct { gy_table t; int opened[8], picked; } W1R;
+static void w1r_ui(void) {
+    static gy_column c[1] = { { "Name", 100, 0, 0, GY_COLUMN_STRETCH } };
+    int i;
+    gy_begin();
+    if (!W1R.t.cols) gy_table_init(&W1R.t, c, 1, 6, 0);
+    gy_table_begin("w1r", &W1R.t, 220);
+    for (i = W1R.t.first; i <= W1R.t.last; i++) {
+        gy_table_row(i);
+        gy_table_text("row %d", i);
+        if (gy_context_begin()) { W1R.opened[i]++; if (gy_menu_item("Pick")) W1R.picked = 100 + i; gy_context_end(); }
+    }
+    gy_table_end();
+    gy_end();
+}
+static int t_w1_row_ctx_owner(void) {
+    int i, k = -1, n = 0;
+    gy_rect r = { 0, 0, 0, 0 };
+    const gy_test_text *tx;
+    memset(&W1R, 0, sizeof W1R);
+    if (!open_at(400, 300)) return 0;
+    gy_input_mouse(-100, -100); frames(w1r_ui, 3);
+    n = gy_test_texts(&tx);
+    for (i = 0; i < n; i++) if (!strcmp(tx[i].s, "row 3")) r = tx[i].r;
+    CHECK(r.w > 0, "no row 3 drawn");
+    gy_input_mouse((int)(r.x + r.w / 2), (int)(r.y + r.h / 2)); w1r_ui();
+    gy_input_button(1, 1); w1r_ui(); gy_input_button(1, 0); w1r_ui();
+    gy_input_mouse((int)(r.x + r.w / 2), (int)(r.y + r.h / 2) + 400); frames(w1r_ui, 2);
+    memset(W1R.opened, 0, sizeof W1R.opened);
+    w1r_ui();
+    for (i = n = 0; i < 6; i++) if (W1R.opened[i]) { n++; k = i; }
+    LOG("rows that ran the menu: %d %d %d %d %d %d; ", W1R.opened[0], W1R.opened[1], W1R.opened[2], W1R.opened[3], W1R.opened[4], W1R.opened[5]);
+    CHECK(n == 1 && k == 3, "a right-click on row 3: %d rows ran its menu, the last is row %d", n, n ? k : -1);
+    n = gy_test_texts(&tx);
+    for (i = 0; i < n; i++) if (!strcmp(tx[i].s, "Pick")) r = tx[i].r;
+    click_at(w1r_ui, (int)(r.x + r.w / 2), (int)(r.y + r.h / 2));
+    CHECK(W1R.picked == 103, "the pick ran as row %d's, want row 3's (103)", W1R.picked);
+    return 1;
+}
