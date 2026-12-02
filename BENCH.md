@@ -3255,16 +3255,17 @@ below ("The two long-fuzz bugs").
 | S0 (a41a5bf), default | 423,009 | 31,432 | **454.4** | 489,208 |
 | T3, default | 423,009 | 31,432 | **454.4** (byte-equal, `build.cmd t3cmp`) | 489,208 |
 | S0, GUICY_TILING_FULL | 467,537 | 34,488 | **502.0** | 1,522,440 |
-| T3, GUICY_TILING_FULL | 498,481 | 36,484 | **535.0** | 1,522,984 |
+| T3 (with the two fixes, 2964d3f), GUICY_TILING_FULL | 498,625 | 36,484 | **535.1** | 1,523,032 |
 | S0, GUICY_GPU | 449,137 | 78,968 | **528.1** | 496,000 |
 | T3, GUICY_GPU | 449,137 | 78,968 | **528.1** (byte-equal) | 496,000 |
 | S0, GUICY_NO_OVERLAY | 360,081 | 28,256 | **388.3** | 434,504 |
 | T3, GUICY_NO_OVERLAY | 360,081 | 28,256 | **388.3** (byte-equal) | 434,504 |
 | S0, NO_OVERLAY + FULL | 400,561 | 31,160 | **431.7** | 1,189,208 |
-| T3, NO_OVERLAY + FULL | 421,953 | 33,116 | **455.1** | 1,189,592 |
+| T3 (2964d3f), NO_OVERLAY + FULL | 422,049 | 33,116 | **455.2** | 1,189,640 |
 
-**+33.0 kB FULL** against R11.7's estimate of about +23.5 (17.5-30.5); +23.3 NO_OVERLAY + FULL; 0 in the other
-builds. No cap. By symbol (`-ffunction-sections` FULL builds of S0's and T3's header, text by where the code
+**+33.1 kB FULL** against R11.7's estimate of about +23.5 (17.5-30.5); +23.4 NO_OVERLAY + FULL; 0 in the other
+builds (the two bug fixes: +144 bytes of text FULL, +96 NO_OVERLAY + FULL, +48 bss for the sim's `wroot[]` copy;
+cf4c612 was 535.0 / 455.1). No cap. By symbol (`-ffunction-sections` FULL builds of S0's and T3's header, text by where the code
 landed; inlining moves bytes between functions):
 
 | part | R11.7 estimate kB | built kB |
