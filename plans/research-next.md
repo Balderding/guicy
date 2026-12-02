@@ -260,3 +260,11 @@ Windows
 Other toolkits' bug reports used as evidence
 - https://github.com/spyder-ide/spyder/issues/21620 (Magnifier follows only a system caret)
 - https://github.com/TrussC-org/TrussC/pull/488 (high-resolution timer in a frame wait)
+
+## 7. Master Control's decisions (2026-12-01)
+- Order: after the current queue (nocrt, T3, T6, W2, W6), o1 "Windows polish" comes next, then f1 "Files and pictures" (3ddowns needs it). After them come the log view, the command palette and charts. Each group gets a spec, a critic run until no P1 is left, and Master Control's evaluation before it is built.
+- Q1: o1 may use the registry calls and dwmapi. f1 adds ole32, shell32 and windowscodecs, each loaded at run time only on the first use of its feature: an app that never opens a file dialog never loads them. The import table stays kernel32, user32 and gdi32, and a test proves it.
+- Q2: o1 and f1 go in the default build. The inspector, charts and the big editors each sit behind their own switch.
+- Q3: the light theme is opt-in, and today's look stays the default. The no-teal and no-red-text rules apply to the light theme too.
+- UI Automation is deferred. Master Control will ask the user, with this file's numbers.
+- o1's spec carries the unverified items as risks, each with a fallback: DWMWA attribute 19 on Windows 10 (undocumented) and RegGetValueW's home DLL.

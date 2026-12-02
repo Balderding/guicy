@@ -215,7 +215,9 @@ The same small scene in each library, built with the same compiler and measured 
 runs each, medians. The method and every run are in [bench/compare.md](bench/compare.md), and
 GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
-The library alone is about 169 kB of code and data (`guicy.o`, clang -O2).
+The library alone is about 454 kB of code and data (`guicy.o`, clang -O2, text + data, measured after T5):
+about 501 kB with `GUICY_TILING_FULL`, 527 kB with `GUICY_GPU`, and 387 kB with `GUICY_NO_OVERLAY`. The comparison
+above was measured at 0.6.0, when the library was about 169 kB; BENCH.md gives each group's growth.
 
 ### Fewer frames since 0.6
 
