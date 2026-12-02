@@ -1812,7 +1812,9 @@ static void gy__draw_icon(int kind, int x, int y, int size, gy_color col) {
 /* --- a tiny printf: %d %i %u %x %c %s %f %.Nf %% ------------------------------------------------- */
 static int gy__vfmt(char *out, int cap, const char *f, va_list ap) {
     int n = 0;
-#define GY__PUT(ch) do { if (n < cap - 1) out[n] = (char)(ch); n++; } while (0)
+/* 0.6.1 (from R1, ae85f97): ch is evaluated exactly once, also when the buffer is full (GY__PUT(*s++) and
+   GY__PUT(tmp[--t]) used to skip their side effect then, so a %s longer than cap looped forever) */
+#define GY__PUT(ch) do { char gy__ch = (char)(ch); if (n < cap - 1) out[n] = gy__ch; n++; } while (0)
     for (; *f; f++) {
         int prec = -1;
         char tmp[32];

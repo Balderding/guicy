@@ -146,6 +146,26 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "g2_tests.inc"
 #include "speed_tests.inc"
 
+/* 0.6.1 (r1_text_long from R1, ae85f97): a %s longer than the format buffer: cut, never a hang (GY__PUT evaluated its
+   argument only while there was room, so gy_text("%s", s) with 1024+ bytes looped forever) */
+static int gy__vfmt_test(char *out, int cap, const char *f, ...) { va_list ap; int n; va_start(ap, f); n = gy__vfmt(out, cap, f, ap); va_end(ap); return n; }
+static int t_r1_text_long(void) {
+    static char s[4100];
+    char b[16];
+    int i, n;
+    for (i = 0; i < 4096; i++) s[i] = "0123456789abcdef"[i % 16];
+    s[4096] = 0;
+    n = gy__vfmt_test(b, sizeof b, "%s|%c%d", s, 'x', 42);
+    CHECK(n == 4096 + 4 && !strcmp(b, "0123456789abcde"), "a 4096-byte %%s into 16 bytes: n %d, \"%s\"", n, b);
+    n = gy__vfmt_test(b, sizeof b, "%s%s", "0123456789abcdefgh", "ij");
+    CHECK(n == 20 && !strcmp(b, "0123456789abcde"), "two %%s past the end: n %d, \"%s\"", n, b);
+    if (!open_at(320, 80)) return 0;
+    gy_begin(); gy_text("%s", s); gy_text_col(gy_theme_get()->accent, "%s", s); gy_end();
+    CHECK(gy_get_stats().instances > 0, "no frame");
+    LOG("a 4096-byte %%s: cut at the buffer, the frame drawn; ");
+    return 1;
+}
+
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
     GY_RGB(30,31,34), GY_RGB(40,41,45), GY_RGB(50,52,57), GY_RGB(64,66,72), GY_RGB(224,226,230), GY_RGB(160,164,172), GY_RGB(100,103,110),
@@ -259,6 +279,7 @@ static const struct { const char *name; test_fn fn; int counts_only; } TESTS[] =
     { "speed_settle_audit", t_speed_settle_audit, 1 },
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
+    { "r1_text_long", t_r1_text_long, 1 },        /* 0.6.1: the gy__vfmt fix */
     { "w_ime", t_w_ime, 0 },
     { "w_app_msgs", t_w_app_msgs, 0 },
     { "x1_no_font", t_x1_no_font, 0 },
