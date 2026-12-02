@@ -758,7 +758,6 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_idle", t_w2_idle, 1 },
     { "w2_scale", t_w2_scale, 1 },
     { "w2_alt_digit", t_w2_alt_digit, 1 },
-    { "w2_measure_blocks", t_w2_measure_blocks, 1 },
 #ifdef GUICY_TILING_FULL
     { "keys_alt_digit_menu", t_keys_alt_digit_menu, 1 },   /* T3 + W2: the shared Alt+digit rule with workspaces on */
     { "keys_ws_letter_live", t_keys_ws_letter_live, 1 },   /* T3 + W2: the menu-letter clash skips a T3 key not live */
@@ -769,6 +768,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_modal", t_w2_modal, 1 },
     { "w2_window", t_w2_window, 0 },
     { "w2_float", t_w2_float, 0 },
+    { "w2_measure_blocks", t_w2_measure_blocks, 1 },   /* uses an inner window: overlay builds only */
 #endif
     { "r1_key_down", t_r1_key_down, 1 },       /* R1.0 (plans/r1.md 8): gy_key_down, gy_drag_area, gy_wake's window */
     { "r1_drag_left", t_r1_drag_left, 1 },
