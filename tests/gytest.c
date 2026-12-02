@@ -210,7 +210,6 @@ static int t_tiles(void) {
 
 static HWND g_win_to_destroy;                  /* a test's own app window, closed after gy_shutdown */
 #include "v1_tests.inc"
-#include "w2_tests.inc"
 #include "h1_tests.inc"
 #include "d1_tests.inc"
 #include "x1_tests.inc"
@@ -232,6 +231,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "t5_tests.inc"
 #include "s0_tests.inc"
 #include "t3_tests.inc"
+#include "w2_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -740,6 +740,29 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w4_modal", t_w4_modal, 1 },
 #endif
     { "w4_keys_free", t_w4_keys_free, 1 },
+    { "w2_bar", t_w2_bar, 0 },                 /* W2a (plans/w2.md section 4, R9.4): menus, the bar, the context menu keys */
+    { "w2_bar_150", t_w2_bar_150, 0 },
+    { "w2_dropdown", t_w2_dropdown, 0 },
+    { "w2_pick_mouse", t_w2_pick_mouse, 1 },
+    { "w2_submenu", t_w2_submenu, 0 },
+    { "w2_f10", t_w2_f10, 0 },
+    { "w2_alt", t_w2_alt, 0 },
+    { "w2_clash", t_w2_clash, 1 },
+    { "w2_queue", t_w2_queue, 1 },
+    { "w2_context", t_w2_context, 0 },
+    { "w2_kinds", t_w2_kinds, 1 },
+    { "w2_long", t_w2_long, 0 },
+    { "w2_tiles_under_bar", t_w2_tiles_under_bar, 1 },
+    { "w2_dirty", t_w2_dirty, 1 },
+    { "w2_idle", t_w2_idle, 1 },
+    { "w2_scale", t_w2_scale, 1 },
+    { "w2_alt_digit", t_w2_alt_digit, 1 },
+    { "w2_ctx_key", t_w2_ctx_key, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "w2_modal", t_w2_modal, 1 },
+    { "w2_window", t_w2_window, 0 },
+    { "w2_float", t_w2_float, 0 },
+#endif
     { "r1_key_down", t_r1_key_down, 1 },       /* R1.0 (plans/r1.md 8): gy_key_down, gy_drag_area, gy_wake's window */
     { "r1_drag_left", t_r1_drag_left, 1 },
     { "r1_drag_right", t_r1_drag_right, 1 },
@@ -827,6 +850,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #ifdef GUICY_TILING_FULL
     { "w_t3_idle", t_w_t3_idle, 1 },          /* T3: a posted Alt+2, then 5 s at rest (--half2) */
 #endif
+    { "w_w2_real_keys", t_w_w2_real_keys, 1 },   /* W2: real Alt, Alt+F, F10, Shift+F10 and Apps messages: no Windows menu */
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that

@@ -1092,10 +1092,13 @@ static int t_full_menu_rows(void) {
     CHECK(fu_row_grey("Unlock") && !fu_row("Lock", NULL, NULL) && fu_hint("Unlock", "Locked by the app"), "e: Unlock under a code lock");
     m_pick("Unlock");
     CHECK(fu_menu_open("Main") && gy__c.umact == 0 && fu_stored("Main") == l0 && fu_count() == c0, "e: the greyed Unlock ran");
+    key(fu_scene, 0, GY_KEY_ESC);              /* W2 (2.5): while the title menu holds the keys no tile key runs: close it first */
+    CHECK(!gy__c.popup_id, "e: Esc did not close the title menu");
     fu_save(FA);
     fu_tk(GY__TA_LOCK);
     fu_save(FB);
     CHECK(fu_stored("Main") == 0 && gy_tile_locks("Main", NULL) == GY_LOCK_USER && fu_count() == c0 && !strcmp(FA, FB), "e: Alt+Shift+L on hidden bits: stored %d, count %d", fu_stored("Main"), fu_count());
+    m_rclick("Main");                          /* W2: open again (it was closed for the key) */
     CHECK(fu_row_grey("Lock") && fu_hint("Lock", "Locked by the app"), "e: the Lock row after");
     if (!full_open(0)) return 0;
     fu_lock("Main");

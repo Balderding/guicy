@@ -13,7 +13,8 @@
             folded on the left; "+t5": the Slots page with gaps, Find and Log closed by the close key into
             the closed strip, and a dot on Doc2 while it is a hidden tab; "+t3": the Workspaces page on
             workspace 2, Writing sent there, the Clock pinned in the band on top; "+g1": every frame drawn by the
-            GPU, when built with GUICY_GPU)
+            GPU, when built with GUICY_GPU; "+w2": the Menus page with File open and its Recent submenu open, by the
+            keys F10, Enter, Down to Recent, Right)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
@@ -54,7 +55,7 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
-static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void), page_floats(void), page_slots(void), page_ws(void);
+static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void), page_floats(void), page_slots(void), page_ws(void), page_menus(void);
 /* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
 static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Inputs", page_inputs },
@@ -64,9 +65,11 @@ static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Floats", page_floats },                 /* T4 */
     { "Slots", page_slots },                   /* T5 */
     { "Workspaces", page_ws },                 /* T3 */
+    { "Menus", page_menus },                   /* W2 */
 };
 #define PAGE_SLOTS 10
 #define PAGE_WS 11
+#define PAGE_MENUS 12
 #define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
 
@@ -308,6 +311,7 @@ static void page_set(int p) {                  /* every page's own tiles close, 
     gy_tile_close("Windows");
     gy_tile_close("Pickers");
     gy_tile_close("Floats");
+    gy_tile_close("Menus");
     for (i = 0; i < 12; i++) gy_tile_close(notes[i]);
     for (i = 0; i < 4; i++) gy_tile_close(drop_names[i]);
     for (i = 0; i < 4; i++) gy_tile_close(auto_names[i]);
@@ -395,6 +399,64 @@ static void ws_tile(int i) {
     if (gy_button("Pin Memo")) gy_tile_pin("Memo", gy_tile_workspace("Memo") != 0);
     gy_row(0, NULL);
     gy_text_col(t->text_dim, "Alt+1..3 show a workspace, Alt+Shift+1..3 send the focused tile, Alt+Shift+P pins it to every workspace");
+}
+/* W2: the Menus page: a root menu bar over the tiles (drawn on this page only), and a right-click area */
+static void page_menus(void) { gy_tile_open("Menus"); gy_tiles_load("gy2:v1:H0.200([Guide],H0.550([Menus],[Widgets|Text|Canvas|Pictures]))"); }
+static int mn_wrap = 1, mn_size, mn_picks, mn_ctx_on = 1, mn_ctx_mode;
+static char mn_last[64] = "nothing yet";
+static void mn_said(const char *what) { snprintf(mn_last, sizeof mn_last, "%s", what); mn_picks++; }
+static void menus_bar(void) {                  /* the root bar: before any tile */
+    if (!gy_menubar_begin()) return;
+    if (gy_menu_begin("&File")) {
+        if (gy_menu_item("&New")) mn_said("New");
+        if (gy_menu_item("&Open...\tCtrl+O")) mn_said("Open...");
+        gy_menu_divider();
+        if (gy_menu_begin("&Recent")) {
+            if (gy_menu_item("&1 notes.txt")) mn_said("notes.txt");
+            if (gy_menu_item("&2 plan.md")) mn_said("plan.md");
+            if (gy_menu_begin("&Older")) {
+                if (gy_menu_item("&3 2025.txt")) mn_said("2025.txt");
+                if (gy_menu_begin("&Archive")) { if (gy_menu_item("&4 2024.txt")) mn_said("2024.txt"); gy_menu_end(); }
+                gy_menu_end();
+            }
+            gy_menu_end();
+        }
+        gy_menu_divider();
+        if (gy_menu_item("&Quit\tAlt+F4")) mn_said("Quit (the demo stays open)");
+        gy_menu_end();
+    }
+    if (gy_menu_begin("&View")) {
+        if (gy_menu_check("&Wrap lines", &mn_wrap)) mn_said(mn_wrap ? "Wrap on" : "Wrap off");
+        gy_menu_divider();
+        if (gy_menu_radio("&Small", &mn_size, 0)) mn_said("Small");
+        if (gy_menu_radio("&Large", &mn_size, 1)) mn_said("Large");
+        gy_menu_end();
+    }
+    if (gy_menu_begin("&Help")) {
+        if (gy_menu_item("&About GUICy")) mn_said("About");
+        gy_disable_begin(); gy_menu_item("&Updates (offline)"); gy_disable_end();
+        gy_menu_end();
+    }
+    gy_menubar_end();
+}
+static void menus_tile(void) {
+    const gy_theme *t = gy_theme_get();
+    gy_text_col(t->heading, "Menus");
+    gy_text_col(t->text_dim, "F10 or Alt: the menu bar; Alt+F: File; arrows, Enter, Esc inside.");
+    gy_text_col(t->text_dim, "Shift+F10 or the Apps key: the focused item's right-click menu.");
+    gy_text("Last pick: %s (%d picks)", mn_last, mn_picks);
+    gy_text("Wrap %s, size %s", mn_wrap ? "on" : "off", mn_size ? "large" : "small");
+    gy_button("Right-click here (or Tab here, then Shift+F10)");
+    if (gy_context_begin()) {
+        if (gy_menu_check("&Enabled\tCtrl+E", &mn_ctx_on)) mn_said(mn_ctx_on ? "Enabled on" : "Enabled off");
+        if (gy_menu_radio("&Draw", &mn_ctx_mode, 0)) mn_said("Draw");
+        if (gy_menu_radio("&Erase", &mn_ctx_mode, 1)) mn_said("Erase");
+        gy_menu_divider();
+        if (gy_menu_item("&Copy\tCtrl+C")) mn_said("Copy");
+        if (gy_menu_begin("&More")) { if (gy_menu_item("&Rename")) mn_said("Rename"); if (gy_menu_item("De&lete")) mn_said("Delete"); gy_menu_end(); }
+        gy_context_end();
+    }
+    gy_text_col(t->text_dim, "Menu letters never clash with the tile keys: those are on Alt+Shift.");
 }
 static const char *key_of(const char *action);
 /* the Slots page's tiles: the switches and hints in Tools, a line of text in the others */
@@ -1101,6 +1163,7 @@ static void pickers_tile(void) {
 
 /* --- one frame of the whole UI --------------------------------------------------------------------- */
 static void ui(void) {
+    if (page == PAGE_MENUS) menus_bar();       /* W2: the root bar, before any tile (on this page only) */
     if (gy_key_pressed('A')) animate = !animate;   /* the app's own key (not while typing) */
     if (gy_tile("Guide")) guide_tile();
     if (gy_tile("Text")) text_tile();
@@ -1117,6 +1180,7 @@ static void ui(void) {
     if (page == 9 && gy_tile("Floats")) floats_tile();
     if (page == PAGE_SLOTS) { int i; for (i = 0; i < 5; i++) if (gy_tile(slot_names[i])) slots_tile(i); }   /* T5 */
     if (page == PAGE_WS) { int i; for (i = 0; i < 4; i++) if (gy_tile(ws_names[i])) ws_tile(i); }   /* T3 */
+    if (page == PAGE_MENUS && gy_tile("Menus")) menus_tile();   /* W2 */
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -1224,7 +1288,7 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t3") ? PAGE_WS : !strcmp(argv[5], "+t5") ? PAGE_SLOTS : !strcmp(argv[5], "+t4") ? 9 : !strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers; "+t4": Floats; "+t5": Slots */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t3") ? PAGE_WS : !strcmp(argv[5], "+w2") ? PAGE_MENUS : !strcmp(argv[5], "+t5") ? PAGE_SLOTS : !strcmp(argv[5], "+t4") ? 9 : !strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers; "+t4": Floats; "+t5": Slots; "+t3": Workspaces; "+w2": Menus */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+w5")) gy_modal_open("delete");   /* the Find window and the dialog open */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+t5")) {   /* gaps on, Find and Log closed by the close key, a dot on Doc2 (a hidden tab) */
                 static const char *const cl[2] = { "Find", "Log" };
@@ -1266,6 +1330,13 @@ int main(int argc, char **argv) {
                     gy_begin(); ui(); gy_end();
                     gy_input_mouse(-100, -100);
                 }
+            }
+            if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w2")) {   /* File open by the keys, Down to Recent, Right: its submenu */
+                static const int k[4] = { GY_KEY_F10, GY_KEY_ENTER, GY_KEY_DOWN, GY_KEY_DOWN };
+                int j;
+                for (j = 0; j < 4; j++) { gy_input_key(k[j], 1); gy_begin(); ui(); gy_end(); gy_input_key(k[j], 0); gy_begin(); ui(); gy_end(); }
+                gy_input_key(GY_KEY_RIGHT, 1); gy_begin(); ui(); gy_end(); gy_input_key(GY_KEY_RIGHT, 0);
+                for (j = 0; j < 3; j++) { gy_begin(); ui(); gy_end(); }
             }
             if (i == 3 && argc >= 6 && !strcmp(argv[5], "+w1")) {   /* the table's column list open: a click on its » */
                 gy_input_mouse((int)(tb_more.x + tb_more.w / 2), (int)(tb_more.y + tb_more.h / 2)); gy_begin(); ui(); gy_end();

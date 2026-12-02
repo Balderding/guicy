@@ -192,3 +192,13 @@ t3_band_125 6db90e383f7b15cf
 w2_ctx_rest f1217bc8aaa33fe6
 w2_ctx_hot 57fbbb40e8ab9dda
 w2_ctx_held b6d80699a87cc8fc
+w2_bar cc8077f17b4048fa
+w2_bar_150 5b9ac5d285c3e1c2
+w2_dropdown 8b3080e02c153625
+w2_submenu ab8b1b68035d1bec
+w2_f10 d6f122e39dc1152c
+w2_alt 8d0d47d597a6a3ac
+w2_context 38cd50a1bdc65302
+w2_long 65486383d8b21104
+w2_window 9aca51d463029779
+w2_float 41fc0c7008cbedc5

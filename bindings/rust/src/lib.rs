@@ -96,7 +96,7 @@ pub use sys::GY_RGB as rgb;
 /// the keys (`GY_KEY_*`), for `key_pressed`, `key_down`, `button_key`
 pub mod key {
     pub use crate::sys::{
-        GY_KEY_ADD as ADD, GY_KEY_ALT as ALT, GY_KEY_BACK as BACK, GY_KEY_COMMA as COMMA, GY_KEY_CTRL as CTRL,
+        GY_KEY_ADD as ADD, GY_KEY_ALT as ALT, GY_KEY_APPS as APPS, GY_KEY_BACK as BACK, GY_KEY_COMMA as COMMA, GY_KEY_CTRL as CTRL,
         GY_KEY_DELETE as DELETE, GY_KEY_DOWN as DOWN, GY_KEY_END as END, GY_KEY_ENTER as ENTER, GY_KEY_ESC as ESC,
         GY_KEY_F1 as F1, GY_KEY_F10 as F10, GY_KEY_F11 as F11, GY_KEY_F12 as F12, GY_KEY_F2 as F2, GY_KEY_F3 as F3,
         GY_KEY_F4 as F4, GY_KEY_F5 as F5, GY_KEY_F6 as F6, GY_KEY_F7 as F7, GY_KEY_F8 as F8, GY_KEY_F9 as F9,

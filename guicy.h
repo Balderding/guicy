@@ -192,7 +192,8 @@ enum { GY_KEY_BACK = 0x08, GY_KEY_TAB = 0x09, GY_KEY_ENTER = 0x0D, GY_KEY_SHIFT 
        GY_KEY_F5 = 0x74, GY_KEY_F6 = 0x75, GY_KEY_F7 = 0x76, GY_KEY_F8 = 0x77, GY_KEY_F9 = 0x78, GY_KEY_F10 = 0x79,
        GY_KEY_F11 = 0x7A, GY_KEY_F12 = 0x7B, GY_KEY_PLUS = 0xBB, GY_KEY_MINUS = 0xBD,
        GY_KEY_NUM0 = 0x60, GY_KEY_ADD = 0x6B, GY_KEY_SUBTRACT = 0x6D, GY_KEY_WHEEL = 0xFF /* the mouse wheel, for gy_keys_owned */,
-       GY_KEY_COMMA = 0xBC, GY_KEY_PERIOD = 0xBE /* T2: the , and . keys (VK_OEM_COMMA, VK_OEM_PERIOD) */ };
+       GY_KEY_COMMA = 0xBC, GY_KEY_PERIOD = 0xBE /* T2: the , and . keys (VK_OEM_COMMA, VK_OEM_PERIOD) */,
+       GY_KEY_APPS = 0x5D /* W2: the Apps (menu) key: like Shift+F10, it opens the focused item's right-click menu */ };
 enum { GY_MOD_SHIFT = 1, GY_MOD_CTRL = 2, GY_MOD_ALT = 4 };
 #define GY_KEYCODE(mods, key) ((mods) << 16 | (key))   /* a key with its modifiers, for gy_keys_owned */
 /* R1: a mouse-drag area (an app's own 3D view, a map): it draws nothing, it only reads the mouse */
@@ -559,12 +560,51 @@ int  gy_table_load(gy_table *t, const char *line);
 
 /* --- popups and menus (they sit on a layer above everything) ------------------------------------ */
 int  gy_context_begin(void);                  /* after a widget: 1 while its right-click menu is open */
-int  gy_menu_item(const char *label);         /* 1 when clicked (the menu closes) */
+int  gy_menu_item(const char *label);         /* a row: 1 on the frame it is picked (the mouse, Enter or Space,
+                                                 or its letter); every menu closes. W2: it reads '&' and '\t'
+                                                 (below) and works in drop-down menus too */
 void gy_context_end(void);
 int  gy_popup_begin(const char *id, gy_rect r);   /* a layer of your own at r, open until gy_popup_close */
 void gy_popup_end(void);
 void gy_popup_open(const char *id);
 void gy_popup_close(void);
+
+/* --- menus (W2) --------------------------------------------------------------------------------
+   A label's shown part (up to "##") may hold:
+     '&' before a letter or digit: the menu letter ("&File" -> Alt+F, F inside an open menu).
+         "&&" draws one '&'. A '&' before anything else (a space, punctuation, the end) is drawn as
+         it is, so "Save & quit" stays as it reads.
+     '\t': the text after it is the shortcut, drawn dim at the right ("&Save\tCtrl+S"). It is only
+         text: the app checks the key itself (gy_key_pressed or gy_button_key).
+   One menubar per frame. Disabled rows: wrap them in gy_disable_begin / gy_disable_end.
+   Picking any row closes every open menu. Keys: F10 or a lone Alt tap put the keys on the bar,
+   Alt+letter opens a top menu (a top menu's digit letter has no Alt shortcut: Alt+1..9 are tile keys),
+   arrows, Enter, Space, Esc and the letters work inside. Shift+F10 and the Apps key open the focused
+   item's right-click menu (an edit box's, the key-focus widget's, in GUICY_TILING_FULL the focused
+   tile's title menu). While a menu holds the keys no plain key or typed character reaches a widget
+   under it (Tab included); Ctrl keys and the other Alt keys still reach gy_key_pressed when no edit
+   box has the caret. */
+
+/* the menu bar. Called at the root before any widget or tile, it is the window's top strip and the
+   tiles start under it. Called anywhere else, it is one row of the current layout. Returns 1 when
+   drawn; 0 (draw nothing, call no gy_menubar_end) outside a frame or for a second bar in one frame
+   (gy_last_error: "gy_menubar_begin: one menu bar a frame"). */
+int  gy_menubar_begin(void);
+void gy_menubar_end(void);
+/* in a menu bar: a top menu. In an open menu or a right-click menu: a row that opens a submenu.
+   1 while it is open: then put its rows and call gy_menu_end. 0: call nothing. Deeper than 6
+   levels: 0, and gy_last_error "gy_menu_begin: 6 levels at most". */
+int  gy_menu_begin(const char *label);
+void gy_menu_end(void);
+/* a row with a check mark. Picking it flips *on and returns 1. */
+int  gy_menu_check(const char *label, int *on);
+/* a row with a dot when *v == value. Picking it sets *v = value and returns 1 (also when *v already was value). */
+int  gy_menu_radio(const char *label, int *v, int value);
+/* a thin line between rows. Never highlighted, never picked, skipped by the arrow keys. */
+void gy_menu_divider(void);
+/* 1 while a menu of the bar or a right-click menu is open, or the bar has the keys (after F10 or an
+   Alt tap). For apps that want to hold their own plain-key shortcuts meanwhile. */
+int  gy_menu_active(void);
 
 /* --- pickers (W4, plans/w4.md): colour, date, time, a searchable combo, key, font ---------------- */
 /* Every picker is one call a frame, sized in DIPs, Tab reachable, and returns GY_PICK_* flags.
@@ -1146,23 +1186,32 @@ enum { GY__K_BOX = 1, GY__K_GLYPH = 2, GY__K_LINE = 3, GY__K_IMAGE = 4, GY__K_MA
                                                   frame's mask, a/b = a hash of its bytes */
 /* the layers, in fixed bands (W5 core, plans/w5core.md 2.1): a modal's layer never depends on how many
    windows there are, and a new window never shifts anyone's layer */
+/* W2 (plans/w2.md 2.1, 0.4): the menu limits */
+#define GY__MENU_DEPTH 6                       /* the drop-down plus 5 submenus */
+#define GY__MENU_ROWS 64                       /* rows the keys can reach in one menu (more draw and click) */
+#define GY__MENU_TOPS 32                       /* top menus in a bar */
+#define GY__MENU_DELAY 300                     /* ms the mouse rests on another row before an open submenu gives way */
+#define GY__MENU_BLOCKS 8                      /* block entries for menu levels: GY__MENU_DEPTH rounded up to 8 */
+#define GY__OWN_MENU(d) (-1 - (d))             /* a menu level's block owner: depth 0 is -1, as every popup */
 #ifndef GUICY_NO_OVERLAY
 #define GY__OVL 32                             /* overlay slots for windows (T4: floats, scratchpad, auto-hide) */
 #define GY__MODALS 4                           /* modal slots, kept apart: the pool is GY__OVL + GY__MODALS */
-#define GY__BLOCKS (GY__OVL + 8)               /* block list entries: popups' and overlays' rects */
+#define GY__BLOCKS (GY__OVL + 8 + GY__MENU_BLOCKS)   /* block list entries: popups' and overlays' rects (W2: 48, was 40) */
 enum { GY__LAY_WIN   = 0,                      /* the window, the tiles (T4: the auto-hide strips) */
                                                /* 1 .. GY__OVL: windows (T4: and floats), one layer per rank (1 + z) */
        GY__LAY_AUTO  = GY__OVL + 1,            /* T4's one shown auto-hide panel (unused until T4) */
        GY__LAY_MODAL = GY__OVL + 2,            /* modal i of the stack (0 = bottom) draws on GY__LAY_MODAL + i */
-       GY__LAY_POP   = GY__OVL + 2 + GY__MODALS,   /* popups and menus (was 1) */
-       GY__LAY_TIP   = GY__LAY_POP + 1,        /* tooltips, banners, lock notes, drop tints (was 2) */
-       GY__LAYERS    = GY__LAY_POP + 2 };      /* 40 */
+       GY__LAY_POP   = GY__OVL + 2 + GY__MODALS,   /* popups and menus (was 1); W2: a menu at depth d on GY__LAY_POP + d */
+       GY__LAY_TIP   = GY__LAY_POP + GY__MENU_DEPTH,   /* tooltips, banners, lock notes, drop tints (W2: 44, was 39) */
+       GY__LAYERS    = GY__LAY_TIP + 1 };      /* 45 */
 #define GY__LAY_BAND(z) (GY__LAY_WIN + 1 + (z))   /* the layer of band rank z */
 #else
 #define GY__OVL 0
-#define GY__BLOCKS 8
-enum { GY__LAY_WIN = 0, GY__LAY_POP = 1, GY__LAY_TIP = 2, GY__LAYERS = 3 };   /* 0 the window, 1 popups and menus, 2 tips */
+#define GY__BLOCKS (8 + GY__MENU_BLOCKS)       /* W2: 16 (was 8) */
+enum { GY__LAY_WIN = 0, GY__LAY_POP = 1, GY__LAY_TIP = GY__LAY_POP + GY__MENU_DEPTH, GY__LAYERS = GY__LAY_TIP + 1 };   /* 0 the window,
+                                                  1..6 popups and menu levels, 7 tips (W2: was 2, and 3 layers) */
 #endif
+typedef char gy__menu_blocks_ok[GY__MENU_BLOCKS >= GY__MENU_DEPTH && GY__BLOCKS % 8 == 0 ? 1 : -1];   /* W2: the carry's char tail stays 8-aligned */
 /* the popup kinds (popup_kind): one shared list, cited by name (W4 wrote it with plans/w2.md 2.1's names
    and numbers; W2 and T6 add nothing here but use the names) */
 enum { GY__POP_NONE = 0,
@@ -1264,6 +1313,7 @@ typedef struct gy__carry {
     uint64_t images;                           /* a hash of every img[].gen */
     uint64_t banner;                           /* a hash of banner[] and error[] */
     uint64_t pk_sig;                           /* W4: a hash of the open picker's drawn state (gy__pk) */
+    uint64_t menu_sig;                         /* W2: a hash of the menus' drawn state (gy__menu_sig) */
 #ifndef GUICY_NO_OVERLAY
     uint64_t ovl;                             /* W5 core: a hash of ovl[] (seen zeroed), the band, the ranks, the modal stack */
 #endif
@@ -1809,6 +1859,64 @@ typedef struct gy__tb {
     gy_color rowtext;                          /* text and cursor outline on select / button_hot rows */
 } gy__tb;
 
+/* --- W2 (plans/w2.md 2.3): one open menu level and the menu bar; members mlev[] and mb of the context --- */
+typedef struct gy__mlev {        /* one open menu level; [0] is the drop-down or the context menu */
+    uint32_t id;                 /* the menu open at this depth (its gy_menu_begin id, or the context owner; 0 none) */
+    int sel;                     /* the highlighted row (keys and mouse), -1 none */
+    int bykey;                   /* 1: the level was opened or moved by a key (F10, Alt+letter, Enter, Right) */
+    int row;                     /* the row being drawn now (counted from 0, dividers included) */
+    int nrows, nrows_cur;        /* last frame's and this frame's row count */
+    uint64_t can, can_cur;       /* rows that can be highlighted (not divider, not disabled) */
+    uint64_t sub, sub_cur;       /* rows that open a submenu */
+    unsigned char let[GY__MENU_ROWS], let_cur[GY__MENU_ROWS];   /* each row's letter, upper case, 0 none */
+    uint32_t fid;                /* the menu whose end wrote nrows, can, sub, let at this depth; they count only when fid == id */
+    uint32_t child;              /* the submenu row id that is open at depth + 1, 0 none */
+    uint32_t want;               /* the row id the mouse rests on (another submenu, or a plain row) while a child is open */
+    unsigned want_t;             /* since when (gy__c.now) */
+    int act;                     /* the row the keys picked this frame, -1 */
+    int open_row;                /* the row whose submenu the keys open this frame, -1 */
+    int any_hot;                 /* a row of this level was under the mouse this pass */
+    int mark, key_w, lab_w, arrow;               /* last frame's measures (the widths) */
+    int mark_cur, key_w_cur, lab_w_cur, arrow_cur;   /* measured this frame */
+    int measuring;               /* 1 on the first-open pass of this level (2.6) */
+    int want_first;              /* 1: sel goes to the first row of can once the facts are valid (opened by a key) */
+    int scrolled, kmove;         /* the rows are in a scroll region (taller than the window); a key moved sel this pass */
+    gy__ir r;                    /* the popup rect drawn this frame */
+    int first, first_clip, first_text;           /* ninst, nclips, (GUICY_TESTS) ntexts when the level began */
+    int first_block, first_nblk_menu;            /* nblock_cur and nblk_menu_cur then */
+    uint32_t hot_id, hot_cur;    /* the row hot on the last pass / this pass, 0 none: "a mouse move" without the mouse (0.3) */
+    uint32_t first_cut_tip;      /* cut_tip_id then */
+    int first_tip_shown;         /* tip_shown then */
+} gy__mlev;
+typedef struct gy__mbar {
+    uint32_t bar_id;             /* the bar's popup id: gy__hash("##gy_menubar", 0) */
+    int mode;                    /* 0 nothing; 1 the bar has the keys (F10, Alt tap); 2 a bar menu is open */
+    int hot;                     /* the top menu the keys highlight or have open */
+    int tops, tops_prev;         /* top menus drawn this frame / last frame */
+    int drawn, drawn_prev;       /* a bar was drawn this pass / last pass */
+    int cut;                     /* this pass's root bar cut the window top: its height, else 0 */
+    gy__ir bar;                  /* the bar's rect (this pass while drawing, the last one between passes) */
+    gy__ir top_r[GY__MENU_TOPS]; /* each top title's rect this frame (the drop-down's anchor) */
+    int keys[GY__MENU_TOPS];     /* last bar's Alt letters as GY_KEYCODE(GY_MOD_ALT, 'A'..'Z'), 0 none */
+    int keys_cur[GY__MENU_TOPS];
+    char names[GY__MENU_TOPS][24];   /* each top menu's shown name without '&', cut to 23 bytes (messages) */
+    unsigned char tlet[GY__MENU_TOPS];   /* each top menu's letter, kept also for duplicates and digits (mode 1 keys) */
+    unsigned off;                /* bit i: top menu i's letter is off (the app owns that key) */
+    int depth;                   /* the depth being drawn now, -1 outside a menu */
+    int open_depth;              /* the deepest level drawn last pass (-1 none) */
+    int ctx;                     /* 1: level 0 is a right-click menu, not the bar's drop-down */
+    unsigned char q[16], qm[16]; int nq;   /* the key queue (2.5): key, its mods */
+    int keep_q;                  /* a level could not read the queue this pass: gy_end keeps it for one more */
+    int alt_clean, alt_tap;      /* the lone Alt tap (2.5); T6 reads alt_clean for its hold */
+    int cues;                    /* draw the letter underlines this frame */
+    int ctx_in, ctx_req;         /* R9.4: Shift+F10 / Apps came this frame; one was taken for the focused item */
+    uint32_t ctx_tgt;            /* R9.4: the focused item whose right-click menu the key opens (0 none) */
+    uint32_t thot, thot_cur;     /* the top title hot on the last pass / this pass (a mouse move without the mouse) */
+    int in_bar, in_ctx, tx, dmax, ctx_how;   /* this pass: inside the bar; drawing a context menu; the next title's x;
+                                    the deepest level begun; how the context menu opened (1 the mouse, 2 a key) */
+    gy__ir ctx_at;               /* R9.4: a key-opened context menu's anchor (a W1 table's cursor row), w 0: the widget's */
+} gy__mbar;
+
 /* --- W4: the pickers' state (plans/w4.md 2.1): one popup is open and one edit box has the keys, so one
    block serves every picker. A member pk of the context */
 typedef struct gy__cimg {                      /* a colour body's three images and what they show */
@@ -1927,6 +2035,9 @@ typedef struct gy__ctx {
     gy__ir block_prev[GY__BLOCKS], block_cur[GY__BLOCKS];   /* P1: 8 (was 4); W5 core: GY__OVL + 8 (8 with NO_OVERLAY) */
     signed char block_own_prev[GY__BLOCKS], block_own_cur[GY__BLOCKS];   /* each entry's overlay slot, or -1: a popup's */
     int nblock_prev, nblock_cur;
+    int nblk_menu_prev, nblk_menu_cur;         /* W2: block entries of submenu levels (owner below -1): the hit test's slow path */
+    gy__mbar mb;                               /* W2: the menu bar and the menu modes */
+    gy__mlev mlev[GY__MENU_DEPTH];             /* W2: the open menu levels */
     int popup_used;                            /* a popup was drawn this frame */
     uint32_t tip_id;
     unsigned tip_since;
@@ -2213,10 +2324,14 @@ static void gy__ask(int n);                    /* ask for n frames (the input pa
 #ifndef GUICY_NO_OVERLAY
 #define GY__KGATE gy__c.kgate                  /* the lowest layer that may take keys and the mouse */
 #define GY__IN_TOP_MODAL (gy__c.kgate && gy__c.layer == gy__c.kgate)   /* drawing inside the top modal */
+#define GY__MODAL_OPEN() (gy__c.nmodal > 0)    /* W2: a modal refuses F10, the Alt tap and the Alt letters */
 #else
 #define GY__KGATE 0
 #define GY__IN_TOP_MODAL 0
+#define GY__MODAL_OPEN() 0
 #endif
+/* W2: a menu holds the keys (the bar after F10 or an Alt tap, a bar menu, or W2's right-click menu) */
+#define GY__MENU_MODE() (gy__c.mb.mode >= 1 || (gy__c.mb.ctx && gy__c.popup_id && gy__c.popup_id == gy__c.mlev[0].id))
 #ifndef GUICY_NO_IME
 static int gy__ime_load(void);
 #endif
@@ -2276,7 +2391,13 @@ static int gy__test_err_sets;                   /* T5: gy__set_error calls */
 static int gy__test_resolves;                   /* T5: gy__resolve calls (t5_attention: high contrast recomputes with none) */
 #define GY__TEST_INC(v) ((v)++)
 #define GY__TEST_NO_STRIP gy__test_no_strip
+static int gy__test_menu_measure;               /* W2: drop-down frames rolled back to measure (2.6), all contexts */
+static int gy__test_sysdef;                     /* W2: WM_SYSKEYDOWN/UP/SYSCHAR the window proc passed to DefWindowProcW */
+#define GY__MENU_MEASURED() (gy__test_menu_measure++)
+#define GY__SYSDEF_COUNT() (gy__test_sysdef++)
 #else
+#define GY__MENU_MEASURED() ((void)0)
+#define GY__SYSDEF_COUNT() ((void)0)
 #define gy__test_no_more 0
 #define GY__MORE_COUNT() ((void)0)
 #define GY__TEST_INC(v) ((void)0)
@@ -2604,6 +2725,10 @@ GY__SMALL static int gy__init(void) {
     gy__c.lay_mask = GY_LAYOUTS_ALL;           /* T2: every built arrangement */
     gy__c.topt = (GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER) & ~(GY__TEST_NO_STRIP ? GY_TILES_CLOSED_STRIP : 0);   /* T5 */
     gy__c.ffm_last = -1;
+    {   int d;                                 /* W2: no menu open */
+        gy__c.mb.depth = gy__c.mb.open_depth = gy__c.mb.dmax = -1;
+        for (d = 0; d < GY__MENU_DEPTH; d++) gy__c.mlev[d].sel = gy__c.mlev[d].act = gy__c.mlev[d].open_row = -1;
+    }
 #ifdef GUICY_TILING_FULL
     gy__c.udiv_n = gy__c.uplace = -1;
     gy__c.presel_leaf = gy__c.rdrag_c = -1;
@@ -2713,13 +2838,18 @@ gy_stats gy_get_stats(void) {
 /* --- input ---------------------------------------------------------------------------------------- */
 void gy_input_time(unsigned ms) { gy__c.now = ms; gy__c.test_clock = 1; }
 void gy_input_mouse(int x, int y) { gy__c.mx = x; gy__c.my = y; gy__c.input_gen++; }
-void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; gy__c.input_gen++; }
-void gy_input_wheel_x(float notches) { gy__c.wheel_x += notches; gy__c.edge = 1; gy__c.input_gen++; }
+void gy_input_wheel(float notches) { gy__c.wheel += notches; gy__c.edge = 1; gy__c.input_gen++; gy__c.mb.alt_clean = 0; }
+void gy_input_wheel_x(float notches) { gy__c.wheel_x += notches; gy__c.edge = 1; gy__c.input_gen++; gy__c.mb.alt_clean = 0; }
 void gy_input_button(int b, int down) {
     if (b < 0 || b > 2) return;
     gy__c.edge = 1; gy__c.input_gen++;
     if (down && !gy__c.down[b]) {
         int dx = gy__c.mx - gy__c.last_press_x[b], dy = gy__c.my - gy__c.last_press_y[b];
+        gy__ir mbr = gy__c.mb.bar;
+        gy__c.mb.alt_clean = 0;                /* W2: a press ends a lone Alt tap */
+        if (gy__c.mb.mode == 1 && !(gy__c.mx >= mbr.x && gy__c.my >= mbr.y && gy__c.mx < mbr.x + mbr.w && gy__c.my < mbr.y + mbr.h)) {
+            gy__c.mb.mode = 0; gy__c.mb.nq = 0;   /* W2: a press outside the bar ends mode 1; the press goes on as usual */
+        }
         gy__c.pressed[b] = 1;
         if (gy__c.now - gy__c.last_press_t[b] < 400 && dx * dx + dy * dy < 25) gy__c.dbl[b] = 1;
         gy__c.last_press_t[b] = gy__c.now; gy__c.last_press_x[b] = gy__c.mx; gy__c.last_press_y[b] = gy__c.my;
@@ -2734,8 +2864,15 @@ static void gy__mods_update(void) {
 void gy_input_key(int key, int down) {
     if (key < 0 || key >= 0xFD) return;        /* T1: 0xFD-0xFF are pseudo keys (GY_KEY_WHEEL, the FULL mouse gestures), never key events */
     gy__c.edge = 1; gy__c.input_gen++;
+    if (key == GY_KEY_ALT) {                   /* W2 (2.5): the lone Alt tap; AltGr's Alt comes with Ctrl down, a held Alt's
+                                                  repeat with Alt down: neither arms it */
+        if (down && !gy__c.keys_down[GY_KEY_ALT] && !gy__c.keys_down[GY_KEY_CTRL]) gy__c.mb.alt_clean = 1;
+        else if (!down && gy__c.mb.alt_clean && !gy__c.keys_down[GY_KEY_CTRL] && !gy__c.keys_down[GY_KEY_SHIFT]) { gy__c.mb.alt_tap = 1; gy__c.mb.alt_clean = 0; }
+        else if (!down) gy__c.mb.alt_clean = 0;
+    } else gy__c.mb.alt_clean = 0;             /* any other key, down or up (Alt+PrintScreen brings only an up) */
     gy__c.keys_down[key] = down;
     gy__mods_update();
+    if (down && (key == GY_KEY_APPS || (key == GY_KEY_F10 && gy__c.mods == GY_MOD_SHIFT))) gy__c.mb.ctx_in = 1;   /* R9.4 */
     if (down && key != GY_KEY_SHIFT && key != GY_KEY_CTRL && key != GY_KEY_ALT && gy__c.nkev < 64) {
         gy__c.kev[gy__c.nkev].key = key; gy__c.kev[gy__c.nkev].mods = gy__c.mods; gy__c.kev[gy__c.nkev].used = 0; gy__c.nkev++;
     }
@@ -3780,12 +3917,23 @@ GY__SMALL static int gy__hit_slow(void);       /* the gate and the owner layers:
 static int gy__blk_layer(int o);
 GY__SMALL static int gy__covered(gy__ir r);
 static int gy__ovl_first(void);
+#else
+/* W2 (0.4): the owner layers without overlays: a menu level's block is on its depth's layer */
+static int gy__blk_layer(int o) { return o < 0 ? GY__LAY_POP + (-1 - o) : GY__LAY_WIN; }
+GY__SMALL static int gy__hit_slow(void) {      /* a block of a higher layer under the mouse refuses (a submenu over its parent) */
+    int i;
+    for (i = 0; i < gy__c.nblock_prev; i++)
+        if (gy__blk_layer(gy__c.block_own_prev[i]) > gy__c.layer && gy__at(gy__c.block_prev[i])) return 0;
+    return 1;
+}
 #endif
 /* nothing on a higher layer covers the mouse (the caller tested r, and the clip if it has one) */
 GY__HOT int gy__unblocked(void) {
     int i;
 #ifndef GUICY_NO_OVERLAY
-    if (gy__c.nblk_ovl_prev | gy__c.kgate) return gy__hit_slow();
+    if (gy__c.nblk_ovl_prev | gy__c.kgate | gy__c.nblk_menu_prev) return gy__hit_slow();
+#else
+    if (gy__c.nblk_menu_prev) return gy__hit_slow();   /* W2: a submenu is open */
 #endif
     if (gy__c.layer < GY__LAY_POP)             /* every block is a popup's: today's rule */
         for (i = 0; i < gy__c.nblock_prev; i++) if (gy__at(gy__c.block_prev[i])) return 0;
@@ -4360,7 +4508,7 @@ static int gy__edit_replace(char *buf, int cap, int a, int b, const char *ins, i
 #define GY__FIELD_INNER (1 << 17)              /* internal (W4): another widget's typing field (any text, no Tab stop, no menu) */
 #define GY__EDIT_ESC (1 << 8)                  /* internal: Esc let the keys go on this run (never returned publicly) */
 static void gy__cursor(LPCWSTR shape);
-static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open);
+static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open, uint32_t item);
 GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can_redo, int has_sel, int ro, int *cmd);
 
 /* one field's run: what the key handler needs */
@@ -4619,17 +4767,31 @@ static void gy__block_own(gy__ir r, int o) {
 #ifndef GUICY_NO_OVERLAY
     if (o >= 0) gy__c.nblk_ovl_cur++;
 #endif
+    if (o < -1) gy__c.nblk_menu_cur++;         /* W2: a submenu level's (GY__OWN_MENU(d), d >= 1) */
 }
 static void gy__block(gy__ir r) { gy__block_own(r, -1); }   /* a popup's */
+/* W2: the menu code (after the tiling code) that the popups here call */
+GY__SMALL static void gy__menu_close_all(void);
+GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, int value);
+GY__SMALL static void gy__menu_ctx_start(uint32_t owner, int how);
+GY__SMALL static void gy__menu_ctx_level(gy__ir r);
+GY__SMALL static void gy__menu_ctx_end(uint32_t owner);
 /* W4: a picker's popup is open: it has the keys (Tab, Esc, Enter, its part keys); tile keys are eaten */
 static int gy__pk_keys(void) { return gy__c.pk.id && gy__c.popup_id == gy__c.pk.id; }
 
-static gy__lay *gy__popup_lay(gy__ir r) {
+/* a popup at r on layer (W2: GY__LAY_POP + a menu level's depth), its block owned by that depth; menu 1: the shadow
+   is drawn with clip 0, as a tip's (a submenu, or a drop-down of a bar inside a tile, must not lose it to the caller's clip) */
+static gy__lay *gy__popup_lay_at(gy__ir r, int layer, int menu) {
     gy__lay *l;
     int from = gy__c.layer;
-    gy__c.layer = GY__LAY_POP;
-    gy__block(r);
-    gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+    gy__c.layer = layer;
+    gy__block_own(r, GY__OWN_MENU(layer - GY__LAY_POP));
+    if (menu) {
+        int saved_clip = GY__L.clip;
+        GY__L.clip = 0;
+        gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+        GY__L.clip = saved_clip;
+    } else gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
     l = gy__lay_push(GY__L_POPUP, (gy__ir){ r.x + GY__S.radius, r.y + GY__S.radius, r.w - 2 * GY__S.radius, r.h - 2 * GY__S.radius }, 0);
     l->clip = gy__clip_push(r);
     l->prev_layer = from;                      /* P1: popup_lay_end goes back to it */
@@ -4637,6 +4799,7 @@ static gy__lay *gy__popup_lay(gy__ir r) {
     gy__c.popup_used = 1;
     return l;
 }
+static gy__lay *gy__popup_lay(gy__ir r) { return gy__popup_lay_at(r, GY__LAY_POP, 0); }
 
 static void gy__popup_lay_end(void) {
     if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) { gy__c.layer = GY__L.prev_layer; gy__c.nlay--; }
@@ -4705,35 +4868,60 @@ int gy_combo(const char *label, int *sel, const char *items) {
 }
 
 static uint32_t gy__ctx_owner;
-/* a right-click menu owned by owner, opening on a right-click on hit (when may_open); n rows on the
-   first frame, then the height its items needed */
-static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open) {
+/* a right-click menu owned by owner, opening on a right-click on hit (when may_open), or (W2, R9.4) by Shift+F10 or
+   the Apps key when item is the focused item; n rows on the first frame, then the height its items needed. It is
+   W2's level 0: its rows take the menu keys. 200 DIP wide, or (W2) as wide as its marks, shortcuts and arrows need */
+static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open, uint32_t item) {
     gy__ir r;
-    int mw = gy__px(200.0f / 15);              /* 200 DIP wide */
+    gy__st *st;
+    int mw = gy__px(200.0f / 15), how = 0;     /* 200 DIP wide */
     if (gy__in_fold_cell()) { if (gy__c.released[1] && gy__mouse_in(hit)) gy__fold_refuse("gy_context_begin"); if (gy__c.popup_id == owner) gy__c.popup_id = 0; return 0; }
     if (may_open && gy__c.released[1] && gy__mouse_in(hit) && !gy__c.disabled) {
-        gy__c.popup_id = owner; gy__c.popup_kind = GY__POP_CONTEXT; gy__c.popup_x = gy__mxr(); gy__c.popup_y = gy__myr();
+        gy__c.popup_id = owner; gy__c.popup_kind = GY__POP_CONTEXT; gy__c.popup_x = gy__mxr(); gy__c.popup_y = gy__myr(); how = 1;
+    } else if (may_open && !gy__c.disabled && gy__c.mb.ctx_req && item && item == gy__c.mb.ctx_tgt) {   /* R9.4: by key */
+        gy__ir a = gy__c.mb.ctx_at.w ? gy__c.mb.ctx_at : hit;
+        gy__c.popup_id = owner; gy__c.popup_kind = GY__POP_CONTEXT; gy__c.popup_x = a.x; gy__c.popup_y = a.y + a.h; how = 2;
+        gy__c.mb.ctx_req = 0;
     }
     if (gy__c.popup_id != owner) return 0;
+    gy__c.mb.ctx_how = how;
+    if (how || !gy__c.mb.ctx || gy__c.mlev[0].id != owner) gy__menu_ctx_start(owner, how);
     gy__ctx_owner = owner;
+    st = gy__state(owner);
+    if (st->i1 > mw) mw = st->i1;              /* W2: the width its rows measured (0 while every row is plain) */
     r.x = gy__clampi(gy__c.popup_x, 0, gy__maxi(0, gy__c.w - mw)); r.y = gy__clampi(gy__c.popup_y, 0, gy__maxi(0, gy__c.h - n * GY__S.row_h));
-    r.w = mw; r.h = gy__state(owner)->i0 ? gy__state(owner)->i0 : n * (GY__S.row_h + GY__S.gap);
+    r.w = mw; r.h = st->i0 ? st->i0 : n * (GY__S.row_h + GY__S.gap);
     gy__popup_lay(r);
+    gy__menu_ctx_level(r);
     return 1;
 }
-/* six rows; a right-click a built-in edit menu took this frame opens nothing (W3) */
-int gy_context_begin(void) { return gy__ctx_open(gy__c.last_id ^ 0xC0E7u, gy__c.last, 6, !gy__c.rclick_taken); }
+/* six rows; a right-click a built-in edit menu took this frame opens nothing (W3). R9.4: the item a key opens it for
+   is the last widget, or a W1 table's body while this row is its cursor row (anchored at the row) */
+int gy_context_begin(void) {
+    uint32_t item = gy__c.last_id, owner = gy__c.last_id ^ 0xC0E7u;
+    gy__c.mb.ctx_at.w = 0;
+    if (gy__c.tb.t && gy__c.tb.row >= 0) {     /* W2: inside a W1 row, each row's menu is its own (the row's id is on the stack) */
+        owner ^= gy__id("##gy_rowmenu");
+        if (gy__c.tb.row == gy__c.tb.t->cursor) {
+            item = gy__c.tb.bid;
+            gy__c.mb.ctx_at = (gy__ir){ gy__c.tb.in.x, gy__c.tb.row_y, gy__c.tb.in.w, gy__c.tb.pitch };
+        }
+    }
+    return gy__ctx_open(owner, gy__c.last, 6, !gy__c.rclick_taken, item);
+}
 int gy_menu_item(const char *label) {
+    if (gy__c.mb.depth >= 0) return gy__menu_row(label, 0, NULL, NULL, 0);   /* W2: a row of an open level */
     if (gy_select(label, 0)) { gy__c.popup_id = 0; return 1; }
     return 0;
 }
 void gy_context_end(void) {
     gy__items_end_check("gy_context_end");
+    if (gy__c.mb.in_ctx && gy__c.mb.depth == 0) gy__menu_ctx_end(gy__ctx_owner);   /* W2: level 0's facts; its keys (Esc too) came
+                                                  through the queue */
     if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) {   /* remember the height the items needed, for the next frame */
         gy__state(gy__ctx_owner)->i0 = gy__lay_bottom(&GY__L) - GY__L.area.y + 2 * GY__S.radius;
     }
     gy__popup_lay_end();
-    if (gy__take_key(GY_KEY_ESC, 0)) gy__c.popup_id = 0;
 }
 
 /* W3: the built-in edit menu of a field or a text box (owner id ^ 0xED17u, never an app menu's). It
@@ -4745,8 +4933,8 @@ GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can
     gy__ir last = gy__c.last;                  /* the box stays the last widget (gy_hovered, gy_tip, gy_context_begin) */
     int was = gy__c.popup_id == owner, i;
     *cmd = 0;
-    if (!gy__ctx_open(owner, r, 7, 1)) return;
-    if (!was) gy__c.rclick_taken = 1;
+    if (!gy__ctx_open(owner, r, 7, 1, id)) return;
+    if (!was && gy__c.mb.ctx_how == 1) gy__c.rclick_taken = 1;   /* R9.4: only a right-click is taken */
     if ((gy__c.pressed[0] | gy__c.pressed[1]) && gy__at(gy__c.clips[GY__L.clip])) { gy__c.focus = id; gy__c.focus_claimed = id; }
     gy_id_push((int)owner);
     for (i = 0; i < 7; i++) {
@@ -4794,7 +4982,7 @@ static int gy__tn_shown(int n);
 /* the layer slot o draws on now; 0 for a freed, hidden or pending slot (it blocks nothing) */
 static int gy__blk_layer(int o) {
     const gy__ovl *v;
-    if (o < 0) return GY__LAY_POP;
+    if (o < 0) return GY__LAY_POP + (-1 - o);  /* a popup's, or (W2) a menu level's on its depth's layer */
     if (o >= GY__OVL + GY__MODALS) return 0;
     v = &gy__c.ovl[o];
     if (!v->shown) return 0;
@@ -5207,6 +5395,7 @@ GY__SMALL void gy_modal_open(const char *id) {
     gy__c.novl++;
     gy__c.modal[gy__c.nmodal] = h; gy__c.modal_kf[gy__c.nmodal] = gy__c.kfocus; gy__c.modal_kvis[gy__c.nmodal] = (unsigned char)gy__c.kvis;
     gy__c.nmodal++;
+    gy__menu_close_all();                      /* W2: mode 1 and the bar's menus end too */
     gy__c.popup_id = 0;                        /* every popup closes: combo, context and edit menus, split list, », gy_popup */
 #ifdef GUICY_TILING_FULL
     gy__c.umenu = gy__c.umact = 0;
@@ -5350,6 +5539,7 @@ GY__SMALL static void gy__ovl_keys(void) {
     int a, k, o;
     gy__ovl *v;
     if (gy__c.nmodal || gy__c.odrag_on || gy__pk_keys()) { gy__ovl_eat_keys(); return; }   /* W4: an open picker popup: nothing moves */
+    if (GY__MENU_MODE()) return;               /* W2: a menu holds the keys: no window key runs, none is eaten */
     k = gy__c.tkeys[GY__TA_WINDOW_FOCUS];      /* also while a field has the keys (a field leaves Alt keys): the field lets them go */
     if (k && gy__take_key_raw(k & 0xFFFF, k >> 16)) { gy__c.focus = 0; gy__ovl_cycle(); }
     if (gy__c.focus) return;                   /* a field has the keys (as gy__tile_keys) */
@@ -6956,13 +7146,17 @@ static void gy__stk_end(gy__lay *l);
 #endif
 /* the body of gy_scroll_begin with the id and a device-px height (W4's find list: its rows are whole
    resolved sizes, so no DIP round trip) */
-static void gy__scroll_begin_px(uint32_t id, int hpx) {
+static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: no_frame 1, no panel box and no inset (a long menu) */
     gy__ir r = (gy__c.ir_open ? gy__items_close("gy_scroll_begin") : (void)0, gy__take_rows(hpx)), in;
     gy__st *st = gy__state(id);                /* f0 scroll y, f1 content height, f2 view height */
     gy__lay *l;
     int clip = gy__clip_push(r);
-    in = r; in.x += GY__S.radius; in.w -= GY__S.radius + GY__S.scroll + 2 * GY__S.line; in.y += GY__S.radius; in.h -= 2 * GY__S.radius;
-    gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    in = r;
+    if (no_frame) in.w -= GY__S.scroll + 2 * GY__S.line;
+    else {
+        in.x += GY__S.radius; in.w -= GY__S.radius + GY__S.scroll + 2 * GY__S.line; in.y += GY__S.radius; in.h -= 2 * GY__S.radius;
+        gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    }
     l = gy__lay_push(GY__L_SCROLL, in, clip);
     l->id = id;
     l->top = in.y;
@@ -6977,7 +7171,7 @@ static void gy__scroll_begin_px(uint32_t id, int hpx) {
 }
 void gy_scroll_begin(const char *idl, int h) {
     uint32_t id = gy__id(idl);
-    gy__scroll_begin_px(id, h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : h);
+    gy__scroll_begin_px(id, h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : h, 0);
 }
 
 void gy_scroll_rows(int n, int *first, int *last) {
@@ -8022,6 +8216,36 @@ GY__SMALL static void gy__tile_clash_check(void) {
                 gy__c.tkeys[a] = 0;
             }
     }
+    {   /* W2 (3.4): the app's own keys, then the menu letters, then the tile keys */
+        gy__mbar *B = &gy__c.mb;
+        int f10o = 0, alto = 0, appo = 0, sf10o = 0;
+        B->off = 0;                            /* rebuilt from nothing: a letter no longer owned comes back */
+        for (i = 0; i < gy__c.nowned; i++) {
+            int k = gy__c.owned[i];
+            f10o |= k == GY_KEYCODE(0, GY_KEY_F10); alto |= k == GY_KEYCODE(0, GY_KEY_ALT);
+            appo |= k == GY_KEYCODE(0, GY_KEY_APPS); sf10o |= k == GY_KEYCODE(GY_MOD_SHIFT, GY_KEY_F10);
+            for (a = 0; a < B->tops_prev && a < GY__MENU_TOPS; a++)
+                if (B->keys[a] && B->keys[a] == k) {
+                    B->off |= 1u << a;
+                    gy__fmt(msg, sizeof msg, "The menu letter Alt+%c for %s is one of the app's own keys, so it is off.", B->keys[a] & 0xFF, B->names[a]);
+                    gy__set_error(msg, NULL);  /* the app's own slip: gy_last_error only, no banner (0.6) */
+                }
+        }
+        if (f10o && alto && B->tops_prev)
+            gy__set_error("F10 and the Alt key are both the app's own keys; F10 still opens the menu bar, so the menus can be reached by keys.", NULL);
+        if (appo) gy__set_error("The Apps key is one of the app's own keys, so it does not open the right-click menus (Shift+F10 still does).", NULL);
+        if (sf10o) gy__set_error("Shift+F10 is one of the app's own keys, so it does not open the right-click menus.", NULL);
+        for (a = 0; a < GY__TA_COUNT; a++)     /* step 2: a tile key on a live menu letter is the user's own (no default is a
+                                                  plain Alt+letter): the letter wins, with the banner */
+            for (i = 0; i < B->tops_prev && i < GY__MENU_TOPS && gy__c.tkeys[a]; i++)
+                if (B->keys[i] && !(B->off >> i & 1) && gy__c.tkeys[a] == B->keys[i]) {
+                    gy__fmt(msg, sizeof msg, "The tile key for %s (Alt+%c) is the %s menu's letter, so it is off. Give it another key in the ini.",
+                            gy__tkey_names[a], gy__c.tkeys[a] & 0xFF, B->names[i]);
+                    gy__c.tkeys[a] = 0;
+                    gy__set_error(msg, NULL);
+                    gy_error(msg);
+                }
+    }
     for (a = 0; a < GY__TA_COUNT; a++) {       /* T5 (1.6): two tile actions on one key (key and modifiers): the later one is off */
 #ifdef GUICY_TILING_FULL
         if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;
@@ -8843,7 +9067,7 @@ GY__SMALL static int gy__fit_at(float z, float fz, int dw, int dh, int ud) {
 GY__SMALL static int gy__tiles_fit_calc(float *pf, float *pg, int *lw, int *lh, int *pud) {
     gy__ir A = { GY__S.pad / 2, GY__S.pad / 2, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad };   /* the window less the pad: the docks are in the need */
     float q, fz = gy__c.fitz > 0 ? gy__c.fitz : 1;
-    int nw, nh, dl = gy__c.dock_lock_w || gy__c.dock_lock_h, dw = gy__c.dock_lock_w + gy__c.dock_free_w, dh = gy__c.dock_lock_h + gy__c.dock_free_h, ud = 0;
+    int nw, nh, dl = gy__c.dock_lock_w || gy__c.dock_lock_h, dw = gy__c.dock_lock_w + gy__c.dock_free_w, dh = gy__c.dock_lock_h + gy__c.dock_free_h + gy__c.mb.cut, ud = 0;   /* W2: the root bar is in the need, as the docks are */
 #ifndef GUICY_NO_OVERLAY
     if (gy__c.ah_sides) {                      /* T4: the auto-hide strips are in the need, as the docks are */
         dw += GY__S.title * ((gy__c.ah_sides >> GY_SIDE_LEFT & 1) + (gy__c.ah_sides >> GY_SIDE_RIGHT & 1));
@@ -9190,8 +9414,8 @@ static int gy__tneed_auto(int n, int dir) {
 }
 #endif
 
-static gy__ir gy__tile_base(void) {           /* P1: what the root docks left, once one was cut (main's tile area) */
-    return gy__c.dock_cut ? gy__c.dock_area : (gy__ir){ GY__S.pad / 2, GY__S.pad / 2, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad };
+static gy__ir gy__tile_base(void) {           /* P1: what the root docks left, once one was cut (main's tile area); W2: under the root bar */
+    return gy__c.dock_cut ? gy__c.dock_area : (gy__ir){ GY__S.pad / 2, GY__S.pad / 2 + gy__c.mb.cut, gy__c.w - GY__S.pad, gy__c.h - GY__S.pad - gy__c.mb.cut };
 }
 #ifndef GUICY_NO_OVERLAY
 GY__SMALL static void gy__ah_shrink(gy__ir *a) {   /* T4: each edge with an auto-hide strip gives GY__S.title */
@@ -12654,6 +12878,7 @@ GY__SMALL static void gy__tile_keys(void) {
         for (a = 0; a < GY__TA_COUNT; a++) if ((k = gy__c.tkeys[a]) != 0 GY__AND_LIVE(a)) (void)gy__take_key(k & 0xFFFF, k >> 16);
         return;
     }
+    if (GY__MENU_MODE()) return;               /* W2 (3.1): a menu holds the keys: no tile key runs, none is eaten (the app's) */
 #ifndef GUICY_NO_OVERLAY
     if (gy__c.focus) return;
 #ifdef GUICY_TILING_FULL
@@ -13076,6 +13301,10 @@ static int gy__leaf_draw(int n, gy__ir r, int o) {
     if (k >= 0) { t->active = k; gy__c.tfocus = n; GY__LD_FOCUS(o); }
 #ifdef GUICY_TILING_FULL
     if (s.rtab >= 0 && !gy__udrag() && !gy__c.disabled) { gy__c.umenu = t->tabs[s.rtab] + 1; gy__c.umenu_r = s.rtab_r; }   /* the title menu */
+    else if (gy__c.mb.ctx_req && !gy__udrag() && t->ntabs > 0 && gy__c.mb.ctx_tgt == gy__id3(GY__K_TMENU, t->tabs[t->active], 0)) {   /* R9.4: by
+                                                  Shift+F10 / Apps on the focused tile, under its title row */
+        gy__c.umenu = t->tabs[t->active] + 1; gy__c.umenu_r = (gy__ir){ r.x, r.y, r.w, GY__TITLE_H };
+    }
 #endif
     if (s.drag >= 0 && gy__c.td.tile < 0 && GY__LD_DRAG(o, t)) gy__drag_begin(t->tabs[s.drag]);   /* T1: a drag once it moves 4 DIPs (the gate then);
                                                   T4: a float's tab drag only with 2 or more tabs */
@@ -13304,7 +13533,7 @@ GY__SMALL static void gy__ffm(void) {
 #ifndef GUICY_NO_OVERLAY
         && !gy__c.odrag_on && !gy__c.kgate
 #endif
-        && !gy__c.focus && !gy__c.popup_id && !gy__more_is_open()) {
+        && !gy__c.focus && !gy__c.popup_id && !gy__more_is_open() && !gy__c.mb.mode) {   /* W2: mode 1 keeps the tile focus */
         gy__c.tfocus = hov;
 #ifndef GUICY_NO_OVERLAY
         gy__c.tfocus_tree = hov;               /* T4: the tree has the focus again */
@@ -16618,7 +16847,7 @@ GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int
         hpx = kk * GY__S.row_h + (kk - 1) * GY__S.gap + 2 * GY__S.radius;
         pr = gy__pk_place(r, r.w, hpx + 2 * GY__S.radius + (extra_h ? GY__S.gap + extra_h : 0));
         gy__popup_lay(pr);
-        gy__scroll_begin_px(lid, hpx);
+        gy__scroll_begin_px(lid, hpx, 0);
         l = &GY__L;
         if (k == 0) {
             gy__ir rr = gy__next();
@@ -16984,6 +17213,592 @@ gy_color gy_test_text_bg(int i) {
 }
 #endif
 
+/* ================================================================================================
+   W2a (plans/w2.md, revision 9): the menu bar, drop-down menus and submenus, check and radio rows,
+   dividers; F10, the lone Alt tap, Alt letters and the keys inside menus; right-click menus as W2's
+   level 0 (their rows and keys), and Shift+F10 / the Apps key for the focused item's right-click menu
+   ================================================================================================ */
+enum { GY__MR_PLAIN, GY__MR_CHECK, GY__MR_RADIO, GY__MR_SUB };
+#define GY__MENU_ON_FILL (gy__c.high_contrast ? GY__T.accent_text : GY__T.text)   /* text on a filled title or row (3.5) */
+
+static int gy__menu_alnum(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
+/* a '&' at s that is a marker (dropped when drawn): before another '&' (which is drawn) or a letter or digit */
+static int gy__menu_amp(const char *s, const char *e) { return *s == '&' && s + 1 < e && (s[1] == '&' || gy__menu_alnum((unsigned char)s[1])); }
+/* a label (2.4): returns the end of its name part; *key..*kend the shortcut text after '\t' (NULL none); *letter the
+   upper-case letter or digit after the first lone '&' (0 none) */
+GY__SMALL static const char *gy__menu_parse(const char *label, const char **key, const char **kend, int *letter) {
+    const char *end = gy__label_end(label), *s, *ne = end;
+    *key = *kend = NULL; *letter = 0;
+    for (s = label; s < end; s++) if (*s == '\t') { ne = s; *key = s + 1; *kend = end; break; }
+    for (s = label; s < ne; s++) {
+        if (!gy__menu_amp(s, ne)) continue;
+        if (s[1] == '&') { s++; continue; }
+        *letter = s[1] >= 'a' && s[1] <= 'z' ? s[1] - 32 : s[1];
+        break;
+    }
+    return ne;
+}
+static int gy__menu_has_amp(const char *s, const char *e) { for (; s < e; s++) if (gy__menu_amp(s, e)) return 1; return 0; }
+/* the drawn width of a name part (markers dropped) */
+GY__SMALL static int gy__menu_text_w(const char *s, const char *e) {
+    int w = 0;
+    while (s < e && *s) {
+        if (gy__menu_amp(s, e)) s++;
+        w += gy__glyph_get(gy__c.font, gy__utf8_next(&s))->adv;
+    }
+    return w;
+}
+/* the name part drawn in runs between the markers (glyph x as one string), the first letter underlined when ul */
+GY__SMALL static void gy__menu_text(int x, int y, const char *s, const char *e, gy_color col, int ul) {
+    const char *run = s;
+    int done = 0;
+    while (s < e && *s) {
+        if (gy__menu_amp(s, e)) {
+            if (s > run) { gy__draw_text_n(x, y, run, s, col); x += gy__text_w(run, s); }
+            s++; run = s;
+            if (*s != '&' && !done) {
+                const char *p = s;
+                int a = gy__glyph_get(gy__c.font, gy__utf8_next(&p))->adv;
+                done = 1;
+                if (ul) gy__rectf((gy__ir){ x, y + gy__c.fonts[gy__c.font].ascent + GY__S.line, a, GY__S.line }, col, 0);
+            }
+        }
+        (void)gy__utf8_next(&s);
+    }
+    if (s > run) gy__draw_text_n(x, y, run, s, col);
+}
+
+static void gy__menu_lev_clear(int d) {
+    gy__mlev *L = &gy__c.mlev[d];
+    L->id = L->child = L->want = 0; L->bykey = L->want_first = 0; L->sel = L->act = L->open_row = -1;
+}
+/* every menu closes and menu mode ends (2.6); the popup slot is freed only when it is W2's, so a combo, a user popup,
+   G2's list or a picker in it stays; kfocus, kvis and an edit box's focus are never touched */
+GY__SMALL static void gy__menu_close_all(void) {
+    int d;
+    if (gy__c.popup_id && (gy__c.popup_id == gy__c.mb.bar_id || (gy__c.mb.ctx && gy__c.popup_id == gy__c.mlev[0].id))) gy__c.popup_id = 0;
+    gy__c.mb.mode = 0; gy__c.mb.ctx = 0; gy__c.mb.nq = 0;
+    for (d = 0; d < GY__MENU_DEPTH; d++) gy__menu_lev_clear(d);
+}
+/* the level 0 reset (2.6): a top menu opened or switched to; bykey 1 for a key (the first highlight waits for the facts) */
+static void gy__menu_open0(int bykey) {
+    gy__mlev *L = &gy__c.mlev[0];
+    int d;
+    for (d = 1; d < GY__MENU_DEPTH; d++) gy__menu_lev_clear(d);
+    L->child = L->want = 0; L->act = L->open_row = -1; L->sel = -1; L->bykey = L->want_first = bykey;
+}
+/* a menu took the keys mid-pass or at gy_begin (2.5 step 2): every unused key event is sorted, typed characters go */
+GY__SMALL static void gy__menu_gather(void) {
+    gy__mbar *B = &gy__c.mb;
+    int i;
+    for (i = 0; i < gy__c.nkev; i++) {
+        int k = gy__c.kev[i].key, m = gy__c.kev[i].mods, an = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9'), q;
+        if (gy__c.kev[i].used) continue;
+        if (m & GY_MOD_CTRL) { if (gy__c.focus) gy__c.kev[i].used = 1; continue; }   /* the app's, unless a hidden edit box would take it */
+        if (m & GY_MOD_ALT) {
+            if (!an) continue;                 /* Alt+arrows, Alt+F4, ...: the app's (the tile keys do not run) */
+            q = !((m & GY_MOD_SHIFT) && k <= '9');   /* Alt+Shift+digit: dropped (R9.5); Alt+letter, Alt+digit: the key */
+        } else q = an || k == GY_KEY_UP || k == GY_KEY_DOWN || k == GY_KEY_LEFT || k == GY_KEY_RIGHT || k == GY_KEY_HOME
+                   || k == GY_KEY_END || k == GY_KEY_ENTER || k == GY_KEY_SPACE || k == GY_KEY_ESC || k == GY_KEY_TAB;
+        gy__c.kev[i].used = 1;                 /* queued or dropped: no widget under the menu gets it */
+        if (q && B->nq < 16) { B->q[B->nq] = (unsigned char)k; B->qm[B->nq] = (unsigned char)m; B->nq++; }
+    }
+    gy__c.nchars = 0; gy__c.ime_commit = 0;
+}
+static void gy__menu_qdrop(int n) {            /* the first n queued keys were read */
+    gy__mbar *B = &gy__c.mb;
+    int i;
+    if (n >= B->nq) { B->nq = 0; return; }
+    for (i = n; i < B->nq; i++) { B->q[i - n] = B->q[i]; B->qm[i - n] = B->qm[i]; }
+    B->nq -= n;
+    B->keep_q = 1; gy__ask(1);                 /* the rest waits for the menu that opens */
+}
+static int gy__menu_bit(uint64_t m, int lo, int dir, int n) {   /* the next set bit from lo in dir (wrapping), -1 none */
+    int i, k;
+    for (i = 0; i < n; i++) { k = ((lo + dir * (i + 1)) % n + n) % n; if (m >> k & 1) return k; }
+    return -1;
+}
+/* mode 1: the bar's keys (2.5 "In mb.mode == 1") */
+GY__SMALL static void gy__menubar_read(void) {
+    gy__mbar *B = &gy__c.mb;
+    int i, t = gy__mini(B->tops_prev, GY__MENU_TOPS), j, n, open = 0;
+    for (i = 0; i < B->nq && !open; i++) {
+        int k = B->q[i];
+        if (!t) continue;
+        if (k == GY_KEY_LEFT || k == GY_KEY_RIGHT) B->hot = (B->hot + (k == GY_KEY_LEFT ? t - 1 : 1)) % t;
+        else if (k == GY_KEY_DOWN || k == GY_KEY_UP || k == GY_KEY_ENTER || k == GY_KEY_SPACE) open = 1;
+        else if (k == GY_KEY_ESC) { gy__menu_close_all(); gy__ask(1); return; }
+        else if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) {
+            for (j = n = 0; j < t; j++) n += B->tlet[j] == k;
+            if (n == 1) { for (j = 0; B->tlet[j] != k; j++) {} B->hot = j; open = 1; }
+            else if (n > 1) { for (j = 1; j <= t; j++) if (B->tlet[(B->hot + j) % t] == k) { B->hot = (B->hot + j) % t; break; } }
+        }
+    }
+    if (open) { B->mode = 2; gy__c.popup_id = B->bar_id; gy__c.popup_kind = GY__POP_MENU; gy__menu_open0(1); }
+    gy__menu_qdrop(i);
+    gy__ask(1);
+}
+/* the deepest open level reads the queue with its own last-frame facts (2.5 "Inside a menu"); a key that opens another
+   menu ends the read and leaves the rest queued for it */
+GY__SMALL static void gy__menu_read(int d) {
+    gy__mbar *B = &gy__c.mb;
+    gy__mlev *L = &gy__c.mlev[d];
+    int n = gy__mini(L->nrows, GY__MENU_ROWS), i, stop = 0, t = gy__mini(B->tops_prev, GY__MENU_TOPS);
+    uint64_t can = n >= 64 ? L->can : L->can & ((1ull << n) - 1), sub = L->sub;
+    for (i = 0; i < B->nq && !stop; i++) {
+        int k = B->q[i], s = L->sel, j, m;
+        if (k == GY_KEY_UP || k == GY_KEY_DOWN) { if ((j = gy__menu_bit(can, s < 0 ? (k == GY_KEY_DOWN ? -1 : 0) : s, k == GY_KEY_DOWN ? 1 : -1, gy__maxi(n, 1))) >= 0) L->sel = j; }
+        else if (k == GY_KEY_HOME) { if ((j = gy__menu_bit(can, -1, 1, gy__maxi(n, 1))) >= 0) L->sel = j; }
+        else if (k == GY_KEY_END) { if ((j = gy__menu_bit(can, 0, -1, gy__maxi(n, 1))) >= 0) L->sel = j; }
+        else if (k == GY_KEY_ENTER || k == GY_KEY_SPACE) {
+            if (s >= 0 && s < n && (can >> s & 1)) { if (sub >> s & 1) { L->open_row = s; stop = 1; } else { L->act = s; stop = 2; } }
+        } else if (k == GY_KEY_RIGHT) {
+            if (s >= 0 && s < n && (sub >> s & 1) && (can >> s & 1)) { L->open_row = s; stop = 1; }
+            else if (!B->ctx && t) { B->hot = (B->hot + 1) % t; gy__menu_open0(1); stop = 1; }
+        } else if (k == GY_KEY_LEFT) {
+            if (d >= 1) { gy__menu_lev_clear(d); gy__c.mlev[d - 1].child = 0; stop = 1; }
+            else if (!B->ctx && t) { B->hot = (B->hot + t - 1) % t; gy__menu_open0(1); stop = 1; }
+        } else if (k == GY_KEY_ESC) {
+            if (d >= 1) { gy__menu_lev_clear(d); gy__c.mlev[d - 1].child = 0; stop = 1; }
+            else if (!B->ctx) { int h = B->hot; gy__menu_close_all(); B->mode = 1; B->hot = h; stop = 1; }   /* the bar keeps the keys */
+            else { gy__menu_close_all(); stop = 2; }
+        } else if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) {
+            for (j = m = 0; j < n; j++) m += L->let[j] == k && (can >> j & 1);
+            if (m == 1) {                      /* one row: as Enter on it */
+                for (j = 0; !(L->let[j] == k && (can >> j & 1)); j++) {}
+                L->sel = j;
+                if (sub >> j & 1) { L->open_row = j; stop = 1; } else { L->act = j; stop = 2; }
+            } else if (m > 1) {                /* several: the next of them, nothing picked */
+                for (j = 1; j <= n; j++) { int r = ((s < 0 ? -1 : s) + j + n) % n; if (L->let[r] == k && (can >> r & 1)) { L->sel = r; break; } }
+            }
+        } else continue;                       /* Tab and the rest: dropped */
+        L->bykey = 1; L->kmove = 1;
+    }
+    if (stop == 2) B->nq = 0;
+    else gy__menu_qdrop(i);
+    gy__ask(1);
+}
+/* a level's keys at its begin (2.5): with its own facts, the first highlight, then the queue when it is the deepest */
+static void gy__menu_level_keys(int d) {
+    gy__mlev *L = &gy__c.mlev[d];
+    if (L->fid != L->id || !L->id) { if (gy__c.mb.nq || L->want_first) { gy__c.mb.keep_q = 1; gy__ask(1); } return; }
+    if (L->want_first) {
+        int n = gy__mini(L->nrows, GY__MENU_ROWS);
+        uint64_t can = n >= 64 ? L->can : L->can & ((1ull << n) - 1);
+        L->sel = gy__menu_bit(can, -1, 1, gy__maxi(n, 1)); L->want_first = 0; gy__ask(1);
+    }
+    if (!L->child && gy__c.mb.nq) gy__menu_read(d);
+}
+/* the widest row's parts (2.6), the popup's width */
+static int gy__menu_w(const gy__mlev *L) {
+    return gy__maxi(gy__px(10.0f), 2 * GY__S.radius + 2 * GY__S.gap + (L->mark ? GY__S.check + GY__S.gap : 0) + L->lab_w
+                    + (L->key_w ? gy__px(2.0f) + L->key_w : 0) + (L->arrow ? GY__S.gap + GY__S.check : 0));
+}
+static void gy__menu_level_reset(gy__mlev *L) {   /* this pass's row facts start empty */
+    L->row = 0; L->any_hot = 0; L->hot_cur = 0; L->nrows_cur = 0; L->can_cur = L->sub_cur = 0;
+    gy__memset(L->let_cur, 0, sizeof L->let_cur);
+    L->mark_cur = L->key_w_cur = L->lab_w_cur = L->arrow_cur = 0;
+}
+/* a drop-down (d 0, under its title at `at`) or a submenu (d >= 1, beside its row `at`) begins */
+GY__SMALL static void gy__menu_level(int d, uint32_t id, gy__ir at) {
+    gy__mlev *L = &gy__c.mlev[d];
+    gy__st *st = gy__state(id);
+    int w, h, x, y, cap = gy__c.h - 2 * GY__S.pad;
+    gy__ir r;
+    L->measuring = st->i0 == 0;
+    w = L->measuring ? gy__px(10.0f) : st->i0;
+    h = L->measuring ? GY__S.row_h + 2 * GY__S.radius : st->i1;
+    if (d == 0) { x = at.x; y = at.y; }
+    else {
+        gy__ir P = gy__c.mlev[d - 1].r;
+        x = P.x + P.w - GY__S.radius; y = at.y - GY__S.radius;
+        if (x + w > gy__c.w) x = P.x - w + GY__S.radius;   /* no room on the right: to the left of the parent */
+    }
+    if (x + w > gy__c.w) x = gy__c.w - w;
+    if (x < 0) x = 0;
+    if (d == 0) cap = gy__maxi(GY__S.row_h + 2 * GY__S.radius, gy__c.h - y - GY__S.pad);   /* a drop-down stays under its title */
+    L->scrolled = !L->measuring && h > cap;
+    if (L->scrolled) h = cap;
+    if (y + h > gy__c.h) y = gy__c.h - h;
+    if (y < 0) y = 0;
+    r = (gy__ir){ x, y, w, h };
+    L->first = gy__c.ninst; L->first_clip = gy__c.nclips; L->first_block = gy__c.nblock_cur; L->first_nblk_menu = gy__c.nblk_menu_cur;
+#ifdef GUICY_TESTS
+    L->first_text = gy__c.ntexts;
+#endif
+    L->first_cut_tip = gy__c.cut_tip_id; L->first_tip_shown = gy__c.tip_shown;
+    L->r = r; L->id = id;
+    gy__menu_level_reset(L);
+    if (d > 0 && gy__at(r)) gy__c.mlev[d - 1].want = 0;   /* the mouse over the child's popup: no hand-over */
+    gy__popup_lay_at(r, GY__LAY_POP + d, 1);
+    gy__c.mb.depth = d;
+    if (d > gy__c.mb.dmax) gy__c.mb.dmax = d;
+    if (L->measuring) { if (gy__c.mb.nq) gy__c.mb.keep_q = 1; return; }   /* the measure pass reads no key */
+    if (L->scrolled) gy__scroll_begin_px(id ^ 0x5C0u, h - 2 * GY__S.radius, 1);
+    gy__menu_level_keys(d);
+}
+/* the facts of this pass become last frame's (2.6 gy_menu_end); the mouse-highlight rule */
+static void gy__menu_facts(gy__mlev *L, uint32_t fid) {
+    L->nrows = L->nrows_cur; L->can = L->can_cur; L->sub = L->sub_cur;
+    gy__memcpy(L->let, L->let_cur, sizeof L->let);
+    L->mark = L->mark_cur; L->key_w = L->key_w_cur; L->lab_w = L->lab_w_cur; L->arrow = L->arrow_cur;
+    L->fid = fid;
+    if (!L->bykey && !L->any_hot && !L->child) L->sel = -1;
+    L->hot_id = L->hot_cur; L->kmove = 0;
+}
+GY__SMALL static void gy__menu_level_end(void) {
+    int d = gy__c.mb.depth, W, H;
+    gy__mlev *L;
+    gy__st *st;
+    if (d < 0) return;
+    L = &gy__c.mlev[d];
+    if (L->scrolled && gy__c.nlay > 1 && GY__L.kind == GY__L_SCROLL) gy_scroll_end();
+    gy__menu_facts(L, L->id);
+    st = gy__state(L->id);
+    W = gy__menu_w(L);
+    H = L->scrolled ? st->i1 : gy__lay_bottom(&GY__L) - GY__L.area.y + 2 * GY__S.radius;
+    if (L->measuring) {                        /* everything since the level began goes: it was drawn at a guessed size */
+        gy__c.ninst = L->first; gy__c.nclips = L->first_clip; gy__c.nblock_cur = L->first_block; gy__c.nblk_menu_cur = L->first_nblk_menu;
+#ifdef GUICY_TESTS
+        gy__c.ntexts = L->first_text;
+#endif
+        gy__c.cut_tip_id = L->first_cut_tip; gy__c.tip_shown = L->first_tip_shown;
+        st->i0 = W; st->i1 = H;
+        if (gy__c.mb.nq || L->want_first) gy__c.mb.keep_q = 1;
+        gy__ask(1);
+        GY__MENU_MEASURED();
+    } else if (W != st->i0 || H != st->i1) { st->i0 = W; st->i1 = H; gy__ask(1); }   /* a label or a zoom changed it */
+    gy__popup_lay_end();
+    gy__c.mb.depth = d - 1;
+}
+
+/* a row of the level being drawn (2.6), all four kinds; for a submenu row: 1 while its submenu is open */
+GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, int value) {
+    gy__mbar *B = &gy__c.mb;
+    int d = B->depth, k, hot = 0, held = 0, clicked, dis = gy__c.disabled, letter, keyhl, fill, x, opened = 0, cue;
+    gy__mlev *L;
+    const char *key, *kend, *ne;
+    uint32_t id;
+    gy__ir r;
+    gy_color bg, tc, dc, ac;
+    if (d < 0) return 0;
+    L = &gy__c.mlev[d];
+    k = L->row++;
+    id = gy__id(label);
+    ne = gy__menu_parse(label, &key, &kend, &letter);
+    L->lab_w_cur = gy__maxi(L->lab_w_cur, gy__menu_text_w(label, ne));
+    if (key) L->key_w_cur = gy__maxi(L->key_w_cur, gy__text_w(key, kend));
+    if (kind == GY__MR_CHECK || kind == GY__MR_RADIO) L->mark_cur = 1;
+    if (kind == GY__MR_SUB) L->arrow_cur = 1;
+    r = gy__next();
+    if (k < GY__MENU_ROWS) {
+        if (!dis) L->can_cur |= 1ull << k;
+        if (kind == GY__MR_SUB) L->sub_cur |= 1ull << k;
+        L->let_cur[k] = (unsigned char)letter;
+    }
+    L->nrows_cur = L->row;
+    if (L->measuring) return 0;                /* the measure pass: the size only */
+    clicked = gy__button_logic(id, r, &hot, &held);
+    if (hot) {
+        L->any_hot = 1; L->hot_cur = id;
+        if (L->hot_id != id) { L->sel = k; L->bykey = 0; }   /* the mouse moved onto it */
+    }
+    if (kind == GY__MR_SUB) {
+        if (hot && L->child == id) L->want = 0;
+        else if (hot && !L->child && L->hot_id != id) opened = 1;   /* the mouse moved onto it with no submenu open: at once
+                                                  (one closed by Esc or Left stays closed under a resting mouse) */
+        else if (hot && L->want != id) { L->want = id; L->want_t = gy__c.now; }
+        if (clicked) opened = 1;
+        if (L->open_row == k) { opened = 2; L->open_row = -1; }
+    } else if (hot && L->child && L->want != id) { L->want = id; L->want_t = gy__c.now; }
+    if (L->want == id) {                       /* the hand-over (2.6): the open submenu gives way after GY__MENU_DELAY */
+        if (!hot) L->want = 0;
+        else if ((int)(gy__c.now - L->want_t) >= GY__MENU_DELAY) {
+            int e;
+            L->want = 0;
+            for (e = d + 1; e < GY__MENU_DEPTH; e++) gy__menu_lev_clear(e);
+            L->child = 0;
+            if (kind == GY__MR_SUB) opened = 1;
+            gy__ask(1);
+        } else gy_animate((int)(L->want_t + GY__MENU_DELAY - gy__c.now));   /* a fixed target: one wake */
+    }
+    if (opened && !dis) {
+        if (d + 1 >= GY__MENU_DEPTH) gy__set_error("gy_menu_begin: 6 levels at most", NULL);
+        else if (L->child != id || opened == 2) {
+            gy__mlev *C = &gy__c.mlev[d + 1];
+            int e;
+            if (L->child != id) for (e = d + 1; e < GY__MENU_DEPTH; e++) gy__menu_lev_clear(e);
+            L->child = id; L->want = 0; L->sel = k;
+            C->sel = -1; C->bykey = C->want_first = opened == 2;
+            gy__ask(1);
+        }
+    }
+    /* the look (2.6, 3.5) */
+    keyhl = L->sel == k && (L->bykey || L->child == id);
+    bg = held && hot ? GY__T.button_down : hot || keyhl ? GY__T.button_hot : 0;
+    fill = bg && !dis;
+    if (fill) gy__rectf(r, bg, (float)GY__S.radius);
+    tc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text;
+    dc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text_dim;
+    ac = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.accent;
+    cue = B->ctx ? (gy__c.mlev[0].bykey || gy__c.mods == GY_MOD_ALT) : B->cues;
+    x = r.x + GY__S.gap + (L->mark ? GY__S.check + GY__S.gap : 0);
+    if (kind == GY__MR_PLAIN && !key && !L->mark && !gy__menu_has_amp(label, ne))   /* today's plain row (gy_select's flat path) */
+        gy__label_cut(r.x + GY__S.gap, gy__text_y(r), r.w - 2 * GY__S.gap, label, ne, tc, r, id);
+    else {
+        int room = r.x + r.w - GY__S.gap - (L->arrow ? GY__S.check + GY__S.gap : 0) - (L->key_w ? L->key_w + gy__px(2.0f) : 0) - x;
+        if (!gy__menu_has_amp(label, ne)) gy__label_cut(x, gy__text_y(r), room, label, ne, tc, r, id);
+        else gy__menu_text(x, gy__text_y(r), label, ne, tc, cue);
+        if (kind == GY__MR_CHECK && *on) gy__draw_icon(GY__I_CHECK, r.x + GY__S.gap, r.y + (r.h - GY__S.check) / 2, GY__S.check, ac);
+        if (kind == GY__MR_RADIO && *v == value) {
+            int s = GY__S.check / 2;
+            gy__box((gy__ir){ r.x + GY__S.gap + (GY__S.check - s) / 2, r.y + (r.h - s) / 2, s, s }, ac, 0, (float)s / 2.0f, 0);
+        }
+        if (key) gy__draw_text_n(r.x + r.w - GY__S.gap - (L->arrow ? GY__S.check + GY__S.gap : 0) - gy__text_w(key, kend), gy__text_y(r), key, kend, dc);
+        if (kind == GY__MR_SUB) gy__draw_icon(GY__I_RIGHT, r.x + r.w - GY__S.gap - GY__S.check, r.y + (r.h - GY__S.check) / 2, GY__S.check, dc);
+    }
+    if (keyhl && L->kmove && L->scrolled && gy__c.nlay > 1 && GY__L.kind == GY__L_SCROLL) {   /* a key move: the row into view */
+        gy__st *ss = gy__state(GY__L.id);
+        gy__ir view = gy__c.clips[GY__L.clip];
+        if (r.y < view.y) { ss->f0 -= (float)(view.y - r.y); gy__ask(1); }
+        else if (r.y + r.h > view.y + view.h) { ss->f0 += (float)(r.y + r.h - view.y - view.h); gy__ask(1); }
+    }
+    if (kind == GY__MR_SUB) return L->child == id && !dis && d + 1 < GY__MENU_DEPTH;
+    if (!dis && (clicked || L->act == k)) {    /* picked */
+        if (kind == GY__MR_CHECK) *on = !*on;
+        if (kind == GY__MR_RADIO) *v = value;
+        gy__menu_close_all();
+        gy__ask(1);
+        return 1;
+    }
+    return 0;
+}
+
+/* --- right-click menus as W2's level 0 (2.7) --- */
+GY__SMALL static void gy__menu_ctx_start(uint32_t owner, int how) {
+    gy__mbar *B = &gy__c.mb;
+    gy__mlev *L = &gy__c.mlev[0];
+    B->ctx = 1; B->mode = 0;
+    gy__menu_open0(how == 2);
+    L->id = owner;
+    if (how) gy__menu_gather();                /* the rest of this pass's keys go to the menu */
+}
+GY__SMALL static void gy__menu_ctx_level(gy__ir r) {
+    gy__mlev *L = &gy__c.mlev[0];
+    L->r = r; L->measuring = 0; L->scrolled = 0;
+    gy__menu_level_reset(L);
+    gy__c.mb.depth = 0; gy__c.mb.in_ctx = 1;
+    if (gy__c.mb.dmax < 0) gy__c.mb.dmax = 0;
+    gy__menu_level_keys(0);
+}
+GY__SMALL static void gy__menu_ctx_end(uint32_t owner) {
+    gy__mlev *L = &gy__c.mlev[0];
+    gy__st *st;
+    int W;
+    gy__menu_facts(L, owner);
+    W = L->mark || L->key_w || L->arrow ? gy__maxi(gy__px(200.0f / 15), gy__menu_w(L)) : 0;   /* plain rows only: today's 200 DIP */
+    st = gy__state(owner);
+    if (st->i1 != W) { st->i1 = W; gy__ask(1); }
+    gy__c.mb.depth = -1; gy__c.mb.in_ctx = 0;
+}
+
+/* --- the frame's menu keys (gy_begin, 2.5 and R9.4) --- */
+static int gy__menu_owned(int k) { int i; for (i = 0; i < gy__c.nowned; i++) if (gy__c.owned[i] == k) return 1; return 0; }
+static int gy__menu_peek(int key, int mods) {
+    int i;
+    for (i = 0; i < gy__c.nkev; i++) if (!gy__c.kev[i].used && gy__c.kev[i].key == key && gy__c.kev[i].mods == mods) return 1;
+    return 0;
+}
+/* R9.4: the focused item (its id in ctx_tgt) and, with no popup and no menu mode, Shift+F10 / Apps taken for it */
+GY__SMALL static void gy__menu_ctx_key(int other) {
+    gy__mbar *B = &gy__c.mb;
+    uint32_t t = gy__c.focus ? gy__c.focus : gy__c.kfocus;
+    int f10o = gy__menu_owned(GY_KEYCODE(GY_MOD_SHIFT, GY_KEY_F10)), appo = gy__menu_owned(GY_KEYCODE(0, GY_KEY_APPS));
+#ifdef GUICY_TILING_FULL
+    {   int f = gy__c.tfocus;                 /* no widget focused: the focused tile's title menu */
+        if (!t && f >= 0 && f < GY__TNODES && gy__c.tn[f].used && gy__c.tn[f].leaf && gy__c.tn[f].ntabs > 0)
+            t = gy__id3(GY__K_TMENU, gy__c.tn[f].tabs[gy__clampi(gy__c.tn[f].active, 0, gy__c.tn[f].ntabs - 1)], 0);
+    }
+#endif
+    B->ctx_tgt = t;
+    if (other || B->mode || gy__c.popup_id || !t) return;   /* menu mode drops the keys (gather); another popup keeps them */
+    if ((!f10o && gy__take_key_raw(GY_KEY_F10, GY_MOD_SHIFT)) || (!appo && (gy__take_key_raw(GY_KEY_APPS, 0) || gy__take_key_raw(GY_KEY_APPS, GY_MOD_SHIFT)))) {
+        B->ctx_req = 1; gy__ask(1);
+    }
+}
+GY__SMALL static void gy__menu_keys_begin(void) {
+    gy__mbar *B = &gy__c.mb;
+    int ours = B->ctx && gy__c.popup_id && gy__c.popup_id == gy__c.mlev[0].id, other, f10, tap, f10o, alto, i;
+    if (!B->mode && !B->drawn_prev && !B->alt_tap && !B->ctx_in && !ours) return;   /* an app with no menu: one branch */
+    other = (gy__c.popup_id && gy__c.popup_id != B->bar_id && !ours) || gy__c.fold_row;   /* another popup holds the slot */
+    if (B->mode >= 1 && other) gy__menu_close_all();
+    if (B->ctx_in) gy__menu_ctx_key(other);
+    f10o = gy__menu_owned(GY_KEYCODE(0, GY_KEY_F10)); alto = gy__menu_owned(GY_KEYCODE(0, GY_KEY_ALT));
+    if (f10o && alto) f10o = 0;                /* both owned: F10 stays the bar's (3.4 step 1) */
+    f10 = !f10o && gy__menu_peek(GY_KEY_F10, 0);
+    tap = B->alt_tap && !alto;
+    if (f10 || tap) {                          /* step 1 */
+        if (ours) { if (f10) gy__take_key_raw(GY_KEY_F10, 0); gy__menu_close_all(); gy__ask(1); }
+        else if (other || GY__MODAL_OPEN()) {}   /* refused: F10 stays the app's (or the popup's), the tap is dropped */
+        else if (B->mode >= 1) { if (f10) gy__take_key_raw(GY_KEY_F10, 0); gy__menu_close_all(); gy__ask(1); }
+        else if (B->drawn_prev) { if (f10) gy__take_key_raw(GY_KEY_F10, 0); B->mode = 1; B->hot = 0; gy__ask(1); }
+    }
+    if (!B->mode && B->drawn_prev && !other && !ours && !GY__MODAL_OPEN())   /* step 1b: the Alt letters */
+        for (i = 0; i < B->tops_prev && i < GY__MENU_TOPS; i++)
+            if (B->keys[i] && !(B->off >> i & 1) && gy__take_key_raw(B->keys[i] & 0xFFFF, GY_MOD_ALT)) {
+                B->mode = 2; B->hot = i; gy__c.popup_id = B->bar_id; gy__c.popup_kind = GY__POP_MENU; gy__menu_open0(1); gy__ask(1);
+                break;
+            }
+    if (B->mode >= 1 || (B->ctx && gy__c.popup_id && gy__c.popup_id == gy__c.mlev[0].id)) gy__menu_gather();   /* step 2 */
+}
+
+/* --- the public menu functions (section 1) --- */
+int gy_menubar_begin(void) {
+    gy__mbar *B = &gy__c.mb;
+    gy__ir r;
+    if (!gy__c.in_frame) return 0;
+    if (B->drawn || B->in_bar) { gy__set_error("gy_menubar_begin: one menu bar a frame", NULL); return 0; }
+    if (!B->bar_id) B->bar_id = gy__hash("##gy_menubar", 0);
+    if (B->mode == 2 && gy__c.popup_id != B->bar_id) gy__menu_close_all();   /* another popup took the slot */
+    if (gy__c.nlay == 1 && gy__c.ninst == 0 && GY__L.cur_y == GY__L.area.y && !GY__L.col && !gy__c.dock_cut) {   /* the root bar */
+        int H = GY__TITLE_H;
+        r = (gy__ir){ 0, 0, gy__c.w, H };
+        GY__L.area.y += H; GY__L.area.h -= H; GY__L.cur_y += H;
+        B->cut = H; gy__c.dock_area.y += H; gy__c.dock_area.h -= H;
+    } else {                                   /* one row of the current layout, title-bar high */
+        r = gy__next();
+        if (r.h < GY__TITLE_H) GY__L.row_extra = gy__maxi(GY__L.row_extra, GY__TITLE_H - r.h);
+        r.h = GY__TITLE_H;
+    }
+    gy__rectf(r, GY__T.card, 0);
+    gy__rectf((gy__ir){ r.x, r.y + r.h - GY__S.line, r.w, GY__S.line }, GY__T.border, 0);
+    B->bar = r; B->drawn = 1; B->in_bar = 1; B->tops = 0; B->depth = -1; B->tx = r.x + GY__S.pad / 2; B->thot_cur = 0;
+    B->cues = B->mode >= 1 || gy__c.mods == GY_MOD_ALT;
+    if (B->hot >= gy__mini(B->tops_prev, GY__MENU_TOPS)) B->hot = 0;
+    if (B->mode == 1 && B->nq) gy__menubar_read();
+    return 1;
+}
+void gy_menubar_end(void) {
+    gy__mbar *B = &gy__c.mb;
+    int i, ch = 0;
+    if (!B->in_bar) return;
+    while (B->depth >= 0) gy__menu_level_end();   /* a top menu left open */
+    B->in_bar = 0;
+    for (i = B->tops; i < GY__MENU_TOPS; i++) B->keys_cur[i] = 0;
+    for (i = 0; i < GY__MENU_TOPS; i++) ch |= B->keys_cur[i] != B->keys[i];
+    ch |= B->tops != B->tops_prev;
+    B->tops_prev = B->tops; B->thot = B->thot_cur;
+    if (ch) { gy__memcpy(B->keys, B->keys_cur, sizeof B->keys); gy__tile_clash_check(); }   /* the letters changed */
+}
+GY__SMALL static int gy__menu_top(const char *label) {   /* a top title in the bar (2.6) */
+    gy__mbar *B = &gy__c.mb;
+    const char *key, *kend, *ne, *s;
+    int i = B->tops, letter, hot, held, clicked, dis = gy__c.disabled, j, w, open, n;
+    uint32_t id = gy__id(label);
+    gy__ir r;
+    gy_color fill, tc;
+    if (i >= GY__MENU_TOPS) { gy__set_error("gy_menu_begin", "32 top menus in a bar at most"); return 0; }
+    B->tops++;
+    ne = gy__menu_parse(label, &key, &kend, &letter);
+    for (s = label, n = 0; s < ne && n < 23; s++) { if (gy__menu_amp(s, ne)) s++; B->names[i][n++] = *s; }   /* the name without its markers */
+    while (n > 0 && ((unsigned char)B->names[i][n - 1] & 0xC0) == 0xC0) n--;   /* never a cut UTF-8 lead byte */
+    B->names[i][n] = 0;
+    B->tlet[i] = (unsigned char)(dis ? 0 : letter);
+    B->keys_cur[i] = 0;
+    if (letter >= 'A' && letter <= 'Z' && !dis) {   /* a digit letter gets no Alt shortcut (Alt+1..9 are tile keys) */
+        for (j = 0; j < i && B->keys_cur[j] != GY_KEYCODE(GY_MOD_ALT, letter); j++) {}
+        if (j < i) gy__set_error("gy_menu_begin: two menus use the same letter", B->names[i]);
+        else B->keys_cur[i] = GY_KEYCODE(GY_MOD_ALT, letter);
+    }
+    w = gy__menu_text_w(label, ne) + 2 * GY__S.pad;
+    r = (gy__ir){ B->tx, B->bar.y, w, B->bar.h };
+    B->tx += w; B->top_r[i] = r;
+    clicked = gy__button_logic(id, r, &hot, &held);
+    (void)held;
+    if (hot) {
+        B->thot_cur = id;
+        if (B->thot != id) {                   /* the mouse moved onto this title */
+            if (B->mode == 2 && B->hot != i && gy__c.popup_id == B->bar_id) { B->hot = i; gy__menu_open0(0); gy__ask(1); }
+            else if (B->mode == 1) B->hot = i;
+        }
+    }
+    if (clicked) {
+        if (B->mode == 2 && B->hot == i && gy__c.popup_id == B->bar_id) gy__menu_close_all();   /* a click on the open title closes it */
+        else {
+            int was = B->mode;
+            if (gy__c.popup_id && gy__c.popup_id != B->bar_id) gy__menu_close_all();
+            B->mode = 2; B->hot = i; gy__c.popup_id = B->bar_id; gy__c.popup_kind = GY__POP_MENU; gy__menu_open0(0);
+            if (!was) gy__menu_gather();       /* the rest of this pass's keys go to the menu */
+        }
+        gy__ask(1);
+    }
+    open = B->mode == 2 && B->hot == i && gy__c.popup_id == B->bar_id;
+    fill = open ? GY__T.select : (hot || (B->mode == 1 && B->hot == i)) && !dis ? GY__T.button_hot : 0;
+    if (fill) gy__rectf(r, fill, (float)GY__S.radius);
+    tc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text;
+    gy__menu_text(r.x + GY__S.pad, gy__text_y(r), label, ne, tc, (B->cues && !(B->off >> i & 1)) || B->mode >= 1);
+    if (!open) return 0;
+    gy__menu_level(0, id, (gy__ir){ r.x, B->bar.y + B->bar.h, 0, 0 });
+    return 1;
+}
+int gy_menu_begin(const char *label) {
+    gy__mbar *B = &gy__c.mb;
+    int d = B->depth;
+    if (!gy__c.in_frame || !label) return 0;
+    if (d >= 0) {                              /* a row that opens a submenu */
+        if (!gy__menu_row(label, GY__MR_SUB, NULL, NULL, 0)) return 0;
+        gy__menu_level(d + 1, gy__c.mlev[d].child, gy__c.last);
+        return 1;
+    }
+    if (!B->in_bar) { gy__set_error("gy_menu_begin", "outside a menu bar or a menu"); return 0; }
+    return gy__menu_top(label);
+}
+void gy_menu_end(void) {
+    if (gy__c.mb.depth < 0 || (gy__c.mb.depth == 0 && gy__c.mb.in_ctx)) return;   /* nothing open, or the context menu's own */
+    gy__menu_level_end();
+}
+int gy_menu_check(const char *label, int *on) { return label && on && gy__c.mb.depth >= 0 ? gy__menu_row(label, GY__MR_CHECK, on, NULL, 0) : 0; }
+int gy_menu_radio(const char *label, int *v, int value) { return label && v && gy__c.mb.depth >= 0 ? gy__menu_row(label, GY__MR_RADIO, NULL, v, value) : 0; }
+void gy_menu_divider(void) {
+    gy__mlev *L;
+    gy__lay *l;
+    if (!gy__c.in_frame || gy__c.mb.depth < 0) return;
+    L = &gy__c.mlev[gy__c.mb.depth];
+    L->row++; L->nrows_cur = L->row;           /* a row for the count, never in can */
+    l = &GY__L;
+    if (l->col) gy__newline(l);
+    if (!L->measuring) gy__rectf((gy__ir){ l->area.x + GY__S.gap, l->cur_y, l->area.w - 2 * GY__S.gap, GY__S.line }, GY__T.border, 0);   /* border: the theme's divider is the tip ground's colour */
+    l->cur_y += GY__S.gap + GY__S.line;        /* the rows around it are 2 gaps and a line apart */
+}
+int gy_menu_active(void) { return GY__MENU_MODE(); }
+
+/* S3 (0.3): the menus' drawn state; at_end: drawn is this pass's, else drawn_prev (gy_begin reset drawn already) */
+static uint64_t gy__menu_sig(int at_end) {
+    const gy__mbar *B = &gy__c.mb;
+    uint64_t h = 0x82EFA98EC4E6C89Bull;
+    int i;
+    h = gy__mix(h, (uint64_t)(uint32_t)B->mode << 32 | (uint32_t)B->hot);
+    h = gy__mix(h, (uint64_t)(uint32_t)B->open_depth << 32 | (uint32_t)B->ctx);
+    h = gy__mix(h, (uint64_t)(uint32_t)B->cues << 32 | B->off);
+    h = gy__mix(h, (uint64_t)(uint32_t)(at_end ? B->drawn : B->drawn_prev) << 32 | (uint32_t)B->tops_prev);
+    h = gy__mix(h, (uint64_t)(uint32_t)B->keep_q << 32 | (uint32_t)B->nq);
+    h = gy__mix(h, B->thot);
+    for (i = 0; i < GY__MENU_TOPS; i++) h = gy__mix(h, (uint64_t)(uint32_t)B->keys[i] << 8 | B->tlet[i]);
+    for (i = 0; i < GY__MENU_DEPTH; i++) {
+        const gy__mlev *L = &gy__c.mlev[i];
+        h = gy__mix(h, (uint64_t)L->id << 32 | (uint32_t)L->sel);
+        h = gy__mix(h, (uint64_t)L->child << 32 | (uint32_t)L->bykey);
+        h = gy__mix(h, (uint64_t)L->want << 32 | L->want_t);
+        h = gy__mix(h, (uint64_t)L->fid << 32 | (uint32_t)L->want_first);
+        h = gy__mix(h, (uint64_t)L->hot_id << 32 | (uint32_t)L->act);
+        h = gy__mix(h, (uint64_t)(uint32_t)L->open_row << 32 | (uint32_t)L->mark);
+        h = gy__mix(h, (uint64_t)(uint32_t)L->key_w << 32 | (uint32_t)L->lab_w);
+        h = gy__mix(h, (uint64_t)(uint32_t)L->arrow << 32 | (uint32_t)L->nrows);
+        h = gy__mix(h, L->can);
+    }
+    return h;
+}
+
 /* S3: the carried state, filled from gy__c. The memset first: padding, wherever a later field puts it,
    is zero in both copies. block / nblock come as a pair from one frame: the last frame's at the start,
    this frame's at the end (gy_end has copied them over by then, so either pair is the same there) */
@@ -17004,6 +17819,7 @@ static void gy__carry_take(gy__carry *c, int at_end) {
     for (i = 0; i < (int)sizeof gy__c.error && gy__c.error[i]; i++) h = gy__mix(h, (uint64_t)(unsigned char)gy__c.error[i]);
     c->banner = h;
     c->pk_sig = gy__pk_sig();                  /* W4 */
+    c->menu_sig = gy__menu_sig(at_end);        /* W2 */
 #ifndef GUICY_NO_OVERLAY
     c->ovl = gy__ovl_hash();
     c->ofocus = gy__c.ofocus; c->ofirst = gy__c.ofirst; c->kgate = gy__c.kgate; c->nmodal = gy__c.nmodal; c->modal_first = gy__c.modal_first;
@@ -17050,6 +17866,8 @@ void gy_begin(void) {
     if (gy__c.hwnd && gy__c.resize_w && (gy__c.resize_w != gy__c.w || gy__c.resize_h != gy__c.h)) gy__dib(gy__c.resize_w, gy__c.resize_h);
     gy__c.resize_w = gy__c.resize_h = 0;
     if (gy__c.attached && gy__c.passes > 0) gy__c.passes--;   /* an app's own loop: this frame is one of the asked-for passes */
+    gy__c.mb.drawn_prev = gy__c.mb.drawn; gy__c.mb.drawn = 0; gy__c.mb.cut = 0;   /* W2: before the menu keys read drawn_prev */
+    gy__c.mb.in_bar = gy__c.mb.in_ctx = 0; gy__c.mb.depth = gy__c.mb.dmax = -1;
     if (gy__more_is_open()) {                  /* the open » list takes the plain keys first (no Ctrl, no Alt): g2.md 2.3 */
         int i, j;
         for (i = 0; i < gy__c.nkev; i++) {
@@ -17069,6 +17887,8 @@ void gy_begin(void) {
     if (!gy__c.td.keys && !gy__c.pk.kcap) {    /* T1: in the move mode Ctrl+= and the rest are its "other keys";
                                                   W4: a waiting key picker takes them (and Alt+F3) as keys */
         gy__zoom_keys();
+        gy__menu_keys_begin();                 /* W2: the other-popup close, Shift+F10 / Apps, F10, the Alt tap, Alt letters, the
+                                                  queue (before Alt+F3 and the window keys: menu mode stops them this frame) */
 #ifndef GUICY_NO_OVERLAY
         gy__ovl_keys();                        /* W5 core: Alt+F3 and the focused window's keys, also with no tiles
                                                   (in T1's move mode they are the mode's other keys too) */
@@ -17079,7 +17899,7 @@ void gy_begin(void) {
             for (a = 0; a < GY__TA_COUNT; a++) if ((k = gy__c.tkeys[a]) != 0) while (gy__take_key_raw(k & 0xFFFF, k >> 16)) {}
         }
 #endif
-    }
+    } else { gy__c.mb.alt_tap = 0; gy__c.mb.ctx_in = 0; }   /* W2: the move mode or the key picker owns this frame's keys, the tap too */
     if (gy__c.fit_want > 0 && gy__c.fit_want != gy__c.fitz) { gy__c.fitz = gy__c.fit_want; gy__scale_apply(); }   /* locks: too small */
     if (gy__c.pk.atlas_reset) {                /* W4: a font preview found the atlas nearly full */
         gy__c.pk.atlas_reset = 0; gy__atlas_reset();
@@ -17138,6 +17958,7 @@ void gy_begin(void) {
     (void)l;
     gy__c.id_depth = 0; gy__c.disabled = 0; gy__c.font = 0; gy__c.ncolstack = 0;
     gy__c.nblock_cur = 0; gy__c.popup_used = 0; gy__c.tip_shown = 0; gy__c.focus_claimed = 0;
+    gy__c.nblk_menu_cur = 0;                   /* W2 */
     gy__c.in_tile = 0;
     gy__c.in_frame = 1;
     gy__c.dock_cut = gy__c.root_used = gy__c.dock_lock_w = gy__c.dock_lock_h = gy__c.dock_free_w = gy__c.dock_free_h = 0;   /* P1 */
@@ -17716,9 +18537,21 @@ void gy_end(void) {
     if (gy__c.popup_id && gy__c.pressed[0] | gy__c.pressed[1]) {
         int inside = 0;
         for (i = 0; i < gy__c.nblock_cur; i++) if (gy__c.block_own_cur[i] < 0 && gy__at(gy__c.block_cur[i])) inside = 1;   /* popups' only */
+        if (gy__c.mb.mode == 2 && gy__c.mb.drawn && gy__at(gy__c.mb.bar)) inside = 1;   /* W2: the bar's titles act on it */
         if (!inside && gy__c.active != gy__c.popup_id) gy__c.popup_id = 0;
     }
     if (!gy__c.popup_used && gy__c.popup_id) gy__c.popup_id = 0;   /* nobody drew it this frame: it is gone */
+    {   gy__mbar *B = &gy__c.mb;               /* W2 (2.5): no menu mode outlives its bar or its slot; levels not drawn close */
+        int d;
+        if ((B->mode >= 1 && !B->drawn) || (B->mode == 2 && gy__c.popup_id != B->bar_id) || (B->ctx && gy__c.popup_id != gy__c.mlev[0].id)) {
+            gy__menu_close_all(); gy__ask(1);
+        }
+        for (d = B->dmax + 1; d < GY__MENU_DEPTH; d++) if (gy__c.mlev[d].id) gy__menu_lev_clear(d);
+        if (B->dmax >= 0 && B->dmax + 1 < GY__MENU_DEPTH && gy__c.mlev[B->dmax].child && !gy__c.mlev[B->dmax + 1].id) gy__c.mlev[B->dmax].child = 0;
+        B->open_depth = B->dmax;
+        if (!B->keep_q) B->nq = 0;             /* a key typed after a menu closed reaches the app next frame */
+        B->keep_q = 0; B->alt_tap = 0; B->ctx_in = B->ctx_req = 0;
+    }
     if (gy__c.pressed[0] && gy__c.focus && gy__c.focus_claimed != gy__c.focus && gy__c.focus == gy__c.pk.hex_for) gy__c.pk.hex_for = 0;   /* W4 */
     if (gy__c.pressed[0] && gy__c.focus && gy__c.focus_claimed != gy__c.focus) gy__c.focus = 0;
     gy__pk_end();                              /* W4: a picker popup closed here, a DONE nobody took, a key picker not drawn */
@@ -17726,6 +18559,7 @@ void gy_end(void) {
     gy__memcpy(gy__c.block_prev, gy__c.block_cur, sizeof gy__c.block_cur);
     gy__memcpy(gy__c.block_own_prev, gy__c.block_own_cur, sizeof gy__c.block_own_cur);
     gy__c.nblock_prev = gy__c.nblock_cur;
+    gy__c.nblk_menu_prev = gy__c.nblk_menu_cur;   /* W2: in every build */
 #ifndef GUICY_NO_OVERLAY
     gy__c.nblk_ovl_prev = gy__c.nblk_ovl_cur;
 #endif
@@ -21083,13 +21917,14 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
     case WM_MOUSEWHEEL: gy_input_wheel((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;
     case WM_MOUSEHWHEEL: gy_input_wheel_x((float)(short)HIWORD(wp) / 120.0f); gy__ask(2); return 1;   /* W1: tables page */
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) return 0;   /* Alt+F4 still closes; Alt+Space is Windows':
-                                                  DefWindowProc, then its WM_SYSCHAR ' ' opens the window menu */
+        if (msg == WM_SYSKEYDOWN && (wp == VK_F4 || wp == VK_SPACE)) { gy__c.mb.alt_clean = 0; return 0; }   /* Alt+F4 still closes; Alt+Space is
+                                                  Windows': DefWindowProc, then its WM_SYSCHAR ' ' opens the window menu (W2: no tap) */
         gy_input_key((int)wp, 1); gy__ask(2); return 1;
     case WM_KEYUP: case WM_SYSKEYUP: gy_input_key((int)wp, 0); gy__ask(1); return 1;
     case WM_SYSCHAR: return wp != ' ';         /* no beep for Alt+key; Alt+Space (' ') goes on to SC_KEYMENU, the window menu */
     case WM_ENTERMENULOOP: case WM_EXITMENULOOP:   /* a menu's modal loop eats the key ups (Alt's too): nothing stays held */
         gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update(); gy__ask(1);
+        gy__c.mb.alt_clean = 0;                /* W2: the Alt that opened Windows' menu ends in no tap */
         return 0;
 #ifndef GUICY_NO_IME
     case WM_IME_STARTCOMPOSITION: case WM_IME_COMPOSITION: case WM_IME_ENDCOMPOSITION:
@@ -21109,6 +21944,8 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update();
+        gy__c.mb.alt_clean = 0;                /* W2: the window losing or getting the focus closes the menus, at once */
+        if (gy__c.mb.mode || gy__c.mb.ctx) { gy__menu_close_all(); gy__ask(1); }
         if (msg == WM_KILLFOCUS) {
             gy__drop_cancel();                 /* T1: the window losing focus ends a drag and the move mode */
 #ifndef GUICY_NO_OVERLAY
@@ -21182,6 +22019,7 @@ static LRESULT CALLBACK gy__wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_CLOSE) { gy__c.closed = 1; return 0; }
     if (gy__move_msg(hw, msg, wp, lp)) return 0;
     if (gy__handle(hw, msg, wp, lp, &res)) return res;
+    if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_SYSCHAR) && wp != VK_F4 && wp != VK_SPACE && wp != ' ') GY__SYSDEF_COUNT();   /* W2: tests */
     return DefWindowProcW(hw, msg, wp, lp);
 }
 

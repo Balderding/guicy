@@ -3402,3 +3402,122 @@ Counts only, no picture goldens:
 - `t3_pool`: 9 workspaces x 7 tiles plus 1 code pin = 64 tiles in 118 nodes; every switch shows exactly its 7
   on the shown tree and the band tile; the 851-byte line saves, loads and saves byte-equal; a 65th tile returns 0
   with "64 tiles at most" and changes nothing.
+
+## w2a: menus, the menu bar, the context menu keys and Shift+F10 / Apps (plans/w2.md revision 9, wave C lane B, 2026-12-01)
+
+### What was built (branch wave-c/w2a, cut from main 0a8ed59: T4, T5, W4, R1, gccavx, t4backplace)
+
+- W2.0: `w2_ctx_rest`, `w2_ctx_hot`, `w2_ctx_held` pinned today's right-click menu before any W2 code (own commit);
+  they pass byte-equal after W2a.
+- The public menus: `gy_menubar_begin` / `_end`, `gy_menu_begin` / `_end`, `gy_menu_check`, `gy_menu_radio`,
+  `gy_menu_divider`, `gy_menu_active`; `gy_menu_item` reads `&` and `\t` and works in drop-downs; `GY_KEY_APPS`.
+- Six menu levels on their own layers (`GY__LAY_POP + d`, `GY__LAY_TIP` 44, `GY__LAYERS` 45; NO_OVERLAY 1 / 7 / 8),
+  `GY__BLOCKS` 48 (16), the block owner `GY__OWN_MENU(d)`, and `nblk_menu`, which sends the hit test's fast path
+  to `gy__hit_slow` only while a submenu is open (`gy__hit_slow` and `gy__blk_layer` now exist in every build).
+- The root bar cuts the window top before the docks (`gy__tile_base`) and joins the fit's need (`dh` in
+  `gy__tiles_fit_calc`); the measure pass with its rollback; the shadow at clip 0 for menu levels
+  (`gy__popup_lay_at`); long menus in W4's `gy__scroll_begin_px(.., no_frame 1)`.
+- Keys: F10, the lone Alt tap, Alt letters (step 1b), the shared queue (`gy__menu_gather`) with the kept pass,
+  per-depth facts guarded by `fid`, mode 1's keys at the bar, the stray-mode closes, the focus and menu-loop
+  clears; Shift+F10 / Apps for the focused item (R9.4); the clash loops (3.4, steps 0-2); W2's returns in
+  `gy__tile_keys` and `gy__ovl_keys`; the close in `gy_modal_open`; `gy__ffm` holds in mode 1.
+- Speed: `menu_sig` after `pk_sig` (the carry 1,192 -> 1,336 bytes, as R9.7 said); `t_speed_carry_fields`
+  `5 * sizeof(uint64_t)` and 17 new CF rows; audit scenes `w2_bar`, `w2_menu`, `w2_ctx`; the `w2_keys` path
+  in `t_speed_off_equal`.
+- Demo page "Menus" (index 11, `PAGE_MENUS`), `--shot out.png 1540 950 +w2`; R1: the six functions and `APPS`
+  in the safe layer, `tests/safe.rs` `menus`.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB; before = main 0a8ed59)
+
+| build | before | after | growth |
+|---|---|---|---|
+| default | 453,577 | 478,857 | **+25.3 kB** |
+| GUICY_TILING_FULL | 500,689 | 526,717 | +26.0 kB |
+| GUICY_GPU | 527,257 | 552,569 | +25.3 kB |
+| GUICY_NO_OVERLAY | 387,393 | 419,937 | +32.5 kB |
+
+R9.7's estimate for W2a: about 24 kB (18-35); measured +25.3 kB. FULL is +0.7 kB over the default (estimate
++0.3), NO_OVERLAY +7.2 kB over it (estimate +0.8).
+
+By symbol (`-ffunction-sections`, default build; the changed sections sum to +24.7 kB):
+- **Drawing: about 14.6 kB** (`gy__menu_row` 3.58, `gy_menu_begin` with the top titles 2.94, `gy_menubar_begin`
+  2.62 (mode 1's key read is inlined there), `gy__popup_lay_at` 1.09 (`gy__popup_lay` -0.84), `gy__ctx_open` +0.83,
+  `gy__menu_level` 0.81, `gy__menu_level_end` 0.71, `gy_menubar_end` 0.39, `gy_context_end` +0.38, `gy__menu_text`
+  0.35, `gy_menu_divider` 0.31, `gy__menu_open0` 0.31, `gy_context_begin` +0.29, the label helpers 0.38, the small
+  row functions 0.24). R9.7 said 11 (8-15).
+- **Save/load: 0** (W2 saves nothing; no `GY__LW` term).
+- Keys: about 6.0 kB (`gy__menu_level_keys` with the queue read 3.35, `gy_begin` +2.12 with the key start
+  inlined, `gy__menu_gather` 0.27, `gy_input_key` and `gy_input_button` +0.21, `gy__handle` +0.05). R9.7: 7.
+- Blocks, speed and the clash check: about 2.3 kB (`gy_end` +0.99, `gy__carry_take` +0.66,
+  `gy__tile_clash_check` +0.62).
+- Data: +1.0 kB (`.rdata`, the messages).
+No W2 function is over 4 kB; four are over 2 kB (`gy__menu_row`, `gy__menu_level_keys`, `gy_menu_begin`,
+`gy_menubar_begin`).
+
+Static memory: `sizeof gy__c` 381,240 -> **385,272** (+4,032: `mb` 1,740 bytes, `mlev[6]` 1,872, 8 more block
+rects and owners); `sizeof gy__carry` 1,192 -> **1,336**.
+
+### Stack (clang -fstack-usage, default build)
+
+No new stack buffer over 256 bytes. No W2 function has a frame over 1 KB: the largest new ones are
+`gy__menu_row` 312, `gy__menu_level_keys` 312, `gy_menubar_begin` 264, `gy_menu_begin` 184. One frame over 1 KB
+that W2 grew: `gy_end`, 1,928 -> 2,072 bytes (+144, the inlined stray-mode close; it was over 1 KB before).
+
+### Goldens (each picture looked at before its line was written; 13 new lines in each file)
+
+W2.0 (the first commit, today's code): `w2_ctx_rest` (the v1 context menu, Copy / Paste, the mouse on its
+padding, no row filled), `w2_ctx_hot` (Paste filled button_hot), `w2_ctx_held` (Paste filled button_down).
+W2a:
+- `w2_bar`: 800 x 600, the bar (File, Edit, View, Help) across the top, Log and Main under it.
+- `w2_bar_150`: the same at 150 %, File open (every row kind, the dividers, the shortcuts, the arrow).
+- `w2_dropdown`: File open by the mouse: New, Open... with Ctrl+O, a divider, Recent with its arrow, a divider,
+  Wrap with its check, Small, Large with its dot, the greyed Export, Quit with Alt+F4; the mouse on Open (filled).
+- `w2_submenu`: a 420-wide window, File, Recent and More open; More flipped to the left of Recent, over File's
+  drop-down (the parent rows under it are cold).
+- `w2_f10`: F10 pressed once: File highlighted, every title's letter underlined.
+- `w2_alt`: Alt held: the four letters underlined (File hot under the mouse).
+- `w2_context`: the richer right-click menu (Check with Ctrl+K, Radio with its dot, a divider, 2 Ctx, Sub) with
+  Sub's menu flipped left at the window's edge.
+- `w2_long`: View with 60 rows in an 800 x 400 window, under its title, scrolled to Row 59 by End.
+- `w2_window`: File and Recent open over a W5 inner window.
+- `w2_float`: Main floating with a bar inside it: File and Recent cover the float and the tree.
+The old-theme lines are the same scenes in the 11-23 theme. Every older line passes byte-equal in every build.
+
+### Tests (section 4, R9.4)
+
+Pictures: the ten above. Counts: `w2_pick_mouse`, `w2_clash`, `w2_queue`, `w2_kinds`, `w2_tiles_under_bar`,
+`w2_dirty`, `w2_idle`, `w2_scale`, `w2_alt_digit`, `w2_ctx_key`, `w2_modal` (overlays only); windowed:
+`w_w2_real_keys`. `t_t2_keys_reserved` gained W2's loop (no plain Alt+letter reserved, planned or a default; a
+digit top menu gets no Alt shortcut) and checks the two renamed reasons.
+
+One older test changed: `full_menu_rows` step e pressed the lock key (Alt+Shift+L) while the title menu was
+open; under W2 a right-click menu holds the keys and no tile key runs (the named behaviour change, 2.5). The step
+now closes the menu with Esc, presses the key, and opens the menu again for its row check. No other test pressed
+a key under a built-in right-click menu (every w3, w1, full, t4, t5 and w4 test passes unchanged).
+
+Risk 1: no `&` in a menu label of bbb_kit, voxup or pixelhunter (none of them calls `gy_menu_item` or
+`gy_context_begin`).
+
+### Deviations from the spec
+
+- Menu dividers are drawn in `border`, not `divider`: the theme's `divider` (60,64,72) is almost the popup ground
+  `tip` (60,64,74), so the line did not show.
+- A drop-down taller than the room under its title is capped to that room and stays under its title (the spec
+  moved it up over the bar); a submenu still uses the whole window.
+- The mouse opens a submenu at once only when it moves onto the row (`hot_id`), so a submenu closed by Esc or
+  Left stays closed under a resting mouse.
+- In a W1 row, `gy_context_begin`'s owner mixes in the row's id: before, every row's menu had one owner, so the
+  first row drawn ran the menu opened on another row (needed for `w2_ctx_key`'s "row 3's menu").
+- Two top menus with one letter in mode 1: each press highlights the next of them after `hot` (from File, f
+  gives the second one first).
+- `w_w2_real_keys` subclasses the window proc (as `w_sysmenu_alt_space` does) instead of a `WH_CALLWNDPROCRET`
+  hook, and does not repeat the Alt+Space menu loop (`w_sysmenu_alt_space` covers it).
+- `w2_kinds` has no G2 » list case; the hover and full-redraw bench scenes were not re-run.
+- A long menu's scroll thumb is drawn in `divider`, which does not show on the popup ground; the wheel and the
+  keys scroll it.
+
+### Deferred to the commit after T3 (R9.5, R9.13)
+
+The `gy__ta_live` menu gate (`gy__ta_on` plus `GY__MENU_MODE()` for T3's workspace keys), the clash loops on
+`gy__ta_on`, `keys_alt_digit_menu`, the R1 regeneration on T3's header, the full matrix, and T3's own
+`t_s0_nest` and key tests.

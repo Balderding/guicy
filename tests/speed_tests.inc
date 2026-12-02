@@ -363,6 +363,9 @@ static const sd_scene SD_SCENES[] = {
     { "r1_drag", sr1_set, r1_scene, &R1, sizeof R1, 420, 250 },            /* R1 (r1.md 8.2): a drag area in a scroll region, left and right drags */
     { "t5_ffm", st5_set_ffm, t5_draw, &T5, sizeof T5, 900, 560 },     /* T5: focus follows the mouse */
     { "t5_strip", st5_set_strip, t5_draw, &T5, sizeof T5, 900, 560 },   /* T5: the closed strip, two buttons (the walk clicks them) */
+    { "w2_bar", sw2_set_bar, w2_ui, &M, sizeof M, 800, 600 },          /* W2 (0.3): the bar at rest */
+    { "w2_menu", sw2_set_menu, w2_ui, &M, sizeof M, 800, 600 },        /* File open with Recent open: the walk crosses rows, the hand-over */
+    { "w2_ctx", sw2_set_ctx, w2_ui, &M, sizeof M, 800, 600 },          /* a right-click menu with a check, a shortcut, an open submenu */
     { "t1_drag", sd_set_t1drag, t1_scene, &T1, sizeof T1, 720, 460 },   /* T1: a title drag held over a zone; presses on titles */
     { "t1_move", sd_set_t1move, t1_scene, &T1, sizeof T1, 720, 460 },   /* the move mode on */
 #ifdef GUICY_TILING_FULL
@@ -377,7 +380,7 @@ static const sd_scene SD_FAULT = { "sp_fault", sd_set_fault, sd_fault_ui, NULL, 
 static void sd_openers(const struct sd_scene *sc, float factor) {
     sd_nopen = 0;
     if (strcmp(sc->name, "p1_row") && strcmp(sc->name, "w3") && strncmp(sc->name, "w5_", 3) && strcmp(sc->name, "w4") && strncmp(sc->name, "t4_", 3)
-        && strcmp(sc->name, "r1_drag")) return;
+        && strcmp(sc->name, "r1_drag") && strncmp(sc->name, "w2_", 3)) return;
     gy_shutdown();
     if (!sc->setup()) return;
     gy_scale_set(factor); sc->ui(); sc->ui();
@@ -432,6 +435,18 @@ static void sd_openers(const struct sd_scene *sc, float factor) {
         sd_opens[1].x = cx - 40; sd_opens[1].y = cy; sd_opens[1].button = 1; sd_opens[1].dx = -20; sd_opens[1].dy = 18;
         sd_opens[2].x = cx + 60; sd_opens[2].y = cy + 10; sd_opens[2].dx = 200; sd_opens[2].dy = 160;
         sd_nopen = 3;
+        gy_shutdown();
+        return;
+    }
+    if (!strncmp(sc->name, "w2_", 3)) {        /* W2: presses on the File and Edit titles, a press on Recent, a right press on the context area */
+        gy__ir f = gy__c.mb.top_r[0], e = gy__c.mb.top_r[1], rc, ca;
+        memset(sd_opens, 0, sizeof sd_opens);
+        sd_opens[0].x = W2CX(f); sd_opens[0].y = W2CY(f);
+        sd_opens[1].x = W2CX(e); sd_opens[1].y = W2CY(e);
+        sd_nopen = 2;
+        rc = w2_txt("Recent"); ca = w2_txt("Context area");
+        if (rc.w) { sd_opens[2].x = W2CX(rc); sd_opens[2].y = W2CY(rc); sd_nopen = 3; }
+        if (ca.w) { sd_opens[sd_nopen].x = W2CX(ca); sd_opens[sd_nopen].y = W2CY(ca); sd_opens[sd_nopen].button = 1; sd_nopen++; }
         gy_shutdown();
         return;
     }
@@ -969,7 +984,7 @@ static int t_speed_off_equal(void) {
     static const struct { const char *name; int (*setup)(void); void (*ui)(void); void (*path)(void); } P[] = {
         { "tiles", sd_set_tiles10, scene, oe_tiles }, { "click_check", sd_set_tiles10, scene, oe_click_check },
         { "v1_popup_trap", sd_set_v1, v_scene, oe_popup_trap }, { "tile_keys", sd_set_tlayout, t_scene, oe_tile_keys },
-        { "l1_fuzz", sd_set_l1fuzz, l1_scene, oe_l1_fuzz } };
+        { "l1_fuzz", sd_set_l1fuzz, l1_scene, oe_l1_fuzz }, { "w2_keys", sw2_set_bar, w2_ui, oe_w2_keys } };   /* W2: w2_f10's keys */
     static uint64_t *first;
     int k, run, ok = 1;
     for (k = 0; k < (int)(sizeof P / sizeof P[0]); k++) {
@@ -1078,9 +1093,10 @@ static int t_speed_carry_fields(void) {
     gy__ir r0;
     gy__tile t0;
     /* no hole inside, and no field forgotten: sizeof against the written-out member sizes */
-    sum = 4 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
+    sum = 5 * sizeof(uint64_t) + 7 * sizeof(uint32_t) + 7 * sizeof(int) + 10 * sizeof(int) + 6 * sizeof(int) + 2 * sizeof(unsigned) + 4 * sizeof(float)
         + sizeof(gy__ir) + GY__BLOCKS * sizeof(gy__ir) + GY__BLOCKS + 128 + 16;   /* T5: lock_msg 128 in both builds */   /* P1: 8 block rects (W5 core: GY__BLOCKS, and their owners); G2: tmore_leaf, tmore_from, tmore_sel, more_nkeys, tleaf_stale, tversion; more_keys[16] */
     /* W4: + pk_sig (the 4th 8-byte field) */
+    /* W2: + menu_sig (the 5th 8-byte field) */
     sum += 7 * sizeof(int) + sizeof(unsigned) + 2 * sizeof(gy__ir);   /* T1: td_on, td_keys, td_target, td_zone, td_verdict, td_ctrl, td_open; tgen; td_prev, td_prev2 (td_tile took tdrag's slot) */
     sum += sizeof(unsigned) + sizeof(int);    /* T2: lay_mask, ncrules */
     sum += 4 * sizeof(int) + 2 * sizeof(float);   /* T5: topt, ffm_last, cmore_sel, cstrip_was; gap_in, gap_out */
@@ -1154,6 +1170,27 @@ static int t_speed_carry_fields(void) {
     v = gy__c.pside; CF("pside", gy__c.pside = v + 1, gy__c.pside = v);
     {   float ps = gy__c.pshare; CF("pshare", gy__c.pshare = ps + 0.05f, gy__c.pshare = ps); }
 #endif
+    {   gy__mbar mb0 = gy__c.mb;               /* W2: each hashed group of menu_sig */
+        gy__mlev ml0[GY__MENU_DEPTH];
+        memcpy(ml0, gy__c.mlev, sizeof ml0);
+        CF("mb.mode", gy__c.mb.mode = 1, gy__c.mb = mb0);
+        CF("mb.hot", gy__c.mb.hot += 3, gy__c.mb = mb0);
+        CF("mb.off", gy__c.mb.off ^= 4, gy__c.mb = mb0);
+        CF("mb.ctx", gy__c.mb.ctx ^= 1, gy__c.mb = mb0);
+        CF("mb.keys", gy__c.mb.keys[2] = GY_KEYCODE(GY_MOD_ALT, 'Q'), gy__c.mb = mb0);
+        CF("mb.tlet", gy__c.mb.tlet[5] = 'Q', gy__c.mb = mb0);
+        CF("mb.thot", gy__c.mb.thot += 7, gy__c.mb = mb0);
+        CF("mb.nq", gy__c.mb.nq += 1, gy__c.mb = mb0);
+        CF("mb.drawn", (gy__c.mb.drawn ^= 1, gy__c.mb.drawn_prev ^= 1), gy__c.mb = mb0);
+        CF("mlev[0].sel", gy__c.mlev[0].sel += 2, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[1].child", gy__c.mlev[1].child += 9, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[2].fid", gy__c.mlev[2].fid += 9, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[0].hot_id", gy__c.mlev[0].hot_id += 9, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[3].want_t", gy__c.mlev[3].want_t += 9, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[5].want_first", gy__c.mlev[5].want_first ^= 1, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[0].key_w", gy__c.mlev[0].key_w += 9, memcpy(gy__c.mlev, ml0, sizeof ml0));
+        CF("mlev[1].can", gy__c.mlev[1].can ^= 8, memcpy(gy__c.mlev, ml0, sizeof ml0));
+    }
 #ifndef GUICY_NO_OVERLAY
     v = gy__c.ofocus; CF("ofocus", gy__c.ofocus = v + 1, gy__c.ofocus = v);
     v = gy__c.kgate; CF("kgate", gy__c.kgate = v + 1, gy__c.kgate = v);

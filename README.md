@@ -42,6 +42,35 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   fields with a hint, float and int fields, an optional right-click edit menu, per-box undo and redo;
   and a multi-line text box with word wrap, selection, scrolling, undo, the IME and the clipboard,
   that stays fast with a 10 MB text.
+- **Menus (new in W2):** `gy_menubar_begin` / `gy_menubar_end` at the root, before any tile, is the
+  window's top strip and the tiles start under it (anywhere else it is one row of the layout);
+  `gy_menu_begin` / `gy_menu_end` are a top menu in the bar and a submenu row inside a menu (6 levels);
+  `gy_menu_item`, `gy_menu_check`, `gy_menu_radio` and `gy_menu_divider` are its rows, and
+  `gy_menu_active` says a menu holds the keys. In a label, `&` before a letter or digit is the menu letter
+  (`&&` draws one `&`; a `&` before anything else is drawn as it is) and the text after `\t` is the
+  shortcut, drawn dim at the right (only text: check the key yourself). Picking any row closes every menu;
+  wrap rows in `gy_disable_begin` / `gy_disable_end` to grey them out.
+  Keys, as in Windows: F10 or a lone Alt tap put the keys on the bar; Alt+letter opens a top menu; arrows,
+  Home, End, Enter, Space, Esc and the letters work inside (two rows with one letter: each press moves to
+  the next, nothing is picked). A top menu whose letter is a digit ("&2 Recent") has no Alt shortcut
+  (Alt+1..9 are tile keys; F10 then 2 opens it); inside an open menu Alt+digit and the plain digit pick
+  "&2" rows, and Alt+Shift+digit does nothing. Shift+F10 and the Apps key (`GY_KEY_APPS`) open the focused
+  item's right-click menu at its bottom-left: the edit box with the caret (its edit menu, or your
+  `gy_context_begin` after it), else the widget with the key focus (for a W1 table, the menu of its cursor
+  row), else in GUICY_TILING_FULL the focused tile's title menu; where the item has no menu the key does
+  nothing. While a menu holds the keys (also a right-click menu: a change from before W2) no plain key and
+  no typed character reaches a widget under it: Tab, Backspace, Delete, PgUp/PgDn and the F keys are dropped
+  and the focus stays; with an edit box's caret the Ctrl keys are dropped too. Ctrl keys (with no caret) and
+  the other Alt keys (Alt+arrows, Alt+F4) still reach `gy_key_pressed`, and no tile key runs. A mouse press
+  outside the bar, a window focus change, a modal, or a frame that draws no bar end menu mode.
+  The menu letters go through the clash check with the tile keys: a letter your app owns (`gy_keys_owned`)
+  is off (said in `gy_last_error`, no banner); owning F10 or the Alt key turns that way into the bar off (both:
+  F10 stays the bar's); owning `GY_KEY_APPS` or Shift+F10 keeps that key yours. No default tile key is a
+  plain Alt+letter, so a menu letter only meets a key the user wrote in the ini: the letter wins, the tile key
+  goes off and a gold banner says so (an ini saved before W2a.0 holds `flip=Alt+F;close=Alt+W;...`: with a File
+  menu the user sees that banner until the line changes). Two top menus with one letter: the first gets the
+  Alt shortcut, `gy_last_error` names the second. An app on `gy_attach` must return when `gy_event` returns 1
+  (else `DefWindowProc` starts Windows' own menu loop on Alt and F10).
 - **Tiling:** each part of a tool lives in its own tile. Tiles split, stack as tabs, swap, grow,
   zoom and close with Alt keys or the mouse, and the layout saves as one line for an ini file.
   No default tile key is a plain Alt+letter, so none can meet a menu's Alt+letter: flip is Alt+Shift+F,

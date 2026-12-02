@@ -1226,7 +1226,7 @@ static const struct { int code; const char *name; } T2_RESERVED[] = {
     { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_ESC), "Alt+Shift+Esc" }, { GY_KEYCODE(GY_MOD_ALT, GY_KEY_SPACE), "Alt+Space" },
     { GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, GY_KEY_SPACE), "Alt+Shift+Space" }, { GY_KEYCODE(GY_MOD_CTRL, GY_KEY_ESC), "Ctrl+Esc" },
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_SHIFT, GY_KEY_ESC), "Ctrl+Shift+Esc" }, { GY_KEYCODE(0, 0x79), "F10" },
-    { GY_KEYCODE(GY_MOD_SHIFT, 0x79), "Shift+F10" }, { GY_KEYCODE(0, 0x2C), "PrintScreen" },
+    { GY_KEYCODE(GY_MOD_SHIFT, 0x79), "Shift+F10 (W2: the right-click menu)" }, { GY_KEYCODE(0, 0x2C), "PrintScreen" },
     { GY_KEYCODE(GY_MOD_ALT, 0x2C), "Alt+PrintScreen" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_DELETE), "Ctrl+Alt+Del" },
     /* merge/t2 (Master Control): many Intel graphics drivers rotate the whole screen on Ctrl+Alt+arrows */
     { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_LEFT), "Ctrl+Alt+Left" }, { GY_KEYCODE(GY_MOD_CTRL | GY_MOD_ALT, GY_KEY_RIGHT), "Ctrl+Alt+Right" },
@@ -1246,6 +1246,7 @@ static int t2_planned(int code) {
     return 0;
 #endif
 }
+#define T2_WIN_APPS "a Win or Apps key"        /* W2 (R9.4): Apps opens the focused item's right-click menu */
 static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
     int i, k = code & 0xFFFF;
     if (k == 0x5B || k == 0x5C || k == 0x5D) return 99;
@@ -1262,13 +1263,32 @@ static int t_t2_keys_reserved(void) {
     for (a = 0; a < GY__TA_COUNT; a++) {
         int r = t2_reserved(gy__tkey_def[a]);
         CHECK(gy__c.tkeys[a] == gy__tkey_def[a], "%s: the live key is not the table's", gy__tkey_names[a]);
-        if (r >= 0) { LOG("%s is on %s; ", gy__tkey_names[a], r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
+        if (r >= 0) { LOG("%s is on %s; ", gy__tkey_names[a], r == 99 ? T2_WIN_APPS : T2_RESERVED[r].name); bad++; }
         if (t2_planned(gy__tkey_def[a])) { LOG("%s is on a key a later group plans (%x); ", gy__tkey_names[a], gy__tkey_def[a]); bad++; }
         if (w2a0_plain_alt_letter(gy__tkey_def[a])) { LOG("%s is a plain Alt+letter, which a menu letter can meet (%x); ", gy__tkey_names[a], gy__tkey_def[a]); bad++; }   /* W2a.0 */
     }
     for (a = 0; a < 7; a++) {
         int r = t2_reserved(gy__c.zkeys[a]);
-        if (r >= 0) { LOG("zoom key %d is on %s; ", a, r == 99 ? "a Win key" : T2_RESERVED[r].name); bad++; }
+        if (r >= 0) { LOG("zoom key %d is on %s; ", a, r == 99 ? T2_WIN_APPS : T2_RESERVED[r].name); bad++; }
+    }
+    {   int c, k, n = (int)(sizeof T2_RESERVED / sizeof T2_RESERVED[0]);   /* W2 (0.6, R9.6): no plain Alt+letter is reserved, planned or a
+                                                  default (the menus' letters), and a digit top menu gets no Alt shortcut (T3's keys) */
+        for (c = 'A'; c <= 'Z'; c++) {
+            int code = GY_KEYCODE(GY_MOD_ALT, c);
+            if (t2_reserved(code) >= 0 || t2_planned(code)) { LOG("Alt+%c is reserved or planned: a menu letter would meet it; ", c); bad++; }
+            for (a = 0; a < GY__TA_COUNT; a++) if (gy__tkey_def[a] == code) { LOG("%s is Alt+%c; ", gy__tkey_names[a], c); bad++; }
+        }
+        for (c = '0'; c <= '9'; c++) {
+            char b[16];
+            sprintf(b, "&%c X", c);
+            gy_begin();
+            if (gy_menubar_begin()) { if (gy_menu_begin(b)) gy_menu_end(); gy_menubar_end(); }
+            gy_end();
+            if (gy__c.mb.keys[0] || gy__c.mb.tlet[0] != c) { LOG("the top menu \"%s\" got the Alt shortcut %x; ", b, gy__c.mb.keys[0]); bad++; }
+        }
+        for (k = 0; k < n && T2_RESERVED[k].code != GY_KEYCODE(GY_MOD_SHIFT, 0x79); k++) {}
+        CHECK(k < n && strstr(T2_RESERVED[k].name, "W2: the right-click menu") && t2_reserved(GY_KEYCODE(GY_MOD_SHIFT, GY_KEY_APPS)) == 99
+              && t2_reserved(GY_KEYCODE(0, GY_KEY_APPS)) == 99 && strstr(T2_WIN_APPS, "Apps"), "the reserved reasons do not name W2's use");
     }
     CHECK(!bad, "%d default keys on reserved or planned chords or a plain Alt+letter", bad);
     CHECK(gy_tile_keys_save(line, sizeof line), "the key line does not fit");

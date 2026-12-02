@@ -143,10 +143,52 @@ impl<'g> Ui<'g> {
         unsafe { sys::gy_context_end() };
         true
     }
-    /// a menu row; `true` when clicked (the menu closes)
+    /// a menu row; `true` on the frame it is picked (the mouse, Enter or Space, or its `&` letter; every menu
+    /// closes). W2: `&` before a letter or digit is the menu letter, the text after `	` the shortcut
     pub fn menu_item<L: Label + ?Sized>(&mut self, label: &L) -> bool {
         let p = self.gui.s.p(0, label);
         unsafe { sys::gy_menu_item(p) != 0 }
+    }
+    /// W2: the menu bar (at the root before any tile: the window's top strip); the closure puts its menus.
+    /// `false` (the closure not run) outside a frame or for a second bar in one frame
+    pub fn menubar(&mut self, f: impl FnOnce(&mut Ui)) -> bool {
+        if unsafe { sys::gy_menubar_begin() } == 0 {
+            return false;
+        }
+        f(self);
+        unsafe { sys::gy_menubar_end() };
+        true
+    }
+    /// W2: a top menu in the bar, or a row that opens a submenu inside a menu; the closure runs while it is open
+    pub fn menu<L: Label + ?Sized>(&mut self, label: &L, f: impl FnOnce(&mut Ui)) -> bool {
+        let p = self.gui.s.p(0, label);
+        if unsafe { sys::gy_menu_begin(p) } == 0 {
+            return false;
+        }
+        f(self);
+        unsafe { sys::gy_menu_end() };
+        true
+    }
+    /// W2: a row with a check mark; picking it flips `on` and returns `true`
+    pub fn menu_check<L: Label + ?Sized>(&mut self, label: &L, on: &mut bool) -> bool {
+        let p = self.gui.s.p(0, label);
+        let mut i = *on as c_int;
+        let r = unsafe { sys::gy_menu_check(p, &mut i) };
+        *on = i != 0;
+        r != 0
+    }
+    /// W2: a row with a dot when `*v == value`; picking it sets `*v = value` and returns `true`
+    pub fn menu_radio<L: Label + ?Sized>(&mut self, label: &L, v: &mut i32, value: i32) -> bool {
+        let p = self.gui.s.p(0, label);
+        unsafe { sys::gy_menu_radio(p, v, value) != 0 }
+    }
+    /// W2: a thin line between rows (never highlighted or picked)
+    pub fn menu_divider(&mut self) {
+        unsafe { sys::gy_menu_divider() }
+    }
+    /// W2: a menu holds the keys (the bar after F10 or an Alt tap, an open bar menu or right-click menu)
+    pub fn menu_active(&mut self) -> bool {
+        unsafe { sys::gy_menu_active() != 0 }
     }
     /// a layer of your own at r, open from `popup_open` until `popup_close`
     pub fn popup<L: Label + ?Sized>(&mut self, id: &L, r: Rect, f: impl FnOnce(&mut Ui)) -> bool {

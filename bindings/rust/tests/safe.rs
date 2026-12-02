@@ -477,3 +477,52 @@ fn label_trait() {
     takes(c"cstr");
     takes(&std::ffi::CString::new("cstring").unwrap());
 }
+
+#[test]
+fn menus() {
+    // W2 (R9.10): a bar with a menu, a check row and a radio row; F10 then Enter picks through the safe layer
+    let _l = lock();
+    let mut g = off(400, 300);
+    let (mut picked, mut wrap, mut size, mut active) = (0, false, 0, false);
+    let mut frame = |g: &mut Gui, picked: &mut i32, wrap: &mut bool, size: &mut i32, active: &mut bool| {
+        g.draw(|ui| {
+            ui.menubar(|ui| {
+                ui.menu("&File", |ui| {
+                    if ui.menu_item("&New\tCtrl+N") {
+                        *picked += 1;
+                    }
+                    ui.menu_divider();
+                    ui.menu_check("&Wrap", wrap);
+                    ui.menu_radio("&Small", size, 0);
+                    ui.menu_radio("&Large", size, 1);
+                });
+            });
+            *active = ui.menu_active();
+        });
+    };
+    let mut key = |g: &mut Gui, k: i32| {
+        g.input_key(k, true);
+        frame(g, &mut picked, &mut wrap, &mut size, &mut active);
+        g.input_key(k, false);
+        frame(g, &mut picked, &mut wrap, &mut size, &mut active);
+        frame(g, &mut picked, &mut wrap, &mut size, &mut active);
+        (picked, wrap, size, active)
+    };
+    let s = key(&mut g, 0);
+    assert!(!s.3, "no menu at rest");
+    let s = key(&mut g, guicy::key::F10);
+    assert!(s.3, "menu_active after F10");
+    key(&mut g, guicy::key::ENTER);
+    let s = key(&mut g, guicy::key::ENTER);
+    assert_eq!((s.0, s.3), (1, false), "F10, Enter, Enter picked New and closed the menus");
+    key(&mut g, guicy::key::F10);
+    key(&mut g, guicy::key::ENTER);
+    let s = key(&mut g, 'W' as i32);
+    assert_eq!((s.1, s.3), (true, false), "w flipped the check");
+    key(&mut g, guicy::key::F10);
+    key(&mut g, guicy::key::ENTER);
+    let s = key(&mut g, 'L' as i32);
+    assert_eq!(s.2, 1, "l chose Large");
+    assert!(guicy::key::APPS == 0x5D);
+    println!("menubar, menu, menu_item, menu_check, menu_radio, menu_divider, menu_active: {:?}", s);
+}
