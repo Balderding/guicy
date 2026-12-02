@@ -11,7 +11,8 @@
             page, its five tiles in master and stack; "+w4": the Pickers page with the colour popup open;
             "+t4": the Floats page with Text floating, Canvas shown from the scratchpad and Pictures
             folded on the left; "+t5": the Slots page with gaps, Find and Log closed by the close key into
-            the closed strip, and a dot on Doc2 while it is a hidden tab; "+g1": every frame drawn by the
+            the closed strip, and a dot on Doc2 while it is a hidden tab; "+t3": the Workspaces page on
+            workspace 2, Writing sent there, the Clock pinned in the band on top; "+g1": every frame drawn by the
             GPU, when built with GUICY_GPU)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
@@ -53,7 +54,7 @@ static int img_pixel, img_alpha, img_tiny, img_grad, img_rings;
 static gy_theme dark, light;
 static volatile LONG work_done = -1;          /* a background job's progress, 0..100 (-1: not running) */
 static void page_set(int p);
-static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void), page_floats(void), page_slots(void);
+static void page_containers(void), page_layout(void), page_inputs(void), page_table(void), page_drops(void), page_windows(void), page_auto(void), page_pickers(void), page_floats(void), page_slots(void), page_ws(void);
 /* the pages (a choice in Guide): later groups append a row here; each opens its own tiles and layout */
 static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Showcase", NULL }, { "Containers", page_containers }, { "Layout", page_layout }, { "Inputs", page_inputs },
@@ -62,8 +63,10 @@ static const struct { const char *name; void (*open)(void); } pages[] = {
     { "Pickers", page_pickers },               /* W4 */
     { "Floats", page_floats },                 /* T4 */
     { "Slots", page_slots },                   /* T5 */
+    { "Workspaces", page_ws },                 /* T3 */
 };
 #define PAGE_SLOTS 10
+#define PAGE_WS 11
 #define NPAGES ((int)(sizeof pages / sizeof pages[0]))
 static int page, page_sel, group_arr = GY_ARR_TABBED, side_arr = GY_ARR_STACKED;   /* the Containers page (G2) */
 
@@ -147,7 +150,7 @@ static void guide_tile(void) {
     static const int font_px[4] = { 13, 15, 18, 22 };
     const gy_theme *t = gy_theme_get();
     gy_stats s = gy_get_stats();
-    char line[1024];
+    char line[2048];                           /* T3: the FULL key line is 1,145 bytes */
 
     gy_text_col(t->heading, "GUICy %s, kernels: %s", GUICY_VERSION, gy_isa_name());
     gy_scroll_begin("guide", 0);
@@ -252,7 +255,7 @@ static void guide_tile(void) {
     gy_text("Steps to undo: %d", gy_layout_undo_count());
     gy_row(0, NULL);
     if (gy_tree("Ini lines")) {
-        gy_tile_keys_save(line, sizeof line); gy_text_wrap(line);   /* (1024 bytes: the full key line is over 600) */
+        gy_tile_keys_save(line, sizeof line); gy_text_wrap(line);   /* (2048 bytes: the full key line is 1,145 with T3) */
         gy_view_save(line, sizeof line);      gy_text_wrap(line);
         gy_tree_end();
     }
@@ -280,6 +283,7 @@ static const char *const arr_names[4] = { "Side by side", "Top to bottom", "Tabb
 static const char *const drop_names[4] = { "Inbox", "Draft", "Outline", "Sources" };   /* the Drop zones page */
 static const char *const auto_names[4] = { "Plan", "Notes", "Search", "Output" };   /* the Auto layouts page (T2) */
 static const char *const slot_names[5] = { "Tools", "Edit", "Log", "Find", "Doc2" };   /* the Slots page (T5) */
+static const char *const ws_names[4] = { "Messages", "Writing", "Memo", "Clock" };   /* the Workspaces page (T3) */
 static int sl_gaps, sl_ffm, sl_border = 1, sl_strip = 1;
 static void page_set(int p) {                  /* every page's own tiles close, then the chosen page opens its own */
     int i;
@@ -290,7 +294,12 @@ static void page_set(int p) {                  /* every page's own tiles close, 
         gy_tile_rule("Guide", (gy_rule){ .side = GY_SIDE_LEFT, .w = 300, .lock = GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE });
         gy_tile_open("Widgets"); gy_tile_open("Text"); gy_tile_open("Canvas"); gy_tile_open("Pictures");
     }
+    if (page == PAGE_WS && p != PAGE_WS) {     /* T3: back to one workspace (the gather), the Clock unpinned */
+        gy_tile_pin("Clock", 0);
+        gy_workspaces(1);
+    }
     page = page_sel = p;
+    for (i = 0; i < 4; i++) gy_tile_close(ws_names[i]);
     for (i = 0; i < 5; i++) gy_tile_close(slot_names[i]);
     gy_tile_close("Containers");
     gy_tile_close("Layout");
@@ -359,6 +368,33 @@ static void page_slots(void) {                 /* T5: a template of named places
     gy_tile_rule("Doc2", (gy_rule){ .region = "docs", .tab_of = "Edit" });
     gy_tiles_template("H0.200({guide},H0.250({tools},<docs>V0.700({editor},{log})))");
     for (i = 0; i < 5; i++) gy_tile_open(slot_names[i]);
+}
+static void page_ws(void) {                    /* T3: three workspaces, a pinned band */
+    int i;
+    gy_workspaces(3);
+    gy_tile_rule("Clock", (gy_rule){ .side = GY_SIDE_TOP, .h = 180 });
+    gy_tile_pin("Clock", 1);
+    for (i = 0; i < 4; i++) gy_tile_open(ws_names[i]);
+}
+/* the Workspaces page's tiles: the band's Clock holds the buttons (it is on every workspace), the others a line */
+static void ws_tile(int i) {
+    const gy_theme *t = gy_theme_get();
+    gy_text_col(t->heading, "%s", ws_names[i]);
+    if (i < 3) {
+        gy_text_wrap(i == 0 ? "Each workspace is a layout of its own." : i == 1 ? "Send me to another workspace: Alt+Shift+2, or the button in the Clock." : "Pin me: Alt+Shift+P, and I show on every workspace.");
+        if (i == 0) gy_text_col(t->text_dim, "On workspace %d", gy_tile_workspace(ws_names[i]));
+        return;
+    }
+    gy_row(4, (const float[4]){ -1, -1, -1, -1 });
+    if (gy_button(gy_workspace() == 1 ? "[1]" : "1")) gy_workspace_set(1);
+    if (gy_button(gy_workspace() == 2 ? "[2]" : "2")) gy_workspace_set(2);
+    if (gy_button(gy_workspace() == 3 ? "[3]" : "3")) gy_workspace_set(3);
+    if (gy_button_accent("Back to the showcase")) page_set(0);
+    gy_row(2, (const float[2]){ -1, -1 });
+    if (gy_button("Send Writing to 2")) gy_tile_send("Writing", 2);
+    if (gy_button("Pin Memo")) gy_tile_pin("Memo", gy_tile_workspace("Memo") != 0);
+    gy_row(0, NULL);
+    gy_text_col(t->text_dim, "Alt+1..3 show a workspace, Alt+Shift+1..3 send the focused tile, Alt+Shift+P pins it to every workspace");
 }
 static const char *key_of(const char *action);
 /* the Slots page's tiles: the switches and hints in Tools, a line of text in the others */
@@ -930,7 +966,7 @@ static gy_rect win_find_r, win_note_r;
 static char win_what[64] = "needle", win_name[64] = "sunset.png";
 /* the key bound to a tile action, as gy_tile_keys_save writes it ("Alt+F3"), so the hints follow a rebinding */
 static const char *key_of(const char *action) {
-    static char line[1024], out[4][32];
+    static char line[2048], out[4][32];        /* T3: the FULL key line is 1,145 bytes */
     static int n;
     char want[40], *p, *o = out[n = (n + 1) & 3];
     int k = 0;
@@ -1080,6 +1116,7 @@ static void ui(void) {
     if (page == 8 && gy_tile("Pickers")) pickers_tile();
     if (page == 9 && gy_tile("Floats")) floats_tile();
     if (page == PAGE_SLOTS) { int i; for (i = 0; i < 5; i++) if (gy_tile(slot_names[i])) slots_tile(i); }   /* T5 */
+    if (page == PAGE_WS) { int i; for (i = 0; i < 4; i++) if (gy_tile(ws_names[i])) ws_tile(i); }   /* T3 */
     if (page == 1) {
         int i;
         if (gy_tile("Containers")) containers_tile();
@@ -1187,12 +1224,12 @@ int main(int argc, char **argv) {
         }
         for (i = 0; i < 4; i++) {
             if (i == 1 && argc >= 6 && argv[5][0] != '+') gy_tile_focus(argv[5]);   /* an optional tile to show, e.g. Pictures */
-            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t5") ? PAGE_SLOTS : !strcmp(argv[5], "+t4") ? 9 : !strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers; "+t4": Floats; "+t5": Slots */
+            if (i == 1 && argc >= 6 && argv[5][0] == '+' && strcmp(argv[5], "+g1")) page_set(!strcmp(argv[5], "+t3") ? PAGE_WS : !strcmp(argv[5], "+t5") ? PAGE_SLOTS : !strcmp(argv[5], "+t4") ? 9 : !strcmp(argv[5], "+w4") ? 8 : !strcmp(argv[5], "+t2") ? 7 : !strcmp(argv[5], "+w5") ? 6 : !strcmp(argv[5], "+t1") ? 5 : !strcmp(argv[5], "+w1") ? 4 : !strcmp(argv[5], "+w3") ? 3 : strcmp(argv[5], "+p1") ? 1 : 2);   /* "+": the Containers page; "+p1": Layout; "+w3": Inputs; "+w1": Table; "+t1": Drop zones; "+w5": Windows; "+t2": Auto layouts; "+w4": Pickers; "+t4": Floats; "+t5": Slots */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+w5")) gy_modal_open("delete");   /* the Find window and the dialog open */
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+t5")) {   /* gaps on, Find and Log closed by the close key, a dot on Doc2 (a hidden tab) */
                 static const char *const cl[2] = { "Find", "Log" };
                 int c2, ck = 0;
-                char kl[1024];
+                char kl[2048];                 /* T3: the FULL key line is 1,145 bytes */
                 const char *q;
                 sl_gaps = 1; gy_tiles_gaps(6, 10);
                 if (gy_tile_keys_save(kl, sizeof kl) && (q = strstr(kl, ";close=")) != NULL) { char one[48]; int j = 0; q += 7; while (q[j] && q[j] != ';' && j < 47) { one[j] = q[j]; j++; } one[j] = 0; ck = gy_key_parse(one); }
@@ -1208,6 +1245,11 @@ int main(int argc, char **argv) {
                 }
                 gy_tile_focus("Edit");
                 gy_tile_attention("Doc2", 1);
+            }
+            if (i == 2 && argc >= 6 && !strcmp(argv[5], "+t3")) {   /* Writing sent to 2, workspace 2 shown, the note gone */
+                gy_input_time(100000);
+                gy_tile_send("Writing", 2); gy_workspace_set(2); gy_tile_focus("Writing");
+                gy_input_time(103000);
             }
             if (i == 2 && argc >= 6 && !strcmp(argv[5], "+t4")) {   /* Text floating, Canvas shown from the scratchpad, Pictures folded left */
                 gy_tile_place("Text", GY_PLACE_FLOAT); gy_tile_float_set("Text", (gy_rect){ 880, 470, 620, 440 }); gy_tile_place("Pictures", GY_PLACE_TREE); fold_pictures(); gy_tile_place("Canvas", GY_PLACE_SCRATCH);

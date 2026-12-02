@@ -424,6 +424,51 @@ fn t5_tiles() {
     println!("template, slot and region rules, options, gaps, attention, closed, reopen: {line}");
 }
 
+#[cfg(feature = "tiling_full")]
+#[test]
+fn t3_workspaces() {
+    let _l = lock();
+    let mut g = off(600, 400);
+    g.workspaces(3);
+    let names = ["Main", "Log", "Help"];
+    for _ in 0..3 {
+        g.draw(|ui| {
+            for n in names {
+                if ui.tile(n) {
+                    ui.text(n);
+                }
+            }
+        });
+    }
+    g.tile_pin("Help", true);
+    let r = g.draw(|ui| {
+        let w1 = ui.workspace();
+        let sent = ui.tile_send("Log", 2);
+        let (lw, hw) = (ui.tile_workspace("Log"), ui.tile_workspace("Help"));
+        let set = ui.workspace_set(2) && ui.workspace() == 2;
+        let past = ui.workspace_set(4);
+        let nobody = ui.tile_workspace("Nobody");
+        (w1, sent, lw, hw, set, past, nobody)
+    });
+    assert_eq!(r, Some((1, true, 2, 0, true, false, -1)), "workspace, send, where, the pin, the switch, past n, unknown");
+    for _ in 0..2 {
+        g.draw(|ui| {
+            for n in names {
+                if ui.tile(n) {
+                    ui.text(n);
+                }
+            }
+        });
+    }
+    let line = g.tiles_save().expect("a layout line");
+    let mut c = vec![0u8; sys::GY_TILES_LINE as usize];
+    let n = unsafe { sys::gy_tiles_save(c.as_mut_ptr() as *mut std::os::raw::c_char, c.len() as i32) };
+    let cl = unsafe { std::ffi::CStr::from_ptr(c.as_ptr() as *const std::os::raw::c_char) }.to_str().unwrap().to_string();
+    assert!(n == 1 && line.len() >= cl.len() && line == cl, "the crate's line {line} and C's {cl}");
+    assert!(line.starts_with("gy2:v1:W2;P"), "{line}");
+    println!("workspaces 3, a send, a pin, a switch: {line}");
+}
+
 #[test]
 fn label_trait() {
     fn takes<L: Label + ?Sized>(_: &L) {}

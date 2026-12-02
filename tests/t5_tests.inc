@@ -870,7 +870,7 @@ static int t_t5_focus_border(void) {
 
 /* --- t5_keys ----------------------------------------------------------------------------------------- */
 static int t_t5_keys(void) {
-    char line[1024];
+    char line[2048];                           /* T3: the FULL key line is 1,145 bytes */
     int i, j, dup = 0, ownk;
     if (!t5_open()) return 0;
     CHECK(gy__c.tkeys[GY__TA_ATTENTION] == GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'A') && gy__c.tkeys[GY__TA_REOPEN] == GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'W'), "the defaults");

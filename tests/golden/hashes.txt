@@ -182,3 +182,10 @@ t5_last_tmpl 1644439c3931edc6
 t5_gaps 45c5ab9d83829e44
 t5_gaps_150 7673554f16af5fb3
 t5_focus_border 8320bd1945c368ef
+t3_empty_card fe9acac4293cd606
+t3_empty_card_band f9c40cc573fe1005
+t3_note 796e88dbdecbda06
+t3_band_right 80d8539b006691bd
+t3_band_left a5aa7ee76683d47e
+t3_band_top 7de7a9fa4c5765da
+t3_band_125 6db90e383f7b15cf

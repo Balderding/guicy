@@ -3199,3 +3199,141 @@ constants are regenerated (57,344 / 40,960).
 default build's two `GY__LINE_MAX` sim lines (+8,192) and the two context fields; FULL's undo ring at the new
 cap (17 lines: +104,448) and its sim lines (+12,288). The work area itself is not static: it is committed on the
 first load or undo step.
+
+### The fuzz round trip (Master Control, a separate commit after S0)
+
+Every tile fuzzer (l1, g2 load and lock, t1, t1f, t2 locked, full, w5 lock, t4 load and lock, t5 lock; T3's
+line fuzz and fuzz) calls `fz_at(step)` before each step: on a copy of the context (put back after, so the walk
+is the one it was) it saves A, loads A, saves B, loads B, saves C. B == C always (a loaded line is a fixed point);
+A == B unless a tile holds a code lock that re-places it (MOVE, SIZE, TABS, SPLIT) or a template region, whose
+first reload the loader is allowed to change (its lock rule). `--long`: every step; quick: every 10th
+(`FZ_EVERY_QUICK`), about 0.3 ms a check. `gytest --seed N` starts every fuzzer from N; a fuzz FAIL names the
+fuzzer, its seed, its step and the command that replays it. The first version compared A == B with locked tiles
+too and failed in 8 fuzzers on the loader's documented re-place (a SIZE-locked Side's container share), not on a
+bug; with the rule above the quick and `--long` runs found no bug (KNOWN_FAIL stays empty).
+
+### What T3 built (plans/t3.md revision 11)
+
+- **State** (`gy__c`, FULL): `nws`, `ws`, `wroot[9]`, `wfocus[9]`, `wzoom[9]`, `proot`, `pside`, `pshare`,
+  `tws[64]`, `ltarget[64]`, the visit fields (`vis`, `vis_root`, `vis_focus`, `vis_zoom`, `vis_proot`, `vis_bad`,
+  and `vis_ftree` for T4's `tfocus_tree`), `wsplace`. `gy__tile` gets `cpin` from its spare bytes;
+  `gy__ovl` gets `ws` (a tile slot's home) after `ord`. The carry: `ws, nws, proot, pside, wspare; pshare`.
+- **Trees.** The shown workspace is `troot`, so every function reading `troot`, `tfocus` and `tzoom` works on it
+  unchanged; hidden trees wait in `wroot[]` with zero rects; the band is `proot`. Visits (`gy__ws_visit` /
+  `gy__ws_back`) make one tree live for an insert or a remove and never nest (check 40). `gy__tn_root_slot` and
+  `gy__in_tree` know every root; `gy__tn_shown` ends with `gy__ws_root_shown`. `tws[]` is rebuilt with the
+  tleaf index.
+- **The band.** `gy__band_rects` splits `gy__tile_full()` (main's `gy__tile_area` body) with the two-child
+  arithmetic, fixed sizes through `gy__bkfix`; FULL's `gy__tile_area` is the rest (or the band in a band visit);
+  `gy__tlayout_all` lays both out; the fit's need is `gy__tneed_all`. The band divider is one turn of the divider
+  loop (its undo sentinel `udiv_n == GY__TNODES`, ended first in `gy__udiv_end`); Alt+= / Alt+- on a root leaf
+  move `pshare` (`gy__band_grow`).
+- **Moves.** `gy__ws_move` snapshots (the work area's SNAP part), removes, inserts on the chosen tree only, and
+  puts everything back when the target has no room. Sends, pins, `gy_tile_send`, `gy_tile_pin`, the gathers and
+  the loader's lock block all go through it or through `gy__ws_insert`. `gy__tile_place` is the only placement
+  that follows a `tab_of` across trees. The cross gate (`gy__may_cross_q`, `_stacks_q`) is in T1's drop gate, its
+  swap gate and the swap keys.
+- **Keys.** 19 actions at the end of the FULL block; `gy__ws_keys` runs after the focus return and before the
+  empty-tree guard; `gy__ta_live` skips keys that are not live in every loop that takes or eats tile keys and in
+  both clash loops; `gy__ovl_keys` leaves the switch keys to the tiles and eats a live send or pin.
+- **The line.** The plain body while only workspace 1 holds tiles, is shown, nothing is pinned and every tile
+  slot is at home there; else `W<k>[;P<side><share>:<band>](;<d>:<tree>)*`, then T5's `!`, T4's parts (a home
+  mark `w<d>` or `wP` in the W form), then `;u=` over the band, the trees in digit order, the tile slots. The
+  reader parses the W form in both passes, refuses a slot or tag outside workspace 1's tree, gathers trees past
+  `nws`, runs T3's lock block (code locks only: a code pin to the band, code MOVE to its tree before the load,
+  SIZE/TABS/SPLIT to the line's tree; a left-out code-MOVE tile placed now or, not drawn yet, by `ltarget` on its
+  first frame), then shows the line's workspace.
+- **Checks 40-49** in `gy__ws_check`, after main's 15-17 and before `gy__t5_check`; check 34 reads workspace 1's
+  tree. T4: a plain float belongs to its home (`gy__ovl_here`), a scratchpad or AUTO tile to every workspace; a
+  float homed on the band lowers in a band visit; your pin never floats.
+
+### Size (`guicy.o`, clang -O2, text + data, 1,000-byte kB)
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| S0 (a41a5bf), default | 423,009 | 31,432 | **454.4** | 489,208 |
+| T3, default | 423,009 | 31,432 | **454.4** (byte-equal, `build.cmd t3cmp`) | 489,208 |
+| S0, GUICY_TILING_FULL | 467,537 | 34,488 | **502.0** | 1,522,440 |
+| T3, GUICY_TILING_FULL | 498,481 | 36,484 | **535.0** | 1,522,984 |
+| S0, GUICY_GPU | 449,137 | 78,968 | **528.1** | 496,000 |
+| T3, GUICY_GPU | 449,137 | 78,968 | **528.1** (byte-equal) | 496,000 |
+| S0, GUICY_NO_OVERLAY | 360,081 | 28,256 | **388.3** | 434,504 |
+| T3, GUICY_NO_OVERLAY | 360,081 | 28,256 | **388.3** (byte-equal) | 434,504 |
+| S0, NO_OVERLAY + FULL | 400,561 | 31,160 | **431.7** | 1,189,208 |
+| T3, NO_OVERLAY + FULL | 421,953 | 33,116 | **455.1** | 1,189,592 |
+
+**+33.0 kB FULL** against R11.7's estimate of about +23.5 (17.5-30.5); +23.3 NO_OVERLAY + FULL; 0 in the other
+builds. No cap. By symbol (`-ffunction-sections` FULL builds of S0's and T3's header, text by where the code
+landed; inlining moves bytes between functions):
+
+| part | R11.7 estimate kB | built kB |
+|---|---|---|
+| **drawing**: the band divider and the empty card inlined into `gy__tile_chrome` (+7.4), the chrome's second hider pass and early returns, the float filter | 3.0 (2-5) | **7.7** |
+| **save/load**: the W form's reader (`gy__ws_parse`, `gy__ws_notmpl`) and writer (`gy__ws_tsave` in `gy__tline`, `gy__ws_wform`), the loader's T3 parts (+3.1: the gather, the lock block's targets, the view), the home marks | 5.5 (4-7) | **4.9** |
+| **moves**: visit and back, insert, remove, move, the snapshot (take and put inline the copies), place, replace, switch, the user's send and pin, the cross gate, the gather, the drag end, the lower's band visit | 6.5 (5-8) | **11.3** |
+| **layout and checks**: the band rects, the tile area and full area, the need, root slots and roots, the shown and in-tree terms, checks 40-49 | 4.0 (3-5) | **3.1** |
+| **API and keys**: the six calls, `gy__ws_keys`, the live skips, the band gate and grow | 3.0 (2.5-3.5) | **4.0** |
+| **data**: key names and defaults, notes, error strings | 1.5 (1-2) | **1.1** |
+| unwind tables (.pdata/.xdata) and small moves elsewhere | | 0.7 |
+
+Drawing and moves are where the estimate was low, as with T4 and T5: the divider turn and the card are a full
+widget's code inlined into the chrome, and every move path inlines two 35 kB-struct copies' loops and the
+visit/back pair. `sizeof gy__c` FULL +544 bytes (T3's state) and the work area grows by the SNAP part (its own
+`tn[]` and `tl[]` copies): **213,824** bytes in FULL, committed on first use (`t_s0_stack`).
+
+### Caps and the line (R11.4)
+
+`GY__LW_T3` = 102 (FULL; 38 with NO_OVERLAY), not multiplied by the workspace count: `GY__LINE_WORST` FULL 49,777
+(NO_OVERLAY + FULL 36,017), caps 57,344 / 40,960 (S0), headroom 15.2 % / 13.7 %. `t3_line_worst`: 64 tiles of
+63 control-byte names over nine workspaces and the band with a user lock on all: 34,453 bytes, save, load, save
+byte-equal; the same tiles gathered into one tree save 34,496, so T3's framing costs fewer bytes than the
+containers it saves (the W form over the plain line: -43 here, the term bounds +102).
+
+### Goldens (each picture looked at before its line was written; 7 new lines in each file, no old line changed)
+
+| test | what the picture shows |
+|---|---|
+| `t3_empty_card` | 900 x 500, workspace 3 empty: one panel card over the whole tile area, "Workspace 3 is empty" centred in the dim text colour, no focus outline |
+| `t3_empty_card_band` | the same card in the rest above a BOTTOM band (Log pinned): Log's card with its title, label and button across the bottom quarter, focused (green outline). The first picture had no outline: a load onto an empty workspace beside a band dropped the focus in T4's `gy__t4_load_end` (`troot < 0`: -1); gytest_full_noovl's differing hash showed it, and the fix keeps the band's leaf (FULL: `troot < 0 && proot < 0`), so the line was written again from the fixed picture |
+| `t3_note` | empty workspace 2 with the "Workspace 2" note box at the top centre (tip background, green accent border) |
+| `t3_band_right` | Tool pinned RIGHT (its nearest side): a full-height band of a quarter of the width with Tool focused (green outline); Log (a TOP rule tile) across the top of the rest, Side and Help stacked under it on the left, Main beside them |
+| `t3_band_left` | a LEFT code pin of 200 DIPs ("Pinned", 200 px), Main (focused) and Log side by side in the rest |
+| `t3_band_top` | a TOP code pin of 200 DIPs across the top, Main (focused) and Log under it |
+| `t3_band_125` | 1600 x 900 at 125 %: the SIZE-locked LEFT pin 250 px wide with its padlock, Main and Log in the rest |
+
+The old theme's pictures were looked at too (the same layouts in the 11-23 colours). The demo's `+t3` shot
+(1540 x 950): the Clock band across the top with the buttons 1, [2], 3, Back to the showcase, Send Writing to 2,
+Pin Memo and the key hint; Writing (focused) fills workspace 2.
+
+### Tests (tests/t3_tests.inc, gytest_full; the S0 rows in both builds)
+
+48 rows plus `w_t3_idle` (`--half2`): the plain line kept, old and G2 lines, switching (pictures equal over five
+round trips, hidden rects zero), per-workspace drawing, the empty card, the note's 2 s, sends (one tile, one tab,
+tab_of never overriding the target), roots closed and opened, pins (the nearest side, a rule side, two pins
+split the band), every band side at 100 % and 125 % by 2.4's expressions exactly, SIZE pins at every factor, the
+band divider (the press frame opens its step, keys refused while held, the edge at the mouse, one undo step, the
+keys, the layout lock, the stop), code pins final (key, send, drop, code send, line; one workspace refuses a drop
+into the band), the lock table against send, pin and switch, drags refuse with one message, new tiles' landing
+and tab_of across trees, the code calls, unseen loaded tiles, the gather (both paths equal), the line round trip
+(pictures equal), fewer workspaces, hostile lines, the line fuzz, MOVE / SIZE / left-out / not-drawn-yet tiles
+in a line, the worst line, the reset and its undo, the key line and rebinds, owned keys, two keys in one frame
+(both orders), unique defaults, dead keys, focus and zoom, dirty-exact and idle, undo, user locks over every
+root, the only band tile dropped out, floats per workspace, the template on workspace 1, and the T3 fuzz (seeded,
+`fz_at` round trips). `s0_nest` also moves a tile between workspaces inside its one frame and re-enters the SNAP
+part.
+
+### Proofs
+
+- `build.cmd t3cmp a41a5bf`: the default, NO_OVERLAY and GPU objects (clang, no object timestamp) and the
+  default object (MinGW gcc) are byte-equal to S0's. gcc showed one thing clang did not: a folded `&& 1` (or an
+  extra enumerator) still renumbers gcc's internal `CSWTCH.N` tables, so 2.3's folded macros became macros that
+  leave no token at all in the default build (`GY__AND_ONROOT`, `GY__AND_LIVE`, `GY__UWRAP_AND`, ...), and
+  `GY__K_BAND` is a FULL-only enumerator.
+- The greps (R11.3): `gy__tlayout(gy__c.troot` is left only in `gy__tlayout_all`'s body and the default macro (37
+  sites replaced, plus the template build); every `gy__tile_remove` caller outside the tree code is `gy__ws_remove`
+  in FULL (`gy_tile_close`, `gy__user_close`, `gy__uundo`'s app-closed tile, `gy_end`'s unseen drop, the lock
+  block; `gy_tile_rule` uses `gy__ws_replace`); `gy__tile_insert` is called in FULL only by `gy__tile_place`,
+  `gy__ws_insert`, `gy__ws_replace` (a tile in a slot), T4's lower step (d) and the lock block's T4 tiles; the
+  three `gy__first_vis(gy__c.troot)` focus fallbacks (`gy__tree_leaf`, `gy__tfocus_off`, `gy__tft_sync`) are
+  `gy__ws_first()`, the other five are a tree's own first leaf; no `udiv_n` read indexes `tn[]` with the band
+  sentinel (`gy__udiv_end` returns first).

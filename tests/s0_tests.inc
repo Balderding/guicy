@@ -171,6 +171,7 @@ static int s0_reenter(int part, const char *what) {   /* hold the part, then use
 #ifdef GUICY_TILING_FULL
     else if (part == GY__TW_UUNDO) r = gy_layout_undo();   /* refused: the ring and the layout untouched */
     else if (part == GY__TW_UEND) { (void)gy_tile_user_lock(S0W[4], 0); r = gy_layout_undo_count() != 0; same = 0; }   /* the step applies, the ring clears */
+    else if (part == GY__TW_SNAP) r = gy_tile_send(S0W[22], 3);   /* T3: refused, nothing moved */
 #endif
     gy__twork_done(part);
     gy_tiles_save(S0B, sizeof S0B);
@@ -202,6 +203,10 @@ static int t_s0_nest(void) {
     CHECK(gy_tile_user_lock(S0W[2], 0) && s0_free(), "in the frame: a user step, busy %x", gy__c.twork_busy);
     CHECK(gy_layout_undo() && s0_free(), "in the frame: the undo (%s), busy %x", gy__c.lock_msg, gy__c.twork_busy); n++;
 #endif
+#ifdef GUICY_TILING_FULL
+    gy_workspaces(3);                          /* T3: a move takes the SNAP part */
+    CHECK(gy_tile_send(S0W[21], 2) && gy_tile_workspace(S0W[21]) == 2 && s0_free(), "in the frame: the T3 move (%s), busy %x", gy_last_error(), gy__c.twork_busy); n++;
+#endif
 #ifndef GUICY_NO_OVERLAY
     CHECK(gy_tile_place(S0W[20], GY_PLACE_FLOAT) && s0_free(), "in the frame: the lift (%s), busy %x", gy__c.lock_msg, gy__c.twork_busy); n++;
 #endif
@@ -213,6 +218,7 @@ static int t_s0_nest(void) {
 #ifdef GUICY_TILING_FULL
     if (!s0_reenter(GY__TW_UUNDO, "undo")) return 0;
     if (!s0_reenter(GY__TW_UEND, "undo step")) return 0;
+    if (!s0_reenter(GY__TW_SNAP, "workspace move")) return 0;
 #endif
     CHECK(s0_free(), "after the re-entries: busy %x", gy__c.twork_busy);
     LOG("%d uses in one frame, every part free between them; re-entry refused loudly (NULL, gy_last_error, the test counter), the line unchanged; ", n);

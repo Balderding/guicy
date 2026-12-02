@@ -180,3 +180,10 @@ t5_last_tmpl 8940d0ec3c2cc400
 t5_gaps f57663a693e97a92
 t5_gaps_150 69e43a821742c8a3
 t5_focus_border fe74afeb870cc473
+t3_empty_card 2b278b85a2e8256b
+t3_empty_card_band 662d68ebff368520
+t3_note 5d8326d7d427c168
+t3_band_right cdff902e4a6e7381
+t3_band_left c9925eaecae6785d
+t3_band_top 7601eb4b2c14bec9
+t3_band_125 685190c235ce909e

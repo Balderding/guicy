@@ -228,6 +228,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "r1_tests.inc"
 #include "t5_tests.inc"
 #include "s0_tests.inc"
+#include "t3_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -631,6 +632,58 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #endif
     { "s0_stack", t_s0_stack, 1 },            /* T3's S0 (plans/t3.md R11.5): the tile work area off the stack */
     { "s0_nest", t_s0_nest, 1 },
+#ifdef GUICY_TILING_FULL                       /* T3 (plans/t3.md 4, R.15): workspaces */
+    { "t3_off_default", t_t3_off_default, 1 },
+    { "t3_line_g2_equal", t_t3_line_g2_equal, 1 },
+    { "t3_old_layouts", t_t3_old_layouts, 1 },
+    { "t3_switch_same", t_t3_switch_same, 1 },
+    { "t3_switch_counts", t_t3_switch_counts, 1 },
+    { "t3_empty_card", t_t3_empty_card, 0 },
+    { "t3_empty_card_band", t_t3_empty_card_band, 0 },
+    { "t3_note", t_t3_note, 0 },
+    { "t3_send", t_t3_send, 1 },
+    { "t3_send_tab", t_t3_send_tab, 1 },
+    { "t3_close_root", t_t3_close_root, 1 },
+    { "t3_band_right", t_t3_band_right, 0 },
+    { "t3_pin_band", t_t3_pin_band, 1 },
+    { "t3_pin_two", t_t3_pin_two, 1 },
+    { "t3_band_sides", t_t3_band_sides, 1 },
+    { "t3_band_left", t_t3_band_left, 0 },
+    { "t3_band_top", t_t3_band_top, 0 },
+    { "t3_band_125", t_t3_band_125, 0 },
+    { "t3_band_divider", t_t3_band_divider, 1 },
+    { "t3_code_pin_final", t_t3_code_pin_final, 1 },
+    { "t3_locks", t_t3_locks, 1 },
+    { "t3_drag_refuse", t_t3_drag_refuse, 1 },
+    { "t3_new_tile_lands", t_t3_new_tile_lands, 1 },
+    { "t3_code_api", t_t3_code_api, 1 },
+    { "t3_load_unseen", t_t3_load_unseen, 1 },
+    { "t3_shrink", t_t3_shrink, 1 },
+    { "t3_line_roundtrip", t_t3_line_roundtrip, 1 },
+    { "t3_line_fewer", t_t3_line_fewer, 1 },
+    { "t3_line_hostile", t_t3_line_hostile, 1 },
+    { "t3_line_fuzz", t_t3_line_fuzz, 1 },
+    { "t3_line_locks", t_t3_line_locks, 1 },
+    { "t3_line_worst", t_t3_line_worst, 1 },
+    { "t3_reset", t_t3_reset, 1 },
+    { "t3_keys_line", t_t3_keys_line, 1 },
+    { "t3_keys_owned", t_t3_keys_owned, 1 },
+    { "t3_keys_two", t_t3_keys_two, 1 },
+    { "t3_keys_unique", t_t3_keys_unique, 1 },
+    { "t3_keys_dead", t_t3_keys_dead, 1 },
+    { "t3_focus_keys", t_t3_focus_keys, 1 },
+    { "t3_zoom", t_t3_zoom, 1 },
+    { "t3_dirty_exact", t_t3_dirty_exact, 1 },
+    { "t3_idle", t_t3_idle, 1 },
+    { "t3_undo", t_t3_undo, 1 },
+    { "t3_ulock_roots", t_t3_ulock_roots, 1 },
+    { "t3_unplace_band", t_t3_unplace_band, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "t3_floats", t_t3_floats, 1 },
+#endif
+    { "t3_slots", t_t3_slots, 1 },
+    { "t3_fuzz", t_t3_fuzz, 1 },
+#endif
     { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
     { "w4_color_math", t_w4_color_math, 1 },
     { "w4_color_open", t_w4_color_open, 0 },
@@ -749,6 +802,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_g1_remote", t_w_g1_remote, 1 },
 #endif
     { "w_t5_idle", t_w_t5_idle, 1 },          /* T5: a dot, the closed strip, gaps and FFM, 5 s at rest (--half2) */
+#ifdef GUICY_TILING_FULL
+    { "w_t3_idle", t_w_t3_idle, 1 },          /* T3: a posted Alt+2, then 5 s at rest (--half2) */
+#endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that

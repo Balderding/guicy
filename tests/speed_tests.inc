@@ -1091,6 +1091,7 @@ static int t_speed_carry_fields(void) {
 #ifdef GUICY_TILING_FULL
     sum += 6 * sizeof(int) + sizeof(gy__ir);   /* full: user_lock_ok, uring_n, udrop, umenu, umact, uspare; umenu_r (T5: lock_msg is 128 in both) */
     sum += 4 * sizeof(int) + sizeof(gy__ir);   /* T1 full: presel_leaf, presel_side, rdrag_c, dmenu; presel_r */
+    sum += 5 * sizeof(int) + sizeof(float);    /* T3: ws, nws, proot, pside, wspare; pshare */
 #endif
     CHECK(sizeof(gy__carry) == sum, "gy__carry is %d bytes, its members %d: a hole or a field not in this sum (add it here and to gy__carry_take)", (int)sizeof(gy__carry), (int)sum);
     sum = 9 * sizeof(int) + sizeof(float) + 3 * sizeof(int) + GY__TABS * sizeof(int) + 2 * sizeof(gy__ir);   /* G2's node */
@@ -1147,6 +1148,11 @@ static int t_speed_carry_fields(void) {
     v = gy__c.presel_leaf; CF("presel_leaf", gy__c.presel_leaf = v + 1, gy__c.presel_leaf = v);
     r0 = gy__c.presel_r; CF("presel_r", gy__c.presel_r.w++, gy__c.presel_r = r0);
     v = gy__c.dmenu; CF("dmenu", gy__c.dmenu = v + 1, gy__c.dmenu = v);
+    v = gy__c.ws; CF("ws", gy__c.ws = v + 1, gy__c.ws = v);   /* T3: the band and the shown workspace */
+    v = gy__c.nws; CF("nws", gy__c.nws = v + 1, gy__c.nws = v);
+    v = gy__c.proot; CF("proot", gy__c.proot = v + 1, gy__c.proot = v);
+    v = gy__c.pside; CF("pside", gy__c.pside = v + 1, gy__c.pside = v);
+    {   float ps = gy__c.pshare; CF("pshare", gy__c.pshare = ps + 0.05f, gy__c.pshare = ps); }
 #endif
 #ifndef GUICY_NO_OVERLAY
     v = gy__c.ofocus; CF("ofocus", gy__c.ofocus = v + 1, gy__c.ofocus = v);
