@@ -8237,8 +8237,12 @@ GY__SMALL static void gy__tile_clash_check(void) {
             gy__set_error("F10 and the Alt key are both the app's own keys; F10 still opens the menu bar, so the menus can be reached by keys.", NULL);
         if (appo) gy__set_error("The Apps key is one of the app's own keys, so it does not open the right-click menus (Shift+F10 still does).", NULL);
         if (sf10o) gy__set_error("Shift+F10 is one of the app's own keys, so it does not open the right-click menus.", NULL);
-        for (a = 0; a < GY__TA_COUNT; a++)     /* step 2: a tile key on a live menu letter is the user's own (no default is a
+        for (a = 0; a < GY__TA_COUNT; a++) {   /* step 2: a tile key on a live menu letter is the user's own (no default is a
                                                   plain Alt+letter): the letter wins, with the banner */
+#ifdef GUICY_TILING_FULL
+            if (a == GY__TA_LOCK && !gy__c.user_lock_ok) continue;   /* as the loops above and below: then the app's key */
+            if (!gy__ta_live(a)) continue;     /* T3: a workspace key that is not live is the app's (gy_workspaces reruns this) */
+#endif
             for (i = 0; i < B->tops_prev && i < GY__MENU_TOPS && gy__c.tkeys[a]; i++)
                 if (B->keys[i] && !(B->off >> i & 1) && gy__c.tkeys[a] == B->keys[i]) {
                     gy__fmt(msg, sizeof msg, "The tile key for %s (Alt+%c) is the %s menu's letter, so it is off. Give it another key in the ini.",
@@ -8247,6 +8251,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
                     gy__set_error(msg, NULL);
                     gy_error(msg);
                 }
+        }
     }
     for (a = 0; a < GY__TA_COUNT; a++) {       /* T5 (1.6): two tile actions on one key (key and modifiers): the later one is off */
 #ifdef GUICY_TILING_FULL
