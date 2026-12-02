@@ -1122,7 +1122,7 @@ static int t_t4_line_worst(void) {
 
 /* --- t4_load_fuzz: the loader never crashes or half-applies ---------------------------------------- */
 static int t_t4_load_fuzz(void) {
-    unsigned rng = 0x7A41u;
+    unsigned rng = fz_begin("t4_load_fuzz", 0x7A41u);
     int i, n, bad = 0, loaded = 0;
     char *src;
     if (!t4_open_ex(1540, 950, "Picker;Preview;A;B;C;D;E;F;G;H", t4_rich())) return 0;
@@ -1131,6 +1131,7 @@ static int t_t4_load_fuzz(void) {
     for (i = 0; i < n; i++) {
         int len = (int)strlen(src), k, m;
         char l[1024];
+        FZ_AT(i);
         rng = rng * 1103515245u + 12345u;
         m = (int)(rng >> 16) % 4;
         strcpy(l, src);
@@ -1254,10 +1255,12 @@ static int t_t4_lock_fuzz(void) {
     gy_tiles_reset(); w5_frames(3);
     fn0 = gy__tpath(t4_t("Fixed"), fp0);
     (void)fixpath;
-    lf_rng = 0x7A4F5u;
+    lf_rng = fz_begin("t4_lock_fuzz", 0x7A4F5u);
     for (i = 0; i < n; i++) {
-        unsigned r = lf_rand() % 100;
+        unsigned r;
         int pl[8], k, user = 1, lift = 0;
+        FZ_AT(i);
+        r = lf_rand() % 100;
         for (k = 0; k < 8; k++) pl[k] = gy_tile_place_get(nm[k]);
         if (r < 30) { mx = gy__clampi(mx + (int)(lf_rand() % 121) - 60, -20, 1560); my = gy__clampi(my + (int)(lf_rand() % 121) - 60, -20, 970); gy_input_mouse(mx, my); }
         else if (r < 36) {                     /* a float's title, a grip, a strip entry */

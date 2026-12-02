@@ -12,7 +12,10 @@
                          against the same goldens; the t5 rows set their options themselves
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
      gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
-                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
+                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time.
+                         Every tile fuzzer checks save, load, save after each step with --long, after every 10th quick
+     gytest --seed N     every fuzzer starts from seed N (decimal or 0x hex); a fuzz FAIL line names the fuzzer, its
+                         seed and its step, and the exact command that replays it
      gytest NAME...      run only the named tests
      gytest_gpu (built with GUICY_GPU): every existing test runs on the CPU renderer (GY_RENDER_CPU) against
                          the same goldens, plus the g1_* rows; and
@@ -37,6 +40,62 @@ static int g_long;                             /* --long: the slow rows' whole e
 static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
 static char g_root[MAX_PATH];                  /* the repo folder: the parent of the exe's build\ */
+
+/* --- the tile fuzzers (Master Control, 2026-12-01): --seed N starts every fuzzer from N (a fuzzer with several
+   runs from N, N + 1, ...); each fuzzer checks that save, load, save is byte-equal after every step under --long
+   and after every FZ_EVERY_QUICK-th step in the quick run; a failure names the fuzzer, its seed and its step, so
+   "gytest_full --long --seed N NAME" replays it. The check runs on a copy: the context is put back afterwards,
+   so the walk itself goes on exactly as without it (a drag held, the undo ring, the zoom, the panels' state).
+   What it checks: the line A saved now loads, and the line B saved after that load loads again to B (a loaded
+   line is a fixed point). And A == B itself unless a tile holds a code lock that re-places it (MOVE, SIZE,
+   TABS, SPLIT) or a template region: the loader never takes such a tile's place from a line (g2.md 2.5, its
+   lock rule), so its place and its container's share are made again by its rule on the first load */
+#define FZ_EVERY_QUICK 10
+static int g_seed_on;                          /* --seed N given */
+static unsigned g_seed;
+static const char *g_fz_name;                  /* the fuzzer running (NULL: none) and where it is, for its FAIL line */
+static unsigned g_fz_seed;
+static int g_fz_step, g_fz_checks;
+static unsigned fz_begin(const char *name, unsigned def) {   /* the seed to start from: --seed N, else the fuzzer's own */
+    g_fz_name = name; g_fz_seed = g_seed_on ? g_seed : def; g_fz_step = -1; g_fz_checks = 0;
+    return g_fz_seed;
+}
+static char fz_a[GY__LINE_MAX + 2], fz_b[GY__LINE_MAX + 2], fz_c[GY__LINE_MAX + 2];
+static unsigned char fz_ctx[sizeof gy__c];
+static int fz_replaced(void) {                 /* a tile the loader places again by its rule (its code lock or region) */
+    int t;
+    for (t = 0; t < gy__c.ntl; t++)
+        if (gy__tile_leaf(t) >= 0 && ((gy__c.tl[t].lock & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_TABS | GY_LOCK_SPLIT)) || gy__t_reg(t))) return 1;
+    return 0;
+}
+static void fz_diff(char *why, int cap, const char *what, const char *a, const char *b) {
+    int k = 0;
+    while (a[k] && a[k] == b[k]) k++;
+    snprintf(why, (size_t)cap, "%s differ at byte %d of %d: ...%.60s... then ...%.60s...", what, k, (int)strlen(a), a + (k > 20 ? k - 20 : 0), b + (k > 20 ? k - 20 : 0));
+}
+/* the state before step `step` (that is, after step - 1): save, load, save byte-equal; 0 with the log when not */
+static int fz_at(int step) {
+    int ok = 1, re;
+    char why[300];
+    g_fz_step = step;
+    if (step <= 0 || (!g_long && step % FZ_EVERY_QUICK)) return 1;
+    g_fz_checks++;
+    if (!gy__c.ready) return 1;
+    if (!gy_tiles_save(fz_a, (int)sizeof fz_a)) { snprintf(why, sizeof why, "the save failed: %s", gy_last_error()); ok = 0; }
+    if (ok && !fz_a[0]) return 1;              /* no layout */
+    re = fz_replaced();
+    memcpy(fz_ctx, &gy__c, sizeof gy__c);
+    if (ok && !gy_tiles_load(fz_a)) { snprintf(why, sizeof why, "its own saved line was refused: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_save(fz_b, (int)sizeof fz_b)) { snprintf(why, sizeof why, "the save after the load failed: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_load(fz_b)) { snprintf(why, sizeof why, "the line saved after a load was refused: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_save(fz_c, (int)sizeof fz_c)) { snprintf(why, sizeof why, "the second save after a load failed: %s", gy_last_error()); ok = 0; }
+    memcpy(&gy__c, fz_ctx, sizeof gy__c);
+    if (ok && !re && strcmp(fz_a, fz_b)) { fz_diff(why, (int)sizeof why, "save, load, save", fz_a, fz_b); ok = 0; }
+    else if (ok && strcmp(fz_b, fz_c)) { fz_diff(why, (int)sizeof why, "a loaded line is not a fixed point: load, save, load, save", fz_b, fz_c); ok = 0; }
+    if (!ok) snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "%s seed 0x%x step %d: %s; ", g_fz_name ? g_fz_name : "fuzz", g_fz_seed, step - 1, why);
+    return ok;
+}
+#define FZ_AT(i) do { if (!fz_at(i)) return 0; } while (0)
 
 static int frame_open(int w, int h) {
     if (!gy_offscreen(w, h)) return 0;
@@ -795,6 +854,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--no-strip")) no_strip = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else if (!strcmp(argv[a], "--long")) g_long = 1;
+        else if (!strcmp(argv[a], "--seed") && a + 1 < argc) { g_seed_on = 1; g_seed = (unsigned)strtoul(argv[++a], NULL, 0); }
         else if (!strcmp(argv[a], "--half1")) half = 1;
         else if (!strcmp(argv[a], "--half2")) half = 2;
         else if (!strcmp(argv[a], "--gpu") || !strcmp(argv[a], "--warp")) {}
@@ -904,6 +964,7 @@ int main(int argc, char **argv) {
             printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
+        g_fz_name = NULL;
         gy__test_twork_nest = 0;
         gy__test_more_count = 0;
         gy__test_strip_count = gy__test_reopen_count = 0;
@@ -924,6 +985,8 @@ int main(int argc, char **argv) {
             gy_shutdown();
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
+        if (ok && g_fz_name)                   /* a fuzzer: its seed and how many round trips it checked (the last kernel's run) */
+            snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "[seed 0x%x, %d save-load-save checks, every %d step(s)] ", g_fz_seed, g_fz_checks, g_long ? 1 : FZ_EVERY_QUICK);
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
         if (scounts) { fprintf(scounts, "%s %d %d\n", TESTS[i].name, gy__test_strip_count, gy__test_reopen_count); fflush(scounts); }
         snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
@@ -932,7 +995,12 @@ int main(int argc, char **argv) {
             else { printf("FAIL %s %s: marked known-fail (bug %s) but it passed: take its KNOWN_FAIL row out\n", TESTS[i].name, md, known_bug(TESTS[i].name)); fails++; }
             gy_shutdown(); continue;
         }
-        if (!ok) { printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
+        if (!ok) {
+            if (g_fz_name) printf("FAIL %s %s: [fuzz %s, seed 0x%x, at step %d; replay: --seed 0x%x%s %s] %s%s\n", TESTS[i].name, md, g_fz_name, g_fz_seed, g_fz_step,
+                                  g_fz_seed, g_long ? " --long" : "", TESTS[i].name, g_log, gy_last_error());
+            else printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error());
+            fails++; gy_shutdown(); continue;
+        }
         if (h[0] != h[1] || h[1] != h[2]) {
             printf("FAIL %s %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name, md,
                    (unsigned long long)h[0], (unsigned long long)h[1], (unsigned long long)h[2]);

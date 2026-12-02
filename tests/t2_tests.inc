@@ -619,14 +619,18 @@ static int t_t2_locked_fuzz(void) {
     static char a[4096], b[4096];
     unsigned char p0[64], p1[64];
     int seed, i, bad = 0, ev = 0, opened = 4, nfb = 0, nzoom = 0, renorm = 0;
+    unsigned seed0 = fz_begin("t2_locked_fuzz", 7000u);
     for (seed = 0; seed < 4 && !bad; seed++) {
-        t2_rng = 7000u + (unsigned)seed;
+        t2_rng = seed0 + (unsigned)seed;
+        g_fz_seed = t2_rng;
         if (!t2_side(1540, 950, 4, 'M')) return 0;
         T2.n = 13; for (i = 4; i < 12; i++) { sprintf(T2.names[i + 1], "%c", 'E' + i - 4); T2.off[i + 1] = 1; }   /* E..L may open */
         opened = 4;
         for (i = 0; i < QN(10000) / 4 && !bad; i++, ev++) {
-            unsigned r = t2_rand() % 100;
+            unsigned r;
             int d0, d1, user = 1, leaves0 = 0, leaves1 = 0, n, e, free = 0;
+            FZ_AT(i);
+            r = t2_rand() % 100;
             for (n = 0; n < GY__TNODES; n++) leaves0 += gy__c.tn[n].used && gy__c.tn[n].leaf;
             d0 = gy__tn_path(t2_leaf("Side"), p0, 64);
             for (n = 0; n < T2.n; n++) if (strcmp(T2.names[n], "Side") && t2_leaf(T2.names[n]) >= 0) free++;
