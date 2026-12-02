@@ -733,7 +733,7 @@ skipped by speed's move filter, so they cost near nothing on both. Scratch progr
 - The full-build worst-line case of g2_load_bounds (with full's `;u=` tail) is for full's round, as
   g2.md 4.3 says when G2 lands first.
 
-## 0.6.1: two bug fixes on 0.6.0 (release/0.6.1, 2026-12-01)
+## 0.6.1: three bug fixes on 0.6.0 (release/0.6.1, 2026-12-01)
 
 0.6.1 is 0.6.0 plus two fixes and the version string; no new features.
 
@@ -784,3 +784,13 @@ The fix evaluates `ch` exactly once. The new gytest row `r1_text_long` (main's, 
 | 0.6.1 | PASS | PASS |
 
 Workaround for 0.6.0: pass long text through `gy_text_wrap`, or cut it to 1023 bytes before formatting.
+
+### Fix 3: gy__vfmt took no argument for widths, flags, lengths and %X/%p (commits ebc6341, 8ef3753)
+`fmt_args` puts a pointer to "BUG" where the number goes, so a desync prints BUG instead of crashing. On v0.6.0's
+own header (clang -O2 and -O0): 23 cases wrong, among them "%5d BUG", "%lld BUG", "%X BUG", "%p BUG", and `%f` of
+infinity gave 9223372036854775808.000000; `%.0f` of 1e300 gave 19 bytes. On 0.6.1: every case equals the C
+library's snprintf (flags, width, precision and length), INT_MIN is right, inf/-inf/nan print as words, and 1e300
+gives 301 digits. Below 2^63 `%f` keeps 0.6.0's rounding and precision cap of 9, so every golden is unchanged.
+No C library call: the only new undefined symbol is memset, which GUICy defines itself under GUICY_NO_CRT.
+GUICY_FORMAT_CHECK (build.cmd sets it for GUICy's own builds and tests) turns on the compiler's format check for
+gy_text and gy_text_col; clang -Werror is clean with it, and gcc (gnu_printf) adds no format warning.

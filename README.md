@@ -27,7 +27,7 @@ int main(void) {
 clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 ```
 
-Version 0.6.1 (0.6.0 plus two bug fixes, no new features; see "Fixed in 0.6.1" below). `examples/demo.c` shows
+Version 0.6.1 (0.6.0 plus three bug fixes, no new features; see "Fixed in 0.6.1" below). `examples/demo.c` shows
 every feature in one window: `build\demo.exe`, or download `guicy-demo-0.6.1.exe` from the release.
 
 ## What is in it
@@ -135,6 +135,14 @@ window) bypasses the move filter, as before: it decides itself when to run frame
 - **A long `%s` hung.** `gy_text("%s", s)` or `gy_text_col` with a string longer than 1023 bytes looped forever
   at `-O2` (and wrote out of bounds at `-O0`). Now the text is cut at the buffer. To work around it in 0.6.0:
   pass long text through `gy_text_wrap`, or cut it to 1023 bytes yourself before formatting.
+- **`gy_text` could read the wrong argument and crash.** GUICy's small printf sent `%5d`, `%lld`, `%X`, `%zu` and
+  `%p` to a case that took no argument, so the next `%s` read a number as a pointer. `INT_MIN`, and `%f` of
+  infinity, NaN or values past 2^64, were undefined behaviour. Now every C conversion takes its own argument,
+  flags (`- + space 0 #`), width and precision (digits or `*`) and the lengths `hh h l ll z j t L` work, and
+  `%X`, `%o` and `%p` are formatted; `%f` prints `inf`, `-inf` and `nan`. Conversions GUICy does not format
+  (`%e %g %a`) are written out but still take their argument. Every picture GUICy draws is unchanged. Define
+  `GUICY_FORMAT_CHECK` to have gcc or clang check `gy_text`'s format strings. To work around it in 0.6.0: use only
+  `%d %i %u %x %c %s %f %.Nf %%` with no width, and format other values yourself.
 
 ## Not in this version
 
