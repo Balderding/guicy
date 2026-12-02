@@ -25,7 +25,7 @@ cd /d "%~dp0"
 if not exist build mkdir build
 set "TMP=%~dp0work\tmp" & set "TEMP=%~dp0work\tmp"
 if not exist work\tmp mkdir work\tmp
-set W=-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes
+set W=-std=c11 -O2 -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes -DGUICY_FORMAT_CHECK
 set D=
 if /i "%1"=="crt" set D=-DGUICY_USE_CRT
 if /i "%1"=="examples" goto examples
@@ -82,7 +82,7 @@ exit /b 0
 rem gccavx (BENCH.md): no __m256i may cross a call in a gcc build; the scan proves it on 12 objects
 python -I tools\avxscan.py gate || exit /b 1
 rem without -Werror: gytest.c has format-truncation warnings under gcc (the library objects above keep it)
-"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_FORMAT_CHECK -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 python -I tools\avxscan.py scan build\gytest_gcc.exe || exit /b 1
 echo built (gcc) build\gytest_gcc.exe; the avxscan gate passed
 exit /b 0

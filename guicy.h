@@ -222,8 +222,19 @@ gy_rect gy_avail(void);                       /* what is left of the area below 
 
 /* --- widgets ------------------------------------------------------------------------------------ */
 /* Labels are IDs: "Save##top" and "Save##bottom" show the same text and are two widgets. */
-void gy_text(const char *fmt, ...);           /* %d %i %u %x %c %s %f %.Nf %% */
-void gy_text_col(gy_color c, const char *fmt, ...);
+/* GUICY_FORMAT_CHECK (GUICy's own builds and tests set it; apps may): the compiler checks the format strings of
+   gy_text, gy_text_col and gy_table_text (a small printf: %d %i %u %x %X %o %c %s %p %f %%, flags, width, precision, lengths) */
+#if defined(GUICY_FORMAT_CHECK) && defined(__GNUC__)
+#if defined(__MINGW32__) && !defined(__clang__)
+#define GY__PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
+#else
+#define GY__PRINTF(f, a) __attribute__((format(printf, f, a)))
+#endif
+#else
+#define GY__PRINTF(f, a)
+#endif
+void gy_text(const char *fmt, ...) GY__PRINTF(1, 2);  /* see GY__PRINTF above for the formats */
+void gy_text_col(gy_color c, const char *fmt, ...) GY__PRINTF(2, 3);
 void gy_text_wrap(const char *text);          /* wrapped to the cell's width; the row grows to fit */
 void gy_section(const char *title);           /* a heading row */
 int  gy_button(const char *label);            /* 1 on the frame it was clicked */
@@ -531,7 +542,7 @@ int  gy_table_cell(void);
 /* gy_table_cell plus one line of text, cut with an ellipsis when it does not fit (the hovered cell's
    whole text is then its tooltip); right-aligned in a GY_COLUMN_RIGHT column. Formats as gy_text (no
    width or zero-padding: use your own snprintf and "%s"); a hidden cell formats nothing */
-void gy_table_text(const char *fmt, ...);
+void gy_table_text(const char *fmt, ...) GY__PRINTF(1, 2);
 /* ends the table: row clicks, double-clicks, the wheels, the scroll bar. Returns GY_TABLE_SEL /
    ACTIVATE / COLS for what happened since gy_table_begin (a click shows from the next pass) */
 int  gy_table_end(void);
@@ -3015,7 +3026,7 @@ GY__SMALL static unsigned gy__cmap_gid(const gy__cmap *m, uint32_t c) {
 
 /* which font draws cp for font f: selects it into the DC; *code and *how become a glyph number when
    it isn't f's own character. The user's language picks the Han face (Japanese, Chinese, Korean). */
-static void gy__fmt(char *out, int cap, const char *f, ...);
+static GY__PRINTF(3, 4) void gy__fmt(char *out, int cap, const char *f, ...);
 GY__SMALL static void gy__fallback(gy__font *f, uint32_t cp, UINT *code, UINT *how) {
     unsigned gid = 0;
     int i, k;
@@ -3297,60 +3308,174 @@ static void gy__draw_icon(int kind, int x, int y, int size, gy_color col) {
     in->u = g->u; in->v = g->v; in->page = g->page; in->col0 = col;
 }
 
-/* --- a tiny printf: %d %i %u %x %c %s %f %.Nf %% ------------------------------------------------- */
+/* --- a small printf ---------------------------------------------------------------------------------
+   %d %i %u %x %X %o %c %s %p %f %%, with C99's flags (- + space 0 #), width and precision (digits or *) and
+   lengths (hh h l ll z j t L). Every C conversion takes exactly its own argument, so a later %s always reads the
+   right one: 0.6.1 fixes 0.6.0, where "%5d", "%lld", "%X", "%zu" and "%p" took no argument and the next %s read a
+   number as a pointer. The C conversions GUICy does not format (%e %E %g %G %a %A %n, %lc, %ls) are written out as
+   they stand and still take their argument; anything else (e.g. "%q") is written out and takes none. %f prints
+   inf, -inf and nan, works past 2^64 (whole digits beyond 2^63 come from a power-of-ten walk, so they are the
+   value's leading digits, not exact) and keeps 0.6.0's rounding below that (precision at most 9), so every
+   picture GUICy draws is unchanged. Width and precision are capped at 4096. No C library call. */
+#define GY__VFMT_MAX 4096
 static int gy__vfmt(char *out, int cap, const char *f, va_list ap) {
     int n = 0;
 #ifdef GUICY_TESTS
     gy__c.nfmt++;                              /* W1: the format count */
 #endif
-/* R1: ch is evaluated exactly once, also when the buffer is full (GY__PUT(*s++) and GY__PUT(va_arg(...)) used to skip
-   their side effect then, so a %s longer than cap looped forever) */
+/* 0.6.1: ch is evaluated exactly once, also when the buffer is full (GY__PUT(*s++) and GY__PUT(tmp[--t]) used to
+   skip their side effect then, so a %s longer than cap looped forever) */
 #define GY__PUT(ch) do { char gy__ch = (char)(ch); if (n < cap - 1) out[n] = gy__ch; n++; } while (0)
     for (; *f; f++) {
-        int prec = -1;
-        char tmp[32];
+        const char *spec = f;                  /* the '%', for conversions written out as they stand */
+        int minus = 0, plus = 0, space = 0, zero = 0, alt = 0, width = 0, prec = -1, len = 0;
+        char tmp[352];                         /* digits: 309 whole digits of a double + 9 decimals + sign room */
         int t = 0;
+        const char *pre = "";                  /* sign or 0x */
+        int npre = 0, nzero = 0, nbody = 0, i;
+        const char *body = tmp;
         if (*f != '%') { GY__PUT(*f); continue; }
         f++;
-        if (*f == '.') { prec = 0; f++; while (*f >= '0' && *f <= '9') prec = prec * 10 + (*f++ - '0'); }
-        if (*f == 'l') f++;
+        for (;; f++) {
+            if (*f == '-') minus = 1; else if (*f == '+') plus = 1; else if (*f == ' ') space = 1;
+            else if (*f == '0') zero = 1; else if (*f == '#') alt = 1; else break;
+        }
+        if (*f == '*') { width = va_arg(ap, int); f++; if (width < 0) { minus = 1; width = width == (-2147483647 - 1) ? GY__VFMT_MAX : -width; } }
+        else while (*f >= '0' && *f <= '9') { if (width < GY__VFMT_MAX) width = width * 10 + (*f - '0'); f++; }
+        if (width > GY__VFMT_MAX) width = GY__VFMT_MAX;
+        if (*f == '.') {
+            f++; prec = 0;
+            if (*f == '*') { prec = va_arg(ap, int); f++; if (prec < 0) prec = -1; }
+            else while (*f >= '0' && *f <= '9') { if (prec < GY__VFMT_MAX) prec = prec * 10 + (*f - '0'); f++; }
+            if (prec > GY__VFMT_MAX) prec = GY__VFMT_MAX;
+        }
+        /* len: 1 hh, 2 h, 3 l, 4 ll, 5 z, 6 j, 7 t, 8 L */
+        if (*f == 'h') { f++; len = 2; if (*f == 'h') { f++; len = 1; } }
+        else if (*f == 'l') { f++; len = 3; if (*f == 'l') { f++; len = 4; } }
+        else if (*f == 'z') { f++; len = 5; } else if (*f == 'j') { f++; len = 6; }
+        else if (*f == 't') { f++; len = 7; } else if (*f == 'L') { f++; len = 8; }
         switch (*f) {
-        case 'd': case 'i': {
-            long v = va_arg(ap, int);
-            unsigned long u = v < 0 ? (unsigned long)-v : (unsigned long)v;
-            do tmp[t++] = (char)('0' + u % 10); while (u /= 10);
-            if (v < 0) GY__PUT('-');
-            while (t) GY__PUT(tmp[--t]);
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': case 'p': {
+            unsigned long long u;
+            int neg = 0, base = *f == 'x' || *f == 'X' || *f == 'p' ? 16 : *f == 'o' ? 8 : 10;
+            const char *dig = *f == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+            if (*f == 'p') { u = (unsigned long long)(uintptr_t)va_arg(ap, void *); pre = "0x"; npre = 2; }
+            else if (*f == 'd' || *f == 'i') {
+                long long v;
+                switch (len) {
+                case 1: v = (signed char)va_arg(ap, int); break;
+                case 2: v = (short)va_arg(ap, int); break;
+                case 3: v = va_arg(ap, long); break;
+                case 4: v = va_arg(ap, long long); break;
+                case 5: case 7: v = (long long)va_arg(ap, intptr_t); break;   /* size_t's and ptrdiff_t's size */
+                case 6: v = (long long)va_arg(ap, long long); break;          /* intmax_t is long long here */
+                default: v = va_arg(ap, int); break;
+                }
+                neg = v < 0;
+                u = neg ? 0ull - (unsigned long long)v : (unsigned long long)v;   /* no overflow at the minimum */
+                if (neg) { pre = "-"; npre = 1; } else if (plus) { pre = "+"; npre = 1; } else if (space) { pre = " "; npre = 1; }
+            } else {
+                switch (len) {
+                case 1: u = (unsigned char)va_arg(ap, unsigned); break;
+                case 2: u = (unsigned short)va_arg(ap, unsigned); break;
+                case 3: u = va_arg(ap, unsigned long); break;
+                case 4: case 6: u = va_arg(ap, unsigned long long); break;
+                case 5: case 7: u = (unsigned long long)va_arg(ap, uintptr_t); break;
+                default: u = va_arg(ap, unsigned); break;
+                }
+                if (alt && u && (*f == 'x' || *f == 'X')) { pre = *f == 'x' ? "0x" : "0X"; npre = 2; }
+            }
+            if (u || prec != 0) { unsigned long long w = u; do tmp[t++] = dig[w % (unsigned)base]; while (w /= (unsigned)base); }
+            if (*f == 'o' && alt && (t == 0 || tmp[t - 1] != '0') && prec <= t) prec = t + 1;
+            /* reverse into place */
+            for (i = 0; i < t / 2; i++) { char c = tmp[i]; tmp[i] = tmp[t - 1 - i]; tmp[t - 1 - i] = c; }
+            nbody = t;
+            if (prec > nbody) nzero = prec - nbody;
+            if (prec >= 0 || minus) zero = 0;  /* the 0 flag is ignored with a precision (C99 7.19.6.1) */
             break;
         }
-        case 'u': case 'x': {
-            unsigned u = va_arg(ap, unsigned), base = *f == 'x' ? 16 : 10;
-            do tmp[t++] = "0123456789abcdef"[u % base]; while (u /= base);
-            while (t) GY__PUT(tmp[--t]);
+        case 'c':
+            if (len == 3) { (void)va_arg(ap, int); goto gy__vfmt_raw; }       /* %lc: wint_t, written out */
+            tmp[0] = (char)va_arg(ap, int); nbody = 1; zero = 0;
+            break;
+        case 's': {
+            const char *s;
+            if (len == 3) { (void)va_arg(ap, const void *); goto gy__vfmt_raw; } /* %ls: wchar_t *, written out */
+            s = va_arg(ap, const char *);
+            if (!s) s = "(null)";
+            while (s[nbody] && (prec < 0 || nbody < prec)) nbody++;
+            body = s; zero = 0;
             break;
         }
-        case 'c': GY__PUT(va_arg(ap, int)); break;
-        case 's': { const char *s = va_arg(ap, const char *); if (!s) s = "(null)"; while (*s) GY__PUT(*s++); break; }
-        case 'f': {
-            double v = va_arg(ap, double), r = 0.5;
-            unsigned long long ip;
-            int i;
+        case 'f': case 'F': {
+            double v = len == 8 ? (double)va_arg(ap, long double) : va_arg(ap, double);
+            union { double d; unsigned long long b; } bits;
+            int neg, expo;
+            bits.d = v;
+            neg = (int)(bits.b >> 63);
+            expo = (int)((bits.b >> 52) & 0x7FF);
             if (prec < 0) prec = 6;
             if (prec > 9) prec = 9;
-            if (v < 0) { GY__PUT('-'); v = -v; }
-            for (i = 0; i < prec; i++) r /= 10;
-            v += r;
-            ip = (unsigned long long)v;
-            v -= (double)ip;
-            do tmp[t++] = (char)('0' + ip % 10); while (ip /= 10);
-            while (t) GY__PUT(tmp[--t]);
-            if (prec) GY__PUT('.');
-            for (i = 0; i < prec; i++) { int dgt; v *= 10; dgt = (int)v; GY__PUT('0' + dgt); v -= dgt; }
+            if (expo == 0x7FF) {               /* inf or nan: no zeros, nan never shows a sign */
+                int isnan = (bits.b & 0xFFFFFFFFFFFFFull) != 0;
+                const char *w = isnan ? "nan" : "inf";
+                if (!isnan) { if (neg) { pre = "-"; npre = 1; } else if (plus) { pre = "+"; npre = 1; } else if (space) { pre = " "; npre = 1; } }
+                for (i = 0; i < 3; i++) tmp[i] = *f == 'F' ? (char)(w[i] - 32) : w[i];
+                nbody = 3; zero = 0;
+                break;
+            }
+            if (neg) { pre = "-"; npre = 1; v = -v; } else if (plus) { pre = "+"; npre = 1; } else if (space) { pre = " "; npre = 1; }
+            if (minus) zero = 0;
+            if (v < 9.2e18) {                  /* 0.6.0's rounding, so every picture stays the same */
+                double r = 0.5;
+                unsigned long long ip;
+                for (i = 0; i < prec; i++) r /= 10;
+                v += r;
+                ip = (unsigned long long)v;
+                v -= (double)ip;
+                do tmp[t++] = (char)('0' + ip % 10); while (ip /= 10);
+                for (i = 0; i < t / 2; i++) { char c = tmp[i]; tmp[i] = tmp[t - 1 - i]; tmp[t - 1 - i] = c; }
+                if (prec || alt) tmp[t++] = '.';
+                for (i = 0; i < prec; i++) { int dgt; v *= 10; dgt = (int)v; if (dgt < 0) dgt = 0; if (dgt > 9) dgt = 9; tmp[t++] = (char)('0' + dgt); v -= dgt; }
+            } else {                           /* past 2^63: a whole number; walk the powers of ten */
+                /* p = 10^(k-1) by repeated *10, which rounds up a little past 1e22 (about 300 * 2^-53 at most), so
+                   the walk and the leading digit allow 1e-12 for it: 1e300 is 301 digits starting "1" */
+                double p = 1;
+                int k = 1, d;
+                while (v / p >= 10 * (1 - 1e-12) && k < 309) { p *= 10; k++; }
+                for (d = 0; d < k; d++, p /= 10) {
+                    int dgt = (int)(d ? v / p : v / p * (1 + 1e-12));
+                    if (dgt < 0) dgt = 0;
+                    if (dgt > 9) dgt = 9;
+                    tmp[t++] = (char)('0' + dgt);
+                    v -= dgt * p;
+                    if (v < 0) v = 0;
+                }
+                if (prec || alt) tmp[t++] = '.';
+                for (i = 0; i < prec; i++) tmp[t++] = '0';
+            }
+            nbody = t;
             break;
         }
-        case '%': GY__PUT('%'); break;
-        case 0: f--; break;
-        default: GY__PUT('%'); GY__PUT(*f); break;
+        case 'e': case 'E': case 'g': case 'G': case 'a': case 'A':  /* not formatted: written out, argument taken */
+            if (len == 8) (void)va_arg(ap, long double); else (void)va_arg(ap, double);
+            goto gy__vfmt_raw;
+        case 'n': (void)va_arg(ap, void *); goto gy__vfmt_raw;          /* never written through */
+        case '%': GY__PUT('%'); continue;
+        case 0: f--; continue;                 /* a lone '%' at the end: nothing */
+        default:                               /* not a C conversion: written out, no argument */
+        gy__vfmt_raw:
+            for (; spec <= f; spec++) GY__PUT(*spec);
+            continue;
+        }
+        {   /* sign or prefix, padding, precision zeros, body */
+            int total = npre + nzero + nbody, pad = width > total ? width - total : 0;
+            if (!minus && !zero) for (i = 0; i < pad; i++) GY__PUT(' ');
+            for (i = 0; i < npre; i++) GY__PUT(pre[i]);
+            if (!minus && zero) for (i = 0; i < pad; i++) GY__PUT('0');
+            for (i = 0; i < nzero; i++) GY__PUT('0');
+            for (i = 0; i < nbody; i++) GY__PUT(body[i]);
+            if (minus) for (i = 0; i < pad; i++) GY__PUT(' ');
         }
     }
 #undef GY__PUT
@@ -3358,7 +3483,7 @@ static int gy__vfmt(char *out, int cap, const char *f, va_list ap) {
     return n;
 }
 
-static void gy__fmt(char *out, int cap, const char *f, ...) { va_list ap; va_start(ap, f); gy__vfmt(out, cap, f, ap); va_end(ap); }
+static GY__PRINTF(3, 4) void gy__fmt(char *out, int cap, const char *f, ...) { va_list ap; va_start(ap, f); gy__vfmt(out, cap, f, ap); va_end(ap); }
 
 /* ================================================================================================
    IDs and layout
