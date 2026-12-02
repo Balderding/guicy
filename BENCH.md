@@ -3124,3 +3124,78 @@ closed strip are two bands; full's cap 51,200.
   line saved differently after a load (found by `t5_line_worst`). Fixed on main by t4backplace; at the merge
   `t5_line_worst` dropped its workaround (it floated whole leaves only) and still saves, loads and saves byte-equal.
 - The tile tabs still hit-test under the app's clip at its first `gy_tile` (the strip and FFM do not).
+
+## t3: workspaces (plans/t3.md revision 11, wave B lane A, 2026-12-01)
+
+Branch wave-b/t3, cut from 58e30b9 (main 5c4399e plus the nocrt fix). The first commit is step S0 (R11.5 with
+Master Control's two conditions, R11.11) and the cap raise (R11.4); T3 itself follows on top of it.
+
+### S0: the tile work area (the loader's and the undo's big buffers off the stack)
+
+- **Per context.** `gy__c.twork` points at one block of that context's own perm arena (VirtualAlloc, no CRT),
+  pushed by the first `gy__twork(part)` and never freed before the context is: a new context (or `gy_shutdown`
+  then a call) starts with NULL and makes its own. `gy__c.twork_busy` has one bit per part.
+- **Parts** (64-byte aligned): `GY__TW_LOAD` (`gy__tiles_apply`'s reader state `gy__tp`, the restore copy of
+  `tn`/`tl`/T4's slots, the `;u=` entries, T4's part and tab names), FULL: `GY__TW_UEND` (`gy__uend`'s line),
+  `GY__TW_UUNDO` (`gy__uundo`'s line); T3 adds `GY__TW_SNAP`. Sizes measured by `t_s0_stack`: **60,224** bytes
+  default, **176,704** FULL (before T3's snapshot), 37,760 NO_OVERLAY, 121,472 NO_OVERLAY + FULL.
+- **No nesting.** A part asked for while busy returns NULL and sets `gy_last_error` ("... in use (a nested
+  call): load"); in gytest it also counts `gy__test_twork_nest`, and gytest fails any test that ends with a part
+  busy or a nested use counted (the assert); with `GUICY_DEBUG` defined it breaks (`DebugBreak`). The callers
+  refuse cleanly: the loader with "out of memory" or the nested-use reason, nothing changed; `gy__uundo` with
+  "Out of memory" in the lock box, the ring untouched; `gy__uend` clears the ring, as a failed save does.
+- **The recursion.** To bring the loader under 16 KB its reader keeps one small frame per tree level:
+  `gy__tparse` is inlined into `gy__tparse1`'s child loop, and the region tag, the leaf, the slot leaf, the old
+  share, the share list and the node build (the only float work) are out of line; `gy__utail_name`'s own reader
+  is out of line too. The grammar and every message are unchanged (the whole matrix passes).
+
+**Stack** (clang -O2 `-fstack-usage`, frame bytes; depth 64 is the deepest line the loader takes):
+
+| path | before S0 | after S0 |
+|---|---|---|
+| `gy_tiles_load` default (the loader is the function) | 61,320 + reader | **14,336**: 1,096 + 64 x 200 (`gy__tparse1`) + 440 (leaf, name, tile) |
+| `gy_tiles_load` FULL: 40 + `gy__tiles_apply` | 40 + 65,256 + reader | **14,392**: 40 + 1,112 + 64 x 200 + 440 |
+| `gy_layout_undo` FULL: 40 + `gy__uundo` + the loader | 40 + 51,352 + 65,256 + reader | **14,544**: 40 + 152 + 14,352 |
+| `gy__uend` FULL | 51,256 | 56 (+ `gy_tiles_save` 184 + `gy__tline` 552 + `gy__tsave` 152 x 64) |
+| the check walk under the loader (`gy__tn_check_walk` 120 x 64) | | 1,152 + 7,680 |
+
+"Reader" was the old recursion: `gy__tparse` 248 + `gy__tparse1` 392 a level (up to 41 KB at depth 64).
+Tiling functions with a frame over 4 KB after S0: `gy__tile_chrome` 6,072 and `gy__may_arrange` 4,488 (FULL);
+neither is on the load or undo path. Not counted by the method above: a code-locked tile re-placed by the
+loader runs `gy__tile_insert` (168) and `gy__tlayout` (312 a level, 20 KB at depth 64); `t_s0_stack` proves the
+whole path on a real 64 KB stack (T5's worst line, a user step, its undo, a save; and a 64-deep chain).
+
+**Caps** (R11.4; each the next multiple of 4,096 at or above 1.10 x the worst line; a `_Static_assert` keeps
+at least 5 %, reading the header's own number `GY__TILES_LINE_DEF`):
+
+| build | worst line (S0) | cap before | cap now | headroom |
+|---|---|---|---|---|
+| default (`GY__LINE_MAX`) | 32,009 | 32,768 | **36,864** | 4,855 (15.2 %) |
+| FULL (`GY_TILES_LINE`) | 49,675 | 51,200 | **57,344** | 7,669 (15.4 %) |
+| NO_OVERLAY default | 18,313 | 20,480 | 20,480 (kept) | 2,167 (11.8 %) |
+| NO_OVERLAY + FULL | 35,979 | 36,864 | **40,960** | 4,981 (13.8 %) |
+
+`t4_line_worst`'s over-the-cap line is rebuilt from `GY__LINE_MAX`: it pokes state no layout reaches, one step at
+a time, until `gy__tline`'s measure passes the cap (64-level float paths of three-digit indexes, then the active
+mark, then FULL's user sizes at FLT_MAX, then every tile also in the closed list), and checks it did: 37,630
+bytes default, 72,384 FULL. No test in tests/ writes a cap as a literal (grep for 32768, 51200, 36864, 20480:
+only `g2_load_bounds`' 20,481-byte line, refused for its 20,473-byte name, not by a cap). R1's `GY_TILES_LINE`
+constants are regenerated (57,344 / 40,960).
+
+**Size** (`guicy.o`, clang -O2, text + data, 1,000-byte kB):
+
+| | text | data | kB | bss |
+|---|---|---|---|---|
+| 58e30b9, default | 422,369 | 31,108 | **453.5** | 481,000 |
+| S0, default | 423,009 | 31,432 | **454.4** | 489,208 |
+| 58e30b9, GUICY_TILING_FULL | 466,529 | 34,028 | **500.6** | 1,405,688 |
+| S0, GUICY_TILING_FULL | 467,537 | 34,488 | **502.0** | 1,522,440 |
+| 58e30b9, GUICY_GPU | 448,497 | 78,660 | **527.2** | 487,792 |
+| S0, GUICY_GPU | 449,137 | 78,968 | **528.1** | 496,000 |
+| 58e30b9, GUICY_NO_OVERLAY | 359,489 | 27,916 | **387.4** | 434,488 |
+| S0, GUICY_NO_OVERLAY | 360,081 | 28,256 | **388.3** | 434,504 |
+
++0.9 kB default, +1.5 FULL (R11.7 said +0.3 to +0.6: the out-of-line reader pieces cost their calls). bss: the
+default build's two `GY__LINE_MAX` sim lines (+8,192) and the two context fields; FULL's undo ring at the new
+cap (17 lines: +104,448) and its sim lines (+12,288). The work area itself is not static: it is committed on the
+first load or undo step.

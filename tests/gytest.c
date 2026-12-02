@@ -168,6 +168,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "t4_tests.inc"
 #include "r1_tests.inc"
 #include "t5_tests.inc"
+#include "s0_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -569,6 +570,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #ifdef GUICY_TILING_FULL
     { "t5_full_undo", t_t5_full_undo, 1 },
 #endif
+    { "s0_stack", t_s0_stack, 1 },            /* T3's S0 (plans/t3.md R11.5): the tile work area off the stack */
+    { "s0_nest", t_s0_nest, 1 },
     { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
     { "w4_color_math", t_w4_color_math, 1 },
     { "w4_color_open", t_w4_color_open, 0 },
@@ -901,11 +904,16 @@ int main(int argc, char **argv) {
             printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
+        gy__test_twork_nest = 0;
         gy__test_more_count = 0;
         gy__test_strip_count = gy__test_reopen_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
             g_isa = isa;
             if (!TESTS[i].fn()) { ok = 0; break; }
+            if (gy__c.twork_busy || gy__test_twork_nest) {   /* S0's assert: no part of the tile work area left busy or asked for twice */
+                snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "the tile work area: busy %x, nested uses %d; ", gy__c.twork_busy, gy__test_twork_nest);
+                gy__test_twork_nest = 0; ok = 0; break;
+            }
             h[isa] = gy_pixels() ? fnv64(gy_pixels(), gy_width() * gy_height(), gy_width(), gy_height()) : 0;
             if (isa == GY_ISA_AVX2 && !TESTS[i].counts_only) {   /* the picture: kept when asked, or when something is wrong */
                 int k2 = find_hash(TESTS[i].name);

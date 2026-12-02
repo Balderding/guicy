@@ -1095,8 +1095,20 @@ static int t_t4_line_worst(void) {
         memset(small, 'q', sizeof small);
         CHECK(!gy_tiles_save(small, sizeof small) && small[0] == 'q' && small[8191] == 'q' && strstr(gy_last_error(), "needs"), "an 8192-byte buffer: %s", gy_last_error());
     }
-    /* a writer that would pass its cap refuses loudly: 64-level paths on every float, by hand */
-    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 63, 64); }   /* T5: two-digit indexes, past full's 51,200 too */
+    /* a writer that would pass its cap refuses loudly: state no layout can reach, poked by hand, step by step
+       until the measured line passes GY__LINE_MAX (T3's S0 raised the caps: 64-level paths of three-digit indexes,
+       then the user sizes at FLT_MAX on every tile, then the active-child mark; no literal size) */
+    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 255, 64); }
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)
+        for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) gy__c.ovl[o].back_act = 2147483647;
+#ifdef GUICY_TILING_FULL
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)
+        for (i = 0; i < GY__TILEMAX; i++) { gy__c.tl[i].ulock = GY_LOCK_USER; gy__c.tl[i].uw = gy__c.tl[i].uh = 3.4e38f; }
+#endif
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)   /* every tile also in T5's closed list: each name written twice */
+        for (i = 0; i < gy__c.ntl; i++) gy__c.tl[i].ucl_order = (unsigned)i + 1;
+    at = gy__tline(NULL, 0);
+    CHECK(at > GY__LINE_MAX, "the poked line is %d bytes, not past GY__LINE_MAX %d", at, GY__LINE_MAX);
     memset(T4C, 'q', sizeof T4C);
     k = gy_tiles_save(T4C, sizeof T4C);
     CHECK(!k && T4C[0] == 'q' && strstr(gy_last_error(), "needs"), "a line past GY__LINE_MAX saved (%d) or wrote: %s", k, gy_last_error());

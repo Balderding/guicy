@@ -206,9 +206,9 @@ pub const GY_ARR_MONOCLE: c_int = 8;
 #[cfg(feature = "tiling_full")]
 pub const GY_LOCK_USER: c_int = 31;
 #[cfg(all(feature = "tiling_full", not(feature = "no_overlay")))]
-pub const GY_TILES_LINE: c_int = 51200;
+pub const GY_TILES_LINE: c_int = 57344;
 #[cfg(all(feature = "tiling_full", feature = "no_overlay"))]
-pub const GY_TILES_LINE: c_int = 36864;
+pub const GY_TILES_LINE: c_int = 40960;
 #[cfg(feature = "tiling_full")]
 pub const GY_KEY_MOUSE_L: c_int = 254;
 #[cfg(feature = "tiling_full")]

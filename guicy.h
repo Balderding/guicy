@@ -661,8 +661,9 @@ int  gy_tiles_save(char *buf, int cap);       /* the layout as one line "gy2:v<n
                                                   layout. 0 when the line would pass cap (T4: buf is left as it was,
                                                   gy_last_error names the bytes needed) */
 int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the layout, focus and zoom stay as they were.
-                                                  Reads gy2: lines and the older H/V/[ lines. Uses about 66 KB of stack
-                                                  (T4: the tile slots' copy); a thread that loads needs 128 KB */
+                                                  Reads gy2: lines and the older H/V/[ lines. Uses at most about 15 KB of
+                                                  stack (14.4 KB measured for a 64-deep line; the big buffers are in
+                                                  GUICy's own memory, made on the first load) */
 /* the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
    arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
    preview and locks as dragging its title) and, with GUICY_TILING_FULL, "equal" (Alt+Shift+E) and
@@ -745,12 +746,18 @@ int  gy_tile_float_set(const char *name, gy_rect r);
    locks can be up to 276 bytes longer per locked tile than one without) */
 #ifndef GY_TILES_LINE
 #ifndef GUICY_NO_OVERLAY
-#define GY_TILES_LINE 51200                    /* the longest saved line, with full's ;u= tail, T4's floats and T5's
-                                                  slots, tags and closed list: 49,675 bytes (GY__LINE_WORST,
-                                                  computed in the implementation; T4's cap was 49,152) */
+#define GY_TILES_LINE 57344                    /* the longest saved line, with full's ;u= tail, T4's floats, T5's slots,
+                                                  tags and closed list and T3's workspaces: GY__LINE_WORST (computed in
+                                                  the implementation) plus at least 10 % (t3.md R11.4; was 51,200) */
 #else
-#define GY_TILES_LINE 36864                    /* the longest saved line, with full's ;u= tail: 34,690 bytes */
+#define GY_TILES_LINE 40960                    /* the same without T4's floats (was 36,864) */
 #endif
+#endif
+#ifndef GUICY_NO_OVERLAY                       /* the header's own cap, the same number: the 5 % headroom assert reads it,
+                                                  so an app's tighter GY_TILES_LINE above the worst line still builds */
+#define GY__TILES_LINE_DEF 57344
+#else
+#define GY__TILES_LINE_DEF 40960
 #endif
 /* 1: the user may lock and unlock tiles (Alt+Shift+L on the focused tile, the title's right-click menu, your
    own menu through gy_tile_user_lock). 0 (the default): Alt+Shift+L is not a tile key (the app gets it),
@@ -774,7 +781,8 @@ int  gy_tile_locks(const char *name, int *user);
 /* one step back (Alt+Backspace): the layout before the last change the user made. Returns 1 when a
    step was undone, 0 when there is none, the layout is locked, a drag is held, or the saved step can
    no longer be read (say the app changed gy_tiles_version since; the history is then cleared).
-   Uses about 116 KB of stack. */
+   Uses at most about 15 KB of stack (14.6 KB measured; the big buffers are in GUICy's own memory, made on the
+   first load or undo). */
 int  gy_layout_undo(void);
 int  gy_layout_undo_count(void);              /* the steps that can be undone, 0..16 */
 /* T1: pseudo keys for gy_keys_owned, like GY_KEY_WHEEL: the app owns Alt+left-drag (a tile moved by
@@ -1405,18 +1413,24 @@ _Static_assert(sizeof(((gy__ovl *)0)->back) == GY__TDEPTH && sizeof(((gy__ovl *)
                                                   each, 1,024), 8 region tags <name> (33 each, 264), the closed list's !
                                                   (+1; a name there leaves the tree: [name] becomes |name, one byte less) */
 #define GY__LINE_WORST (GY__LW_G2 + GY__LW_FULL + GY__LW_T4 + GY__LW_T5)   /* default 32,009; full 49,675 (NO_OVERLAY 18,313; 35,979) */
+/* each cap is the next multiple of 4,096 at or above 1.10 x its worst line (t3.md R11.4), so a later group's term
+   fits; the assert below keeps at least 5 %: a group that eats the headroom raises the cap in its own commit */
 #ifdef GUICY_TILING_FULL
 #if GY_TILES_LINE < GY__LINE_WORST
 #error "GY_TILES_LINE is under GY__LINE_WORST (the worst saved line): remove the older, smaller define"
 #endif
 #define GY__LINE_MAX GY_TILES_LINE             /* one number for the save buffer and the loader */
+#define GY__LINE_CAP_DEF GY__TILES_LINE_DEF    /* the header's own cap (an app may define a tighter GY_TILES_LINE) */
 #elif !defined(GUICY_NO_OVERLAY)
-#define GY__LINE_MAX 32768                     /* the loader reads at most this many bytes and the saver never writes
-                                                  more (T4: was 20,480) */
+#define GY__LINE_MAX 36864                     /* the loader reads at most this many bytes and the saver never writes
+                                                  more (T4: was 20,480; T3's S0: was 32,768) */
+#define GY__LINE_CAP_DEF GY__LINE_MAX
 #else
 #define GY__LINE_MAX 20480                     /* G2's worst line is 17,024 bytes */
+#define GY__LINE_CAP_DEF GY__LINE_MAX
 #endif
 _Static_assert(GY__LINE_MAX >= GY__LINE_WORST, "a line cap is under GY__LINE_WORST, the sum of every group's worst part");
+_Static_assert(GY__LINE_CAP_DEF - GY__LINE_WORST >= GY__LINE_WORST / 20, "under 5 % headroom: raise the cap in the same commit");
 #define GY__SHARE_MIN(m) ((m) <= 25 ? 0.020f : (float)(500 / (m)) / 1000.0f)   /* the smallest share among m >= 3 */
 #define GY__HIDES(n) (gy__c.tn[n].arr == GY_ARR_TABBED || gy__c.tn[n].arr == GY_ARR_STACKED)   /* "a hider" */
 /* T2 (plans/t2.md 2.0): the one switch line. The five automatic arrangements, their keys, count rules
@@ -1987,6 +2001,9 @@ typedef struct gy__ctx {
     int cstrip_was;                            /* gy__cstrip_on() at the last chrome */
     int cmore_sel;                             /* the closed strip's » list row */
     const char *closed_names[GY__TILEMAX];     /* gy_tiles_closed's answer */
+    unsigned char *twork;                      /* S0 (t3.md R11.5): this context's tile work area in its own perm arena,
+                                                  made on first use (NULL: not yet), freed with the arena */
+    unsigned twork_busy;                       /* bit per GY__TW_* part handed out and not given back */
 #ifdef GUICY_TILING_FULL
     struct gy__crule {                         /* T2: one tile's count rules (gy_tile_count_rules) */
         uint32_t tile;                         /* the tile's id */
@@ -10005,6 +10022,97 @@ GY__SMALL static void gy__t5_key(int a) {
         gy__ask(1);
     }
 }
+/* --- S0 (t3.md R11.5): the tile work area --------------------------------------------------------------
+   The loader's restore copy, the undo lines and (T3) a move's snapshot are too big for a thread's stack, so
+   they live in one block of the context's perm arena, pushed on first use and never freed before the context
+   is. Each part has one user and a busy bit: a part asked for while busy is a bug (a nested use), so it fails
+   loudly: NULL and gy_last_error always, the counter in gytest, a break with GUICY_DEBUG */
+typedef struct gy__tp {
+    const char *s;
+    int gy2, build, nodes, ntl0;
+    int nnamed, nnew, lockx;
+    uint32_t named[GY__TILEMAX];               /* the placed names' hashes, in line order */
+    uint64_t reclaim;                          /* build: tile slots it may reuse */
+    char why[96];
+    /* T5 (2.4, 2.5): slots, region tags, templates */
+    int tmpl;                                  /* reading a template body (every leaf a slot, no names) */
+    int nmode;                                 /* a name ends at: 0 ] (a leaf), 1 } (a slot), 2 ; or the end (the closed list) */
+    int curreg, hid;                           /* the region tag in force (0 none); hiders or automatic nodes above */
+    unsigned slot_seen;                        /* a line: bit s - 1, template slot s was named */
+    unsigned char reg_tags[GY__REGIONS + 1], reg_slots[GY__REGIONS + 1];   /* per region: tags seen, kept slots inside */
+    int nsl, nrg;                              /* a template body: its slots and regions */
+    char sln[GY__SLOTS][GY__IDENT + 1], rgn[GY__REGIONS][GY__IDENT + 1];
+    unsigned char slreg[GY__SLOTS];
+    int ndrop, drop[GY__TNODES];               /* build: leaves of dropped empty slots, unlinked after the build */
+    char why_slot[96];                         /* a line: the first slot outside its region (refused after the region checks) */
+} gy__tp;
+typedef struct gy__tload_work {                /* gy__tiles_apply's reader, restore copy and tail buffers */
+    gy__tp p;                                  /* the reader's state (about 2.4 kB) */
+    struct { gy__tnode tn[GY__TNODES]; gy__tile tl[GY__TILEMAX]; int ntl, troot, tfocus, tzoom, tloaded;
+#ifndef GUICY_NO_OVERLAY
+             gy__ovl ovl[GY__OVL]; int c[16], raise_q[4], pend[GY__OVL]; signed char own[2][GY__BLOCKS];   /* T4: the tile slots too */
+#endif
+           } save;
+#ifdef GUICY_TILING_FULL
+    struct { int t, flags; float uw, uh; } ue[GY__TILEMAX];   /* the ;u= tail's entries */
+#endif
+#ifndef GUICY_NO_OVERLAY
+    gy__ovl part;                              /* T4: the tail's parts */
+    char tabnm[GY__TILEMAX][GY__NAME_MAX + 1];
+#endif
+} gy__tload_work;
+enum { GY__TW_LOAD,                            /* gy__tiles_apply: the restore copy, tabnm, ue, part */
+#ifdef GUICY_TILING_FULL
+       GY__TW_UEND, GY__TW_UUNDO,              /* gy__uend's "now" line, gy__uundo's line: GY__ULINE each */
+#endif
+       GY__TW_N };
+#define GY__TW_AL(n) (((size_t)(n) + 63) & ~(size_t)63)   /* each part on its own 64-byte line */
+#ifdef GUICY_TILING_FULL
+#define GY__TW_TOTAL (GY__TW_AL(sizeof(gy__tload_work)) + 2 * GY__TW_AL(GY__ULINE))
+#else
+#define GY__TW_TOTAL GY__TW_AL(sizeof(gy__tload_work))
+#endif
+#ifdef GUICY_TESTS
+static int gy__test_twork_nest;                /* parts asked for while busy (gytest's assert: 0 after every test) */
+static int gy__test_twork_fail;                /* 1: the first push fails, as with no memory (t_s0_stack) */
+#endif
+static size_t gy__twork_off(int part) {
+    size_t o = 0;
+    if (part > GY__TW_LOAD) o += GY__TW_AL(sizeof(gy__tload_work));
+#ifdef GUICY_TILING_FULL
+    if (part > GY__TW_UEND) o += GY__TW_AL(GY__ULINE);
+#endif
+    return o;
+}
+/* the part's bytes, or NULL (no memory, or the part is busy: a nested use, which is a bug) */
+static void *gy__twork(int part) {
+    static const char *const nm[GY__TW_N] = { "load",
+#ifdef GUICY_TILING_FULL
+        "undo step", "undo",
+#endif
+    };
+    if (part < 0 || part >= GY__TW_N) return NULL;
+    if (gy__c.twork_busy >> part & 1u) {
+#ifdef GUICY_TESTS
+        gy__test_twork_nest++;
+#endif
+#ifdef GUICY_DEBUG
+        DebugBreak();                          /* a debug build's assert */
+#endif
+        gy__set_error("GUICy: a part of the tile work area is in use (a nested call):", nm[part]);
+        return NULL;
+    }
+    if (!gy__c.twork) {
+#ifdef GUICY_TESTS
+        if (gy__test_twork_fail) { gy__test_twork_fail = 0; gy__set_error("GUICy: out of memory for the tile work area:", nm[part]); return NULL; }
+#endif
+        gy__c.twork = (unsigned char *)gy__arena_push(&gy__c.perm, GY__TW_TOTAL);
+        if (!gy__c.twork) { gy__set_error("GUICy: out of memory for the tile work area:", nm[part]); return NULL; }
+    }
+    gy__c.twork_busy |= 1u << part;
+    return gy__c.twork + gy__twork_off(part);
+}
+static void gy__twork_done(int part) { gy__c.twork_busy &= ~(1u << part); }   /* the part is free again */
 #ifdef GUICY_TILING_FULL
 /* --- full (plans/full.md 2.3): user locks and layout undo ------------------------------------------- */
 static int gy__tiles_apply(const char *line);
@@ -10042,11 +10150,13 @@ GY__SMALL static void gy__ubegin(void) {
 }
 /* it was applied: one step, when the line or the closed set changed */
 GY__SMALL static void gy__uend(void) {
-    char now[GY__ULINE];
+    char *now;
     if (!gy__c.ubefore_ok) return;
     gy__c.ubefore_ok = 0;
-    if (!gy_tiles_save(now, GY__ULINE)) { gy__c.uring_n = gy__c.uring_at = 0; return; }
-    if (!gy__streq(now, gy__c.ubefore) || gy__uclosed_now() != gy__c.ubefore_closed) gy__upush(gy__c.ubefore, gy__c.ubefore_closed);
+    if (!(now = (char *)gy__twork(GY__TW_UEND))) { gy__c.uring_n = gy__c.uring_at = 0; return; }   /* S0: no work area: as a failed save */
+    if (!gy_tiles_save(now, GY__ULINE)) gy__c.uring_n = gy__c.uring_at = 0;
+    else if (!gy__streq(now, gy__c.ubefore) || gy__uclosed_now() != gy__c.ubefore_closed) gy__upush(gy__c.ubefore, gy__c.ubefore_closed);
+    gy__twork_done(GY__TW_UEND);
 }
 static void gy__ucancel(void) { gy__c.ubefore_ok = 0; }
 /* ulock = uw = uh = 0 on every tile; 1 when a bit was cleared */
@@ -10112,19 +10222,22 @@ GY__SMALL static int gy__ulock_set(int t, int on) {
 }
 /* one step back */
 GY__SMALL static int gy__uundo(void) {
-    char line[GY__ULINE], fname[GY__NAME_MAX + 1];
+    char *line, fname[GY__NAME_MAX + 1];
     uint64_t m;
-    int i, t, ft = -1;
+    int i, t, ft = -1, ok;
     if (gy__c.layout_lock) return gy__refuse(-1);
     if (gy__udrag()) { gy__umsg("Let go of the drag first", NULL); return 0; }
     if (gy__c.uring_n == 0) { gy__umsg("Nothing to undo", NULL); return 0; }
+    if (!(line = (char *)gy__twork(GY__TW_UUNDO))) { gy__umsg("Out of memory", NULL); return 0; }   /* S0: the ring untouched */
     gy__ucancel();
     i = (gy__c.uring_at - 1) & 15;
     gy__strcpy(line, gy__c.uring[i], GY__ULINE);
     m = gy__c.uclosed[i];
     gy__c.uring_at = i; gy__c.uring_n--;
     if (gy__c.tfocus >= 0) { ft = gy__c.tn[gy__c.tfocus].tabs[gy__c.tn[gy__c.tfocus].active]; gy__strcpy(fname, gy__c.tl[ft].name, GY__NAME_MAX + 1); }
-    if (!gy__tiles_apply(line)) {              /* the history no longer fits the app (say a new gy_tiles_version) */
+    ok = gy__tiles_apply(line);
+    gy__twork_done(GY__TW_UUNDO);
+    if (!ok) {                                 /* the history no longer fits the app (say a new gy_tiles_version) */
         gy__c.uring_n = gy__c.uring_at = 0;
         gy__umsg("Undo lost: the saved layout could not be read", NULL);
         return 0;
@@ -12877,25 +12990,6 @@ GY__SMALL int gy_tiles_save(char *buf, int cap) {
 
 /* the loader (g2.md 2.5): a check pass that writes nothing, then the build. Old lines (no gy2: prefix)
    by the old rules, gy2 lines by the strict grammar of g2.md 2.4. */
-typedef struct gy__tp {
-    const char *s;
-    int gy2, build, nodes, ntl0;
-    int nnamed, nnew, lockx;
-    uint32_t named[GY__TILEMAX];               /* the placed names' hashes, in line order */
-    uint64_t reclaim;                          /* build: tile slots it may reuse */
-    char why[96];
-    /* T5 (2.4, 2.5): slots, region tags, templates */
-    int tmpl;                                  /* reading a template body (every leaf a slot, no names) */
-    int nmode;                                 /* a name ends at: 0 ] (a leaf), 1 } (a slot), 2 ; or the end (the closed list) */
-    int curreg, hid;                           /* the region tag in force (0 none); hiders or automatic nodes above */
-    unsigned slot_seen;                        /* a line: bit s - 1, template slot s was named */
-    unsigned char reg_tags[GY__REGIONS + 1], reg_slots[GY__REGIONS + 1];   /* per region: tags seen, kept slots inside */
-    int nsl, nrg;                              /* a template body: its slots and regions */
-    char sln[GY__SLOTS][GY__IDENT + 1], rgn[GY__REGIONS][GY__IDENT + 1];
-    unsigned char slreg[GY__SLOTS];
-    int ndrop, drop[GY__TNODES];               /* build: leaves of dropped empty slots, unlinked after the build */
-    char why_slot[96];                         /* a line: the first slot outside its region (refused after the region checks) */
-} gy__tp;
 GY__SMALL static int gy__tp_fail(gy__tp *p, const char *why) { if (!p->why[0]) gy__strcpy(p->why, why, (int)sizeof p->why); return -1; }
 /* a gy2 share: "0." and 1..6 digits, more than 0; *v its value */
 GY__SMALL static int gy__tp_share(const char **ps, float *v, int opts) {   /* opts: an automatic node's "/" may follow */
@@ -12977,11 +13071,11 @@ GY__SMALL static int gy__tp_ident(gy__tp *p, char end, char *out) {
     return 1;
 }
 static int gy__tparse1(gy__tp *p, int depth, int parent);
-/* a node with T5's optional region tag before it: <name> */
-GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
+/* T5's region tag <name>: its region (0: none), or -1 refused. Out of line, as every buffer of the reader
+   is (S0, t3.md R11.5): the recursion gy__tparse / gy__tparse1 keeps a small frame per level */
+GY__SMALL __attribute__((noinline)) static int gy__tparse_tag(gy__tp *p) {
     char id[GY__IDENT + 1], m[96];
-    int r = 0, keep = p->curreg, n, i;
-    if (*p->s != '<') return gy__tparse1(p, depth, parent);
+    int r = 0, i;
     if (!p->gy2) return gy__tp_fail(p, "a node that is not [ H or V");
     p->s++;
     if (!gy__tp_ident(p, '>', id)) return -1;
@@ -12996,14 +13090,23 @@ GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) {
     }
     if (r && p->curreg) { gy__fmt(m, sizeof m, "region %s inside region %s", id, p->tmpl ? p->rgn[p->curreg - 1] : gy__c.regn[p->curreg - 1]); return gy__tp_fail(p, m); }
     if (*p->s == '<') return gy__tp_fail(p, "two tags on one node");
+    return r;
+}
+/* a node with T5's optional region tag before it: <name>. Inlined into gy__tparse1's child loop, so a level of
+   the recursion is one frame (S0) */
+static inline __attribute__((always_inline)) int gy__tparse_in(gy__tp *p, int depth, int parent) {
+    int r, keep = p->curreg, n;
+    if (*p->s != '<') return gy__tparse1(p, depth, parent);
+    if ((r = gy__tparse_tag(p)) < 0) return -1;
     if (r) p->curreg = r;
     n = gy__tparse1(p, depth, parent);
     p->curreg = keep;
     if (n >= 0 && p->build && r) gy__c.tn[n].reg = (unsigned char)r;
     return n;
 }
-/* T5: a slot leaf {name} or {name:A|B}*1; a template's has no names */
-GY__SMALL static int gy__tparse_slot(gy__tp *p, int n) {
+GY__SMALL static int gy__tparse(gy__tp *p, int depth, int parent) { return gy__tparse_in(p, depth, parent); }
+/* T5: a slot leaf {name} or {name:A|B}*1; a template's has no names (out of line: S0) */
+GY__SMALL __attribute__((noinline)) static int gy__tparse_slot(gy__tp *p, int n) {
     char id[GY__IDENT + 1], nm[GY__NAME_MAX + 1], m[96];
     int s = 0, i, ntabs = 0, act = 0, k, start = p->nnamed;
     p->s++;
@@ -13069,15 +13172,9 @@ GY__SMALL static int gy__tparse_slot(gy__tp *p, int n) {
     }
     return p->build ? n : 0;
 }
-GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
-    const char *s = p->s;
-    int n = -1, ch = *s;
-    if (depth > GY__TDEPTH) return gy__tp_fail(p, "deeper than 64");
-    if (++p->nodes > GY__TNODES) return gy__tp_fail(p, "more than 128 nodes");
-    if (p->tmpl && ch != GY__LBR && ch != 'H' && ch != 'V') return gy__tp_fail(p, ch == '[' ? "a [ leaf in a template" : "a template holds only slots and H or V splits");
-    if (p->build) { n = gy__tn_new(ch == '[' || ch == GY__LBR); if (n < 0) return gy__tp_fail(p, "out of nodes"); gy__c.tn[n].parent = parent; }
-    if (ch == GY__LBR && p->gy2) return gy__tparse_slot(p, n);   /* T5 */
-    if (ch == '[') {
+/* a leaf [A|B]*1 at s (n its node when building) */
+GY__SMALL __attribute__((noinline)) static int gy__tparse_leaf(gy__tp *p, const char *s, int n) {
+    {
         char nm[GY__NAME_MAX + 1];
         int ntabs = 0, start = p->nnamed, cap = p->gy2 ? GY__TABS : GY__TABS_AUTO, k, act = 0;
         p->s = s + 1;
@@ -13128,29 +13225,66 @@ GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
         if (p->build) gy__c.tn[n].active = act;
         return p->build ? n : 0;
     }
+}
+/* an old line's share: up to 15 bytes before (, lenient, clamped; *ps moves past it */
+GY__SMALL __attribute__((noinline)) static float gy__tp_oldshare(const char **ps) {
+    char num[16];
+    int k = 0, ok;
+    const char *e;
+    float w0;
+    for (e = *ps; *e && *e != '(' && k < 15; e++) num[k++] = *e;
+    num[k] = 0;
+    w0 = gy__clampf((float)gy__atof(num, &ok), 0.1f, 0.9f);
+    if (!ok) w0 = 0.5f;
+    *ps = e;
+    return w0;
+}
+/* a gy2 container's shares, a, b, c: their count, or -1 (a bad share); *ps moves past them */
+GY__SMALL __attribute__((noinline)) static int gy__tp_shares(const char **ps, int au) {
+    int nsh = 0;
+    for (;;) {
+        float v;
+        if (!gy__tp_share(ps, &v, au)) return -1;
+        nsh++;
+        if (**ps != ',') return nsh;
+        (*ps)++;
+    }
+}
+/* the build of a container n read from ch at sh: its arrangement, options and shares (floats live here only,
+   so the recursion saves no float register) */
+GY__SMALL __attribute__((noinline)) static void gy__tp_node_set(gy__tp *p, int n, int ch, int act, int opt, const char *sh) {
+    gy__tnode *N = &gy__c.tn[n];
+    int c, nm = opt & 255, pm = opt >> 8 & 1023, fl = opt >> 18 & 3, au = opt >> 20 & 1;   /* T2's options, one int */
+    N->arr = ch == 'H' ? GY_H : ch == 'V' ? GY_V : ch == 'T' ? GY_ARR_TABBED : ch == 'S' ? GY_ARR_STACKED
+           : ch == 'M' ? 4 : ch == 'G' ? 5 : ch == 'P' ? 6 : ch == 'C' ? 7 : 8;
+    N->active = act;
+    N->nmaster = (unsigned char)nm; N->mpm = (unsigned short)pm; N->mirror = fl & 1; N->manual = fl >> 1 & 1;
+    if (!p->gy2) { float w0 = gy__tp_oldshare(&sh); gy__c.tn[N->first].w = w0; gy__c.tn[N->last].w = 1 - w0; }
+    else {
+        float sum = 0, v;
+        const char *q = sh;
+        for (c = N->first; c != N->last; c = gy__c.tn[c].next) { gy__tp_share(&q, &v, au); if (*q == ',') q++; gy__c.tn[c].w = v; sum += v; }
+        gy__c.tn[N->last].w = 1 - sum;
+    }
+    gy__tn_shares(n);                          /* a valid line: the identity; a hand-edited one: clamped */
+}
+GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
+    const char *s = p->s;
+    int n = -1, ch = *s;
+    if (depth > GY__TDEPTH) return gy__tp_fail(p, "deeper than 64");
+    if (++p->nodes > GY__TNODES) return gy__tp_fail(p, "more than 128 nodes");
+    if (p->tmpl && ch != GY__LBR && ch != 'H' && ch != 'V') return gy__tp_fail(p, ch == '[' ? "a [ leaf in a template" : "a template holds only slots and H or V splits");
+    if (p->build) { n = gy__tn_new(ch == '[' || ch == GY__LBR); if (n < 0) return gy__tp_fail(p, "out of nodes"); gy__c.tn[n].parent = parent; }
+    if (ch == GY__LBR && p->gy2) return gy__tparse_slot(p, n);   /* T5 */
+    if (ch == '[') return gy__tparse_leaf(p, s, n);
     if (ch == 'H' || ch == 'V' || (p->gy2 && (ch == 'T' || ch == 'S' || ch == 'M' || ch == 'G' || ch == 'P' || ch == 'C' || ch == 'O'))) {
         const char *sh;
         int nsh = 0, kids = 0, act = 0, c, prev = -1, au = ch != 'H' && ch != 'V' && ch != 'T' && ch != 'S', nm = 1, pm = 550, fl = 0;
-        float w0 = 0.5f;
         s++;
         sh = s;
-        if (!p->gy2) {                         /* the old share: up to 15 bytes before (, lenient, clamped */
-            char num[16];
-            int k = 0, ok;
-            const char *e;
-            for (e = s; *e && *e != '(' && k < 15; e++) num[k++] = *e;
-            num[k] = 0;
-            w0 = gy__clampf((float)gy__atof(num, &ok), 0.1f, 0.9f);
-            if (!ok) w0 = 0.5f;
-            s = e;
-        } else {
-            for (;;) {
-                float v;
-                if (!gy__tp_share(&s, &v, au)) return gy__tp_fail(p, "a bad share");
-                nsh++;
-                if (*s != ',') break;
-                s++;
-            }
+        if (!p->gy2) (void)gy__tp_oldshare(&s);   /* the old share: read again by the build */
+        else {
+            if ((nsh = gy__tp_shares(&s, au)) < 0) return gy__tp_fail(p, "a bad share");
             if (au) {                          /* T2 (2.6): "/" nmaster "/" mfact ("/f")? ("/m")?, strict */
                 if (*s++ != '/' || *s < '0' || *s > '9') return gy__tp_fail(p, "no options on an automatic node");
                 nm = *s++ - '0';
@@ -13182,7 +13316,7 @@ GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
         p->s = s + 1;
         if (ch != 'H' && ch != 'V') p->hid++;   /* T5: no slot under a hider or an automatic node */
         for (;;) {
-            if ((c = gy__tparse(p, depth + 1, n)) < 0) return -1;
+            if ((c = gy__tparse_in(p, depth + 1, n)) < 0) return -1;
             if (p->build) {                    /* link it in line order */
                 gy__tnode *K = &gy__c.tn[c];
                 K->prev = prev; K->next = -1;
@@ -13200,21 +13334,7 @@ GY__SMALL static int gy__tparse1(gy__tp *p, int depth, int parent) {
         p->s++;
         if (p->gy2 && nsh != kids - 1) return gy__tp_fail(p, "the shares and the children do not match");
         if (p->gy2 && (ch == 'T' || ch == 'S' || au) && act >= kids) return gy__tp_fail(p, "a * past the children");
-        if (p->build) {
-            gy__tnode *N = &gy__c.tn[n];
-            N->arr = ch == 'H' ? GY_H : ch == 'V' ? GY_V : ch == 'T' ? GY_ARR_TABBED : ch == 'S' ? GY_ARR_STACKED
-                   : ch == 'M' ? 4 : ch == 'G' ? 5 : ch == 'P' ? 6 : ch == 'C' ? 7 : 8;
-            N->active = act;
-            N->nmaster = (unsigned char)nm; N->mpm = (unsigned short)pm; N->mirror = fl & 1; N->manual = fl >> 1 & 1;
-            if (!p->gy2) { gy__c.tn[N->first].w = w0; gy__c.tn[N->last].w = 1 - w0; }
-            else {
-                float sum = 0, v;
-                const char *q = sh;
-                for (c = N->first; c != N->last; c = gy__c.tn[c].next) { gy__tp_share(&q, &v, au); if (*q == ',') q++; gy__c.tn[c].w = v; sum += v; }
-                gy__c.tn[N->last].w = 1 - sum;
-            }
-            gy__tn_shares(n);                  /* a valid line: the identity; a hand-edited one: clamped */
-        }
+        if (p->build) gy__tp_node_set(p, n, ch, act, nm | pm << 8 | fl << 18 | au << 20, sh);
         return p->build ? n : 0;
     }
     return gy__tp_fail(p, p->gy2 ? "a node that is not [ H V T S M G P C or O" : "a node that is not [ H or V");
@@ -13435,7 +13555,7 @@ int gy_tiles_load(const char *line) {
     return r;
 }
 /* one tail entry's name, unescaped by G2's own name reader; 0: a bad name (the entry is skipped) */
-GY__SMALL static int gy__utail_name(const char **ps, char *nm) {
+GY__SMALL __attribute__((noinline)) static int gy__utail_name(const char **ps, char *nm) {   /* out of line: its reader is not on the loader's frame (S0) */
     char b[4 * GY__NAME_MAX + 8];              /* the entry's name up to its unescaped | (or the end), closed by ] */
     const char *s = *ps;
     int n = 0;
@@ -13454,105 +13574,105 @@ GY__SMALL static int gy__utail_name(const char **ps, char *nm) {
 #define GY__TLOAD_FN int gy_tiles_load
 #endif
 GY__SMALL GY__TLOAD_FN(const char *line) {
-    gy__tp p;
+    gy__tp *P;                                 /* S0: the reader's state, in the work area too */
     const char *s = line;
     int i, t, r, len;
+    gy__tload_work *W;                         /* S0: the restore copy and the tail buffers, in the tile work area */
 #ifdef GUICY_TILING_FULL
     const char *tail = NULL;
-    struct { int t, flags; float uw, uh; } ue[GY__TILEMAX];   /* the tail's entries (1,024 bytes) */
     int nue = 0;
 #endif
-    struct { gy__tnode tn[GY__TNODES]; gy__tile tl[GY__TILEMAX]; int ntl, troot, tfocus, tzoom, tloaded;
 #ifndef GUICY_NO_OVERLAY
-             gy__ovl ovl[GY__OVL]; int c[16], raise_q[4], pend[GY__OVL]; signed char own[2][GY__BLOCKS];   /* T4: the tile slots too */
-#endif
-           } save;                             /* about 28 KB; T4: about 48 KB */
-#ifndef GUICY_NO_OVERLAY
-    gy__ovl part;                              /* T4: the tail's parts */
-    char tabnm[GY__TILEMAX][GY__NAME_MAX + 1];
     int npart = 0, nwin = 0, slot[GY__OVL], o;
 #endif
     int empty = 0, nclosed = 0, closed0 = 0;  /* T5: "-" (T4's empty tree), the closed list's names */
     if (!gy__init() || !line || !*line) return 0;
-    gy__memset(&p, 0, sizeof p);
-    p.ntl0 = gy__c.ntl;
+    if (!(W = (gy__tload_work *)gy__twork(GY__TW_LOAD))) {   /* nothing changed yet; gy_last_error says why */
+        char m[160];
+        gy__fmt(m, sizeof m, "gy_tiles_load: the saved layout could not be read: %s", gy_last_error());
+        gy__set_error(m, NULL);
+        return 0;
+    }
+    P = &W->p;
+    gy__memset(P, 0, sizeof *P);
+    P->ntl0 = gy__c.ntl;
     for (len = 0; line[len] && len <= GY__LINE_MAX; len++) {}
     if (s[0] == 'g' && s[1] == 'y' && s[2] == '2' && s[3] == ':') {   /* gy2:v<version>: */
         int v = 0, k = 0;
-        p.gy2 = 1; s += 4;
-        if (*s++ != 'v' || *s < '1' || *s > '9') { gy__tp_fail(&p, "a bad version"); goto refuse; }
+        P->gy2 = 1; s += 4;
+        if (*s++ != 'v' || *s < '1' || *s > '9') { gy__tp_fail(P, "a bad version"); goto refuse; }
         while (*s >= '0' && *s <= '9' && k < 7) { v = v * 10 + *s++ - '0'; k++; }
-        if (k > 6 || *s++ != ':') { gy__tp_fail(&p, "a bad version"); goto refuse; }
-        if (v != gy__c.tversion) { gy__fmt(p.why, sizeof p.why, "version %d, the app is at %d", v, gy__c.tversion); goto refuse; }
-    } else if (gy__c.tversion != 1) { gy__fmt(p.why, sizeof p.why, "version 1, the app is at %d", gy__c.tversion); goto refuse; }
-    if (len > GY__LINE_MAX) { gy__fmt(p.why, sizeof p.why, "longer than %d bytes", GY__LINE_MAX); goto refuse; }
-    p.s = s;
-    if (p.gy2 && s[0] == '-' && (s[1] == ';' || s[1] == '!')) { empty = 1; p.s = s + 1; }   /* T4: an empty tree with tile overlays (T5: or closed tiles) */
+        if (k > 6 || *s++ != ':') { gy__tp_fail(P, "a bad version"); goto refuse; }
+        if (v != gy__c.tversion) { gy__fmt(P->why, sizeof P->why, "version %d, the app is at %d", v, gy__c.tversion); goto refuse; }
+    } else if (gy__c.tversion != 1) { gy__fmt(P->why, sizeof P->why, "version 1, the app is at %d", gy__c.tversion); goto refuse; }
+    if (len > GY__LINE_MAX) { gy__fmt(P->why, sizeof P->why, "longer than %d bytes", GY__LINE_MAX); goto refuse; }
+    P->s = s;
+    if (P->gy2 && s[0] == '-' && (s[1] == ';' || s[1] == '!')) { empty = 1; P->s = s + 1; }   /* T4: an empty tree with tile overlays (T5: or closed tiles) */
     else
-    if (gy__tparse(&p, 1, -1) < 0) goto refuse;     /* 1. the check pass: nothing written */
-    if (p.gy2 && *p.s == '!') {                /* T5 (2.5 item 3): the user's closed tiles, oldest first */
+    if (gy__tparse(P, 1, -1) < 0) goto refuse;     /* 1. the check pass: nothing written */
+    if (P->gy2 && *P->s == '!') {                /* T5 (2.5 item 3): the user's closed tiles, oldest first */
         char nm[GY__NAME_MAX + 1], m[96];
-        closed0 = p.nnamed;
-        p.nmode = 2;
+        closed0 = P->nnamed;
+        P->nmode = 2;
         do {
             uint32_t h;
             int k;
-            p.s++;
-            if (!gy__tp_name(&p, nm)) { p.nmode = 0; goto refuse; }
+            P->s++;
+            if (!gy__tp_name(P, nm)) { P->nmode = 0; goto refuse; }
             h = gy__hash(nm, 0x711E);
-            for (k = 0; k < p.nnamed; k++) if (p.named[k] == h) { gy__fmt(m, sizeof m, k < closed0 ? "%s both open and closed" : "%s twice in the closed list", nm); gy__tp_fail(&p, m); p.nmode = 0; goto refuse; }
-            if (p.nnamed >= GY__TILEMAX) { gy__tp_fail(&p, "65 tiles in the line"); p.nmode = 0; goto refuse; }
-            if (gy__tile_find(h) < 0) p.nnew++;
-            p.named[p.nnamed++] = h;
+            for (k = 0; k < P->nnamed; k++) if (P->named[k] == h) { gy__fmt(m, sizeof m, k < closed0 ? "%s both open and closed" : "%s twice in the closed list", nm); gy__tp_fail(P, m); P->nmode = 0; goto refuse; }
+            if (P->nnamed >= GY__TILEMAX) { gy__tp_fail(P, "65 tiles in the line"); P->nmode = 0; goto refuse; }
+            if (gy__tile_find(h) < 0) P->nnew++;
+            P->named[P->nnamed++] = h;
             nclosed++;
-        } while (*p.s == '|');
-        p.nmode = 0;
+        } while (*P->s == '|');
+        P->nmode = 0;
     }
     if (gy__c.nregs) {                         /* T5 (2.5 item 2): every template region tagged once, holding a slot of its own */
         int k;
         char m[96];
         for (k = 1; k <= gy__c.nregs; k++) {
-            if (!p.reg_tags[k]) { gy__fmt(m, sizeof m, "region %s is missing", gy__c.regn[k - 1]); gy__tp_fail(&p, m); goto refuse; }
-            if (!p.reg_slots[k]) { gy__fmt(m, sizeof m, "region %s has no slot", gy__c.regn[k - 1]); gy__tp_fail(&p, m); goto refuse; }
+            if (!P->reg_tags[k]) { gy__fmt(m, sizeof m, "region %s is missing", gy__c.regn[k - 1]); gy__tp_fail(P, m); goto refuse; }
+            if (!P->reg_slots[k]) { gy__fmt(m, sizeof m, "region %s has no slot", gy__c.regn[k - 1]); gy__tp_fail(P, m); goto refuse; }
         }
     }
-    if (p.why_slot[0]) { gy__tp_fail(&p, p.why_slot); goto refuse; }
+    if (P->why_slot[0]) { gy__tp_fail(P, P->why_slot); goto refuse; }
 #ifndef GUICY_NO_OVERLAY
     for (o = 0; o < GY__OVL; o++) nwin += gy__c.ovl[o].kind == GY__O_WIN;
-    while (p.gy2 && p.s[0] == ';' && (p.s[1] == 'F' || p.s[1] == 'A')) {   /* T4's tail: every part, byte by byte */
-        if (npart + nwin >= GY__OVL) { gy__fmt(p.why, sizeof p.why, "more than %d overlays", GY__OVL); goto refuse; }
-        if (gy__tp_part(&p, &part, tabnm[npart]) < 0) goto refuse;
+    while (P->gy2 && P->s[0] == ';' && (P->s[1] == 'F' || P->s[1] == 'A')) {   /* T4's tail: every part, byte by byte */
+        if (npart + nwin >= GY__OVL) { gy__fmt(P->why, sizeof P->why, "more than %d overlays", GY__OVL); goto refuse; }
+        if (gy__tp_part(P, &W->part, W->tabnm[npart]) < 0) goto refuse;
         npart++;
     }
-    if (empty && !npart && !nclosed) { gy__tp_fail(&p, "an empty tree with no overlay"); goto refuse; }
+    if (empty && !npart && !nclosed) { gy__tp_fail(P, "an empty tree with no overlay"); goto refuse; }
 #else
-    if (empty && !nclosed) { gy__tp_fail(&p, "an empty tree"); goto refuse; }
+    if (empty && !nclosed) { gy__tp_fail(P, "an empty tree"); goto refuse; }
 #endif
 #ifdef GUICY_TILING_FULL
-    if (p.s[0] == ';' && p.s[1] == 'u' && p.s[2] == '=') {   /* full: the tree (T4: and its tail) ends at ;u= (the user locks) */
+    if (P->s[0] == ';' && P->s[1] == 'u' && P->s[2] == '=') {   /* full: the tree (T4: and its tail) ends at ;u= (the user locks) */
         const char *q;
-        tail = p.s + 3;
-        for (q = tail; *q; q++) { if (*q == '\\' && q[1]) q++; else if (*q == ';') { gy__tp_fail(&p, "a part after ;u= (it comes last)"); goto refuse; } }
+        tail = P->s + 3;
+        for (q = tail; *q; q++) { if (*q == '\\' && q[1]) q++; else if (*q == ';') { gy__tp_fail(P, "a part after ;u= (it comes last)"); goto refuse; } }
     }
     else
 #endif
-    if (p.gy2 && *p.s) { gy__tp_fail(&p, "junk after the end"); goto refuse; }
+    if (P->gy2 && *P->s) { gy__tp_fail(P, "junk after the end"); goto refuse; }
     for (t = 0; t < gy__c.ntl; t++) {          /* slots a full pool may reuse: loaded, never asked for, not named, not placed */
         gy__tile *T = &gy__c.tl[t];
         int k, named = 0;
-        for (k = 0; k < p.nnamed; k++) if (p.named[k] == T->id) named = 1;
+        for (k = 0; k < P->nnamed; k++) if (P->named[k] == T->id) named = 1;
         if (T->from_load && T->seen < 0 && !named && gy__tile_leaf(t) < 0 && !T->app_closed && !T->lock && !T->side && !T->rw && !T->rh && !T->tab_of[0] && t != gy__c.td.tile)
-            p.reclaim |= 1ull << t;
+            P->reclaim |= 1ull << t;
     }
     {   int nr = 0;
-        for (t = 0; t < GY__TILEMAX; t++) nr += (int)(p.reclaim >> t & 1);
-        if (p.nnew > GY__TILEMAX - gy__c.ntl + nr) { gy__fmt(p.why, sizeof p.why, "%d new tiles, room for %d", p.nnew, GY__TILEMAX - gy__c.ntl + nr); goto refuse; }
+        for (t = 0; t < GY__TILEMAX; t++) nr += (int)(P->reclaim >> t & 1);
+        if (P->nnew > GY__TILEMAX - gy__c.ntl + nr) { gy__fmt(P->why, sizeof P->why, "%d new tiles, room for %d", P->nnew, GY__TILEMAX - gy__c.ntl + nr); goto refuse; }
     }
-    if (p.nodes + 2 * p.lockx > GY__TNODES) { gy__tp_fail(&p, "too many tiles beside the locked ones"); goto refuse; }
-    gy__memcpy(save.tn, gy__c.tn, sizeof save.tn); gy__memcpy(save.tl, gy__c.tl, sizeof save.tl);
-    save.ntl = gy__c.ntl; save.troot = gy__c.troot; save.tfocus = gy__c.tfocus; save.tzoom = gy__c.tzoom; save.tloaded = gy__c.tloaded;
+    if (P->nodes + 2 * P->lockx > GY__TNODES) { gy__tp_fail(P, "too many tiles beside the locked ones"); goto refuse; }
+    gy__memcpy(W->save.tn, gy__c.tn, sizeof W->save.tn); gy__memcpy(W->save.tl, gy__c.tl, sizeof W->save.tl);
+    W->save.ntl = gy__c.ntl; W->save.troot = gy__c.troot; W->save.tfocus = gy__c.tfocus; W->save.tzoom = gy__c.tzoom; W->save.tloaded = gy__c.tloaded;
 #ifndef GUICY_NO_OVERLAY
-    gy__t4_ctx(save.ovl, save.c, save.raise_q, save.pend, save.own, 0);
+    gy__t4_ctx(W->save.ovl, W->save.c, W->save.raise_q, W->save.pend, W->save.own, 0);
     for (o = 0; o < GY__OVL; o++) if (GY__TKIND(&gy__c.ovl[o])) { gy__c.ovl[o].root = -1; gy__ovl_free(o); }   /* T4: rebuilt from the tail below */
 #endif
 #ifdef GUICY_TILING_FULL
@@ -13563,27 +13683,27 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
     for (i = 0; i < GY__TNODES; i++) gy__c.tn[i].used = 0;   /* 2. the build */
     gy__c.tleaf_stale = 1;
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = -1;
-    p.s = s; p.build = 1; p.nodes = p.nnamed = p.nnew = p.lockx = 0;
-    p.slot_seen = 0; gy__memset(p.reg_tags, 0, sizeof p.reg_tags); gy__memset(p.reg_slots, 0, sizeof p.reg_slots); p.ndrop = 0;
-    if (empty) { r = -1; p.s = s + 1; } else
-    r = gy__tparse(&p, 1, -1);
+    P->s = s; P->build = 1; P->nodes = P->nnamed = P->nnew = P->lockx = 0;
+    P->slot_seen = 0; gy__memset(P->reg_tags, 0, sizeof P->reg_tags); gy__memset(P->reg_slots, 0, sizeof P->reg_slots); P->ndrop = 0;
+    if (empty) { r = -1; P->s = s + 1; } else
+    r = gy__tparse(P, 1, -1);
     if (r < 0 && !empty) goto restore;
     gy__c.troot = r;
     if (nclosed) {                             /* T5: the closed list's tiles, in line order (the first gets the lowest number) */
         char nm[GY__NAME_MAX + 1];
-        p.nmode = 2;
+        P->nmode = 2;
         do {
-            p.s++;
-            if (!gy__tp_name(&p, nm) || (t = gy__tp_tile(&p, nm)) < 0) { p.nmode = 0; goto restore; }
-            p.named[p.nnamed++] = gy__c.tl[t].id;
+            P->s++;
+            if (!gy__tp_name(P, nm) || (t = gy__tp_tile(P, nm)) < 0) { P->nmode = 0; goto restore; }
+            P->named[P->nnamed++] = gy__c.tl[t].id;
             gy__c.tl[t].from_load = 1;
             if (gy__c.tl[t].lock & GY_LOCK_CLOSE) { gy__c.tl[t].ucl_order = 0; if (!gy__c.tl[t].app_closed) gy__c.tl[t].hidden = 0; }   /* the code says it stays open */
             else { gy__c.tl[t].hidden = 1; gy__c.tl[t].app_closed = 0; gy__c.tl[t].ucl_order = ++gy__c.ucl_next; }
-        } while (*p.s == '|');
-        p.nmode = 0;
+        } while (*P->s == '|');
+        P->nmode = 0;
     }
-    for (i = 0; i < p.ndrop; i++) {            /* T5: an empty slot the template lacks is not kept */
-        int dn = p.drop[i], dp = gy__c.tn[dn].parent;
+    for (i = 0; i < P->ndrop; i++) {            /* T5: an empty slot the template lacks is not kept */
+        int dn = P->drop[i], dp = gy__c.tn[dn].parent;
         if (dp < 0) { gy__tn_free(dn); gy__c.troot = -1; continue; }
         gy__tn_unlink(dn); gy__tn_free(dn); gy__tn_norm(dp);
     }
@@ -13592,10 +13712,10 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
 #ifndef GUICY_NO_OVERLAY
     for (i = 0; i < npart; i++) {              /* T4: the slots, right after the tree (before the ;u= apply) */
         gy__ovl *v;
-        if (gy__tp_part(&p, &part, tabnm[i]) < 0) goto restore;
-        if ((o = gy__ovl_new_slot(part.kind, gy__hash(gy__c.tl[gy__c.tn[part.root].tabs[0]].name, 0x0F7Au), gy__c.tl[gy__c.tn[part.root].tabs[0]].name)) < 0) goto restore;
+        if (gy__tp_part(P, &W->part, W->tabnm[i]) < 0) goto restore;
+        if ((o = gy__ovl_new_slot(W->part.kind, gy__hash(gy__c.tl[gy__c.tn[W->part.root].tabs[0]].name, 0x0F7Au), gy__c.tl[gy__c.tn[W->part.root].tabs[0]].name)) < 0) goto restore;
         v = &gy__c.ovl[o];
-        {   int z = v->z; part.id = v->id; *v = part; v->z = z; }
+        {   int z = v->z; W->part.id = v->id; *v = W->part; v->z = z; }
         gy__ovl_title(v, gy__c.tl[gy__c.tn[v->root].tabs[0]].name);
         if (v->kind == GY__O_AUTO) v->shown = 0;   /* a panel always starts folded */
         v->ord = ++gy__c.tord;
@@ -13633,14 +13753,14 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
             for (d = 0; d < 2; d++) { double x = gy__atof(tok[1 + d], &k2); v[d] = k2 && x >= 0 && x <= 16384 ? (float)x : 0; }
             t = gy__tile_find(gy__hash(nm, 0x711E));   /* looked up, never added: a tail makes no tile */
             if (t < 0 || gy__tile_leaf(t) < 0 || gy__tn_under_hider(gy__tile_leaf(t))) continue;
-            for (j = 0; j < nue && ue[j].t != t; j++) {}
+            for (j = 0; j < nue && W->ue[j].t != t; j++) {}
             if (j < nue) continue;             /* named twice: the first holds */
             f &= GY_LOCK_USER & ~gy__c.tl[t].lock;
             if (!(v[0] > 0 || v[1] > 0)) f &= ~GY_LOCK_SIZE;
             if (!(f & GY_LOCK_SIZE)) v[0] = v[1] = 0;
-            ue[nue].t = t; ue[nue].flags = f; ue[nue].uw = v[0]; ue[nue].uh = v[1]; nue++;
+            W->ue[nue].t = t; W->ue[nue].flags = f; W->ue[nue].uw = v[0]; W->ue[nue].uh = v[1]; nue++;
         }
-        for (i = 0; i < nue; i++) { gy__tile *T = &gy__c.tl[ue[i].t]; T->ulock = ue[i].flags; T->uw = ue[i].uw; T->uh = ue[i].uh; }
+        for (i = 0; i < nue; i++) { gy__tile *T = &gy__c.tl[W->ue[i].t]; T->ulock = W->ue[i].flags; T->uw = W->ue[i].uw; T->uh = W->ue[i].uh; }
     }
 #endif
     {   /* locks are never read from a line: every locked tile leaves the loaded tree and is placed again
@@ -13665,13 +13785,13 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
         if (gy__c.troot >= 0) gy__tn_norm(gy__c.troot);
         if (gy__c.tfocus >= 0 && !gy__tn_vis(gy__c.tfocus)) gy__c.tfocus = gy__first_vis(gy__c.troot);   /* T2: a re-place may change a monocle's shown child */
 #ifndef GUICY_NO_OVERLAY
-        gy__t4_load_end(slot, npart, tabnm);   /* T4: tab back places by name, the back hashes, the focus */
+        gy__t4_load_end(slot, npart, W->tabnm);   /* T4: tab back places by name, the back hashes, the focus */
 #endif
 #ifdef GUICY_TILING_FULL
-        for (t = 0; t < nue; t++) if (gy__tile_leaf(ue[t].t) < 0) { gy__tile *T = &gy__c.tl[ue[t].t]; T->ulock = 0; T->uw = T->uh = 0; }   /* step 8 */
+        for (t = 0; t < nue; t++) if (gy__tile_leaf(W->ue[t].t) < 0) { gy__tile *T = &gy__c.tl[W->ue[t].t]; T->ulock = 0; T->uw = T->uh = 0; }   /* step 8 */
 #endif
-        for (t = 0; t < nm; t++) if (gy__tile_leaf(moved[t]) < 0) { gy__fmt(p.why, sizeof p.why, "check 14"); goto restore; }
-        if ((r = gy__tn_check())) { gy__fmt(p.why, sizeof p.why, "check %d", r); goto restore; }
+        for (t = 0; t < nm; t++) if (gy__tile_leaf(moved[t]) < 0) { gy__fmt(P->why, sizeof P->why, "check 14"); goto restore; }
+        if ((r = gy__tn_check())) { gy__fmt(P->why, sizeof P->why, "check %d", r); goto restore; }
     }
     gy__drop_cancel();                         /* T1: a load ends a drag */
     gy__c.tgen++;
@@ -13680,16 +13800,18 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
 #endif
     gy__tft_sync();
     if (nclosed) gy__ask(1);                   /* T5: the strip shows once the app has drawn them */
+    gy__twork_done(GY__TW_LOAD);
     return 1;
 restore:
-    gy__memcpy(gy__c.tn, save.tn, sizeof save.tn); gy__memcpy(gy__c.tl, save.tl, sizeof save.tl);
-    gy__c.ntl = save.ntl; gy__c.troot = save.troot; gy__c.tfocus = save.tfocus; gy__c.tzoom = save.tzoom; gy__c.tloaded = save.tloaded;
+    gy__memcpy(gy__c.tn, W->save.tn, sizeof W->save.tn); gy__memcpy(gy__c.tl, W->save.tl, sizeof W->save.tl);
+    gy__c.ntl = W->save.ntl; gy__c.troot = W->save.troot; gy__c.tfocus = W->save.tfocus; gy__c.tzoom = W->save.tzoom; gy__c.tloaded = W->save.tloaded;
 #ifndef GUICY_NO_OVERLAY
-    gy__t4_ctx(save.ovl, save.c, save.raise_q, save.pend, save.own, 1);   /* T4: the slots as they were */
+    gy__t4_ctx(W->save.ovl, W->save.c, W->save.raise_q, W->save.pend, W->save.own, 1);   /* T4: the slots as they were */
 #endif
     gy__c.tleaf_stale = 1;
 refuse:
-    gy__set_error("gy_tiles_load: the saved layout could not be read", p.why[0] ? p.why : "?");
+    gy__twork_done(GY__TW_LOAD);
+    gy__set_error("gy_tiles_load: the saved layout could not be read", P->why[0] ? P->why : "?");
     return 0;
 }
 
