@@ -163,3 +163,12 @@ Each spec builds its stated default unless the user picks otherwise.
    **Built unless you say otherwise:** raise to those values in S0 (t3.md R11.4).
 58. (w2 rev. 9, 2026-12-01) Shift+F10 and the Apps key open "the focused item's" right-click menu (Q48). Which item, when several could? And what happens where the item has no menu? Proposed: (1) the edit box with the caret (its edit menu, or the app's menu after it); else (2) the widget with the keyboard focus, by Tab or by a click (its app menu, or a table's cursor row's menu); else (3), in the full build with no widget focused, the focused tile's title menu. The key is GUICy's whenever such an item exists, so on an item with no menu it does nothing and the app does not see it. With no item at all, the key reaches the app. An app can keep either key for itself with gy_keys_owned. The other choice would let the key fall through to the app whenever no menu opens; that needs the key held back until the end of the frame.
    **Built unless you say otherwise:** the order (1)-(3), the key GUICy's when an item exists (w2.md R9.4).
+
+## O1 Windows polish (o1.md, 2026-12-01)
+
+59. (o1) Dark title bar by default? **Built unless you say otherwise:** no; the title bar follows the colours only after the app calls gy_theme_mode (any mode), so an app that never calls it keeps today's look and never loads dwmapi. The other choice: every GUICy window gets a dark title bar while the dark theme shows.
+60. (o1) Windows' Text size setting on by default? **Built unless you say otherwise:** yes (GY_A11Y_ALL); at 100 % nothing changes, and gy_a11y turns it off. The other choice: opt-in, like the light theme.
+61. (o1) Stop the caret blinking after Windows' caret time-out (about 5 s, as Windows' own edit boxes do), so a focused edit box idles at 0 frames? **Built unless you say otherwise:** no; the caret blinks as today.
+62. (o1) Draw GUICy's own icons (check marks, chevrons, the search glass, close crosses) from Segoe Fluent Icons when present? **Built unless you say otherwise:** no; only gy_button_glyph and private-use characters in text use the font, so no picture moves.
+63. (o1) Windows' Text size: scale the whole UI (like zoom, through D1's font ratio) or only the text? **Built unless you say otherwise:** the whole UI (every GUICy size is in em of the font).
+64. (o1) Save the theme mode in gy_view_save's line? **Built unless you say otherwise:** no; the app picks the mode, and SYSTEM already follows Windows.
