@@ -2025,6 +2025,51 @@ out:
     return ok;
 }
 
+/* --- clip_bound: another program's text with no 0 at its end is read only up to its block -------------- */
+static const WCHAR *cb_ptr;
+static SIZE_T cb_size;
+static BOOL WINAPI cb_open(HWND h) { (void)h; return TRUE; }
+static BOOL WINAPI cb_close(void) { return TRUE; }
+static HANDLE WINAPI cb_get(UINT f) { (void)f; return (HANDLE)(INT_PTR)0x1234; }   /* a fake block: only the stubs below see it */
+static LPVOID WINAPI cb_lock(HGLOBAL g) { (void)g; return (LPVOID)cb_ptr; }
+static BOOL WINAPI cb_unlock(HGLOBAL g) { (void)g; return TRUE; }
+static SIZE_T WINAPI cb_gsize(HGLOBAL g) { (void)g; return cb_size; }
+static int t_clip_bound(void) {
+    static const struct { const char *units; int n; SIZE_T size; const char *want; } C[] = {
+        { "ABCD", 4, 8, "ABCD" },              /* no 0 at all: the block's last unit is the text's last */
+        { "AB\0D", 4, 8, "AB" },               /* a 0 inside the block ends the text as before */
+        { "ABCD", 4, 9, "ABCD" },              /* an odd size: whole units only */
+        { "ABCD", 4, 0, "" },                  /* GlobalSize 0 (an error): nothing */
+    };
+    gy__os_t keep = gy__os;
+    char *pg;
+    int k, ok = 1;
+    DWORD old;
+    if (!open_at(320, 200)) return 0;
+    pg = (char *)VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!pg || !VirtualProtect(pg + 4096, 4096, PAGE_NOACCESS, &old)) { LOG("VirtualAlloc/VirtualProtect failed; "); return 0; }
+    gy__os.clip_open = cb_open; gy__os.clip_close = cb_close; gy__os.clip_get = cb_get;
+    gy__os.glock = cb_lock; gy__os.gunlock = cb_unlock; gy__os.gsize = cb_gsize;
+    for (k = 0; k < 4 && ok; k++) {
+        WCHAR *w = (WCHAR *)(pg + 4096 - 2 * C[k].n);   /* the text ends where the guard page starts */
+        HWND hk = gy__c.hwnd;
+        const char *p;
+        int i;
+        for (i = 0; i < C[k].n; i++) w[i] = (WCHAR)(unsigned char)C[k].units[i];
+        cb_ptr = w; cb_size = C[k].size;
+        gy_begin();
+        gy__c.hwnd = (HWND)(INT_PTR)1;           /* the window path; every call it makes is a stub above */
+        p = gy__clip_get();
+        gy__c.hwnd = hk;
+        if (strcmp(p, C[k].want)) { LOG("case %d: \"%s\", want \"%s\"; ", k, p, C[k].want); ok = 0; }
+        gy_end();
+    }
+    gy__os = keep;
+    VirtualFree(pg, 0, MEM_RELEASE);
+    if (!ok) return 0;
+    LOG("4 blocks ending at a guard page: no 0, a 0 inside, an odd size, size 0; read only up to the block; ");
+    return 1;
+}
 /* --- w_w3_clipboard: the real path, never the user's clipboard --------------------------------------- */
 static char wc_log[64];
 static HGLOBAL wc_set, wc_give;

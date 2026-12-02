@@ -509,6 +509,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t1f_fuzz", t_t1f_fuzz, 1 },
 #endif
     { "w3_old_same", t_w3_old_same, 1 },
+    { "clip_bound", t_clip_bound, 1 },         /* fix/clip-bound: another program's unterminated text, read only up to its block */
     { "w3_widgets", t_w3_widgets, 0 },
     { "w3_widgets_150", t_w3_widgets_150, 0 },
     { "w3_widgets_200", t_w3_widgets_200, 0 },

@@ -1718,6 +1718,8 @@ typedef struct gy__os_t {
     DWORD (WINAPI *sys_color)(int);            /* W1: GetSysColor (a test gives High Contrast Black's) */
     int (WINAPI *enum_fonts)(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWORD);   /* W4: EnumFontFamiliesExW (the font picker's list) */
     void (WINAPI *local_time)(LPSYSTEMTIME);   /* W4: GetLocalTime (gy_today) */
+    LPVOID (WINAPI *glock)(HGLOBAL); BOOL (WINAPI *gunlock)(HGLOBAL);   /* the clipboard's block: GlobalLock, GlobalUnlock, */
+    SIZE_T (WINAPI *gsize)(HGLOBAL);                                     /* GlobalSize (a test gives a block before a guard page) */
 #ifdef GUICY_GPU
     int (*remote)(void);                       /* G1: a remote desktop session (tests flip it) */
     HRESULT (*adapter_desc)(IDXGIAdapter1 *, DXGI_ADAPTER_DESC1 *);   /* G1: the adapter's name and ids */
@@ -1730,7 +1732,8 @@ static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { retu
 #endif
 static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, GetTickCount, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
                           OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData, GetSysColor,
-                          EnumFontFamiliesExW, GetLocalTime   /* W4 (W6 appends after these) */
+                          EnumFontFamiliesExW, GetLocalTime,  /* W4 (W6 appends after these) */
+                          GlobalLock, GlobalUnlock, GlobalSize
 #ifdef GUICY_GPU
     , gy__remote_session, gy__adapter_desc1
 #endif
@@ -4467,13 +4470,13 @@ GY__SMALL static const char *gy__clip_get(void) {
         HANDLE h = gy__os.clip_get(CF_UNICODETEXT);
         char *out = NULL;
         if (h) {
-            const WCHAR *w = (const WCHAR *)GlobalLock(h);
+            const WCHAR *w = (const WCHAR *)gy__os.glock(h);
             if (w) {
                 int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
                 if (n > 0 && (out = (char *)gy__arena_push(&gy__c.frame, (size_t)n + 1)) != NULL) {
                     WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL); out[n] = 0;
                 }
-                GlobalUnlock(h);
+                gy__os.gunlock(h);
             }
         }
         gy__os.clip_close();
