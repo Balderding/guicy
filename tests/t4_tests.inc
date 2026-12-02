@@ -1095,8 +1095,20 @@ static int t_t4_line_worst(void) {
         memset(small, 'q', sizeof small);
         CHECK(!gy_tiles_save(small, sizeof small) && small[0] == 'q' && small[8191] == 'q' && strstr(gy_last_error(), "needs"), "an 8192-byte buffer: %s", gy_last_error());
     }
-    /* a writer that would pass its cap refuses loudly: 64-level paths on every float, by hand */
-    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 63, 64); }   /* T5: two-digit indexes, past full's 51,200 too */
+    /* a writer that would pass its cap refuses loudly: state no layout can reach, poked by hand, step by step
+       until the measured line passes GY__LINE_MAX (T3's S0 raised the caps: 64-level paths of three-digit indexes,
+       then the user sizes at FLT_MAX on every tile, then the active-child mark; no literal size) */
+    for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) { gy__c.ovl[o].back_n = 64; memset(gy__c.ovl[o].back, 255, 64); }
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)
+        for (o = 0; o < GY__OVL; o++) if (gy__c.ovl[o].kind == GY__O_FLOAT) gy__c.ovl[o].back_act = 2147483647;
+#ifdef GUICY_TILING_FULL
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)
+        for (i = 0; i < GY__TILEMAX; i++) { gy__c.tl[i].ulock = GY_LOCK_USER; gy__c.tl[i].uw = gy__c.tl[i].uh = 3.4e38f; }
+#endif
+    if (gy__tline(NULL, 0) <= GY__LINE_MAX)   /* every tile also in T5's closed list: each name written twice */
+        for (i = 0; i < gy__c.ntl; i++) gy__c.tl[i].ucl_order = (unsigned)i + 1;
+    at = gy__tline(NULL, 0);
+    CHECK(at > GY__LINE_MAX, "the poked line is %d bytes, not past GY__LINE_MAX %d", at, GY__LINE_MAX);
     memset(T4C, 'q', sizeof T4C);
     k = gy_tiles_save(T4C, sizeof T4C);
     CHECK(!k && T4C[0] == 'q' && strstr(gy_last_error(), "needs"), "a line past GY__LINE_MAX saved (%d) or wrote: %s", k, gy_last_error());
@@ -1110,7 +1122,7 @@ static int t_t4_line_worst(void) {
 
 /* --- t4_load_fuzz: the loader never crashes or half-applies ---------------------------------------- */
 static int t_t4_load_fuzz(void) {
-    unsigned rng = 0x7A41u;
+    unsigned rng = fz_begin("t4_load_fuzz", 0x7A41u);
     int i, n, bad = 0, loaded = 0;
     char *src;
     if (!t4_open_ex(1540, 950, "Picker;Preview;A;B;C;D;E;F;G;H", t4_rich())) return 0;
@@ -1119,6 +1131,7 @@ static int t_t4_load_fuzz(void) {
     for (i = 0; i < n; i++) {
         int len = (int)strlen(src), k, m;
         char l[1024];
+        FZ_AT(i);
         rng = rng * 1103515245u + 12345u;
         m = (int)(rng >> 16) % 4;
         strcpy(l, src);
@@ -1242,10 +1255,12 @@ static int t_t4_lock_fuzz(void) {
     gy_tiles_reset(); w5_frames(3);
     fn0 = gy__tpath(t4_t("Fixed"), fp0);
     (void)fixpath;
-    lf_rng = 0x7A4F5u;
+    lf_rng = fz_begin("t4_lock_fuzz", 0x7A4F5u);
     for (i = 0; i < n; i++) {
-        unsigned r = lf_rand() % 100;
+        unsigned r;
         int pl[8], k, user = 1, lift = 0;
+        FZ_AT(i);
+        r = lf_rand() % 100;
         for (k = 0; k < 8; k++) pl[k] = gy_tile_place_get(nm[k]);
         if (r < 30) { mx = gy__clampi(mx + (int)(lf_rand() % 121) - 60, -20, 1560); my = gy__clampi(my + (int)(lf_rand() % 121) - 60, -20, 970); gy_input_mouse(mx, my); }
         else if (r < 36) {                     /* a float's title, a grip, a strip entry */
@@ -1294,6 +1309,33 @@ static int t_t4_lock_fuzz(void) {
     return 1;
 }
 
+#ifdef GUICY_TILING_FULL
+/* --- t4_load_fixpoint: a loaded line loads to itself (bug t3-load-fixpoint; t4_lock_fuzz seed 0x7a4f5) ---- */
+static int t_t4_load_fixpoint(void) {
+    static const char *const L[2] = { "gy2:v1:[Preview|Fixed|Log]!Settings", "gy2:v1:H0.500([Preview|Log],[Fixed])!Settings" };
+    static char B[4096], C[4096], D[4096];
+    int k;
+    for (k = 0; k < 2; k++) {                  /* the fuzz's rules at its step 8104: Log SIZE, Fixed MOVE + CLOSE, Settings TABS */
+        if (!t4_open_ex(1540, 950, "Picker;Preview;Log;Settings;Fixed;Extra;Late;Tab", NULL)) return 0;
+        T4.each = t4_rules_fz;
+        gy_tile_rule("Tab", (gy_rule){ .tab_of = "Settings" });
+        gy_tile_rule("Late", (gy_rule){ .lock = GY_LOCK_MOVE, .tab_of = "Settings" });
+        gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_SIZE });
+        gy_tile_rule("Extra", (gy_rule){ .lock = GY_LOCK_TABS });
+        gy_tiles_reset(); w5_frames(3);
+        gy_tile_close("Picker"); gy_tile_close("Extra"); gy_tile_close("Late"); gy_tile_close("Tab"); w5_frames(2);
+        CHECK(gy_tiles_load(L[k]), "%s: %s", L[k], gy_last_error());
+        t4_save(B, sizeof B);
+        CHECK(gy_tiles_load(B), "its save %s did not load", B);
+        t4_save(C, sizeof C);
+        CHECK(!strcmp(B, C), "%s loads to %s, which loads to %s: not a fixed point", L[k], B, C);
+        CHECK(gy_tiles_load(C), "again"); t4_save(D, sizeof D);
+        CHECK(!strcmp(C, D), "third load %s", D);
+    }
+    LOG("the fuzz's line and its parent load to fixed points: %s; ", B);
+    return 1;
+}
+#endif
 /* --- t4_hc: high contrast --------------------------------------------------------------------------------- */
 static int t_t4_hc(void) {
     gy__os_t keep = gy__os;

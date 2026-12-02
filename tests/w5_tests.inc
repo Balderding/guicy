@@ -1231,11 +1231,13 @@ static int t_w5_lock_fuzz(void) {
     X5.w[1].on = 1; X5.w[1].flags = GY_LOCK_MOVE | GY_LOCK_CLOSE; X5.modal_on = 1; X5.w[0].first_button = 1;
     w5_ui = w5_scene; gy_input_mouse(-100, -100); w5_frames(3);
     lr = X5.w[1].r;
-    lf_rng = 0x5EED5u;
+    lf_rng = fz_begin("w5_lock_fuzz", 0x5EED5u);
     for (i = 0; i < n; i++) {
-        unsigned r = lf_rand() % 100;
+        unsigned r;
         gy_rect before = X5.w[0].r;
         int user = 1;
+        FZ_AT(i);
+        r = lf_rand() % 100;
         if (r < 40) { mx = gy__clampi(mx + (int)(lf_rand() % 81) - 40, -20, 1560); my = gy__clampi(my + (int)(lf_rand() % 81) - 40, -20, 970); gy_input_mouse(mx, my); }
         else if (r < 47) { gy__ir R = w5_R(lf_rand() & 1 ? "Find" : "Note"); if (R.w) { mx = R.x + (int)(lf_rand() % (unsigned)R.w); my = R.y + (int)(lf_rand() % 8) + ((lf_rand() & 1) ? 0 : R.h - 8); gy_input_mouse(mx, my); } }
         else if (r < 55) { down = !down; gy_input_button(0, down); }

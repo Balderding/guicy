@@ -845,13 +845,15 @@ static int t_full_fuzz(void) {
     struct { int on, leaf, ntabs, tabs[GY__TABS], w, h; float uw, uh; } pin[3];
     int i, j, bad = 0, sx0, locks = 0, undos = 0, resets = 0, refused = 0, moved = 0, resized = 0, zoomed = 0, mw0;
     if (!full_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
-    fu_rng = 777;
+    fu_rng = fz_begin("full_fuzz", 777);
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
     for (i = 0; i < QN(10000) && !bad; i++) {
-        unsigned r = fu_rand() % 100;
+        unsigned r;
         int kind = 0, intree0 = 0, intree1 = 0;
-        float fz0 = FZ(), gw0 = gy__c.giveway;
-        int ud0 = gy__c.udrop, lock0 = 0;
+        float fz0, gw0;
+        int ud0, lock0 = 0;
+        FZ_AT(i);
+        r = fu_rand() % 100; fz0 = FZ(); gw0 = gy__c.giveway; ud0 = gy__c.udrop;
         for (j = 0; j < 3; j++) {
             int t = fu_t(names[j]), l = t >= 0 ? gy__tile_leaf(t) : -1;
             pin[j].on = t >= 0 && l >= 0 && GY__ULK(&gy__c.tl[t]) != 0;

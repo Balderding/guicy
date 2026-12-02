@@ -267,9 +267,10 @@ static int t_l1_fuzz(void) {
     int i, bad = 0, moved = 0, resized = 0, mw0, sx0;
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
-    l1_rng = 12345;                            /* every kernel pass replays the same events (gccavx) */
+    l1_rng = fz_begin("l1_fuzz", 12345);       /* every kernel pass replays the same events (gccavx) */
     for (i = 0; i < QN(10000) && !bad; i++) {
         unsigned r;
+        FZ_AT(i);
         if (g_trace) l1_trace(i, l1_rng);      /* --trace: the line before event i and the generator state (g2.md 4.1) */
         r = l1_rand() % 100;
         gy_tiles_save(before, sizeof before);

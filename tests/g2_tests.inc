@@ -1389,11 +1389,12 @@ static void g2_mutate(char *out, int cap) {
 static int t_g2_load_fuzz(void) {
     char line[512], before[2048], after[2048], again[2048];
     int i, acc = 0, ref = 0, bad = 0, build_fail = 0;
-    g2_rng = 777;
+    g2_rng = fz_begin("g2_load_fuzz", 777);
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     gy_tile_close("Gone"); l1_scene();
     for (i = 0; i < QN(10000) && !bad; i++) {
         int r;
+        FZ_AT(i);
         g2_mutate(line, sizeof line);
         g2_save(before, sizeof before);
         r = gy_tiles_load(line);
@@ -1448,11 +1449,13 @@ static int t_g2_lock_fuzz(void) {
     char before[512], now[512], again[512];
     unsigned char p0[64], p1[64];
     int i, bad = 0, moved = 0, resized = 0, mw0, sx0, d0, d1, nk = 0;
-    g2_rng = 4242;
+    g2_rng = fz_begin("g2_lock_fuzz", 4242);
     if (!l1_open(GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE)) return 0;
     sx0 = l1_r("Side").x; mw0 = l1_r("Main").w;
     for (i = 0; i < QN(10000) && !bad; i++) {
-        unsigned r = g2_rand() % 100;
+        unsigned r;
+        FZ_AT(i);
+        r = g2_rand() % 100;
         int user = 1, leaves0 = 0, leaves1 = 0, n, e;
         for (n = 0; n < GY__TNODES; n++) leaves0 += gy__c.tn[n].used && gy__c.tn[n].leaf;
         d0 = g2_path("Side", p0);

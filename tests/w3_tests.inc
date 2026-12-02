@@ -1457,6 +1457,7 @@ static int wf_run(int wrap, int n, unsigned seed) {
     for (i = 0; i < n; i++) {
         int len = tb_doc.len, a, b, k;
         char ins[64];
+        g_fz_step = i;                         /* a text fuzzer: no layout to round-trip, its step for the FAIL line */
         r = r * 1103515245u + 12345u; k = (int)((r >> 16) % 100);
         a = len ? (int)((r >> 4) % (unsigned)(len + 1)) : 0; a = gy__tx_cs(tb_buf, a);
         r = r * 1103515245u + 12345u;
@@ -1476,7 +1477,7 @@ static int t_w3_wrap_fuzz(void) {
     char *text;
     int i, n = QN(5000), f0;
     if (!tb_open("The first line of a fuzzed box.\nA second one, long enough to wrap twice at this width, with words.\n\nend", 1 << 20, GY_TEXT_WRAP, 200)) return 0;
-    if (!wf_run(1, n, 0xF022u)) return 0;
+    if (!wf_run(1, n, fz_begin("w3_wrap_fuzz", 0xF022u))) return 0;   /* --seed N: N, then N + 1 below */
     text = (char *)malloc(400000);
     {   int p = 0, L;
         for (L = 0; L < 6; L++) {               /* lines of 3 KB to 40 KB with tabs */
@@ -1490,7 +1491,7 @@ static int t_w3_wrap_fuzz(void) {
     if (!tb_open(text, 1 << 20, 0, 200)) { free(text); return 0; }
     free(text);
     if (!wf_compare(tb_tx("T##t"), "no WRAP start", -1)) return 0;
-    if (!wf_run(0, n, 0xF023u)) return 0;
+    if (!wf_run(0, n, g_fz_seed = g_fz_seed + 1)) return 0;
     /* an app write that bumps rev, and one that only changes len, are both caught */
     f0 = gy__c.tx_fullwraps;
     tb_buf[5] = 'Z'; tb_doc.rev++; w3_run();

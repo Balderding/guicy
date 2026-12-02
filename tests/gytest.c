@@ -12,7 +12,10 @@
                          against the same goldens; the t5 rows set their options themselves
      gytest --trace      l1_fuzz writes work\l1_fuzz_trace.txt (g2.md 4.1); its events are the --long count
      gytest --long       the slow rows (the fuzzes, the speed audits) with their whole event counts; without it
-                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time
+                         they run a tenth of them, same seeds ("quick"). Each line says which mode ran and its time.
+                         Every tile fuzzer checks save, load, save after each step with --long, after every 10th quick
+     gytest --seed N     every fuzzer starts from seed N (decimal or 0x hex); a fuzz FAIL line names the fuzzer, its
+                         seed and its step, and the exact command that replays it
      gytest NAME...      run only the named tests
      gytest_gpu (built with GUICY_GPU): every existing test runs on the CPU renderer (GY_RENDER_CPU) against
                          the same goldens, plus the g1_* rows; and
@@ -40,6 +43,61 @@ static int g_long;                             /* --long: the slow rows' whole e
 static void l1_trace(int i, unsigned rng);
 static char g_log[16384];                       /* what a test reports (shown with its result) */
 static char g_root[MAX_PATH];                  /* the repo folder: the parent of the exe's build\ */
+
+/* --- the tile fuzzers (Master Control, 2026-12-01): --seed N starts every fuzzer from N (a fuzzer with several
+   runs from N, N + 1, ...); each fuzzer checks that save, load, save is byte-equal after every step under --long
+   and after every FZ_EVERY_QUICK-th step in the quick run; a failure names the fuzzer, its seed and its step, so
+   "gytest_full --long --seed N NAME" replays it. The check runs on a copy: the context is put back afterwards,
+   so the walk itself goes on exactly as without it (a drag held, the undo ring, the zoom, the panels' state).
+   What it checks: the line A saved now loads, and the line B saved after that load loads again to B (a loaded
+   line is a fixed point). And A == B itself unless a tile holds a code lock that re-places it (MOVE, SIZE,
+   TABS, SPLIT) or a template region: the loader never takes such a tile's place from a line (g2.md 2.5, its
+   lock rule), so its place and its container's share are made again by its rule on the first load */
+#define FZ_EVERY_QUICK 10
+static int g_seed_on;                          /* --seed N given */
+static unsigned g_seed;
+static const char *g_fz_name;                  /* the fuzzer running (NULL: none) and where it is, for its FAIL line */
+static unsigned g_fz_seed;
+static int g_fz_step, g_fz_checks;
+static unsigned fz_begin(const char *name, unsigned def) {   /* the seed to start from: --seed N, else the fuzzer's own */
+    g_fz_name = name; g_fz_seed = g_seed_on ? g_seed : def; g_fz_step = -1; g_fz_checks = 0;
+    return g_fz_seed;
+}
+static char fz_a[GY__LINE_MAX + 2], fz_b[GY__LINE_MAX + 2], fz_c[GY__LINE_MAX + 2];
+static unsigned char fz_ctx[sizeof gy__c];
+static int fz_replaced(void) {                 /* a tile the loader places again by its rule (its code lock or region) */
+    int t;
+    for (t = 0; t < gy__c.ntl; t++)
+        if (gy__tile_leaf(t) >= 0 && ((gy__c.tl[t].lock & (GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_TABS | GY_LOCK_SPLIT)) || gy__t_reg(t))) return 1;
+    return 0;
+}
+static void fz_diff(char *why, int cap, const char *what, const char *a, const char *b) {
+    int k = 0;
+    while (a[k] && a[k] == b[k]) k++;
+    snprintf(why, (size_t)cap, "%s differ at byte %d of %d: ...%.60s... then ...%.60s...", what, k, (int)strlen(a), a + (k > 20 ? k - 20 : 0), b + (k > 20 ? k - 20 : 0));
+}
+/* the state before step `step` (that is, after step - 1): save, load, save byte-equal; 0 with the log when not */
+static int fz_at(int step) {
+    int ok = 1, re;
+    char why[300];
+    g_fz_step = step;
+    if (step <= 0 || (!g_long && step % FZ_EVERY_QUICK)) return 1;
+    g_fz_checks++;
+    if (!gy__c.ready) return 1;
+    if (!gy_tiles_save(fz_a, (int)sizeof fz_a)) { snprintf(why, sizeof why, "the save failed: %s", gy_last_error()); ok = 0; }
+    if (ok && !fz_a[0]) return 1;              /* no layout */
+    re = fz_replaced();
+    memcpy(fz_ctx, &gy__c, sizeof gy__c);
+    if (ok && !gy_tiles_load(fz_a)) { snprintf(why, sizeof why, "its own saved line was refused: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_save(fz_b, (int)sizeof fz_b)) { snprintf(why, sizeof why, "the save after the load failed: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_load(fz_b)) { snprintf(why, sizeof why, "the line saved after a load was refused: %s", gy_last_error()); ok = 0; }
+    if (ok && !gy_tiles_save(fz_c, (int)sizeof fz_c)) { snprintf(why, sizeof why, "the second save after a load failed: %s", gy_last_error()); ok = 0; }
+    memcpy(&gy__c, fz_ctx, sizeof gy__c);
+    if (ok && !re && strcmp(fz_a, fz_b)) { fz_diff(why, (int)sizeof why, "save, load, save", fz_a, fz_b); ok = 0; }
+    else if (ok && strcmp(fz_b, fz_c)) { fz_diff(why, (int)sizeof why, "a loaded line is not a fixed point: load, save, load, save", fz_b, fz_c); ok = 0; }
+    return ok;
+}
+#define FZ_AT(i) do { if (!fz_at(i)) return 0; } while (0)
 
 static int frame_open(int w, int h) {
     if (!gy_offscreen(w, h)) return 0;
@@ -171,6 +229,8 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "t4_tests.inc"
 #include "r1_tests.inc"
 #include "t5_tests.inc"
+#include "s0_tests.inc"
+#include "t3_tests.inc"
 #include "speed_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -528,6 +588,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t4_load_fuzz", t_t4_load_fuzz, 1 },
     { "t4_clamp", t_t4_clamp, 1 },
     { "t4_lock_fuzz", t_t4_lock_fuzz, 1 },
+#ifdef GUICY_TILING_FULL
+    { "t4_load_fixpoint", t_t4_load_fixpoint, 1 },   /* bug t3-load-fixpoint (T3 lock block) */
+#endif
     { "t4_hc", t_t4_hc, 0 },
     { "t4_dirty", t_t4_dirty, 1 },
     { "t4_scale", t_t4_scale, 1 },
@@ -571,6 +634,71 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #endif
 #ifdef GUICY_TILING_FULL
     { "t5_full_undo", t_t5_full_undo, 1 },
+#endif
+    { "s0_stack", t_s0_stack, 1 },            /* T3's S0 (plans/t3.md R11.5): the tile work area off the stack */
+    { "s0_nest", t_s0_nest, 1 },
+#ifdef GUICY_TILING_FULL                       /* T3 (plans/t3.md 4, R.15): workspaces */
+    { "t3_off_default", t_t3_off_default, 1 },
+    { "t3_line_g2_equal", t_t3_line_g2_equal, 1 },
+    { "t3_old_layouts", t_t3_old_layouts, 1 },
+    { "t3_switch_same", t_t3_switch_same, 1 },
+    { "t3_switch_counts", t_t3_switch_counts, 1 },
+    { "t3_empty_card", t_t3_empty_card, 0 },
+    { "t3_empty_card_band", t_t3_empty_card_band, 0 },
+    { "t3_note", t_t3_note, 0 },
+    { "t3_send", t_t3_send, 1 },
+    { "t3_send_tab", t_t3_send_tab, 1 },
+    { "t3_close_root", t_t3_close_root, 1 },
+    { "t3_band_right", t_t3_band_right, 0 },
+    { "t3_pin_band", t_t3_pin_band, 1 },
+    { "t3_pin_two", t_t3_pin_two, 1 },
+    { "t3_band_sides", t_t3_band_sides, 1 },
+    { "t3_band_left", t_t3_band_left, 0 },
+    { "t3_band_top", t_t3_band_top, 0 },
+    { "t3_band_125", t_t3_band_125, 0 },
+    { "t3_band_divider", t_t3_band_divider, 1 },
+    { "t3_code_pin_final", t_t3_code_pin_final, 1 },
+    { "t3_locks", t_t3_locks, 1 },
+    { "t3_drag_refuse", t_t3_drag_refuse, 1 },
+    { "t3_new_tile_lands", t_t3_new_tile_lands, 1 },
+    { "t3_code_api", t_t3_code_api, 1 },
+    { "t3_load_unseen", t_t3_load_unseen, 1 },
+    { "t3_shrink", t_t3_shrink, 1 },
+    { "t3_line_roundtrip", t_t3_line_roundtrip, 1 },
+    { "t3_line_fewer", t_t3_line_fewer, 1 },
+    { "t3_line_hostile", t_t3_line_hostile, 1 },
+    { "t3_line_fuzz", t_t3_line_fuzz, 1 },
+    { "t3_line_locks", t_t3_line_locks, 1 },
+    { "t3_line_worst", t_t3_line_worst, 1 },
+    { "t3_reset", t_t3_reset, 1 },
+    { "t3_keys_line", t_t3_keys_line, 1 },
+    { "t3_keys_owned", t_t3_keys_owned, 1 },
+    { "t3_keys_two", t_t3_keys_two, 1 },
+    { "t3_keys_unique", t_t3_keys_unique, 1 },
+    { "t3_keys_dead", t_t3_keys_dead, 1 },
+    { "t3_focus_keys", t_t3_focus_keys, 1 },
+    { "t3_zoom", t_t3_zoom, 1 },
+    { "t3_dirty_exact", t_t3_dirty_exact, 1 },
+    { "t3_idle", t_t3_idle, 1 },
+    { "t3_undo", t_t3_undo, 1 },
+    { "t3_ulock_roots", t_t3_ulock_roots, 1 },
+    { "t3_unplace_band", t_t3_unplace_band, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "t3_floats", t_t3_floats, 1 },
+#endif
+    { "t3_slots", t_t3_slots, 1 },
+    { "t3_presel", t_t3_presel, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "t3_windows", t_t3_windows, 1 },
+#endif
+    { "t3_pool", t_t3_pool, 1 },
+    { "t3_move_path", t_t3_move_path, 1 },
+    { "t3_drop_hidden", t_t3_drop_hidden, 1 },
+    { "t3_auto", t_t3_auto, 1 },
+    { "t3_fit_dock", t_t3_fit_dock, 1 },
+    { "t3_fuzz", t_t3_fuzz, 1 },
+    { "t3_fz_list", t_t3_fz_list, 1 },          /* a test aid: replays T3FZLIST (no list: nothing) */
+    { "t3_fuzz_7f3e", t_t3_fuzz_7f3e, 1 },      /* bug t3-hidden-drop */
 #endif
     { "w4_scene", t_w4_scene, 0 },            /* W4 (plans/w4.md 4, 15.4): the pickers */
     { "w4_color_math", t_w4_color_math, 1 },
@@ -691,6 +819,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_g1_remote", t_w_g1_remote, 1 },
 #endif
     { "w_t5_idle", t_w_t5_idle, 1 },          /* T5: a dot, the closed strip, gaps and FFM, 5 s at rest (--half2) */
+#ifdef GUICY_TILING_FULL
+    { "w_t3_idle", t_w_t3_idle, 1 },          /* T3: a posted Alt+2, then 5 s at rest (--half2) */
+#endif
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
@@ -796,6 +927,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[a], "--no-strip")) no_strip = 1;
         else if (!strcmp(argv[a], "--trace")) g_trace = 1;
         else if (!strcmp(argv[a], "--long")) g_long = 1;
+        else if (!strcmp(argv[a], "--seed") && a + 1 < argc) { g_seed_on = 1; g_seed = (unsigned)strtoul(argv[++a], NULL, 0); }
         else if (!strcmp(argv[a], "--half1")) half = 1;
         else if (!strcmp(argv[a], "--half2")) half = 2;
         else if (!strcmp(argv[a], "--gpu") || !strcmp(argv[a], "--warp")) {}
@@ -905,11 +1037,17 @@ int main(int argc, char **argv) {
             printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
+        g_fz_name = NULL;
+        gy__test_twork_nest = 0;
         gy__test_more_count = 0;
         gy__test_strip_count = gy__test_reopen_count = 0;
         for (isa = GY_ISA_AVX2; isa >= GY_ISA_SCALAR; isa--) {
             g_isa = isa;
             if (!TESTS[i].fn()) { ok = 0; break; }
+            if (gy__c.twork_busy || gy__test_twork_nest) {   /* S0's assert: no part of the tile work area left busy or asked for twice */
+                snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "the tile work area: busy %x, nested uses %d; ", gy__c.twork_busy, gy__test_twork_nest);
+                gy__test_twork_nest = 0; ok = 0; break;
+            }
             h[isa] = gy_pixels() ? fnv64(gy_pixels(), gy_width() * gy_height(), gy_width(), gy_height()) : 0;
             if (isa == GY_ISA_AVX2 && !TESTS[i].counts_only) {   /* the picture: kept when asked, or when something is wrong */
                 int k2 = find_hash(TESTS[i].name);
@@ -920,6 +1058,8 @@ int main(int argc, char **argv) {
             gy_shutdown();
             if (g_win_to_destroy) { DestroyWindow(g_win_to_destroy); g_win_to_destroy = NULL; }
         }
+        if (ok && g_fz_name)                   /* a fuzzer: its seed and how many round trips it checked (the last kernel's run) */
+            snprintf(g_log + strlen(g_log), sizeof g_log - strlen(g_log), "[seed 0x%x, %d save-load-save checks, every %d step(s)] ", g_fz_seed, g_fz_checks, g_long ? 1 : FZ_EVERY_QUICK);
         if (counts) { fprintf(counts, "%s %d\n", TESTS[i].name, gy__test_more_count); fflush(counts); }
         if (scounts) { fprintf(scounts, "%s %d %d\n", TESTS[i].name, gy__test_strip_count, gy__test_reopen_count); fflush(scounts); }
         snprintf(md, sizeof md, "[%s, %llu ms]", g_long ? "long" : "quick", (unsigned long long)(GetTickCount64() - t0));
@@ -928,7 +1068,12 @@ int main(int argc, char **argv) {
             else { printf("FAIL %s %s: marked known-fail (bug %s) but it passed: take its KNOWN_FAIL row out\n", TESTS[i].name, md, known_bug(TESTS[i].name)); fails++; }
             gy_shutdown(); continue;
         }
-        if (!ok) { printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error()); fails++; gy_shutdown(); continue; }
+        if (!ok) {
+            if (g_fz_name) printf("FAIL %s %s: [fuzz %s, seed 0x%x, at step %d; replay: --seed 0x%x%s %s] %s%s\n", TESTS[i].name, md, g_fz_name, g_fz_seed, g_fz_step,
+                                  g_fz_seed, g_long ? " --long" : "", TESTS[i].name, g_log, gy_last_error());
+            else printf("FAIL %s %s: %s%s\n", TESTS[i].name, md, g_log, gy_last_error());
+            fails++; gy_shutdown(); continue;
+        }
         if (h[0] != h[1] || h[1] != h[2]) {
             printf("FAIL %s %s: the kernels disagree: scalar %016llx sse2 %016llx avx2 %016llx\n", TESTS[i].name, md,
                    (unsigned long long)h[0], (unsigned long long)h[1], (unsigned long long)h[2]);

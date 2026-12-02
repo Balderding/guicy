@@ -619,14 +619,18 @@ static int t_t2_locked_fuzz(void) {
     static char a[4096], b[4096];
     unsigned char p0[64], p1[64];
     int seed, i, bad = 0, ev = 0, opened = 4, nfb = 0, nzoom = 0, renorm = 0;
+    unsigned seed0 = fz_begin("t2_locked_fuzz", 7000u);
     for (seed = 0; seed < 4 && !bad; seed++) {
-        t2_rng = 7000u + (unsigned)seed;
+        t2_rng = seed0 + (unsigned)seed;
+        g_fz_seed = t2_rng;
         if (!t2_side(1540, 950, 4, 'M')) return 0;
         T2.n = 13; for (i = 4; i < 12; i++) { sprintf(T2.names[i + 1], "%c", 'E' + i - 4); T2.off[i + 1] = 1; }   /* E..L may open */
         opened = 4;
         for (i = 0; i < QN(10000) / 4 && !bad; i++, ev++) {
-            unsigned r = t2_rand() % 100;
+            unsigned r;
             int d0, d1, user = 1, leaves0 = 0, leaves1 = 0, n, e, free = 0;
+            FZ_AT(i);
+            r = t2_rand() % 100;
             for (n = 0; n < GY__TNODES; n++) leaves0 += gy__c.tn[n].used && gy__c.tn[n].leaf;
             d0 = gy__tn_path(t2_leaf("Side"), p0, 64);
             for (n = 0; n < T2.n; n++) if (strcmp(T2.names[n], "Side") && t2_leaf(T2.names[n]) >= 0) free++;
@@ -1122,10 +1126,10 @@ static int t_t2_keys_owned(void) {
     return 1;
 }
 static int t_t2_keys_line(void) {
-    char a[1024], b[1024];
+    char a[2048], b[2048];                     /* T3: the FULL key line is 1,145 bytes (R11.6) */
     int i;
     if (!t2_flat(1540, 950, 4, 'H')) return 0;
-    CHECK(gy_tile_keys_save(a, sizeof a), "the key line does not fit 1024 bytes");
+    CHECK(gy_tile_keys_save(a, sizeof a), "the key line does not fit 2048 bytes");
     CHECK(strstr(a, "layout=Alt+Shift+Period;") && strstr(a, "layout_back=Alt+Shift+Comma;"), "%s", a);
 #ifdef GUICY_TILING_FULL
     CHECK(strstr(a, "master=Alt+Enter;") && strstr(a, "master_more=Alt+Period;") && strstr(a, "master_less=Alt+Comma;"), "%s", a);
@@ -1234,8 +1238,13 @@ static int t2_planned(int code) {
 #ifdef GUICY_NO_OVERLAY
     if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && (k == GY_KEY_F1 || k == GY_KEY_F2 || k == GY_KEY_F5)) return 1;   /* T4's (built with overlays) */
 #endif
+#ifndef GUICY_TILING_FULL                      /* T3's chords are built defaults in FULL; reserved in the default build */
     if ((m == GY_MOD_ALT || m == (GY_MOD_ALT | GY_MOD_SHIFT)) && k >= '1' && k <= '9') return 1;
     return m == (GY_MOD_ALT | GY_MOD_SHIFT) && k == 'P';   /* T5's Alt+Shift+A and Alt+Shift+W are built defaults now */
+#else
+    (void)m; (void)k;
+    return 0;
+#endif
 }
 static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -1; the Win keys (and Apps) with anything are reserved too */
     int i, k = code & 0xFFFF;
@@ -1247,7 +1256,7 @@ static int t2_reserved(int code) {             /* the index in T2_RESERVED, or -
    1 when code is Alt (no Ctrl, no Shift) with A..Z */
 static int w2a0_plain_alt_letter(int code) { return code >> 16 == GY_MOD_ALT && (code & 0xFFFF) >= 'A' && (code & 0xFFFF) <= 'Z'; }
 static int t_t2_keys_reserved(void) {
-    char line[1024];
+    char line[2048];                           /* T3: 1,145 bytes in FULL */
     int a, bad = 0;
     if (!t2_flat(720, 460, 3, 'H')) return 0;
     for (a = 0; a < GY__TA_COUNT; a++) {
@@ -1281,7 +1290,7 @@ static void w2a_scene(void) {
 }
 static int t_w2_default_keys(void) {
     static const char old[4] = { 'F', 'Z', 'W', 'T' };
-    char k[1024], a[512], b[512];
+    char k[2048], a[512], b[512];              /* T3: the FULL key line is 1,145 bytes */
     int i, j, dup = 0, plain = 0, s0, s1, act0;
     if (!tiles_open(1400, 1000)) return 0;      /* room: at 720 x 460 a flip would leave a tile under its minimum (refused) */
     memset(&W2A, 0, sizeof W2A);

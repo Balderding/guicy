@@ -101,7 +101,8 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   is a common app key (full screen): list it in `gy_keys_owned` and the tile key turns off with a banner.
   No default key is one Windows keeps (Alt+F4, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Esc, F10, the Win keys):
   Alt+Space always opens the window's own menu (Move, Size, Minimize, Close), as in any program.
-  Give `gy_tile_keys_save` 1024 bytes; the `,` and `.` keys are named Comma and Period there.
+  Give `gy_tile_keys_save` 2048 bytes (with GUICY_TILING_FULL the line is about 1,150); the `,` and `.` keys
+  are named Comma and Period there.
 - **Developer locks:** a rule pins a tile to a side of the window at a fixed size, and locks can stop
   the user moving, resizing, closing or stacking it. A lock can't be undone by the user: not by key,
   click or a hand-edited saved line. Only a window too small for the locked sizes, even after GUICy
@@ -123,6 +124,26 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   line's user locks are dropped. A keys line saved by a GUICY_TILING_FULL build holds `lock=` and
   `undo=`; a build without the switch applies every other key in it and returns 0 for those two names.
   A line with user locks loads only in a GUICY_TILING_FULL build.
+
+- **Workspaces (`#define GUICY_TILING_FULL`):** `gy_workspaces(3)` gives the user three workspaces, each a
+  layout of its own. Alt+1..3 (`workspace_1`..) show one, Alt+Shift+1..3 (`send_1`..) send the focused tile
+  to one (the focus stays where you are), and Alt+Shift+P (`pin`) pins the focused tile into the pinned band:
+  a strip along one side of the window that shows on every workspace, with a divider of its own (Alt+= and
+  Alt+- on a root tile move it too). Alt+Shift+P again puts it back. Until `gy_workspaces` is called nothing
+  changes and those keys stay yours; an app that wants workspaces only under its own control turns the keys
+  off with `gy_tile_keys_load("workspace_1=none;...;pin=none")` and calls `gy_workspace_set`, `gy_tile_send`
+  and `gy_tile_pin` itself (a row of numbered buttons is one click a workspace). `gy_tile_pin(name, 1)` is
+  your pin: the user can never take that tile out of the band. Sends and pins are moves: a MOVE lock, the
+  layout lock and a held drag refuse them; switching is a view change and works under the layout lock. Call
+  `gy_workspaces` before `gy_tiles_load`. All workspaces and the band save as one line: a layout with only
+  workspace 1 shown and nothing pinned saves exactly the line it saved before, but a pinned tile or a second
+  workspace makes the saved line use the workspace form (`gy2:v1:W2;PL0.250:[Log];1:...;2:...`), which
+  builds before workspaces refuse (an ini shared with such a build keeps that build's own layout there).
+  The shown workspace is in the line, so the line changes on a switch. A saved line from a version with more
+  workspaces loads, its extra workspaces gathered onto workspace 1, as `gy_workspaces` going down does. A
+  MOVE-locked tile you sent with `gy_tile_send` comes back on workspace 1 from a saved line: send it again
+  after `gy_tiles_load` (where a MOVE tile is belongs to your code). A plain float belongs to the workspace it
+  was floated on; scratchpad and auto-hide tiles show on every workspace.
 
 - **Containers (new in 0.6):** a container holds any number of tiles and lays them out side by side,
   top to bottom, tabbed (one shown, with a tab strip) or stacked (one title row each, one shown under

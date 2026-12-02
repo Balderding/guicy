@@ -1001,14 +1001,17 @@ static int t_t1_fuzz(void) {
     memset(applied, 0, sizeof applied);
     gy_shutdown();
     if (!open_at(900, 500)) return 0;
-    gy_scale_set(1); memset(&T1, 0, sizeof T1); t1_f = t1z_scene; t1z_rng = 0x7105EEDu;
+    gy_scale_set(1); memset(&T1, 0, sizeof T1); t1_f = t1z_scene; t1z_rng = fz_begin("t1_fuzz", 0x7105EEDu);
     gy_tile_rule("Side", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE });
     gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_SPLIT });
     gy_tile_rule("Pad", (gy_rule){ .w = 180, .lock = GY_LOCK_SIZE });
     gy_input_mouse(-100, -100); frames(t1z_scene, 3);
     for (i = 0; i < n; i++) {
-        unsigned r = t1z_rand() % 100;
-        int logleaf = l1_leaf("Log");
+        unsigned r;
+        int logleaf;
+        FZ_AT(i);
+        r = t1z_rand() % 100;
+        logleaf = l1_leaf("Log");
         if (r < 55) {                          /* a title drag */
             int t = (int)(t1z_rand() % 4), x0, y0, x, y, ctrl = t1z_rand() % 5 == 0, mid = t1z_rand() % 4 == 0 ? 1 + (int)(t1z_rand() % 5) : 0, esc = t1z_rand() % 10 == 0, tgt, z;
             int sh_v, tg0;
@@ -1421,14 +1424,17 @@ static int t_t1f_fuzz(void) {
     memset(strips, 0, sizeof strips);
     gy_shutdown();
     if (!open_at(1000, 600)) return 0;
-    gy_scale_set(1); memset(&T1, 0, sizeof T1); t1_f = t1z_scene; t1z_rng = 0xF11u;
+    gy_scale_set(1); memset(&T1, 0, sizeof T1); t1_f = t1z_scene; t1z_rng = fz_begin("t1f_fuzz", 0xF11u);
     gy_tile_rule("Side", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_SIZE | GY_LOCK_CLOSE });   /* no MOVE: every strip can land */
     gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_SPLIT });
     gy_allow_user_lock(1);
     gy_input_mouse(-100, -100); frames(t1z_scene, 3);
     for (i = 0; i < n; i++) {
-        unsigned r = t1z_rand() % 100;
-        int t = (int)(t1z_rand() % 3), x, y, x0, y0;
+        unsigned r;
+        int t, x, y, x0, y0;
+        FZ_AT(i);
+        r = t1z_rand() % 100;
+        t = (int)(t1z_rand() % 3);
         if (l1_leaf(nm[t]) < 0) { gy_tile_open(nm[t]); t1_f(); continue; }
         t1_save(a);
         if (r < 30) {                          /* an Alt+drag of a body or a strip drop from a title */

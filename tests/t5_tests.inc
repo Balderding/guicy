@@ -870,7 +870,7 @@ static int t_t5_focus_border(void) {
 
 /* --- t5_keys ----------------------------------------------------------------------------------------- */
 static int t_t5_keys(void) {
-    char line[1024];
+    char line[2048];                           /* T3: the FULL key line is 1,145 bytes */
     int i, j, dup = 0, ownk;
     if (!t5_open()) return 0;
     CHECK(gy__c.tkeys[GY__TA_ATTENTION] == GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'A') && gy__c.tkeys[GY__TA_REOPEN] == GY_KEYCODE(GY_MOD_ALT | GY_MOD_SHIFT, 'W'), "the defaults");
@@ -946,7 +946,7 @@ static int t_t5_lock_fuzz(void) {
         "gy2:v1:H0.250({tools},<docs>V0.700({editor:Edit|Doc2},{log:Log|Find}))",
         "gy2:v1:garbage", "gy2:v1:-!Tools|Find" };
     static const char *const nm[6] = { "Tools", "Edit", "Log", "Find", "Doc2", "Side" };
-    unsigned x = 0x5EED5u;
+    unsigned x = fz_begin("t5_lock_fuzz", 0x5EED5u);
     int i, n = QN(10000), moved = 0, emptied = 0, bad = 0;
     gy__ir sr;
     if (!t5_open_ex(1000, 600, "Side;Tools;Edit;Log;Find;Doc2", GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER, GY_LOCK_MOVE | GY_LOCK_SIZE | GY_LOCK_CLOSE, 1)) return 0;
@@ -954,6 +954,7 @@ static int t_t5_lock_fuzz(void) {
     sr = t5_r("Side");
     for (i = 0; i < n && !bad; i++) {
         int r;
+        FZ_AT(i);
         x = x * 1103515245u + 12345u; r = (int)(x >> 16) % 40;
         if (r < 8) t5_tk(GY__TA_FOCUS_L + r % 4);
         else if (r < 12) t5_tk(GY__TA_SWAP_L + r % 4);

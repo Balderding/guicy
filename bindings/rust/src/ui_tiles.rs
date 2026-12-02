@@ -110,6 +110,19 @@ impl Gui {
     pub fn allow_user_lock(&mut self, on: bool) {
         unsafe { sys::gy_allow_user_lock(on as c_int) }
     }
+    /// (full) T3: how many workspaces the user may use, 1..9 (1: none, and Alt+digits stay the app's); call it
+    /// before `tiles_load`
+    #[cfg(feature = "tiling_full")]
+    pub fn workspaces(&mut self, n: i32) {
+        unsafe { sys::gy_workspaces(n) }
+    }
+    /// (full) your pin: the tile goes into the pinned band (on every workspace) and the user can't take it out;
+    /// `false` lifts your pin
+    #[cfg(feature = "tiling_full")]
+    pub fn tile_pin(&mut self, name: &str, on: bool) {
+        let p = self.s.p(0, name);
+        unsafe { sys::gy_tile_pin(p, on as c_int) }
+    }
     /// how the monitor factor is chosen (`GY_SCALE_*`)
     pub fn scale_mode(&mut self, mode: i32) {
         unsafe { sys::gy_scale_mode(mode) }
@@ -251,6 +264,28 @@ impl<'g> Ui<'g> {
     #[cfg(feature = "tiling_full")]
     pub fn layout_undo_count(&self) -> i32 {
         unsafe { sys::gy_layout_undo_count() }
+    }
+    /// (full) T3: the shown workspace, 1..9 (1 when there are none)
+    #[cfg(feature = "tiling_full")]
+    pub fn workspace(&self) -> i32 {
+        unsafe { sys::gy_workspace() }
+    }
+    /// (full) show workspace `ws` (1..n), as Alt+<ws> does; `false`: outside 1..n, or a drag is held
+    #[cfg(feature = "tiling_full")]
+    pub fn workspace_set(&mut self, ws: i32) -> bool {
+        unsafe { sys::gy_workspace_set(ws) != 0 }
+    }
+    /// (full) move a tile to workspace `ws` (1..n); `false`: not moved (no such open tile, your pin, no room)
+    #[cfg(feature = "tiling_full")]
+    pub fn tile_send<L: Label + ?Sized>(&mut self, name: &L, ws: i32) -> bool {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_tile_send(p, ws) != 0 }
+    }
+    /// (full) where a tile is: 1..9 its workspace, 0 pinned (on every workspace), -1 closed or unknown
+    #[cfg(feature = "tiling_full")]
+    pub fn tile_workspace<L: Label + ?Sized>(&mut self, name: &L) -> i32 {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_tile_workspace(p) }
     }
     /// (full) preselect where the next tile goes
     #[cfg(feature = "tiling_full")]

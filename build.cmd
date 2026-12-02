@@ -12,6 +12,8 @@ rem   build.cmd gcc      the gccavx gate: tools\avxscan.py compiles guicy.h with
 rem                      default, FULL and GPU builds and fails on any aligned ymm move against the stack (a crash on
 rem                      Win64); then gytest_gcc.exe, a plain gcc -O2 test host (no -march, no assembler workaround) that
 rem                      runs the AVX2 kernels for real: run it like gytest.exe
+rem   build.cmd t3cmp REV the default build (and NO_OVERLAY, GPU) is byte-equal to commit REV's (T3: t3.md 4.4, against
+rem                      S0's commit): clang (no object timestamp) and MinGW gcc, each from a copy of each header
 rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
 rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
 rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
@@ -33,6 +35,7 @@ if /i "%1"=="native" goto native
 if /i "%1"=="nooverlay" goto nooverlay
 if /i "%1"=="gcc" goto gcc
 if /i "%1"=="nocrt" goto nocrt
+if /i "%1"=="t3cmp" goto t3cmp
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -85,6 +88,25 @@ rem without -Werror: gytest.c has format-truncation warnings under gcc (the libr
 "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_FORMAT_CHECK -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 python -I tools\avxscan.py scan build\gytest_gcc.exe || exit /b 1
 echo built (gcc) build\gytest_gcc.exe; the avxscan gate passed
+exit /b 0
+
+:t3cmp
+if "%2"=="" (echo build.cmd t3cmp: name the base commit & exit /b 1)
+if not exist work\t3cmp\base mkdir work\t3cmp\base
+if not exist work\t3cmp\head mkdir work\t3cmp\head
+del /q work\t3cmp\base\*.o work\t3cmp\head\*.o 2>nul
+git show %2:guicy.h > work\t3cmp\base\guicy.h || exit /b 1
+copy /y guicy.h work\t3cmp\head\guicy.h >nul
+for %%D in (base head) do (
+  pushd work\t3cmp\%%D
+  clang %CLANG_FLAGS% %W% -mno-incremental-linker-compatible -x c -DGUICY_IMPLEMENTATION -c -o clang_default.o guicy.h || (popd & exit /b 1)
+  clang %CLANG_FLAGS% %W% -mno-incremental-linker-compatible -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -c -o clang_noovl.o guicy.h || (popd & exit /b 1)
+  clang %CLANG_FLAGS% %W% -mno-incremental-linker-compatible -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o clang_gpu.o guicy.h || (popd & exit /b 1)
+  "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -x c -DGUICY_IMPLEMENTATION -c -o gcc_default.o guicy.h || (popd & exit /b 1)
+  popd
+)
+for %%O in (clang_default clang_noovl clang_gpu gcc_default) do fc /b work\t3cmp\base\%%O.o work\t3cmp\head\%%O.o >nul || (echo t3cmp: %%O.o differs from %2's & exit /b 1)
+echo t3cmp: the default, NO_OVERLAY and GPU objects (clang) and the default object (gcc) equal %2's
 exit /b 0
 
 :nocrt
