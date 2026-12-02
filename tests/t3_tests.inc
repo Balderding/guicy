@@ -518,6 +518,67 @@ static int t3_bd_empty(void) {
     T3_CHECK("empty");
     return 1;
 }
+/* --- t3_band_scale: DIP sizes at every factor, and the fit with a band ---------------------------------- */
+/* fit_want 0 and 1 both mean "no fit step": gy__tiles_fit writes fit_want only when the fit changes (guicy.h gy__tiles_fit) */
+static void t3_rules_scale(void) {
+    gy_scale_set(t3_bd_k);
+    gy_tile_rule("Pinned", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_SIZE });
+    gy_tile_rule("Sz", (gy_rule){ .w = 500, .lock = GY_LOCK_SIZE });
+    if (t3_bd_wide) gy_tile_pin("Pinned", 1);  /* t3_bd_wide here: with the band */
+}
+/* the fit with a band (the l1_too_small pattern): windows 1 px wider than the need, exactly it, 1 px narrower */
+static int t3_scale_fit(int band) {
+    int need, off, d;
+    t3_bd_k = 1; t3_bd_wide = band;
+    if (!t3_open_ex(3, 1600, 900, band ? "Pinned;Sz" : "Sz", t3_rules_scale, NULL)) return 0;
+    CHECK(band ? gy_tile_workspace("Pinned") == 0 && gy_tile_workspace("Sz") == 1 : gy__c.proot == -1, "band %d: the scene: Pinned %d, Sz %d", band, gy_tile_workspace("Pinned"), gy_tile_workspace("Sz"));
+    need = gy__tneed_all(GY_H); off = 1600 - gy__tile_full().w;
+    CHECK(need >= (band ? 200 + GY__BSPLIT : 0) + 500, "band %d: the need %d px, under 200 + split + 500", band, need);
+    for (d = 1; d >= -1; d--) {
+        if (!t3_open_ex(3, need + off + d, 900, band ? "Pinned;Sz" : "Sz", t3_rules_scale, NULL)) return 0;
+        frames(t3_scene, 3);
+        if (d >= 0) CHECK((gy__c.fit_want == 0 || gy__c.fit_want == 1) && gy__c.giveway == 1, "band %d, %+d px: fit_want %f, giveway %f (need %d, area %d)", band, d, (double)gy__c.fit_want, (double)gy__c.giveway, need, gy__tile_full().w);
+        else CHECK(gy__c.fit_want < 1 && gy__c.fit_want > 0.94f, "band %d, 1 px short: fit_want %f (need %d, area %d)", band, (double)gy__c.fit_want, need, gy__tile_full().w);
+        T3_CHECK("fit");
+    }
+    return 1;
+}
+static int t_t3_band_scale(void) {
+    static const float f[4] = { 1, 1.25f, 1.5f, 2 };
+    int i, k;
+    for (i = 0; i < 4; i++) {                  /* a SIZE-locked code pin of 200 DIPs: its px at every factor, on every workspace */
+        t3_bd_k = f[i]; t3_bd_wide = 1;
+        if (!t3_open_ex(3, 1600, 900, "Pinned;Main;Log", t3_rules_scale, NULL)) return 0;
+        for (k = 1; k <= 3; k++) {
+            t3_ws(k); t3_quiet();
+            CHECK(t3_band_px() == (int)(200 * f[i] + 0.5f), "factor %.2f, workspace %d: the band %d px, want %d", (double)f[i], k, t3_band_px(), (int)(200 * f[i] + 0.5f));
+        }
+        T3_CHECK("factor");
+    }
+    if (!t3_scale_fit(1) || !t3_scale_fit(0)) return 0;
+    for (i = 0; i < 4; i++) {                  /* the rest-side SIZE: an unlocked user pin beside V([Sz SIZE 500],[X]) */
+        int want;
+        t3_bd_k = f[i]; t3_bd_wide = 0;
+        if (!t3_open_ex(3, 2400, 1200, "Log;Sz;X", t3_rules_bd, "gy2:v1:W1;PL0.300:[Log];1:V0.500([Sz],[X])")) return 0;
+        gy_tile_rule("Sz", (gy_rule){ .w = 500, .lock = GY_LOCK_SIZE }); frames(t3_scene, 3);   /* after the load: the line's place */
+        want = (int)(500 * f[i] + 0.5f);
+        CHECK((gy__c.fit_want == 0 || gy__c.fit_want == 1) && gy__c.giveway == 1, "factor %.2f: fit_want %f, giveway %f", (double)f[i], (double)gy__c.fit_want, (double)gy__c.giveway);
+        CHECK(t3_r("Sz").w == want && t3_band_px() == t3_bd_avail() - want, "factor %.2f: Sz %d (want %d), the band %d (want %d)", (double)f[i], t3_r("Sz").w, want, t3_band_px(), t3_bd_avail() - want);
+        T3_CHECK("rest size");
+    }
+    /* a window too small for it: both give way by giveway like any fixed size */
+    t3_bd_k = 2; t3_bd_wide = 0;
+    if (!t3_open_ex(3, 900, 500, "Log;Sz;X", t3_rules_bd, "gy2:v1:W1;PL0.300:[Log];1:V0.500([Sz],[X])")) return 0;
+    gy_tile_rule("Sz", (gy_rule){ .w = 500, .lock = GY_LOCK_SIZE }); frames(t3_scene, 6);
+    {   float kk = gy__c.scale * (gy__c.giveway > 0 ? gy__c.giveway : 1);
+        int want = (int)(500 * kk + 0.5f);
+        CHECK(gy__c.giveway < 1 || gy__c.fit_want < 1, "too small: giveway %f, fit_want %f", (double)gy__c.giveway, (double)gy__c.fit_want);
+        CHECK(t3_r("Sz").w == want && t3_band_px() == t3_bd_avail() - want, "too small: Sz %d (want %d at k %f), the band %d (want %d)", t3_r("Sz").w, want, (double)kk, t3_band_px(), t3_bd_avail() - want); }
+    t3_bd_k = 1;
+    T3_CHECK("too small");
+    LOG("a SIZE pin of 200 DIPs at 1, 1.25, 1.5, 2 on 3 workspaces; the fit with and without a band at +1, 0, -1 px; the rest-side SIZE at 4 factors and too small; ");
+    return 1;
+}
 static int t_t3_band_divider(void) {
     gy__ir b, r;
     int x, y, u0;
@@ -591,6 +652,93 @@ static int t_t3_code_pin_final(void) {
     CHECK(gy_tile_workspace("Side") == 1 && gy__c.proot == -1, "the code unpin");
     T3_CHECK("final");
     LOG("the code pin: the key, a send, a drop, a code send and a line refused; one workspace refuses a drop into the band; ");
+    return 1;
+}
+/* --- t3_unpin_only: unpinning the only band tile empties the band and keeps the tile ------------------- */
+static int t_t3_unpin_only(void) {
+    int L;
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;PL0.300:[Log];1:H0.500([Side],[Main])")) return 0;
+    CHECK(gy_tile_workspace("Log") == 0, "Log is not pinned");
+    t3_focus("Log"); t3_pin();
+    L = t3_leaf("Log");
+    CHECK(gy_tile_workspace("Log") == 1 && L >= 0 && gy__c.proot == -1 && gy__c.pside == 0 && gy__tn_root(L) == gy__c.troot && gy__c.tfocus == L,
+          "Alt+Shift+P: Log on %d, leaf %d, proot %d, pside %d, root %d (troot %d), tfocus %d", gy_tile_workspace("Log"), L, gy__c.proot, gy__c.pside, gy__tn_root(L), gy__c.troot, gy__c.tfocus);
+    T3_CHECK("the key");
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;PL0.300:[Log];1:H0.500([Side],[Main])")) return 0;
+    CHECK(gy_tile_send("Log", 2) && gy_tile_workspace("Log") == 2 && gy__c.proot == -1 && gy__c.pside == 0, "gy_tile_send(Log, 2): on %d, proot %d, pside %d", gy_tile_workspace("Log"), gy__c.proot, gy__c.pside);
+    T3_CHECK("the code send");
+    LOG("the only band tile unpinned by the key and sent by code: the band gone (check 44), the tile in a leaf and focused; ");
+    return 1;
+}
+/* --- t3_keys_after: every tile action outside T3's run still works with T3 on ----------------------------- */
+static const char *t3_ka_line = "gy2:v1:H0.300([Side],V0.500([Main],[Log]))";
+static int t3_ka_open(int nws, const char *line) {
+    if (!t3_open_ex(nws, 1540, 950, "Side;Main;Log", NULL, line)) return 0;   /* room for a split of Main (a preselection) */
+    gy_tile_layouts(GY_LAYOUTS_ALL);           /* T2's arrangement mask with every bit */
+    frames(t3_scene, 2);
+    return 1;
+}
+/* action a's key in the same frame as Alt+2 (with2), or alone */
+static void t3_ka_key(int a, int with2) {
+    int c = gy__c.tkeys[a], m = c >> 16, w = gy__c.tkeys[GY__TA_WS2];
+    if (with2) { gy_input_key(GY_KEY_ALT, 1); gy_input_key(w & 0xFFFF, 1); gy_input_key(w & 0xFFFF, 0); gy_input_key(GY_KEY_ALT, 0); }
+    if (m & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 1);
+    if (m & GY_MOD_ALT) gy_input_key(GY_KEY_ALT, 1);
+    if (m & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, 1);
+    gy_input_key(c & 0xFFFF, 1); t3_scene(); gy_input_key(c & 0xFFFF, 0);
+    if (m & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, 0);
+    if (m & GY_MOD_ALT) gy_input_key(GY_KEY_ALT, 0);
+    if (m & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 0);
+    frames(t3_scene, 2);
+}
+/* the named rows on the workspace shown after the key: T1's equal and a preselection, T2's master keys */
+static int t3_ka_named(int nws, int with2) {
+    int ws = with2 && nws > 1 ? 2 : 1, p;
+    char line[96];
+    /* T1: Alt+Shift+E gives equal shares */
+    snprintf(line, sizeof line, nws > 1 ? "gy2:v1:W1;1:[Side];2:H0.300([Main],[Log])" : "gy2:v1:H0.300([Main],[Log])");
+    if (nws > 1 && !with2) snprintf(line, sizeof line, "gy2:v1:W1;1:H0.300([Main],[Log]);2:[Side]");
+    if (!t3_ka_open(nws, line)) return 0;
+    if (ws == 1) t3_focus("Main");             /* with Alt+2 first, the key acts on workspace 2's focus */
+    t3_ka_key(GY__TA_EQUAL, with2);
+    p = gy__c.tn[t3_leaf("Main")].parent;
+    CHECK(gy_workspace() == ws && p >= 0 && gy__absf(gy__c.tn[t3_leaf("Main")].w - gy__c.tn[t3_leaf("Log")].w) < 1e-4f,
+          "nws %d with2 %d: the equal key on %d: workspace %d, shares %f / %f (%s)", nws, with2, ws, gy_workspace(), p >= 0 ? (double)gy__c.tn[t3_leaf("Main")].w : -1.0, (double)gy__c.tn[t3_leaf("Log")].w, gy__c.lock_msg);
+    /* T1: a preselection key on the focused leaf */
+    if (!t3_ka_open(nws, line)) return 0;
+    if (ws == 1) t3_focus("Main");
+    t3_ka_key(GY__TA_PRESEL_R, with2);
+    CHECK(gy_workspace() == ws && gy__c.presel_leaf >= 0 && gy__tn_root(gy__c.presel_leaf) == gy__c.troot, "nws %d with2 %d: the preselection: workspace %d, presel_leaf %d (%s)", nws, with2, gy_workspace(), gy__c.presel_leaf, gy__c.lock_msg);
+    /* T2: the master keys */
+    snprintf(line, sizeof line, nws > 1 ? (with2 ? "gy2:v1:W1;1:[Side];2:M0.333,0.333/1/0.550([Main],[Log],[Help])" : "gy2:v1:W1;1:M0.333,0.333/1/0.550([Main],[Log],[Help]);2:[Side]") : "gy2:v1:M0.333,0.333/1/0.550([Main],[Log],[Help])");
+    if (!t3_open_ex(nws, 900, 500, "Side;Main;Log;Help", NULL, line)) return 0;
+    gy_tile_layouts(GY_LAYOUTS_ALL); frames(t3_scene, 2);
+    if (ws == 1) t3_focus("Main");
+    p = gy__c.tn[t3_leaf("Main")].parent;
+    t3_ka_key(GY__TA_MASTER_MORE, with2);
+    CHECK(gy_workspace() == ws && p >= 0 && gy__c.tn[p].nmaster == 2, "nws %d with2 %d: Alt+Period: workspace %d, nmaster %d (%s)", nws, with2, gy_workspace(), p >= 0 ? gy__c.tn[p].nmaster : -1, gy__c.lock_msg);
+    t3_ka_key(GY__TA_MASTER_LESS, 0);
+    CHECK(p >= 0 && gy__c.tn[p].nmaster == 1, "nws %d with2 %d: Alt+Comma: nmaster %d", nws, with2, p >= 0 ? gy__c.tn[p].nmaster : -1);
+    T3_CHECK("named");
+    return 1;
+}
+static int t_t3_keys_after(void) {
+    int a, n = 0, with2;
+    /* generic: every action outside T3's run, its default key alone in a fresh scene, is the tile loop's */
+    for (a = 0; a < GY__TA_WS1; a++) {
+        int c;
+        if (!t3_ka_open(9, t3_ka_line)) return 0;
+        c = gy__c.tkeys[a];
+        if (!c || (a == GY__TA_TABMENU && gy__test_no_more)) continue;   /* --no-more: no » list, its key is the app's */
+        t3_focus("Main");
+        t3_probe[0] = c; t3_seen[0] = 0;
+        t3_ka_key(a, 0);
+        CHECK(t3_seen[0] == 0, "action %d (key %x): the app saw it", a, (unsigned)c);
+        n++;
+    }
+    for (with2 = 0; with2 < 2; with2++) if (!t3_ka_named(9, with2)) return 0;
+    if (!t3_ka_named(1, 0)) return 0;          /* gy_workspaces(1): the same on workspace 1 */
+    LOG("%d actions before T3's run taken by the tile loop with nws 9; equal, a preselection and the master keys alone, with Alt+2 in the same frame, and with one workspace; ", n);
     return 1;
 }
 /* --- t3_locks: every lock flag holds against send and pin ---------------------------------------------- */
