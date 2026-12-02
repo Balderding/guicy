@@ -2565,7 +2565,7 @@ const char *gy_isa_name(void) {
 
 static int gy__font_make(const char *face, int px, int bold);
 static void gy__scale_apply(void);
-static void gy__contrast_check(void);
+static int gy__contrast_check(void);
 static void gy__tile_keys_default(void);
 static void gy__zoom_keys_default(void);
 
@@ -2990,12 +2990,12 @@ GY__SMALL static void gy__monitor_update(void) {
 /* high contrast: with Windows' high contrast on, the colours come from the system's, and they switch
    live (WM_SETTINGCHANGE); the app's own colours come back when it goes off */
 static gy_color gy__sys(int i) { COLORREF c = gy__os.sys_color(i); return GY_RGB(GetRValue(c), GetGValue(c), GetBValue(c)); }
-GY__SMALL static void gy__contrast_check(void) {
+GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or off (the colours changed) */
     HIGHCONTRASTW hc;
     int on;
     gy__memset(&hc, 0, sizeof hc); hc.cbSize = sizeof hc;
     on = gy__os.spi(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
-    if (on == gy__c.high_contrast) return;
+    if (on == gy__c.high_contrast) return 0;
     if (on) {
         gy_theme *t = &gy__c.theme;
         gy__c.app_theme = *t;
@@ -3015,6 +3015,7 @@ GY__SMALL static void gy__contrast_check(void) {
     gy__c.high_contrast = on;
     gy__att_ring_set();                        /* T5: the colours changed with no resolve */
     gy__c.want_full = 1;
+    return 1;
 }
 
 void gy_scale_mode(int mode) { if (gy__init()) { gy__c.scale_mode = mode; gy__monitor_update(); gy__scale_apply(); } }
@@ -21156,7 +21157,9 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         gy__ask(2);
         return 1;
     }
-    case WM_SETTINGCHANGE: gy__contrast_check(); gy__ask(1); return 0;
+    case WM_SETTINGCHANGE:                     /* sent to every window for any setting or environment change: a frame only for ours */
+        if (gy__contrast_check()) gy__ask(1);
+        return 0;
     case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   /* a same-DPI monitor with another size: only when the move ends */
         float old = gy__c.scale;
         RECT wr, cr;

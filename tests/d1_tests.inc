@@ -257,6 +257,40 @@ static int t_d1_contrast(void) {
     return 1;
 }
 
+/* WM_SETTINGCHANGE is broadcast to every window whenever any program changes a setting or an
+   environment variable ("Environment"); only a real high-contrast change may cost a frame */
+static int d1_settle(void) {                   /* run the asked-for frames (offscreen gy_begin takes no pass: an app's loop would) */
+    int n = 0;
+    while (gy_wants_frame() && n < 10) { g_now += 100; gy_input_time(g_now); v_scene(); if (gy__c.passes > 0) gy__c.passes--; n++; }
+    return !gy_wants_frame();
+}
+static int t_d1_settingchange(void) {
+    gy__os_t keep = gy__os;
+    if (!v_open()) return 0;
+    gy__os.spi = stub_spi; stub_hc_on = 0;
+    gy__contrast_check();
+    gy_input_mouse(-100, -100); frames(v_scene, 2);
+    CHECK(d1_settle(), "the scene did not settle before the message");
+    gy_event(NULL, WM_SETTINGCHANGE, 0, (intptr_t)L"Environment");
+    CHECK(!gy_wants_frame(), "an unrelated WM_SETTINGCHANGE (Environment) asked for a frame");
+    gy_event(NULL, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+    CHECK(!gy_wants_frame(), "an unrelated WM_SETTINGCHANGE (SPI_SETWORKAREA) asked for a frame");
+    stub_hc_on = 1;
+    gy_event(NULL, WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST, 0);
+    CHECK(gy_wants_frame(), "high contrast going on asked for no frame");
+    CHECK(gy_theme_get()->bg == gy__sys(COLOR_WINDOW), "high contrast did not take the system colours");
+    CHECK(d1_settle(), "the scene did not settle after high contrast went on");
+    gy_event(NULL, WM_SETTINGCHANGE, 0, (intptr_t)L"Environment");
+    CHECK(!gy_wants_frame(), "with high contrast on, an unrelated WM_SETTINGCHANGE asked for a frame");
+    stub_hc_on = 0;
+    gy_event(NULL, WM_SETTINGCHANGE, SPI_SETHIGHCONTRAST, 0);
+    CHECK(gy_wants_frame(), "high contrast going off asked for no frame");
+    d1_settle();
+    gy__os = keep; gy__contrast_check();
+    LOG("unrelated WM_SETTINGCHANGE: 0 frames (high contrast off and on); high contrast on / off: a frame each; ");
+    return 1;
+}
+
 /* the before/after sheet for the user's monitors: the demo's scene, the same 1540 x 950 DIP window,
    at 100 % and at 125 % (DISPLAY2, 2560x1440), and at 125 % on the portrait DISPLAY3 (1440 px wide,
    so the window opens at the work area's width) */
