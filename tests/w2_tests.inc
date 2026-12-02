@@ -1074,6 +1074,60 @@ static int t_w2_alt_digit(void) {
     CHECK(M.keys[MK_ALT_2] == 1, "Alt+2 reached the app under a menu (%d)", M.keys[MK_ALT_2]);
     return 1;
 }
+#ifdef GUICY_TILING_FULL
+/* keys_alt_digit_menu (t3.md "Shared rule: Alt+digit"): with workspaces on, Alt+2 switches the workspace while
+   no menu holds the keys, and picks the menu's "2" while one does; the digit top keeps no Alt letter, and
+   T3's Alt+digit keys are never turned off by the menus */
+static int t_keys_alt_digit_menu(void) {
+    gy__mbar *B = &gy__c.mb;
+    int i, off = 0;
+    if (!w2_open(800, 600)) return 0;
+    M.digit_top = 1; M.ctx_on = 1;
+    gy_workspaces(3); frames(w2_ui, 3);
+    CHECK(gy_workspace() == 1, "the start workspace is %d", gy_workspace());
+    for (i = 0; i < 9; i++) off += gy__ta_live(GY__TA_WS1 + i) && !gy__c.tkeys[GY__TA_WS1 + i];
+    CHECK(!off, "%d live workspace keys were turned off", off);
+    w2_key(GY_MOD_ALT, '2'); frames(w2_ui, 2);
+    CHECK(gy_workspace() == 2 && B->mode == 0 && M.keys[MK_ALT_2] == 0, "Alt+2 with no menu: workspace %d, mode %d, the app %d", gy_workspace(), B->mode, M.keys[MK_ALT_2]);
+    w2_key(0, GY_KEY_F10); w2_key(GY_MOD_ALT, '2');
+    CHECK(B->mode == 2 && B->hot == 4 && gy_workspace() == 2, "F10 then Alt+2: mode %d hot %d workspace %d", B->mode, B->hot, gy_workspace());
+    w2_key(GY_MOD_ALT, '2');
+    CHECK(M.pick[MP_TWO] == 1 && w2_closed() && gy_workspace() == 2, "Alt+2 in the open menu: picked %d, workspace %d", M.pick[MP_TWO], gy_workspace());
+    w2_key(GY_MOD_ALT, '1'); frames(w2_ui, 2);  /* back: the Context area is a tile of workspace 1 */
+    CHECK(gy_workspace() == 1 && w2_closed(), "Alt+1 after the bar menu: workspace %d", gy_workspace());
+    w2_rclick(w2_txt("Context area"));
+    CHECK(GY__MENU_MODE(), "the right-click menu did not open (popup %x)", gy__c.popup_id);
+    w2_key(GY_MOD_ALT, '3');
+    CHECK(gy_workspace() == 1, "Alt+3 in the right-click menu switched to workspace %d", gy_workspace());
+    if (!w2_closed()) { w2_key(0, GY_KEY_ESC); frames(w2_ui, 2); }
+    CHECK(w2_closed(), "the right-click menu did not close");
+    w2_key(GY_MOD_ALT, '3'); frames(w2_ui, 2);
+    CHECK(gy_workspace() == 3, "Alt+3 after the menus: workspace %d", gy_workspace());
+    CHECK(M.keys[MK_ALT_2] == 0, "Alt+2 reached the app (%d) with workspaces on", M.keys[MK_ALT_2]);
+    gy_workspaces(1); frames(w2_ui, 2);
+    LOG("Alt+2 switches with no menu, picks the menu's 2 in a menu; Alt+3 under the right-click menu switches nothing; ");
+    return 1;
+}
+/* keys_ws_letter_live: the menu-letter clash (W2 3.4 step 2) skips a T3 key that is not live: with workspaces
+   off a T3 key on a menu letter is the app's, so it stays and no banner shows; with them on the letter wins */
+static int t_keys_ws_letter_live(void) {
+    gy__mbar *B = &gy__c.mb;
+    int k;
+    if (!w2_open(800, 600)) return 0;
+    frames(w2_ui, 3);
+    k = B->keys[0];
+    CHECK(k && B->tops_prev > 0, "the File menu has no letter (%x)", k);
+    gy__c.tkeys[GY__TA_SEND1] = k;             /* as a keys line in the ini would set it */
+    gy__set_error("", NULL);
+    gy__tile_clash_check();
+    CHECK(gy__c.tkeys[GY__TA_SEND1] == k, "workspaces off: send1 on the File letter was turned off (%s)", gy_last_error());
+    gy_workspaces(3); frames(w2_ui, 2);
+    CHECK(gy__c.tkeys[GY__TA_SEND1] == 0, "workspaces on: send1 on the File letter stayed on");
+    gy_workspaces(1); frames(w2_ui, 2);
+    LOG("a T3 key on a menu letter: kept while not live, off (the letter wins) once live; ");
+    return 1;
+}
+#endif
 /* w2_ctx_key (R9.4): Shift+F10 and the Apps key open the focused item's right-click menu */
 static int t_w2_ctx_key(void) {
     gy__mlev *L = gy__c.mlev;
