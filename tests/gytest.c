@@ -684,6 +684,15 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "t3_floats", t_t3_floats, 1 },
 #endif
     { "t3_slots", t_t3_slots, 1 },
+    { "t3_presel", t_t3_presel, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "t3_windows", t_t3_windows, 1 },
+#endif
+    { "t3_pool", t_t3_pool, 1 },
+    { "t3_move_path", t_t3_move_path, 1 },
+    { "t3_drop_hidden", t_t3_drop_hidden, 1 },
+    { "t3_auto", t_t3_auto, 1 },
+    { "t3_fit_dock", t_t3_fit_dock, 1 },
     { "t3_fuzz", t_t3_fuzz, 1 },
     { "t3_fz_list", t_t3_fz_list, 1 },          /* a test aid: replays T3FZLIST (no list: nothing) */
     { "t3_fuzz_7f3e", t_t3_fuzz_7f3e, 1 },      /* bug t3-hidden-drop */

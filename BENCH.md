@@ -3210,7 +3210,8 @@ first reload the loader is allowed to change (its lock rule). `--long`: every st
 (`FZ_EVERY_QUICK`), about 0.3 ms a check. `gytest --seed N` starts every fuzzer from N; a fuzz FAIL names the
 fuzzer, its seed, its step and the command that replays it. The first version compared A == B with locked tiles
 too and failed in 8 fuzzers on the loader's documented re-place (a SIZE-locked Side's container share), not on a
-bug; with the rule above the quick and `--long` runs found no bug (KNOWN_FAIL stays empty).
+bug; with the rule above the quick runs found no bug. The `--long` runs on T3's head found two, both T3's own,
+below ("The two long-fuzz bugs").
 
 ### What T3 built (plans/t3.md revision 11)
 
@@ -3307,7 +3308,7 @@ Pin Memo and the key hint; Writing (focused) fills workspace 2.
 
 ### Tests (tests/t3_tests.inc, gytest_full; the S0 rows in both builds)
 
-48 rows plus `w_t3_idle` (`--half2`): the plain line kept, old and G2 lines, switching (pictures equal over five
+55 rows (48, then the 7 below) plus `w_t3_idle` (`--half2`): the plain line kept, old and G2 lines, switching (pictures equal over five
 round trips, hidden rects zero), per-workspace drawing, the empty card, the note's 2 s, sends (one tile, one tab,
 tab_of never overriding the target), roots closed and opened, pins (the nearest side, a rule side, two pins
 split the band), every band side at 100 % and 125 % by 2.4's expressions exactly, SIZE pins at every factor, the
@@ -3337,3 +3338,66 @@ part.
   three `gy__first_vis(gy__c.troot)` focus fallbacks (`gy__tree_leaf`, `gy__tfocus_off`, `gy__tft_sync`) are
   `gy__ws_first()`, the other five are a tree's own first leaf; no `udiv_n` read indexes `tn[]` with the band
   sentinel (`gy__udiv_end` returns first).
+
+### The two long-fuzz bugs (gytest_full --long on cf4c612; KNOWN_FAIL commit, then one fix commit each)
+
+Both were found by the `--long` lane only (every step checked, 10,000 steps) and reproduced first by quick-run
+rows that fail on the bug (the KNOWN_FAIL commit), then fixed, each row's KNOWN_FAIL line leaving with its fix.
+
+- **t3-load-fixpoint** (`t4_lock_fuzz` seed 0x7a4f5 step 8104; row `t4_load_fixpoint`). With the fuzz's lock
+  rules (Log SIZE, Fixed MOVE + CLOSE, Settings TABS), on cf4c612 `gy2:v1:[Preview|Fixed|Log]!Settings` loaded to
+  `H0.500([Preview|Log],[Fixed])!Settings`, and that line loaded to `H0.500(V0.500([Preview],[Fixed]),[Log])`:
+  not a fixed point. On e4e70aa the same replay loads to `[Preview|Log|Fixed]`, which loads to itself. The T3
+  hunk that changed it: the loader's lock
+  block re-placed code-locked tiles through `gy__ws_insert` even when the target was the shown tree, and that
+  path's `gy__ws_back` runs `gy__tlayout_all` after each insert. On e4e70aa (main's loop) Log's and Fixed's
+  inserts both saw the tree before layout (Log's leaf at 0x0); on cf4c612 the layout between them let Fixed's
+  insert see 1532x912 and split. Fix: the shown tree's tiles go in by `gy__tile_insert` as main's loop does
+  (`tgt == -2 || tgt == ws`); a hidden tree still goes through the visit.
+- **t3-hidden-drop** (`t3_fuzz` seed 0x7f3e step 1229; ddmin cut 1,229 events to 4, row `t3_fuzz_7f3e`):
+  show the empty workspace 2; close and open Log, which opens there as its root; focus Pad (workspace 1 shown
+  again) and pin it; a drop of Log (still on hidden workspace 2) on Help's left zone. T1's drop gate tried the
+  drop: its raw `gy__tile_unplace` of Log went through `gy__tn_root_slot`, found Log's node in `wroot[1]` (hidden
+  workspace 2's root slot) and cleared it; `gy__tsim_out` put `tn[]` back but not `wroot[]` (R11.3 assumed the
+  sim never touches a hidden root), so Log's used parent -1 node belonged to no root slot. Check 18 (T4's "a
+  parent -1 node is `troot`, an overlay or a T3 root") reads the root slots, not the nodes, so it failed. Fix: the
+  gate refuses ("no room", no note) a drop whose source is a tree tile that is not shown (a title drag only ever
+  starts on a shown one), and the sim saves and puts back `wroot[]` with the band.
+
+### The 7 spec rows added before the merge (Master Control, 2026-12-02)
+
+Counts only, no picture goldens:
+
+- `t3_presel`: a preselection on Main cleared by Alt+2; on a band leaf (nws 3) the new tile opens there,
+  pinned, below Side; over an empty workspace the new tile opens on the workspace and the preselection stays; a
+  code send and a key send ignore it and it stays; nws 1 with a code pin: the key is refused at once,
+  "Locked: Side", no preselection. 1540 x 950 (Main at 900 x 500 has no room for a split, NOROOM).
+- `t3_windows` (not in NO_OVERLAY builds): an inner window focused by a click keeps the focus over Alt+2 and is
+  drawn on 2; Alt+Shift+3 and Alt+Shift+P under it leave the line byte-equal; a modal eats Alt+2, Alt+Shift+2,
+  Alt+Shift+P (workspace and line unchanged) and `gy_workspace_set(2)` still works; a window over the band
+  divider: the size cursor shows there without the window and not with it, and a press and drag there changes
+  neither `pshare` nor the undo count.
+- `t3_auto`: the `layout` binding on a band leaf changes the band container's arrangement only; workspace 2's
+  own arrangement survives a switch and a save and load; a band monocle shows one of its two children on all
+  three workspaces, the band divider still gives the size cursor; checks 22-23 hold on every root.
+- `t3_fit_dock`: a locked 300-DIP root dock, a LEFT band with a 200-DIP SIZE code pin, a 500-DIP SIZE tile:
+  `lmin_w` = dock + 200 + `GY__BSPLIT` + 500 + pad exactly; at N + 1 and N the zoom stays 100 % and `giveway`
+  1, at N - 1 the 5 % step (0.95); after the code unpin the need and the three widths' numbers equal main's
+  (nws 1, same dock and rules). User sizes: a user SIZE lock needs a free sibling (`gy__ucapture`), so the band's
+  root leaf and a lone root can't hold one; the row locks Big inside H([Big],[Free]) beside a band [Pin] and
+  compares with no band, H([Pin],H([Big],[Free])), Big's captured width set to the band case's; `lmin_w` equal,
+  and over 80 widths (1540 down by 16) `udrop` is the same at every width, 1 from 868 px. The default build's
+  byte-equality with S0 (`t3cmp`) covers "l1_too_small and P1's rows unchanged".
+- `t3_move_path`: a user send (Alt+Shift+2) of a LEFT-rule tile onto workspace 2, which holds a MOVE-locked
+  tile beside another: the MOVE tile's path is unchanged and the root is not wrapped; `gy_tile_send` of the same
+  tile wraps the root (Pane first in an H root, the MOVE tile one level deeper); `wsplace` 0 after both. The
+  workspace is set up by code sends: a line can't put a code-MOVE tile on 2 (the loader's lock block keeps it).
+- `t3_drop_hidden`: real title drags (press, two moves, release) through T1's zones: a release over the gap
+  between Main and Log, and one over the band's old divider place after Tool was pinned and unpinned (the row
+  checks no shown leaf is there): the line, the undo count and hidden Help (workspace 2, zero rect) unchanged;
+  on Main's middle Log stacks with Main; a user-pinned Tool dropped on Main's middle leaves the band (`tws` 0,
+  `proot` -1, `pside` 0); pinned again as the only band tile and dropped on Main's right zone it splits beside
+  Main, one undo step; nws 1: Main on a code pin's middle or bottom zone gives "Locked: Side", the line equal.
+- `t3_pool`: 9 workspaces x 7 tiles plus 1 code pin = 64 tiles in 118 nodes; every switch shows exactly its 7
+  on the shown tree and the band tile; the 851-byte line saves, loads and saves byte-equal; a 65th tile returns 0
+  with "64 tiles at most" and changes nothing.
