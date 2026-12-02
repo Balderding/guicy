@@ -11190,7 +11190,7 @@ static int gy__tsize_ax(int t) {               /* the axes tile t holds a locked
     return a;
 }
 #ifdef GUICY_TILING_FULL
-static int gy__tsim_proot, gy__tsim_pside;     /* T3: the band (R.4) */
+static int gy__tsim_proot, gy__tsim_pside, gy__tsim_wroot[GY_WORKSPACES];   /* T3: the band (R.4) and the hidden roots */
 static float gy__tsim_pshare;
 #endif
 static void gy__tsim_in(void) {
@@ -11198,6 +11198,7 @@ static void gy__tsim_in(void) {
     gy__tsim_root = gy__c.troot; gy__tsim_focus = gy__c.tfocus; gy__tsim_zoom = gy__c.tzoom;
 #ifdef GUICY_TILING_FULL
     gy__tsim_proot = gy__c.proot; gy__tsim_pside = gy__c.pside; gy__tsim_pshare = gy__c.pshare;
+    gy__memcpy(gy__tsim_wroot, gy__c.wroot, sizeof gy__tsim_wroot);
 #endif
 #ifndef GUICY_NO_OVERLAY
     {   int o; for (o = 0; o < GY__OVL; o++) gy__tsim_oroot[o] = gy__c.ovl[o].root; }
@@ -11211,6 +11212,7 @@ static void gy__tsim_out(void) {               /* the live tree back; the tile i
     gy__c.troot = gy__tsim_root; gy__c.tfocus = gy__tsim_focus; gy__c.tzoom = gy__tsim_zoom;
 #ifdef GUICY_TILING_FULL
     gy__c.proot = gy__tsim_proot; gy__c.pside = gy__tsim_pside; gy__c.pshare = gy__tsim_pshare;
+    gy__memcpy(gy__c.wroot, gy__tsim_wroot, sizeof gy__tsim_wroot);
 #endif
 #ifndef GUICY_NO_OVERLAY
     {   int o; for (o = 0; o < GY__OVL; o++) gy__c.ovl[o].root = gy__tsim_oroot[o]; }
@@ -11319,6 +11321,9 @@ GY__SMALL static int gy__drop_sim(int t, int L, int zone, gy__ir *out, int *owne
     if (zone != GY__Z_MID && L >= 0 && L < GY__TNODES && !gy__in_tree(L)) return GY__DV_NOROOM;   /* T4: a float offers its middle zone only */
     if (gy__c.layout_lock) return GY__DV_LOCKED;   /* 1. the locks no try is needed for */
 #ifdef GUICY_TILING_FULL
+    if (from >= 0 && gy__in_tree(from) && !gy__tn_shown(from)) return GY__DV_NOROOM;   /* T3 (bug t3-hidden-drop): only a shown
+                                                  tile is dragged; one on a hidden workspace never lands (its raw remove would
+                                                  clear that workspace's root slot) */
     if (!gy__may_cross_q(t, from, zone >= GY__Z_EDGE_L ? -1 : L, owner)) return GY__DV_LOCKED;   /* T3: a pin, the band at one workspace, a region */
 #endif
     if (zone < GY__Z_EDGE_L) {
