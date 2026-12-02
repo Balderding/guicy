@@ -352,6 +352,172 @@ static int t_t3_band_125(void) {
     return 1;
 }
 /* --- t3_band_divider: the drag, its stop, its locks, the keys ---------------------------------------- */
+static float t3_bd_k = 1;                      /* the scale and the split for t3_rules_bd */
+static int t3_bd_wide;
+static void t3_rules_bd(void) {
+    gy_scale_set(t3_bd_k);
+    if (t3_bd_wide) { gy_theme th = *gy_theme_get(); th.split = 12.0f / (float)th.font_px; gy_theme_set(&th); }   /* a 12-DIP split */
+}
+static int t3_bd_first(void) { return gy__c.pside == GY_SIDE_LEFT || gy__c.pside == GY_SIDE_TOP; }
+static void t3_bd_mid(int *x, int *y) {        /* the band divider's middle, where gy__band_divider puts it */
+    gy__ir b, r, A = gy__tile_full();
+    int s = GY__BSPLIT;
+    gy__band_rects(&b, &r);
+    if (gy__band_axis() == GY_H) { *x = (t3_bd_first() ? b.x + b.w : r.x + r.w) + s / 2; *y = A.y + A.h / 2; }
+    else { *x = A.x + A.w / 2; *y = (t3_bd_first() ? b.y + b.h : r.y + r.h) + s / 2; }
+}
+static int t3_bd_edge(void) {                  /* the divider's leading edge: where the band ends (LEFT, TOP) or the rest ends */
+    gy__ir b, r;
+    int H = gy__band_axis() == GY_H;
+    gy__band_rects(&b, &r);
+    return t3_bd_first() ? (H ? b.x + b.w : b.y + b.h) : (H ? r.x + r.w : r.y + r.h);
+}
+static int t3_bd_avail(void) { gy__ir A = gy__tile_full(); return (gy__band_axis() == GY_H ? A.w : A.h) - GY__BSPLIT; }
+static void t3_bd_press(int x, int y) { tick(450); gy_input_mouse(x, y); t3_scene(); gy_input_button(0, 1); t3_scene(); }
+static void t3_bd_release(void) { gy_input_button(0, 0); t3_scene(); t3_scene(); }
+static void t3_bd_to(int m, int x, int y) {    /* the mouse to m on the band's axis, held */
+    if (gy__band_axis() == GY_H) gy_input_mouse(m, y); else gy_input_mouse(x, m);
+    t3_scene(); t3_scene();
+}
+static void t3_bd_dbl(int x, int y) { t3_bd_press(x, y); gy_input_button(0, 0); t3_scene(); gy_input_button(0, 1); t3_scene(); t3_bd_release(); }
+/* one side, one scale, one split: the edge follows the mouse, the stop, the double-click, the locks */
+static int t3_bd_side(int side, float k, int wide) {
+    static const char sc[5] = { '?', 'L', 'R', 'T', 'B' };
+    char line[96];
+    int x, y, m, avail, A0, L, bw;
+    float p0;
+    gy__ir A;
+    t3_bd_k = k; t3_bd_wide = wide;
+    snprintf(line, sizeof line, "gy2:v1:W1;P%c0.300:[Log];1:H0.500([Side],[Main])", sc[side]);
+    if (!t3_open_ex(3, (int)(900 * k), (int)(560 * k), "Side;Main;Log", t3_rules_bd, line)) return 0;   /* the rest cannot hold its two tiles at 0.9 */
+    CHECK(gy__c.pside == side && gy__c.scale == k, "side %c: pside %d, scale %f", sc[side], gy__c.pside, (double)gy__c.scale);
+    if (wide) CHECK(GY__S.split == gy__dip(12), "side %c: the wide split is %d px", sc[side], GY__S.split);
+    A = gy__tile_full(); A0 = gy__band_axis() == GY_H ? A.x : A.y; L = gy__band_axis() == GY_H ? A.w : A.h;
+    avail = t3_bd_avail();
+    /* a drag to the place of share 0.4 */
+    t3_bd_mid(&x, &y); t3_bd_press(x, y);
+    bw = (int)((float)avail * 0.4f);
+    m = t3_bd_first() ? A0 + bw : A0 + L - GY__BSPLIT - bw;
+    t3_bd_to(m, x, y);
+    {   gy__ir b, r; gy__band_rects(&b, &r);
+        CHECK((gy__band_axis() == GY_H ? b.w : b.h) == (int)((float)avail * gy__c.pshare), "side %c k %.0f wide %d: the band %d px, want (int)(%d * %f)", sc[side], (double)k, wide, gy__band_axis() == GY_H ? b.w : b.h, avail, (double)gy__c.pshare);
+        CHECK(abs(t3_bd_edge() - m) <= 1, "side %c k %.0f wide %d: the leading edge %d, the mouse %d", sc[side], (double)k, wide, t3_bd_edge(), m); }
+    /* past the minimum: the far end of the rest */
+    t3_bd_to(t3_bd_first() ? A0 + L - 2 : A0 + 2, x, y);
+    CHECK(gy__tiles_short() == 0 && gy__c.pshare < 0.9f - 1e-5f, "side %c k %.0f wide %d: past the minimum: short %d, share %f", sc[side], (double)k, wide, gy__tiles_short(), (double)gy__c.pshare);
+    t3_bd_release();
+    /* the double-click */
+    t3_bd_mid(&x, &y); tick(450); t3_bd_dbl(x, y);
+    CHECK(gy__absf(gy__c.pshare - 0.25f) < 1e-6f, "side %c k %.0f wide %d: the double-click gave %f", sc[side], (double)k, wide, (double)gy__c.pshare);
+    /* the layout lock, then a SIZE-locked band tile: the press says Locked, the share stays */
+    gy_layout_lock(1); gy__c.lock_msg[0] = 0; p0 = gy__c.pshare;
+    t3_bd_mid(&x, &y); t3_bd_press(x, y); t3_bd_to(t3_bd_first() ? A0 + L / 2 : A0 + L / 2, x, y); t3_bd_release();
+    CHECK(gy__c.pshare == p0 && !strncmp(gy__c.lock_msg, "Locked", 6), "side %c k %.0f wide %d: the layout lock: %f, %s", sc[side], (double)k, wide, (double)gy__c.pshare, gy__c.lock_msg);
+    gy_layout_lock(0); t3_quiet();
+    gy_tile_rule("Log", (gy_rule){ .w = 200, .h = 200, .lock = GY_LOCK_SIZE }); frames(t3_scene, 2);
+    gy__c.lock_msg[0] = 0; p0 = gy__c.pshare;
+    t3_bd_mid(&x, &y); t3_bd_press(x, y); t3_bd_to(A0 + L / 2, x, y); t3_bd_release();
+    CHECK(gy__c.pshare == p0 && !strcmp(gy__c.lock_msg, "Locked: Log"), "side %c k %.0f wide %d: a SIZE band tile: %f (was %f), %s", sc[side], (double)k, wide, (double)gy__c.pshare, (double)p0, gy__c.lock_msg);
+    T3_CHECK("side");
+    return 1;
+}
+/* the rest-side SIZE: a LEFT user pin beside V([Sz SIZE w=500],[X]) */
+static void t3_rules_sz(void) { t3_rules_bd(); }
+static int t3_bd_rest_size(float k) {
+    int x, y, sz, want;
+    float p0;
+    t3_bd_k = k; t3_bd_wide = 0;
+    if (!t3_open_ex(3, 2400, 1200, "Log;Sz;X", t3_rules_sz, "gy2:v1:W1;PL0.300:[Log];1:V0.500([Sz],[X])")) return 0;
+    gy_tile_rule("Sz", (gy_rule){ .w = 500, .lock = GY_LOCK_SIZE }); frames(t3_scene, 3);
+    want = (int)(500 * k + 0.5f); sz = t3_r("Sz").w;
+    CHECK(t3_band_px() == t3_bd_avail() - want && sz == want, "k %.2f: the band %d px (want %d), Sz %d px (want %d)", (double)k, t3_band_px(), t3_bd_avail() - want, sz, want);
+    t3_save(T3A, sizeof T3A); p0 = gy__c.pshare;
+    t3_bd_mid(&x, &y); tick(450); gy__c.cur_shape = NULL; gy_input_mouse(x, y); t3_scene(); t3_scene();
+    CHECK(gy__c.cur_shape != (LPCWSTR)IDC_SIZEWE, "k %.2f: the locked divider shows the size cursor", (double)k);
+    gy__c.lock_msg[0] = 0; gy_input_button(0, 1); t3_scene();
+    CHECK(!strcmp(gy__c.lock_msg, "Locked: Sz"), "k %.2f: the press: %s", (double)k, gy__c.lock_msg);
+    t3_bd_to(x + 150, x, y); t3_bd_release();
+    tick(450); t3_bd_dbl(x, y);
+    t3_save(T3B, sizeof T3B);
+    CHECK(gy__c.pshare == p0 && t3_r("Sz").w == want && !strcmp(T3A, T3B), "k %.2f: a drag and a double-click moved it: %f (was %f), Sz %d, %s / %s", (double)k, (double)gy__c.pshare, (double)p0, t3_r("Sz").w, T3A, T3B);
+    T3_CHECK("rest size");
+    return 1;
+}
+/* the keys: the band split is the parent of both roots */
+static int t3_bd_keys(void) {
+    float p0;
+    int u0, n, i;
+    t3_bd_k = 1; t3_bd_wide = 0;
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", t3_rules_bd, "gy2:v1:W1;PL0.300:[Log];1:H0.500([Side],[Main])")) return 0;
+    t3_focus("Log"); p0 = gy__c.pshare; u0 = gy_layout_undo_count();
+    t3_tk(GY__TA_GROW);
+    CHECK(gy__absf(gy__c.pshare - gy__clampf(p0 + 0.05f, 0.1f, 0.9f)) < 1e-5f && t3_band_px() == (int)((float)t3_bd_avail() * gy__c.pshare), "a one-leaf band: Alt+= %f from %f, %d px", (double)gy__c.pshare, (double)p0, t3_band_px());
+    CHECK(gy_layout_undo_count() == u0 + 1, "Alt+=: undo %d, was %d", gy_layout_undo_count(), u0);
+    t3_tk(GY__TA_SHRINK);
+    CHECK(gy__absf(gy__c.pshare - p0) < 1e-5f && t3_band_px() == (int)((float)t3_bd_avail() * gy__c.pshare), "Alt+- back: %f", (double)gy__c.pshare);
+    /* Alt+= until the rest's two tiles would go under their minimum: refused, no step */
+    for (n = 0; n < 20; n++) { float q = gy__c.pshare; t3_tk(GY__TA_GROW); if (gy__c.pshare == q) break; }
+    CHECK(n < 20 && gy__c.pshare < 0.9f - 1e-5f && gy__tiles_short() == 0, "Alt+= past the minimum: %d steps, %f, short %d", n, (double)gy__c.pshare, gy__tiles_short());
+    u0 = gy_layout_undo_count(); p0 = gy__c.pshare; t3_tk(GY__TA_GROW);
+    CHECK(gy__c.pshare == p0 && gy_layout_undo_count() == u0, "a refused Alt+=: %f, undo %d (was %d)", (double)gy__c.pshare, gy_layout_undo_count(), u0);
+    /* a one-leaf workspace beside a two-leaf band: Alt+= on the workspace leaf takes from the band */
+    if (!t3_open_ex(3, 1400, 500, "Main;Log;Help", t3_rules_bd, "gy2:v1:W1;PL0.400:H0.500([Log],[Help]);1:[Main]")) return 0;   /* room for the band to give 5 % */
+    t3_focus("Main"); p0 = gy__c.pshare; t3_tk(GY__TA_GROW);
+    CHECK(gy__absf(gy__c.pshare - (p0 - 0.05f)) < 1e-5f, "Alt+= on the workspace's root leaf: %f from %f (%s)", (double)gy__c.pshare, (double)p0, gy__c.lock_msg);
+    /* a band leaf with a parent: its parent's share as today, the band split stays */
+    t3_focus("Log"); p0 = gy__c.pshare;
+    {   float w0 = gy__c.tn[t3_leaf("Log")].w; t3_tk(GY__TA_GROW);
+        CHECK(gy__c.pshare == p0 && gy__c.tn[t3_leaf("Log")].w != w0, "a band leaf with a parent: share %f (was %f), its w %f (was %f)", (double)gy__c.pshare, (double)p0, (double)gy__c.tn[t3_leaf("Log")].w, (double)w0); }
+    /* a SIZE tile on either side, and the layout lock: Locked, no change */
+    for (i = 0; i < 3; i++) {
+        if (!t3_open_ex(3, 900, 500, "Main;Log", t3_rules_bd, "gy2:v1:W1;PL0.300:[Log];1:[Main]")) return 0;
+        if (i == 0) gy_tile_rule("Log", (gy_rule){ .w = 200, .h = 200, .lock = GY_LOCK_SIZE });
+        if (i == 1) gy_tile_rule("Main", (gy_rule){ .w = 200, .h = 200, .lock = GY_LOCK_SIZE });
+        frames(t3_scene, 2);
+        if (i == 2) gy_layout_lock(1);
+        t3_focus(i == 1 ? "Main" : "Log"); p0 = gy__c.pshare; u0 = gy_layout_undo_count(); gy__c.lock_msg[0] = 0;
+        t3_tk(GY__TA_GROW);
+        CHECK(gy__c.pshare == p0 && !strncmp(gy__c.lock_msg, "Locked", 6) && gy_layout_undo_count() == u0, "case %d: Alt+= under a lock: %f (was %f), %s, undo %d (was %d)", i, (double)gy__c.pshare, (double)p0, gy__c.lock_msg, gy_layout_undo_count(), u0);
+        gy_layout_lock(0);
+    }
+    T3_CHECK("keys");
+    return 1;
+}
+/* an empty shown workspace: the band's own tiles stop the divider and the keys at their minimum */
+static int t3_bd_empty(void) {
+    int x, y, n, u0, A0, i;
+    float p0;
+    t3_bd_k = 1; t3_bd_wide = 0;
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log;Help", t3_rules_bd, "gy2:v1:W1;PL0.600:H0.500([Log],[Help]);1:H0.500([Side],[Main])")) return 0;
+    t3_ws(3); t3_quiet();
+    CHECK(gy_workspace() == 3 && gy__c.troot == -1, "workspace 3 is not empty (troot %d)", gy__c.troot);
+    {   gy__ir A = gy__tile_full(); A0 = A.x; }
+    t3_bd_mid(&x, &y); t3_bd_press(x, y);
+    t3_bd_to(A0 + (int)((float)t3_bd_avail() * 0.1f), x, y);
+    CHECK(gy__tiles_short() == 0 && t3_r("Log").w >= GY__TILE_MIN_W && t3_r("Help").w >= GY__TILE_MIN_W, "the drag toward 0.1: short %d, Log %d, Help %d, min %d", gy__tiles_short(), t3_r("Log").w, t3_r("Help").w, GY__TILE_MIN_W);
+    t3_bd_release();
+    /* one band leaf: Alt+- stops at Log's minimum, each allowed step one undo step, a refused one none */
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", t3_rules_bd, "gy2:v1:W1;PL0.600:[Log];1:H0.500([Side],[Main])")) return 0;
+    t3_ws(3); t3_quiet(); t3_focus("Log");
+    for (n = 0; n < 20; n++) {
+        float q = gy__c.pshare;
+        u0 = gy_layout_undo_count(); t3_tk(GY__TA_SHRINK);
+        CHECK(gy_layout_undo_count() == u0 + (gy__c.pshare != q), "Alt+- %d: share %f (was %f), undo %d (was %d)", n, (double)gy__c.pshare, (double)q, gy_layout_undo_count(), u0);
+        if (gy__c.pshare == q) break;
+    }
+    CHECK(n < 20 && gy__c.pshare > 0.1f + 1e-5f && gy__tiles_short() == 0 && t3_r("Log").w >= GY__TILE_MIN_W, "Alt+- repeated: %d steps, share %f, short %d, Log %d (min %d)", n, (double)gy__c.pshare, gy__tiles_short(), t3_r("Log").w, GY__TILE_MIN_W);
+    for (i = 0; i < 2; i++) {                  /* a SIZE band tile, the layout lock */
+        if (i == 0) { gy_tile_rule("Log", (gy_rule){ .w = 200, .h = 200, .lock = GY_LOCK_SIZE }); frames(t3_scene, 2); }
+        else { gy_tile_rule("Log", (gy_rule){ 0 }); frames(t3_scene, 2); gy_layout_lock(1); }
+        p0 = gy__c.pshare; gy__c.lock_msg[0] = 0; t3_focus("Log"); t3_tk(GY__TA_GROW);
+        CHECK(gy__c.pshare == p0 && !strncmp(gy__c.lock_msg, "Locked", 6), "the empty workspace, case %d: Alt+= %f (was %f), %s", i, (double)gy__c.pshare, (double)p0, gy__c.lock_msg);
+        t3_bd_mid(&x, &y); gy__c.lock_msg[0] = 0; t3_bd_press(x, y); t3_bd_to(x + 60, x, y); t3_bd_release();
+        CHECK(gy__c.pshare == p0 && !strncmp(gy__c.lock_msg, "Locked", 6), "the empty workspace, case %d: the drag %f (was %f), %s", i, (double)gy__c.pshare, (double)p0, gy__c.lock_msg);
+    }
+    gy_layout_lock(0);
+    T3_CHECK("empty");
+    return 1;
+}
 static int t_t3_band_divider(void) {
     gy__ir b, r;
     int x, y, u0;
@@ -385,7 +551,16 @@ static int t_t3_band_divider(void) {
     gy_input_mouse(gy__c.w - 5, y); t3_scene(); t3_scene(); gy_input_button(0, 0); t3_scene();
     CHECK(gy__tiles_short() == 0, "a drag to the edge put a tile under its minimum");
     T3_CHECK("divider");
-    LOG("the band divider: press opens its step, Alt+2 refused while held, the edge follows the mouse, one undo step, Alt+= / Alt+-, the layout lock, the stop; ");
+    {   int side, k, wide;                     /* every side at scale 1 and 2, the theme's split and a 12-DIP one */
+        for (side = GY_SIDE_LEFT; side <= GY_SIDE_BOTTOM; side++)
+            for (k = 1; k <= 2; k++)
+                for (wide = 0; wide < 2; wide++) if (!t3_bd_side(side, (float)k, wide)) return 0; }
+    {   static const float f[4] = { 1, 1.25f, 1.5f, 2 };
+        int i; for (i = 0; i < 4; i++) if (!t3_bd_rest_size(f[i])) return 0; }
+    if (!t3_bd_keys() || !t3_bd_empty()) return 0;
+    t3_bd_k = 1; t3_bd_wide = 0;
+    LOG("the press, Alt+2 refused while held, one undo step; 4 sides x scale 1, 2 x two splits: edge within 1 px, stop, 0.25, Locked; "
+        "rest-side SIZE at 4 factors; keys both ways, stop, parent; empty workspace; ");
     return 1;
 }
 /* --- t3_code_pin_final: the user can never unpin a code pin -------------------------------------------- */
@@ -419,6 +594,114 @@ static int t_t3_code_pin_final(void) {
     return 1;
 }
 /* --- t3_locks: every lock flag holds against send and pin ---------------------------------------------- */
+/* TABS: a stacked tab can be neither sent nor pinned; a single tab can, and stays there after a load */
+static int t3_locks_tabs(void) {
+    int act, stacked;
+    for (stacked = 0; stacked < 2; stacked++)
+        for (act = 0; act < 2; act++) {
+            if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, stacked ? "gy2:v1:W1;1:H0.500([Side],[Main|Log])" : "gy2:v1:W1;1:H0.500([Side],V0.500([Main],[Log]))")) return 0;
+            /* a TABS-only lock on a stacked tab: no API reaches it (a code TABS rule places the tile alone, gy_tile_rule's
+               lock block; the user lock adds MOVE too), so the gate's TABS branch is tested by setting the bit */
+            if (stacked) { gy__c.tl[t3_t("Main")].ulock = GY_LOCK_TABS; CHECK(gy__c.tn[t3_leaf("Main")].ntabs == 2, "Main is not a tab in a stack of 2"); }
+            else { gy_tile_rule("Main", (gy_rule){ .lock = GY_LOCK_TABS }); frames(t3_scene, 2); }
+            t3_focus("Main"); t3_save(T3A, sizeof T3A); gy__c.lock_msg[0] = 0;
+            if (act == 0) t3_send(2); else t3_pin();
+            t3_save(T3B, sizeof T3B);
+            if (stacked) CHECK(!strcmp(T3A, T3B) && !strcmp(gy__c.lock_msg, "Locked: Main"), "TABS, a stacked tab, action %d: %s, %s (before %s)", act, gy__c.lock_msg, T3B, T3A);
+            else {
+                CHECK(gy_tile_workspace("Main") == (act == 0 ? 2 : 0), "TABS, a single tab, action %d: Main on %d (%s)", act, gy_tile_workspace("Main"), gy__c.lock_msg);
+                CHECK(gy_tiles_load(T3B), "TABS: the line did not load: %s", gy_last_error()); frames(t3_scene, 2);
+                CHECK(gy_tile_workspace("Main") == (act == 0 ? 2 : 0), "TABS, action %d: after a load Main on %d", act, gy_tile_workspace("Main"));
+            }
+            T3_CHECK("tabs");
+        }
+    return 1;
+}
+/* unpin, per flag: MOVE and the layout lock refuse it; every other flag allows it and it survives a load */
+static int t3_locks_unpin(void) {
+    static const int flags[7] = { GY_LOCK_MOVE, GY_LOCK_SIZE, GY_LOCK_CLOSE, GY_LOCK_FLOAT, GY_LOCK_TABS, GY_LOCK_SPLIT, -1 };
+    int f;
+    for (f = 0; f < 7; f++) {
+        int want;
+        if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;PL0.300:[Main];1:H0.500([Side],[Log])")) return 0;
+        if (flags[f] > 0) { gy_tile_rule("Main", (gy_rule){ .lock = flags[f] }); frames(t3_scene, 2); }   /* after the load: the lock on a pinned tile */
+        CHECK(gy_tile_workspace("Main") == 0, "flag %x: Main is not in the band", flags[f]);
+        if (flags[f] < 0) gy_layout_lock(1);
+        t3_focus("Main"); t3_save(T3A, sizeof T3A); gy__c.lock_msg[0] = 0;
+        t3_pin();                              /* on a pinned tile: the unpin */
+        t3_save(T3B, sizeof T3B);
+        want = flags[f] == GY_LOCK_MOVE || flags[f] < 0;
+        if (want) CHECK(!strcmp(T3A, T3B) && !strcmp(gy__c.lock_msg, "Locked: Main"), "flag %x: the unpin was not refused: %s, %s", flags[f], gy__c.lock_msg, T3B);
+        else {
+            CHECK(gy_tile_workspace("Main") == 1 && gy__c.proot == -1, "flag %x: the unpin: Main on %d, proot %d (%s)", flags[f], gy_tile_workspace("Main"), gy__c.proot, gy__c.lock_msg);
+            CHECK(gy_tiles_load(T3B), "flag %x: the line did not load: %s", flags[f], gy_last_error()); frames(t3_scene, 2);
+            CHECK(gy_tile_workspace("Main") == 1, "flag %x: after a load Main on %d", flags[f], gy_tile_workspace("Main"));
+        }
+        gy_layout_lock(0);
+        T3_CHECK("unpin");
+    }
+    return 1;
+}
+/* full's user lock on a tile: send and pin refused like MOVE */
+static int t3_locks_user(void) {
+    int act;
+    for (act = 0; act < 2; act++) {
+        if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;1:H0.500([Side],V0.500([Main],[Log]))")) return 0;
+        t3_focus("Main"); t3_tk(GY__TA_LOCK); t3_quiet();
+        CHECK(GY__ULK(&gy__c.tl[t3_t("Main")]) != 0, "Alt+Shift+L did not lock Main (%s)", gy__c.lock_msg);
+        t3_save(T3A, sizeof T3A); gy__c.lock_msg[0] = 0;
+        if (act == 0) t3_send(2); else t3_pin();
+        t3_save(T3B, sizeof T3B);
+        CHECK(!strcmp(T3A, T3B) && !strncmp(gy__c.lock_msg, "Locked", 6), "the user lock, action %d: %s, %s", act, gy__c.lock_msg, T3B);
+        T3_CHECK("user lock");
+    }
+    return 1;
+}
+/* no room on the target: refused, nothing changed, no step; the code paths are exempt */
+typedef struct { int leaf, root, tfocus, tzoom, proot, pside, undo; float pshare; gy__ir r; } t3_st;
+static t3_st t3_snap(const char *nm) {
+    t3_st s;
+    s.leaf = t3_leaf(nm); s.root = gy__tn_root(s.leaf); s.r = t3_r(nm); s.tfocus = gy__c.tfocus; s.tzoom = gy__c.tzoom;
+    s.proot = gy__c.proot; s.pside = gy__c.pside; s.pshare = gy__c.pshare; s.undo = gy_layout_undo_count();
+    return s;
+}
+static int t3_st_eq(t3_st a, t3_st b) {
+    return a.leaf == b.leaf && a.root == b.root && t3_eq(a.r, b.r) && a.tfocus == b.tfocus && a.tzoom == b.tzoom && a.proot == b.proot && a.pside == b.pside && a.pshare == b.pshare && a.undo == b.undo;
+}
+static void t3_rules_room1(void) { gy_tile_rule("Log", (gy_rule){ .lock = GY_LOCK_MOVE | GY_LOCK_TABS }); }
+static void t3_rules_room2(void) {
+    gy_tile_rule("P1", (gy_rule){ .side = GY_SIDE_LEFT, .lock = GY_LOCK_MOVE });
+    gy_tile_rule("P2", (gy_rule){ .side = GY_SIDE_RIGHT });
+}
+static void t3_rules_room3(void) { gy_tile_rule("Pc", (gy_rule){ .lock = GY_LOCK_MOVE | GY_LOCK_TABS }); gy_tile_pin("Pc", 1); }
+static int t3_locks_room(void) {
+    int sc;
+    for (sc = 0; sc < 3; sc++) {
+        t3_st a, b;
+        const char *want = sc < 2 ? "No room on workspace 2" : "No room in the band";
+        /* the locks after the load: a load leaves a MOVE tile where the code placed it */
+        if (sc == 0) { if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;1:H0.500([Side],[Main]);2:[Log]")) return 0; t3_rules_room1(); frames(t3_scene, 2); }
+        if (sc == 1) { if (!t3_open_ex(3, 900, 500, "Side;Main;P1;P2", NULL, "gy2:v1:W1;1:H0.500([Side],[Main]);2:H0.500([P1],[P2])")) return 0; t3_rules_room2(); frames(t3_scene, 2); }
+        if (sc < 2) { t3_save(T3C, sizeof T3C); CHECK(strstr(T3C, sc ? "2:H0.500([P1],[P2])" : "2:[Log]") != NULL, "scene %d: the target is not as built: %s", sc, T3C); }
+        if (sc == 2 && !t3_open_ex(3, 900, 500, "Side;Main;Pc", t3_rules_room3, "gy2:v1:W1;1:H0.500([Side],[Main])")) return 0;
+        if (sc == 2) CHECK(gy_tile_workspace("Pc") == 0 && gy__c.proot >= 0, "scene 2: the code pin is not the band");
+        t3_focus("Main"); t3_quiet();
+        a = t3_snap("Main"); t3_save(T3A, sizeof T3A); gy__c.lock_msg[0] = 0;
+        if (sc < 2) t3_send(2); else t3_pin();
+        b = t3_snap("Main"); t3_save(T3B, sizeof T3B);
+        CHECK(!strcmp(gy__c.lock_msg, want), "scene %d: the note %s, want %s (Main on %d): %s -> %s", sc, gy__c.lock_msg, want, gy_tile_workspace("Main"), T3A, T3B);
+        CHECK(t3_st_eq(a, b) && !strcmp(T3A, T3B), "scene %d: something changed: leaf %d/%d root %d/%d focus %d/%d undo %d/%d; %s / %s", sc, a.leaf, b.leaf, a.root, b.root, a.tfocus, b.tfocus, a.undo, b.undo, T3A, T3B);
+        frames(t3_scene, 2); b = t3_snap("Main");
+        CHECK(t3_st_eq(a, b), "scene %d: the next frames re-placed Main", sc);
+        T3_CHECK("room");
+        if (sc < 2) CHECK(gy_tile_send("Main", 2) == 1 && gy_tile_workspace("Main") == 2, "scene %d: the code send: Main on %d", sc, gy_tile_workspace("Main"));
+        else { gy_tile_pin("Main", 1); frames(t3_scene, 2); CHECK(gy_tile_workspace("Main") == 0, "scene 2: the code pin: Main on %d", gy_tile_workspace("Main")); }
+        CHECK(gy__c.wsplace == 0, "scene %d: wsplace %d after the code call", sc, gy__c.wsplace);
+        frames(t3_scene, 2);
+        T3_CHECK("room code");
+    }
+    return 1;
+}
 static int t_t3_locks(void) {
     static const int flags[6] = { GY_LOCK_MOVE, GY_LOCK_SIZE, GY_LOCK_CLOSE, GY_LOCK_FLOAT, GY_LOCK_SPLIT, -1 };
     int f, act;
@@ -448,7 +731,9 @@ static int t_t3_locks(void) {
             gy_layout_lock(0);
             T3_CHECK("locks");
         }
-    LOG("MOVE and the layout lock refuse send and pin (Locked: <name>); SIZE, CLOSE, FLOAT, SPLIT allow them and survive a load; switch allowed in every row; ");
+    if (!t3_locks_tabs() || !t3_locks_unpin() || !t3_locks_user() || !t3_locks_room()) return 0;
+    LOG("MOVE and the layout lock refuse send and pin; SIZE, CLOSE, FLOAT, SPLIT allow them, kept after a load; switch always allowed; "
+        "TABS stacked refused, single allowed; unpin; user lock; no room (3 scenes), code exempt; ");
     return 1;
 }
 /* --- t3_drag_refuse ------------------------------------------------------------------------------------ */
@@ -916,6 +1201,96 @@ static int t_t3_unplace_band(void) {
 }
 #ifndef GUICY_NO_OVERLAY
 /* --- t3_floats: T4's tile kinds per workspace (R.17) -------------------------------------------------- */
+static int t3_rect_eq(gy_rect a, gy_rect b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+/* a float on hidden workspace 1: no rect, no hit, Alt+F3 skips it; back on 1 the same rect; the keys on a float */
+static int t3_fl_hidden(void) {
+    gy_rect fr, f2;
+    int o, x, y, u0, k;
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;1:H0.300([Side],[Main]);2:[Log]")) return 0;
+    t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_FLOAT && gy_tile_rect("Main", &fr), "Main did not float");
+    o = gy__tl_ovl(t3_t("Main"));
+    t3_ws(2); t3_quiet();
+    CHECK(!gy_tile_rect("Main", &f2) && !T3.ret[1], "the float of 1 is shown on 2");
+    x = (int)(fr.x + fr.w / 2); y = (int)(fr.y + fr.h / 2);
+    tick(450); gy_input_mouse(x, y); t3_scene(); gy_input_button(0, 1); t3_scene(); gy_input_button(0, 0); t3_scene(); t3_scene();
+    CHECK(gy__c.tfocus == t3_leaf("Log") && gy__c.ofocus != o, "a press where the float was: tfocus %d (Log %d), ofocus %d (the float %d)", gy__c.tfocus, t3_leaf("Log"), gy__c.ofocus, o);
+    t3_tk(GY__TA_WINDOW_FOCUS); frames(t3_scene, 1);
+    CHECK(gy__c.ofocus != o, "Alt+F3 on 2 reached the float of 1");
+    t3_ws(1); t3_quiet();
+    CHECK(gy_tile_rect("Main", &f2) && t3_rect_eq(fr, f2), "back on 1: the float at another rect");
+    /* Alt+Shift+3 on the focused float: its home is 3, one undo step */
+    gy_tile_focus("Main"); frames(t3_scene, 2);
+    u0 = gy_layout_undo_count(); t3_send(3);
+    CHECK(gy_tile_workspace("Main") == 3 && !gy_tile_rect("Main", &f2) && gy_layout_undo_count() == u0 + 1, "Alt+Shift+3 on the float: home %d, undo %d (was %d), %s", gy_tile_workspace("Main"), gy_layout_undo_count(), u0, gy__c.lock_msg);
+    t3_ws(3); t3_quiet(); CHECK(gy_tile_rect("Main", &f2), "the float is not shown on 3");
+    /* Alt+Shift+P: home the band, shown on every workspace; again: home 3 */
+    gy_tile_focus("Main"); frames(t3_scene, 2); t3_pin();
+    o = gy__tl_ovl(t3_t("Main"));
+    CHECK(o >= 0 && gy__c.ovl[o].ws == GY__WS_PIN && gy_tile_workspace("Main") == 0, "Alt+Shift+P on the float: ws %d, %s", o >= 0 ? gy__c.ovl[o].ws : -9, gy__c.lock_msg);
+    for (k = 1; k <= 3; k++) { t3_ws(k); t3_quiet(); CHECK(gy_tile_rect("Main", &f2), "the pinned float is not shown on %d", k); }
+    gy_tile_focus("Main"); frames(t3_scene, 2); t3_pin();
+    CHECK(gy_tile_workspace("Main") == 3 && gy_tile_place_get("Main") == GY_PLACE_FLOAT, "Alt+Shift+P again: home %d", gy_tile_workspace("Main"));
+    T3_CHECK("hidden float");
+    return 1;
+}
+/* the scratchpad: sent on 1, shown on 2, Alt+F2 there puts it in workspace 2's tree */
+static int t3_fl_scratch(void) {
+    gy_rect f2;
+    int o;
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;1:H0.300([Side],[Main]);2:[Log]")) return 0;
+    t3_focus("Main"); t3_tk(GY__TA_SCRATCH_SEND); frames(t3_scene, 2);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_SCRATCH, "Alt+Shift+F1: place %d", gy_tile_place_get("Main"));
+    o = gy__tl_ovl(t3_t("Main"));
+    CHECK(o >= 0 && gy__c.ovl[o].ws == 0, "the scratchpad tile's home %d, want workspace 1", o >= 0 ? gy__c.ovl[o].ws : -9);
+    t3_ws(2); t3_quiet(); t3_tk(GY__TA_SCRATCH); frames(t3_scene, 2);
+    CHECK(gy_tile_rect("Main", &f2), "Alt+F1 on 2 did not show the scratchpad");
+    gy_tile_focus("Main"); frames(t3_scene, 2); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_TREE && gy_tile_workspace("Main") == 2, "Alt+F2 on 2: place %d, workspace %d (%s)", gy_tile_place_get("Main"), gy_tile_workspace("Main"), gy__c.lock_msg);
+    T3_CHECK("scratch");
+    return 1;
+}
+/* a float lifted and lowered on 1: T4's exact trip; a code pin: Alt+F2 refused; gy_tile_pin of a float */
+static int t3_fl_code(void) {
+    if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:W1;1:H0.300([Side],V0.500([Main],[Log]))")) return 0;
+    t3_save(T3A, sizeof T3A);
+    t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    gy_tile_focus("Main"); frames(t3_scene, 2); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    t3_save(T3B, sizeof T3B);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_TREE && !strcmp(T3A, T3B), "lifted and lowered on 1: %s / %s", T3A, T3B);
+    t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    gy_tile_pin("Main", 1); frames(t3_scene, 2);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_TREE && gy_tile_workspace("Main") == 0, "gy_tile_pin of a float: place %d, workspace %d", gy_tile_place_get("Main"), gy_tile_workspace("Main"));
+    T3_CHECK("pin a float");
+    if (!t3_open_ex(3, 900, 500, NULL, t3_rules_pin_side, "gy2:v1:H0.300([Side],H0.500([Main],[Log]))")) return 0;
+    t3_focus("Side"); gy__c.lock_msg[0] = 0; t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    CHECK(gy_tile_place_get("Side") == GY_PLACE_TREE && !strcmp(gy__c.lock_msg, "Locked: Side"), "Alt+F2 on a code pin: place %d, %s", gy_tile_place_get("Side"), gy__c.lock_msg);
+    T3_CHECK("code pin");
+    return 1;
+}
+/* save, load, save with floats on 1, 2 and 3, a pinned float and a scratchpad tile; no home mark without workspaces */
+static int t3_fl_line(void) {
+    if (!t3_open(3, "gy2:v1:W1;1:H0.500([Side],[Main]);2:H0.500([Log],[Help]);3:[Tool]")) return 0;
+    t3_focus("Side"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    gy_tile_focus("Side"); frames(t3_scene, 2); t3_pin();
+    t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    t3_ws(2); t3_focus("Log"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    t3_focus("Help"); t3_tk(GY__TA_SCRATCH_SEND); frames(t3_scene, 2);
+    t3_ws(3); t3_focus("Tool"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    CHECK(gy_tile_workspace("Side") == 0 && gy_tile_workspace("Main") == 1 && gy_tile_workspace("Log") == 2 && gy_tile_workspace("Tool") == 3 && gy_tile_place_get("Help") == GY_PLACE_SCRATCH,
+          "the scene: Side %d, Main %d, Log %d, Tool %d, Help place %d", gy_tile_workspace("Side"), gy_tile_workspace("Main"), gy_tile_workspace("Log"), gy_tile_workspace("Tool"), gy_tile_place_get("Help"));
+    t3_save(T3A, sizeof T3A);
+    if (!t3_open(3, NULL)) return 0;
+    CHECK(gy_tiles_load(T3A), "the line: %s", gy_last_error()); frames(t3_scene, 2);
+    t3_save(T3B, sizeof T3B);
+    CHECK(!strcmp(T3A, T3B), "save, load, save: %s / %s", T3A, T3B);
+    if (!t3_open(1, "gy2:v1:H0.300([Side],V0.500([Main],[Log]))")) return 0;
+    t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
+    t3_save(T3C, sizeof T3C);
+    CHECK(gy_tile_place_get("Main") == GY_PLACE_FLOAT && !strstr(T3C, ";Fw") && T3C[7] != 'W', "one workspace: a home mark or the W form: %s", T3C);
+    T3_CHECK("line");
+    return 1;
+}
 static int t_t3_floats(void) {
     if (!t3_open(3, "gy2:v1:H0.300([Side],H0.500([Main],[Log]))")) return 0;
     t3_focus("Main"); t3_tk(GY__TA_FLOAT); frames(t3_scene, 2);
@@ -937,7 +1312,9 @@ static int t_t3_floats(void) {
     t3_focus("Side"); gy_tile_pin("Side", 1); frames(t3_scene, 2);
     CHECK(gy_tile_place("Side", GY_PLACE_FLOAT) == 0, "a code pin floated");
     T3_CHECK("floats");
-    LOG("a float belongs to its workspace, a code send moves its home, the home mark round-trips, a code pin never floats; ");
+    if (!t3_fl_hidden() || !t3_fl_scratch() || !t3_fl_code() || !t3_fl_line()) return 0;
+    LOG("a float belongs to its workspace, a code send moves its home, the home mark round-trips, a code pin never floats; "
+        "hidden: no rect, no hit, Alt+F3 skips it; Alt+Shift+3, Alt+Shift+P on a float; the scratchpad; the round trip; ");
     return 1;
 }
 #endif
@@ -946,6 +1323,60 @@ static void t3_rules_tmpl(void) {
     gy_tiles_template("H0.300({tools},<docs>V0.600({editor},{log}))");
     gy_tile_rule("Doc", (gy_rule){ .region = "docs" });
     gy_tile_rule("Tools", (gy_rule){ .slot = "tools" });
+}
+/* Doc: the pin and a drop on a band leaf refused; a sent slot tile leaves its slot empty on 1; no slot in the band */
+static int t3_sl_region(void) {
+    int v, s, L;
+    if (!t3_open_ex(3, 1000, 600, "Tools;Doc;Main", t3_rules_tmpl, NULL)) return 0;
+    t3_focus("Doc"); t3_save(T3A, sizeof T3A); gy__c.lock_msg[0] = 0; t3_pin(); t3_save(T3B, sizeof T3B);
+    CHECK(!strcmp(T3A, T3B) && !strcmp(gy__c.lock_msg, "Locked: Doc stays in docs"), "Alt+Shift+P on Doc: %s, %s", gy__c.lock_msg, T3B);
+    t3_focus("Main"); t3_pin();
+    CHECK(gy_tile_workspace("Main") == 0, "Main was not pinned (%s)", gy__c.lock_msg);
+    t3_save(T3A, sizeof T3A); v = t3_drop("Doc", "Main", GY__Z_MID); t3_save(T3B, sizeof T3B);
+    CHECK(v != 1 && gy_tile_workspace("Doc") == 1 && !strcmp(T3A, T3B), "a drop of Doc on the band leaf: %d, Doc on %d", v, gy_tile_workspace("Doc"));
+    s = gy__slot_of("tools");
+    t3_focus("Tools"); t3_send(2);
+    L = gy__slot_leaf(s);
+    CHECK(gy_tile_workspace("Tools") == 2 && L >= 0 && gy__c.tn[L].ntabs == 0, "Tools sent: on %d, its slot leaf %d holds %d", gy_tile_workspace("Tools"), L, L >= 0 ? gy__c.tn[L].ntabs : -1);
+    CHECK(!gy_tiles_load("gy2:v1:W1;PL0.300:{x};1:H0.300({tools:Tools},<docs>V0.600({editor:Doc},{log}))") && strstr(gy_last_error(), "slots and regions only on workspace 1"),
+          "a slot in the band: %s", gy_last_error());
+    T3_CHECK("region");
+    return 1;
+}
+/* a tile closed on workspace 3 is in the closed strip on every workspace; reopened from 2 it opens on 2, a slot tile in its slot */
+static int t3_sl_closed(void) {
+    int k;
+    if (!t3_open_ex(3, 1000, 600, "Tools;Doc;Main;Log", t3_rules_tmpl, NULL)) return 0;
+    gy_tiles_options(GY_TILES_CLOSED_STRIP | GY_TILES_FOCUS_BORDER);   /* also under --no-strip */
+    CHECK(gy_tile_send("Log", 3) && gy_tile_send("Tools", 3), "the code sends to 3");
+    t3_ws(3); t3_quiet(); t3_focus("Log"); t3_tk(GY__TA_CLOSE); frames(t3_scene, 2);
+    CHECK(gy__c.tl[t3_t("Log")].hidden && gy__c.tl[t3_t("Log")].ucl_order, "Log was not user-closed");
+    for (k = 1; k <= 3; k++) { t3_ws(k); t3_quiet(); CHECK(gy__cstrip_on(), "workspace %d: no closed strip", k); }
+    t3_ws(2); t3_quiet(); t3_tk(GY__TA_REOPEN); frames(t3_scene, 2);
+    CHECK(gy_tile_workspace("Log") == 2, "Log reopened from 2 on %d", gy_tile_workspace("Log"));
+    t3_ws(3); t3_quiet(); t3_focus("Tools"); t3_tk(GY__TA_CLOSE); frames(t3_scene, 2);
+    t3_ws(2); t3_quiet(); t3_tk(GY__TA_REOPEN); frames(t3_scene, 2);
+    CHECK(gy_tile_workspace("Tools") == 1 && t3_leaf("Tools") == gy__slot_leaf(gy__slot_of("tools")), "Tools reopened from 2: on %d, leaf %d (slot %d)", gy_tile_workspace("Tools"), t3_leaf("Tools"), gy__slot_leaf(gy__slot_of("tools")));
+    T3_CHECK("closed");
+    return 1;
+}
+/* the attention key: a dot on hidden workspace 3 shows 3 and focuses the tile; during a held drag it is refused */
+static int t3_sl_attention(void) {
+    int x, y;
+    if (!t3_open_ex(3, 1000, 600, "Tools;Doc;Main", t3_rules_tmpl, NULL)) return 0;
+    CHECK(gy_tile_send("Main", 3), "the code send");
+    t3_focus("Doc"); gy_tile_attention("Main", 1); frames(t3_scene, 1);
+    t3_tk(GY__TA_ATTENTION);
+    CHECK(gy_workspace() == 3 && gy__c.tfocus == t3_leaf("Main"), "the attention key: workspace %d, tfocus %d (Main %d)", gy_workspace(), gy__c.tfocus, t3_leaf("Main"));
+    t3_ws(1); t3_quiet(); gy_tile_attention("Main", 1); frames(t3_scene, 1);
+    {   gy__ir r = t3_r("Tools"); x = r.x + GY__S.inset + 12; y = r.y + GY__TITLE_H / 2; }
+    tick(450); gy_input_mouse(x, y); t3_scene(); gy_input_button(0, 1); t3_scene(); gy_input_mouse(x + 20, y + 20); t3_scene();
+    CHECK(gy__udrag(), "no title drag held");
+    gy__c.lock_msg[0] = 0; t3_tk(GY__TA_ATTENTION);
+    CHECK(gy_workspace() == 1 && !strcmp(gy__c.lock_msg, "Let go of the drag first"), "the attention key during a drag: workspace %d, %s", gy_workspace(), gy__c.lock_msg);
+    gy_input_button(0, 0); t3_scene(); t3_scene();
+    T3_CHECK("attention");
+    return 1;
 }
 static int t_t3_slots(void) {
     if (!t3_open_ex(3, 1000, 600, "Tools;Doc;Main", t3_rules_tmpl, NULL)) return 0;
@@ -957,8 +1388,11 @@ static int t_t3_slots(void) {
     t3_ws(2); t3_quiet(); t3_focus("Tools"); t3_send(1);
     CHECK(gy_tile_workspace("Tools") == 1 && gy__c.tn[t3_leaf("Tools")].slot, "back: not in its slot");
     CHECK(!gy_tiles_load("gy2:v1:W1;1:H0.300({tools:Tools},<docs>V0.600({editor:Doc},{log}));2:{x}"), "a slot on 2 loaded");
+    CHECK(strstr(gy_last_error(), "slots and regions only on workspace 1") != NULL, "a slot on 2: %s", gy_last_error());
     T3_CHECK("slots");
-    LOG("a region tile stays on 1; a slot tile goes and comes back into its slot; a slot token on 2 refused; ");
+    if (!t3_sl_region() || !t3_sl_closed() || !t3_sl_attention()) return 0;
+    LOG("a region tile stays on 1; a slot tile goes and comes back into its slot; a slot token on 2 refused; "
+        "Doc: pin and a band drop refused; the empty slot stays; a slot in the band refused; the closed strip everywhere, reopen; the attention key; ");
     return 1;
 }
 /* --- t3_fuzz: every invariant under any order of events ------------------------------------------------ */
