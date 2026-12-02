@@ -10,7 +10,8 @@
        GUICY_USE_CRT   use the C library's memset/memcpy instead of GUICy's own (for bisecting bugs)
        GUICY_NO_ASM    no hand-written assembly (the one kernel that won its race, see BENCH.md)
        GUICY_NO_CRT    the program has no C library: GUICy defines memcpy, memset and memmove, which
-                       the compiler calls for struct copies (GUICy itself calls no C library function)
+                       the compiler calls for struct copies (GUICy itself calls no C library function;
+                       build.cmd nocrt checks every build at -O1/-O2/-O3/-Os)
        GUICY_GPU       the hybrid GPU renderer (D3D11, loaded at run time; plans/g1.md): each kind of
                        changed frame goes to the path that measured faster here. Compile the
                        implementation as C, without fast-math (README "GPU renderer")
@@ -12673,6 +12674,14 @@ GY__SMALL static int gy__tn_check(void) {
 #define GY__LBR 0x7B                           /* T5: the slot braces as numbers (tools/fmascan.py matches braces in the source) */
 #define GY__RBR 0x7D
 #define GY__OUT(ch) do { if (at < cap - 1) b[at] = (char)(ch); at++; } while (0)
+/* a plain run of text (no escapes). Its length comes from gy__strlen, not from an open loop: measuring (cap 0)
+   leaves a loop that only counts, and clang -O1..-O3 turned that into a call to the C library's strlen, which a
+   GUICY_NO_CRT program does not have (tools\crtscan.py fails on any such call) */
+GY__SMALL static int gy__tnum_out(const char *num, char *b, int cap, int at) {
+    int k, n = gy__strlen(num);
+    for (k = 0; k < n; k++) GY__OUT(num[k]);
+    return at;
+}
 GY__SMALL static int gy__tname_out(const char *s, char *b, int cap, int at) {   /* a name, escaped */
     static const char hex[] = "0123456789ABCDEF";
     for (; *s; s++) {
@@ -12700,14 +12709,14 @@ GY__SMALL static int gy__tsave(int n, char *b, int cap, int at) {
         GY__OUT(GY__LBR); for (; *q; q++) GY__OUT(*q);
         for (k = 0; k < t->ntabs; k++) { GY__OUT(k ? '|' : ':'); at = gy__tname_out(gy__c.tl[t->tabs[k]].name, b, cap, at); }
         GY__OUT(GY__RBR);
-        if (t->active && t->ntabs) { gy__fmt(num, sizeof num, "*%d", t->active); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+        if (t->active && t->ntabs) { gy__fmt(num, sizeof num, "*%d", t->active); at = gy__tnum_out(num, b, cap, at); }
         return at;
     }
     if (t->leaf) {
         GY__OUT('[');
         for (k = 0; k < t->ntabs; k++) { if (k) GY__OUT('|'); at = gy__tname_out(gy__c.tl[t->tabs[k]].name, b, cap, at); }
         GY__OUT(']');
-        if (t->active) { gy__fmt(num, sizeof num, "*%d", t->active); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+        if (t->active) { gy__fmt(num, sizeof num, "*%d", t->active); at = gy__tnum_out(num, b, cap, at); }
         return at;
     }
     GY__OUT(t->arr == GY_H ? 'H' : t->arr == GY_V ? 'V' : t->arr == GY_ARR_TABBED ? 'T' : t->arr == GY_ARR_STACKED ? 'S' : "MGPCO"[gy__clampi(t->arr - 4, 0, 4)]);
@@ -12727,14 +12736,14 @@ GY__SMALL static int gy__tsave(int n, char *b, int cap, int at) {
         if (k) GY__OUT(',');
         GY__OUT('0'); GY__OUT('.'); GY__OUT('0' + gy__tsave_ms[k] / 100); GY__OUT('0' + gy__tsave_ms[k] / 10 % 10); GY__OUT('0' + gy__tsave_ms[k] % 10);
     }
-    if (GY__HIDES(n) && t->active) { gy__fmt(num, sizeof num, "*%d", t->active); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+    if (GY__HIDES(n) && t->active) { gy__fmt(num, sizeof num, "*%d", t->active); at = gy__tnum_out(num, b, cap, at); }
     if (t->arr >= 4) {                         /* T2 (2.6): /nmaster/mfact, /f mirrored, /m manual; * the shown free child */
         int a = gy__act_free(n);
-        gy__fmt(num, sizeof num, "/%d/0.", t->nmaster); for (k = 0; num[k]; k++) GY__OUT(num[k]);
+        gy__fmt(num, sizeof num, "/%d/0.", t->nmaster); at = gy__tnum_out(num, b, cap, at);
         GY__OUT('0' + t->mpm / 100 % 10); GY__OUT('0' + t->mpm / 10 % 10); GY__OUT('0' + t->mpm % 10);   /* mfact as 0.ddd, exactly mpm */
         if (t->mirror) { GY__OUT('/'); GY__OUT('f'); }
         if (t->manual) { GY__OUT('/'); GY__OUT('m'); }
-        if (a > 0) { gy__fmt(num, sizeof num, "*%d", a); for (k = 0; num[k]; k++) GY__OUT(num[k]); }
+        if (a > 0) { gy__fmt(num, sizeof num, "*%d", a); at = gy__tnum_out(num, b, cap, at); }
     }
     GY__OUT('(');
     for (c = t->first; c >= 0; c = gy__c.tn[c].next) { if (c != t->first) GY__OUT(','); at = gy__tsave(c, b, cap, at); }
@@ -12747,7 +12756,7 @@ GY__SMALL static int gy__tsave(int n, char *b, int cap, int at) {
    only tiles with user bits in a leaf not under a hider */
 GY__SMALL static int gy__usave(int n, char *b, int cap, int at, int *first) {
     gy__tnode *t = &gy__c.tn[n];
-    int k, c, j;
+    int k, c;
     if (!t->leaf) { for (c = t->first; c >= 0; c = gy__c.tn[c].next) at = gy__usave(c, b, cap, at, first); return at; }
     if (gy__tn_under_hider(n)) return at;
     for (k = 0; k < t->ntabs; k++) {
@@ -12757,7 +12766,7 @@ GY__SMALL static int gy__usave(int n, char *b, int cap, int at, int *first) {
         if (!f) continue;
         gy__fmt(num, sizeof num, "%s%x,%.3f,%.3f,", *first ? ";u=" : "|", (unsigned)f, (double)(f & GY_LOCK_SIZE ? tl->uw : 0), (double)(f & GY_LOCK_SIZE ? tl->uh : 0));
         *first = 0;
-        for (j = 0; num[j]; j++) GY__OUT(num[j]);
+        at = gy__tnum_out(num, b, cap, at);
         at = gy__tname_out(tl->name, b, cap, at);
     }
     return at;
@@ -12776,7 +12785,6 @@ GY__SMALL static int gy__tline_order(int *ol) {
     return n;
 }
 static int gy__tdip(float v) { int d = gy__rnd(v); return gy__clampi(d, -99999, 99999); }
-GY__SMALL static int gy__tnum_out(const char *num, char *b, int cap, int at) { for (; *num; num++) GY__OUT(*num); return at; }
 /* one ;F or ;A part: kind, rect or edge and depth, the back place, the leaf */
 GY__SMALL static int gy__tsave_part(int o, char *b, int cap, int at) {
     gy__ovl *v = &gy__c.ovl[o];
@@ -12817,12 +12825,12 @@ static int gy__test_one_root;                   /* t4_save_load: the old writer 
 /* the whole line into b (cap 0: only measured); its length */
 GY__SMALL static int gy__tline(char *b, int cap) {
     char pre[24];
-    int k, at = 0, no = 0;
+    int at = 0, no = 0;
 #ifndef GUICY_NO_OVERLAY
-    int ol[GY__OVL];
+    int k, ol[GY__OVL];
 #endif
     gy__fmt(pre, sizeof pre, "gy2:v%d:", gy__c.tversion);
-    for (k = 0; pre[k]; k++) GY__OUT(pre[k]);
+    at = gy__tnum_out(pre, b, cap, at);
     if (gy__c.troot >= 0) at = gy__tsave(gy__c.troot, b, cap, at);
     else GY__OUT('-');                         /* T4: an empty tree with tile overlays (T5: or closed tiles) */
     {   int ord[GY__TILEMAX], n = 0, i, j;     /* T5 (2.4): "!" and the user's closed tiles, oldest first */

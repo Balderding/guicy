@@ -12,6 +12,10 @@ rem   build.cmd gcc      the gccavx gate: tools\avxscan.py compiles guicy.h with
 rem                      default, FULL and GPU builds and fails on any aligned ymm move against the stack (a crash on
 rem                      Win64); then gytest_gcc.exe, a plain gcc -O2 test host (no -march, no assembler workaround) that
 rem                      runs the AVX2 kernels for real: run it like gytest.exe
+rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
+rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
+rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
+rem                      memmove (guicy.h's GUICY_NO_CRT note) or the stack probe (an optimiser's strlen, memcmp, ...)
 rem The compiler comes from ..\tools\llvm\env.cmd beside this repo, or set GUICY_LLVM_ENV to another env.cmd.
 setlocal
 if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\tools\llvm\env.cmd"
@@ -28,6 +32,7 @@ if /i "%1"=="examples" goto examples
 if /i "%1"=="native" goto native
 if /i "%1"=="nooverlay" goto nooverlay
 if /i "%1"=="gcc" goto gcc
+if /i "%1"=="nocrt" goto nocrt
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -80,6 +85,12 @@ rem without -Werror: gytest.c has format-truncation warnings under gcc (the libr
 "%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wno-format-truncation -DGUICY_TESTS -static -o build\gytest_gcc.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 python -I tools\avxscan.py scan build\gytest_gcc.exe || exit /b 1
 echo built (gcc) build\gytest_gcc.exe; the avxscan gate passed
+exit /b 0
+
+:nocrt
+rem no compiler may turn a GUICy loop into a C library call (clang -O1..-O3 once made strlen of the tile line's count)
+python -I tools\crtscan.py gate || exit /b 1
+echo the nocrt gate passed
 exit /b 0
 
 :examples
