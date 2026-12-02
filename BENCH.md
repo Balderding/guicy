@@ -3536,3 +3536,23 @@ byte-equality with old pictures.
 The `gy__ta_live` menu gate (`gy__ta_on` plus `GY__MENU_MODE()` for T3's workspace keys), the clash loops on
 `gy__ta_on`, `keys_alt_digit_menu`, the R1 regeneration on T3's header, the full matrix, and T3's own
 `t_s0_nest` and key tests.
+
+### Done after the T3 rebase (2026-12-02, on main 8099906)
+
+- Rebase: the golden lists and BENCH kept both sides; the demo has both pages (Workspaces 11, Menus 12, and
+  both `+t3` and `+w2` shot switches); R1 regenerated (232 functions, `--check` 0 bad).
+- The Alt+digit gate needed no library change: `gy__tile_keys` returns on `GY__MENU_MODE()` before
+  `gy__ws_keys`, and a digit top menu has no Alt letter. `keys_alt_digit_menu` pins it with workspaces on.
+  The gate was not put inside `gy__ta_live`, because the clash checks use it too, and a check run while a
+  menu is open would then skip T3's keys.
+- The menu-letter clash (3.4 step 2) skipped no action: a T3 key a keys line put on a menu letter was
+  turned off, with a banner, while workspaces were off and the key was the app's. Now it skips a T3 key
+  that is not live and the lock key while user locks are off, as the two clash loops beside it do
+  (`keys_ws_letter_live`, failing first).
+- The six thinner tests above are written (`w2_kinds`, `w2_tiles_under_bar`, `w2_clash`, `w2_window`, `w2_alt`,
+  `w_w2_real_keys`), and `w2_measure_blocks` for w2_dropdown's measure-pass row.
+- `w2_measure_blocks` found a W2 bug: a menu's first opening rolled its 10-em block back to nothing, so on
+  the next pass a window widget under the real drop-down was hot and could take a press. The measure pass
+  now records the level's true rect as its block (`gy__menu_place`). This deviates from w2.md 2.6
+  ("nblock_cur after the rollback equals its value before the level": it is now that + 1). The spec text
+  is not changed yet: that waits for the user's OK in the GUICy session.
