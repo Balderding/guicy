@@ -161,3 +161,12 @@ Each spec builds its stated default unless the user picks otherwise.
    **Built unless you say otherwise:** the work area in the perm arena, made on first use (t3.md R11.5, step S0, the first commit of T3's branch).
 57. (t3 rev. 11, 2026-12-01) The line caps have 2.3 % (default) and 2.8 % (full) headroom left, and T3 adds 102 bytes in the full build. Raise them now? Proposed: GY__LINE_MAX 36,864 (from 32,768), GY_TILES_LINE 57,344 (from 51,200), and 40,960 with NO_OVERLAY + full (from 36,864). The rule is each cap at or above 1.10 x its worst line, plus a compile-time check for 5 % headroom. The cost is about +104 kB of static memory for full's undo ring, +8 to +12 kB for T1's two line buffers, no code and no stack.
    **Built unless you say otherwise:** raise to those values in S0 (t3.md R11.4).
+
+## O1 Windows polish (o1.md, 2026-12-01)
+
+58. (o1) Dark title bar by default? **Built unless you say otherwise:** no; the title bar follows the colours only after the app calls gy_theme_mode (any mode), so an app that never calls it keeps today's look and never loads dwmapi. The other choice: every GUICy window gets a dark title bar while the dark theme shows.
+59. (o1) Windows' Text size setting on by default? **Built unless you say otherwise:** yes (GY_A11Y_ALL); at 100 % nothing changes, and gy_a11y turns it off. The other choice: opt-in, like the light theme.
+60. (o1) Stop the caret blinking after Windows' caret time-out (about 5 s, as Windows' own edit boxes do), so a focused edit box idles at 0 frames? **Built unless you say otherwise:** no; the caret blinks as today.
+61. (o1) Draw GUICy's own icons (check marks, chevrons, the search glass, close crosses) from Segoe Fluent Icons when present? **Built unless you say otherwise:** no; only gy_button_glyph and private-use characters in text use the font, so no picture moves.
+62. (o1) Windows' Text size: scale the whole UI (like zoom, through D1's font ratio) or only the text? **Built unless you say otherwise:** the whole UI (every GUICy size is in em of the font).
+63. (o1) Save the theme mode in gy_view_save's line? **Built unless you say otherwise:** no; the app picks the mode, and SYSTEM already follows Windows.
