@@ -58,7 +58,7 @@ enum { MP_NEW, MP_OPEN, MP_R1, MP_R2, MP_R3, MP_M1, MP_M2, MP_TOFF, MP_TRUN, MP_
 enum { MK_DOWN, MK_CTRL_S, MK_ALT_LEFT, MK_U, MK_ALT_X, MK_ALT_1, MK_F10, MK_SHIFT_F10, MK_APPS, MK_ALT_E, MK_BACK, MK_ALT_2, MK_N };
 static struct {
     int pick[MP_N], keys[MK_N], wrap, size, go, combo, ctx_chk, ctx_rad, vlast, sel3;
-    int no_bar, no_file, in_tile, in_panel, undo_off, first_div, tools, view_rows, digit_top, dup_f, zoom_menu, ctx_on, two_e, deep;
+    int no_bar, no_file, in_tile, in_panel, undo_off, first_div, tools, view_rows, digit_top, dup_f, zoom_menu, ctx_on, two_e, deep, win_tools;
     int ubtn, upopup, combo_on, window_on, wopen, modal_on, modal_code, table_on, btn_menu, nomenu_btn, field_menu, disabled_btn, ctx_in_modal;
     uint32_t off_id;
     char text[64], field[32];
@@ -127,6 +127,8 @@ static void w2_bar_body(void) {
     if (gy_menu_begin("&Help")) { if (gy_menu_item("&About")) M.pick[MP_ABOUT]++; gy_menu_end(); }
     if (M.digit_top && gy_menu_begin("&2 Recent")) { if (gy_menu_item("&2 Two")) M.pick[MP_TWO]++; gy_menu_end(); }
     if (M.dup_f && gy_menu_begin("&Format")) { gy_menu_item("Bold"); gy_menu_end(); }
+    if (M.win_tools && gy_menu_begin("&Window")) { gy_menu_item("Cascade"); gy_menu_end(); }   /* the old ini keys close=Alt+W, next_tab=Alt+T */
+    if (M.win_tools && gy_menu_begin("&Tools")) { gy_menu_item("Options"); gy_menu_end(); }
 }
 static void w2_bar(void) { if (gy_menubar_begin()) { if (!M.no_file) w2_bar_body(); gy_menubar_end(); } }   /* no_file: the bar alone, no menu drawn */
 static void w2_ctx_menu(void) {                /* the richer right-click menu (w2_context) */
@@ -666,6 +668,26 @@ static int t_w2_clash(void) {
     CHECK(B->hot == 4 && B->mode == 1, "F10 f: hot %d mode %d", B->hot, B->mode);
     w2_key(0, 'F');
     CHECK(B->hot == 0 && B->mode == 1, "F10 f f: hot %d mode %d", B->hot, B->mode);
+    w2_key(0, GY_KEY_ESC);
+    gy_shutdown();                             /* an ini from before W2a.0 (BENCH w2a follow-up): close=Alt+W, next_tab=Alt+T */
+    if (!w2_open(800, 600)) return 0;
+    M.win_tools = 1; frames(w2_ui, 3);
+    CHECK(gy__c.tkeys[GY__TA_CLOSE] == gy__tkey_def[GY__TA_CLOSE] && gy__c.tkeys[GY__TA_TAB] == gy__tkey_def[GY__TA_TAB] && !gy__c.banner[0],
+          "the Window and Tools menus changed the default keys: %s", gy__c.banner);
+    CHECK(gy_tile_keys_load("close=Alt+W;next_tab=Alt+T"), "the old line did not load");
+    frames(w2_ui, 2);
+    gy_tile_keys_save(k, sizeof k);
+    CHECK(gy__c.tkeys[GY__TA_CLOSE] == 0 && gy__c.tkeys[GY__TA_TAB] == 0 && strstr(k, "close=none;") && strstr(k, "next_tab=none;"),
+          "the old keys stayed on: close %x next_tab %x, saved \"%s\"", gy__c.tkeys[GY__TA_CLOSE], gy__c.tkeys[GY__TA_TAB], k);
+    CHECK(strstr(gy_last_error(), "menu's letter") && gy__c.banner[0], "no banner for the old keys (error \"%s\")", gy_last_error());
+    w2_key(GY_MOD_ALT, 'W');
+    CHECK(B->mode == 2 && !strcmp(B->names[B->hot], "Window"), "Alt+W did not open Window (mode %d hot %d)", B->mode, B->hot);
+    w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+    w2_key(GY_MOD_ALT, 'T');
+    CHECK(B->mode == 2 && !strcmp(B->names[B->hot], "Tools"), "Alt+T did not open Tools (mode %d hot %d)", B->mode, B->hot);
+    w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+    CHECK(gy_tile_keys_load("close=Alt+Shift+X;next_tab=Alt+Shift+N") && gy__c.tkeys[GY__TA_CLOSE] == gy__tkey_def[GY__TA_CLOSE]
+          && gy__c.tkeys[GY__TA_TAB] == gy__tkey_def[GY__TA_TAB], "the new keys did not come back");
     return 1;
 }
 
@@ -853,6 +875,22 @@ static int t_w2_kinds(void) {
     w2_key(0, GY_KEY_F10);
     M.upopup = 2; frames(w2_ui, 2);
     CHECK(B->mode == 0 && gy__c.popup_id && gy__c.popup_kind == GY__POP_USER, "gy_popup_open in mode 1: mode %d kind %d", B->mode, gy__c.popup_kind);
+    M.upopup = 0; gy_popup_close(); frames(w2_ui, 2);
+    if (!gy__test_no_more) {                   /* G2's » list (BENCH w2a follow-up): F10 and the Alt tap refused, its keys its own */
+        int L = w2_leaf_of("Main"), d0;
+        CHECK(L >= 0, "no Main leaf");
+        gy__c.tmore_leaf = L; gy__c.tmore_from = -1;
+        gy__more_open(gy__id3(GY__K_MORE, L, 0), &gy__c.tmore_sel, 0);
+        gy__ask(1); frames(w2_ui, 2);
+        CHECK(gy__more_is_open(), "the » list did not open");
+        w2_key(0, GY_KEY_F10); w2_alt_tap(); w2_key(GY_MOD_ALT, 'F');
+        CHECK(B->mode == 0 && gy__more_is_open(), "over the » list F10 / Alt tap / Alt+F: mode %d, list open %d", B->mode, gy__more_is_open());
+        d0 = M.keys[MK_DOWN];
+        w2_key(0, GY_KEY_DOWN);
+        CHECK(M.keys[MK_DOWN] == d0 && gy__more_is_open(), "a Down over the » list reached the app (%d) or closed it", M.keys[MK_DOWN] - d0);
+        w2_key(0, GY_KEY_ESC);
+        CHECK(!gy__more_is_open() && B->mode == 0, "Esc did not close the » list");
+    }
     return 1;
 }
 /* w2_long: a menu taller than the window, in a scroll region */
@@ -901,6 +939,28 @@ static int t_w2_tiles_under_bar(void) {
     CHECK(gy__c.tn[w2_leaf_of("Log")].r.w == gy__dip(200), "without the bar Log is %d wide", gy__c.tn[w2_leaf_of("Log")].r.w);
     M.no_bar = 0; w2_ui();
     CHECK(gy__c.lmin_h == h1, "the bar came back: lmin_h %d, want %d on the same frame", gy__c.lmin_h, h1);
+    {   /* the fit zoom below 1 (BENCH w2a follow-up): a 400 DIP SIZE-locked top tile; the smallest window that
+           keeps it at fz 0.75 with no give-way holds the bar at 0.75 too, and one pixel less gives way */
+        int H, hmin = 0, lh;
+        gy__ir ar, lr;
+        gy_tile_rule("Log", (gy_rule){ .side = GY_SIDE_TOP, .h = 400, .lock = GY_LOCK_SIZE });
+        gy_tiles_reset(); frames(w2_ui, 3);
+        for (H = 440; H >= 380; H--) {
+            gy_offscreen(800, H); frames(w2_ui, 3);
+            if (gy__c.fitz == 0.75f && gy__c.giveway == 1) hmin = H;
+            if (gy__c.giveway < 1) break;
+        }
+        CHECK(hmin && H == hmin - 1, "no height kept fz 0.75 without give-way just above one that gave way (hmin %d, H %d)", hmin, H);
+        lh = gy__c.lmin_h;
+        CHECK(hmin >= (int)(lh * 0.75f) && hmin <= (int)(lh * 0.75f) + 2, "the smallest window %d px, want lmin_h %d at 0.75 (%d)", hmin, lh, (int)(lh * 0.75f));
+        gy_offscreen(800, hmin); frames(w2_ui, 3);
+        ar = gy__tile_area(); lr = gy__c.tn[w2_leaf_of("Log")].r;
+        CHECK(GY__TITLE_H == 18 && ar.y == GY__S.pad / 2 + GY__TITLE_H, "at fz 0.75 the bar is %d px and the tile area starts at %d", GY__TITLE_H, ar.y);
+        CHECK(lr.h == 300 && ar.y + ar.h <= hmin, "at %d px: Log %d px high (want 300), the area ends at %d", hmin, lr.h, ar.y + ar.h);
+        M.no_bar = 1; frames(w2_ui, 3);
+        CHECK(gy__c.lmin_h == lh - 24, "without the bar lmin_h %d, want %d", gy__c.lmin_h, lh - 24);
+        M.no_bar = 0; gy_offscreen(800, 600); frames(w2_ui, 3);
+    }
     return 1;
 }
 /* w2_dirty: dirty tiles stay exact (the run_tiles method) */
@@ -1003,6 +1063,64 @@ static int t_w2_modal(void) {
     CHECK(B->mode == 0, "a modal opened by code in mode 1: mode %d", B->mode);
     return 1;
 }
+/* w2_measure_blocks (BENCH w2a follow-up to w2_dropdown): the measure pass is rolled back with its input blocks,
+   so the frame that measures a menu ends with the same blocks as a later frame that does not */
+/* the button box of the inner window's "In window" (the smallest BOX of colour col round its text), and hot boxes on it */
+static gy__ir w2_btn_box(gy_color col) {
+    gy__ir t = w2_txt("In window"), bx = { 0, 0, 0, 0 };
+    int i;
+    for (i = 0; i < gy__c.ninst; i++) {
+        const gy__inst *s = &gy__c.inst[i];
+        if (s->kind == GY__K_BOX && s->col0 == col && s->x0 <= W2CX(t) && s->x1 > W2CX(t) && s->y0 <= W2CY(t) && s->y1 > W2CY(t)
+            && (!bx.w || (s->x1 - s->x0) * (s->y1 - s->y0) < bx.w * bx.h)) bx = (gy__ir){ s->x0, s->y0, s->x1 - s->x0, s->y1 - s->y0 };
+    }
+    return bx;
+}
+static int w2_hot_on(gy__ir bx) {
+    int i, n = 0;
+    for (i = 0; i < gy__c.ninst; i++) {
+        const gy__inst *s = &gy__c.inst[i];
+        if (s->kind == GY__K_BOX && (s->col0 == GY__T.button_hot || s->col0 == GY__T.button_down) && s->x0 == bx.x && s->y0 == bx.y
+            && s->x1 - s->x0 == bx.w && s->y1 - s->y0 == bx.h) n++;
+    }
+    return n;
+}
+static int t_w2_measure_blocks(void) {
+    gy__mlev *L = gy__c.mlev;
+    gy__ir bx;
+    int m0, i, nb0, nb_meas = -1, hot_next = -1;
+    gy__ir mb[GY__BLOCKS];
+    int found = 0;
+    if (!w2_open(800, 600)) return 0;
+    M.window_on = 1; M.wopen = 1;                 /* an inner window under where Edit's drop-down will be */
+    M.wr = (gy_rect){ (float)gy__c.mb.top_r[1].x - 10, 40, 300, 200 }; frames(w2_ui, 3);
+    bx = w2_btn_box(GY__T.button);
+    CHECK(bx.w > 0, "no button box round \"In window\"");
+    gy_input_mouse(W2CX(bx), W2CY(bx)); frames(w2_ui, 2);
+    CHECK(w2_hot_on(bx), "with no menu the button under the mouse is not hot: the check sees nothing");
+    nb0 = gy__c.nblock_prev;                     /* the blocks before the level: the window's */
+    m0 = gy__test_menu_measure;
+    gy_input_key(GY_KEY_ALT, 1); gy_input_key('E', 1);   /* Alt+E with the mouse resting on the button: Edit's first opening */
+    for (i = 0; i < 5 && hot_next < 0; i++) {
+        int m = gy__test_menu_measure;
+        w2_ui();
+        if (i == 0) { gy_input_key('E', 0); gy_input_key(GY_KEY_ALT, 0); }
+        if (nb_meas >= 0) hot_next = w2_hot_on(bx);   /* the pass after the measuring one */
+        else if (gy__test_menu_measure > m) { nb_meas = gy__c.nblock_prev; memcpy(mb, gy__c.block_prev, sizeof mb); }
+    }
+    CHECK(gy__test_menu_measure - m0 == 1 && nb_meas >= 0 && hot_next >= 0, "Edit's first opening: %d measure passes", gy__test_menu_measure - m0);
+    CHECK(nb_meas == nb0 + 1, "the measuring pass ends with %d blocks, want %d (before the level) + 1 (its true rect)", nb_meas, nb0);
+    for (i = 0; i < nb_meas; i++) found += mb[i].x == L[0].r.x && mb[i].y == L[0].r.y && mb[i].w == L[0].r.w && mb[i].h == L[0].r.h;
+    CHECK(found == 1, "the measuring pass holds %d blocks at the drop-down's true rect %d,%d %dx%d, want 1 (the 10-em guess rolled back)",
+          found, L[0].r.x, L[0].r.y, L[0].r.w, L[0].r.h);
+    CHECK(L[0].id && W2CX(bx) >= L[0].r.x && W2CX(bx) < L[0].r.x + L[0].r.w && W2CY(bx) >= L[0].r.y && W2CY(bx) < L[0].r.y + L[0].r.h,
+          "the button (%d,%d) is not under the drop-down %d,%d %dx%d", W2CX(bx), W2CY(bx), L[0].r.x, L[0].r.y, L[0].r.w, L[0].r.h);
+    CHECK(!hot_next, "on the pass after the measure the window's button under the drop-down is hot (%d)", hot_next);
+    frames(w2_ui, 2);
+    CHECK(!w2_hot_on(bx) && gy__c.mb.mode == 2, "later passes: the button is hot (%d), mode %d", w2_hot_on(bx), gy__c.mb.mode);
+    LOG("the measuring pass ends with the %d blocks from before the level and the drop-down's true rect; the button under it is not hot; ", nb0);
+    return 1;
+}
 /* w2_window: an inner window under File's drop-down */
 static int t_w2_window(void) {
     gy__mlev *L = gy__c.mlev;
@@ -1021,6 +1139,38 @@ static int t_w2_window(void) {
     w2_title_click(0); w2_hover_txt("Recent");
     gy_input_mouse(W2CX(L[1].r), L[1].r.y + L[1].r.h - 3); frames(w2_ui, 2);
     CHECK(L[1].id && gy__c.ofocus == of, "the submenu over the window");
+    w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+    {   /* the window's button under the drop-down is not hot (BENCH w2a follow-up): its own box keeps its colour */
+        gy__ir t = w2_txt("In window"), bx = { 0, 0, 0, 0 };
+        int i, hot = 0;
+        gy_input_mouse(-100, -100); frames(w2_ui, 2);
+        t = w2_txt("In window");
+        for (i = 0; i < gy__c.ninst; i++) {    /* the button's box: the smallest BOX in button colour round its text */
+            const gy__inst *s = &gy__c.inst[i];
+            if (s->kind == GY__K_BOX && s->col0 == GY__T.button && s->x0 <= W2CX(t) && s->x1 > W2CX(t) && s->y0 <= W2CY(t) && s->y1 > W2CY(t)
+                && (!bx.w || (s->x1 - s->x0) * (s->y1 - s->y0) < bx.w * bx.h)) bx = (gy__ir){ s->x0, s->y0, s->x1 - s->x0, s->y1 - s->y0 };
+        }
+        CHECK(bx.w > 0, "no button box round \"In window\"");
+        w2_title_click(0);
+        CHECK(gy__c.mb.mode == 2 && W2CX(bx) >= L[0].r.x && W2CX(bx) < L[0].r.x + L[0].r.w && W2CY(bx) >= L[0].r.y && W2CY(bx) < L[0].r.y + L[0].r.h,
+              "the In window button (%d,%d) is not under the drop-down %d,%d %dx%d", W2CX(bx), W2CY(bx), L[0].r.x, L[0].r.y, L[0].r.w, L[0].r.h);
+        gy_input_mouse(W2CX(bx), W2CY(bx)); frames(w2_ui, 2);
+        for (i = 0; i < gy__c.ninst; i++) {
+            const gy__inst *s = &gy__c.inst[i];
+            if (s->kind == GY__K_BOX && (s->col0 == GY__T.button_hot || s->col0 == GY__T.button_down) && s->x0 == bx.x && s->y0 == bx.y
+                && s->x1 - s->x0 == bx.w && s->y1 - s->y0 == bx.h) hot++;
+        }
+        CHECK(!hot && gy__c.mb.mode == 2, "the window's button under the drop-down is drawn hot (%d boxes), mode %d", hot, gy__c.mb.mode);
+        w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+        gy_input_mouse(W2CX(bx), W2CY(bx)); frames(w2_ui, 2);
+        for (i = 0, hot = 0; i < gy__c.ninst; i++) {
+            const gy__inst *s = &gy__c.inst[i];
+            if (s->kind == GY__K_BOX && s->col0 == GY__T.button_hot && s->x0 == bx.x && s->y0 == bx.y && s->x1 - s->x0 == bx.w && s->y1 - s->y0 == bx.h) hot++;
+        }
+        CHECK(hot, "with the menu closed the button under the mouse is not hot either: the check sees nothing");
+    }
+    w2_title_click(0); w2_hover_txt("Recent");  /* the picture: as before, the submenu over the window */
+    gy_input_mouse(W2CX(L[1].r), L[1].r.y + L[1].r.h - 3); frames(w2_ui, 2);
     return 1;
 }
 /* w2_float: a bar inside a floating tile: its drop-down covers the tree and the float; (FULL) the title menu by keys

@@ -758,6 +758,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_idle", t_w2_idle, 1 },
     { "w2_scale", t_w2_scale, 1 },
     { "w2_alt_digit", t_w2_alt_digit, 1 },
+    { "w2_measure_blocks", t_w2_measure_blocks, 1 },
 #ifdef GUICY_TILING_FULL
     { "keys_alt_digit_menu", t_keys_alt_digit_menu, 1 },   /* T3 + W2: the shared Alt+digit rule with workspaces on */
     { "keys_ws_letter_live", t_keys_ws_letter_live, 1 },   /* T3 + W2: the menu-letter clash skips a T3 key not live */
