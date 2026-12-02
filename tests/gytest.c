@@ -210,6 +210,7 @@ static int t_tiles(void) {
 
 static HWND g_win_to_destroy;                  /* a test's own app window, closed after gy_shutdown */
 #include "v1_tests.inc"
+#include "w2_tests.inc"
 #include "h1_tests.inc"
 #include "d1_tests.inc"
 #include "x1_tests.inc"
@@ -271,6 +272,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "v1_split", t_v1_split, 0 },
     { "v1_keys", t_v1_keys, 0 },
     { "v1_popup_trap", t_v1_popup_trap, 0 },
+    { "w2_ctx_rest", t_w2_ctx_rest, 0 },        /* W2.0 (w2.md 2.7): today's right-click menu, pinned before W2a */
+    { "w2_ctx_hot", t_w2_ctx_hot, 0 },
+    { "w2_ctx_held", t_w2_ctx_held, 0 },
     { "tile_layout", t_tile_layout, 0 },
     { "tile_keys", t_tile_keys, 0 },
     { "tile_zoom", t_tile_zoom, 0 },
