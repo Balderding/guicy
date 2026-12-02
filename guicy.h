@@ -1882,6 +1882,7 @@ typedef struct gy__mlev {        /* one open menu level; [0] is the drop-down or
     int want_first;              /* 1: sel goes to the first row of can once the facts are valid (opened by a key) */
     int scrolled, kmove;         /* the rows are in a scroll region (taller than the window); a key moved sel this pass */
     gy__ir r;                    /* the popup rect drawn this frame */
+    gy__ir at;                   /* its anchor (the title, or the parent's row): the measure pass places its true rect */
     int first, first_clip, first_text;           /* ninst, nclips, (GUICY_TESTS) ntexts when the level began */
     int first_block, first_nblk_menu;            /* nblock_cur and nblk_menu_cur then */
     uint32_t hot_id, hot_cur;    /* the row hot on the last pass / this pass, 0 none: "a mouse move" without the mouse (0.3) */
@@ -17406,15 +17407,9 @@ static void gy__menu_level_reset(gy__mlev *L) {   /* this pass's row facts start
     gy__memset(L->let_cur, 0, sizeof L->let_cur);
     L->mark_cur = L->key_w_cur = L->lab_w_cur = L->arrow_cur = 0;
 }
-/* a drop-down (d 0, under its title at `at`) or a submenu (d >= 1, beside its row `at`) begins */
-GY__SMALL static void gy__menu_level(int d, uint32_t id, gy__ir at) {
-    gy__mlev *L = &gy__c.mlev[d];
-    gy__st *st = gy__state(id);
-    int w, h, x, y, cap = gy__c.h - 2 * GY__S.pad;
-    gy__ir r;
-    L->measuring = st->i0 == 0;
-    w = L->measuring ? gy__px(10.0f) : st->i0;
-    h = L->measuring ? GY__S.row_h + 2 * GY__S.radius : st->i1;
+/* where level d of size w x h goes for its anchor `at` (2.6); *scrolled: taller than the room (never while measuring) */
+static gy__ir gy__menu_place(int d, gy__ir at, int w, int h, int measuring, int *scrolled) {
+    int x, y, cap = gy__c.h - 2 * GY__S.pad;
     if (d == 0) { x = at.x; y = at.y; }
     else {
         gy__ir P = gy__c.mlev[d - 1].r;
@@ -17424,11 +17419,24 @@ GY__SMALL static void gy__menu_level(int d, uint32_t id, gy__ir at) {
     if (x + w > gy__c.w) x = gy__c.w - w;
     if (x < 0) x = 0;
     if (d == 0) cap = gy__maxi(GY__S.row_h + 2 * GY__S.radius, gy__c.h - y - GY__S.pad);   /* a drop-down stays under its title */
-    L->scrolled = !L->measuring && h > cap;
-    if (L->scrolled) h = cap;
+    *scrolled = !measuring && h > cap;
+    if (*scrolled) h = cap;
     if (y + h > gy__c.h) y = gy__c.h - h;
     if (y < 0) y = 0;
-    r = (gy__ir){ x, y, w, h };
+    return (gy__ir){ x, y, w, h };
+}
+/* a drop-down (d 0, under its title at `at`) or a submenu (d >= 1, beside its row `at`) begins */
+GY__SMALL static void gy__menu_level(int d, uint32_t id, gy__ir at) {
+    gy__mlev *L = &gy__c.mlev[d];
+    gy__st *st = gy__state(id);
+    int w, h;
+    gy__ir r;
+    L->measuring = st->i0 == 0;
+    w = L->measuring ? gy__px(10.0f) : st->i0;
+    h = L->measuring ? GY__S.row_h + 2 * GY__S.radius : st->i1;
+    r = gy__menu_place(d, at, w, h, L->measuring, &L->scrolled);
+    h = r.h;                                   /* capped when scrolled (the scroll region below) */
+    L->at = at;
     L->first = gy__c.ninst; L->first_clip = gy__c.nclips; L->first_block = gy__c.nblock_cur; L->first_nblk_menu = gy__c.nblk_menu_cur;
 #ifdef GUICY_TESTS
     L->first_text = gy__c.ntexts;
@@ -17471,6 +17479,11 @@ GY__SMALL static void gy__menu_level_end(void) {
 #endif
         gy__c.cut_tip_id = L->first_cut_tip; gy__c.tip_shown = L->first_tip_shown;
         st->i0 = W; st->i1 = H;
+        {   /* the next pass's hit tests see the level at its true size (block_prev), not nothing: a widget under
+               the real drop-down is never hot for that pass (2.6 deviation, BENCH w2a) */
+            int sc;
+            gy__block_own(gy__menu_place(d, L->at, W, H, 0, &sc), GY__OWN_MENU(d));
+        }
         if (gy__c.mb.nq || L->want_first) gy__c.mb.keep_q = 1;
         gy__ask(1);
         GY__MENU_MEASURED();
