@@ -4898,16 +4898,13 @@ static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open, uint32_
 /* six rows; a right-click a built-in edit menu took this frame opens nothing (W3). R9.4: the item a key opens it for
    is the last widget, or a W1 table's body while this row is its cursor row (anchored at the row) */
 int gy_context_begin(void) {
-    uint32_t item = gy__c.last_id, owner = gy__c.last_id ^ 0xC0E7u;
+    uint32_t item = gy__c.last_id;
     gy__c.mb.ctx_at.w = 0;
-    if (gy__c.tb.t && gy__c.tb.row >= 0) {     /* W2: inside a W1 row, each row's menu is its own (the row's id is on the stack) */
-        owner ^= gy__id("##gy_rowmenu");
-        if (gy__c.tb.row == gy__c.tb.t->cursor) {
-            item = gy__c.tb.bid;
-            gy__c.mb.ctx_at = (gy__ir){ gy__c.tb.in.x, gy__c.tb.row_y, gy__c.tb.in.w, gy__c.tb.pitch };
-        }
+    if (gy__c.tb.t && gy__c.tb.row >= 0 && gy__c.tb.row == gy__c.tb.t->cursor) {
+        item = gy__c.tb.bid;
+        gy__c.mb.ctx_at = (gy__ir){ gy__c.tb.in.x, gy__c.tb.row_y, gy__c.tb.in.w, gy__c.tb.pitch };
     }
-    return gy__ctx_open(owner, gy__c.last, 6, !gy__c.rclick_taken, item);
+    return gy__ctx_open(gy__c.last_id ^ 0xC0E7u, gy__c.last, 6, !gy__c.rclick_taken, item);
 }
 int gy_menu_item(const char *label) {
     if (gy__c.mb.depth >= 0) return gy__menu_row(label, 0, NULL, NULL, 0);   /* W2: a row of an open level */
