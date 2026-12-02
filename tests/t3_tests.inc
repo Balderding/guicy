@@ -602,7 +602,8 @@ static int t_t3_line_fewer(void) {
 static int t_t3_line_hostile(void) {
     static const char *const bad[] = { "gy2:v1:W0", "gy2:v1:W", "gy2:v1:WX", "gy2:v1:W1;0:[A]", "gy2:v1:W1;1:[A];1:[B]", "gy2:v1:W1;2:[A];1:[B]",
         "gy2:v1:W1;1:[A];2:[A]", "gy2:v1:W1;PL0.250:[A];PR0.250:[B]", "gy2:v1:W1;1:[A];PL0.250:[B]", "gy2:v1:W1;PX0.250:[A]", "gy2:v1:W1;PL0.000:[A]",
-        "gy2:v1:W1;PL0.950:[A]", "gy2:v1:W1;PL0.25:", "gy2:v1:W1;1:", "gy2:v1:W1;2:{x}", "gy2:v1:W1;PL0.250:<r>[A]" };   /* (G2's reader takes a raw ; inside [ ]) */
+        "gy2:v1:W1;PL0.950:[A]", "gy2:v1:W1;PL0.25:", "gy2:v1:W1;1:", "gy2:v1:W1;2:{x}", "gy2:v1:W1;PL0.250:<r>[A]" };   /* (G2's reader takes a raw ; inside [ ])
+       raw ';' case WAIVED by Master Control 2026-12-02: the reader accepts a raw ; inside [ ] by design */
     int i;
     if (!t3_open_ex(3, 900, 500, "Side;Main;Log", NULL, "gy2:v1:H0.300([Side],H0.500([Main],[Log]))")) return 0;
     t3_save(T3A, sizeof T3A);
