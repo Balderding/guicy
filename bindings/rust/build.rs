@@ -70,7 +70,7 @@ fn main() {
         .map(PathBuf::from)
         .or_else(|| env::var_os("LLVM_HOME").and_then(|l| newest_clang(Path::new(&l))))
         .or_else(|| on_path("clang.exe"))
-        .unwrap_or_else(|| stop("guicy build.rs: no C compiler. Call X:\\tools\\llvm\\env.cmd first, or set GUICY_CC to clang.exe"));
+        .unwrap_or_else(|| stop("guicy build.rs: no C compiler. Run your LLVM env.cmd first, or set GUICY_CC to clang.exe"));
     let is_gcc = cc.file_name().map_or(false, |n| n.to_string_lossy().to_lowercase().contains("gcc"));
     let dir = cc.parent().map(Path::to_path_buf).unwrap_or_default();
     let ar = if is_gcc { dir.join("ar.exe") } else { dir.join("llvm-ar.exe") };
@@ -80,7 +80,7 @@ fn main() {
     let mut flags: Vec<String> = Vec::new();
     if !is_gcc {
         let sysroot = env::var("SYSROOT")
-            .unwrap_or_else(|_| stop("guicy build.rs: clang needs SYSROOT (the MinGW headers). Call X:\\tools\\llvm\\env.cmd first"))
+            .unwrap_or_else(|_| stop("guicy build.rs: clang needs SYSROOT (the MinGW headers). Run your LLVM env.cmd first, or set SYSROOT"))
             .replace('\\', "/");
         flags.push("--target=x86_64-w64-windows-gnu".into());
         flags.push(format!("--sysroot={sysroot}"));

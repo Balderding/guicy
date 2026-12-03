@@ -1,6 +1,6 @@
 //! The CRT proof (plans/r1.md 20, Master Control's change 1): no C runtime object crosses the boundary.
 //!
-//! The C side is built against the UCRT headers of X:\tools\gcc\mingw64 while Rust's GNU target links msvcrt.
+//! The C side is built against the UCRT headers of <mingw64> while Rust's GNU target links msvcrt.
 //! That is safe because GUICy's object uses no CRT state at all: its undefined symbols are only Win32 API
 //! imports (`__imp_` + a CamelCase gdi32 / user32 / kernel32 name, or kernel32's `lstr*`) and the stateless `memcpy`, `memmove`,
 //! `memset`, `memcmp` (use_crt) and libgcc's `___chkstk_ms`. No `strlen`: the nocrt fix removed the one clang made of a loop. So no FILE *, no malloc / free pair, no errno, no locale can be split

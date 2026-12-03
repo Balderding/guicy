@@ -11,8 +11,8 @@ GUICy is an immediate-mode GUI library in plain C. You call `gy_button("Save")` 
 it returns 1 on the frame it was clicked. There are no widget objects and no callbacks, and the
 state lives in the app's own variables.
 
-- **Who uses it first:** three Windows tools of the user's: bbb_kit (X:\bases), pixelhunter
-  (X:\pixelhunter) and voxup (X:\voxup). Later, any C program that wants a window with
+- **Who uses it first:** three Windows tools of the user's: bbb_kit (the bbb_kit repo), pixelhunter
+  (its repo) and voxup (its repo). Later, any C program that wants a window with
   controls in it.
 - **What it replaces:** Nuklear with its GDI and GDI+ backends. Those apps use about 70 Nuklear
   calls plus their own helpers (nk_ext_row, nk_ext_wrap_label, nk_ext_splitter, nk_ext_tooltip,
@@ -301,7 +301,7 @@ drag and drop between widgets.
 ## 5. Steps
 
 Each step ends with one local commit and "done: <commit> <what>" to Master Control. All runs are
-hidden (offscreen, no focus), one at a time, and temporary files go in X:\guicy\work.
+hidden (offscreen, no focus), one at a time, and temporary files go in work.
 "Pictures" means BMPs from the app's own `--selftest` or `gytest`, compared with a pixel diff tool
 that reports changed-pixel count and max channel difference.
 
@@ -345,7 +345,7 @@ a budget either fixes it or reports why before moving on.
 ## 7. Risks and open questions
 
 1. **MinGW `dwrite.h` (from cpu.md).** Answered by reading the header: the sysroot's
-   `X:\tools\gcc\mingw64\x86_64-w64-mingw32\include\dwrite.h` is widl-made and has the C
+   `<mingw64>\x86_64-w64-mingw32\include\dwrite.h` is widl-made and has the C
    vtables (`IDWriteFactoryVtbl`, `IDWriteGlyphRunAnalysisVtbl`, about 670 Vtbl lines). Still to
    confirm in step 1 with a 20-line probe that compiles in C and resolves `DWriteCreateFactory`
    through `LoadLibrary("dwrite.dll")`. Fallback: declare the 8 methods we use ourselves.

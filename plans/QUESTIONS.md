@@ -156,7 +156,7 @@ Each spec builds its stated default unless the user picks otherwise.
 52. (r1) File dialogs and drag-and-drop in R1? **MCP pick:** no, they go on the gap list.
 53. (r1) The crate name? **MCP pick:** `guicy`.
 54. (r1) A public gy_mouse in R1? **MCP pick:** no.
-55. (r1) The minimum Rust version? **MCP pick:** whatever X:\tools\rust holds when R1 is built.
+55. (r1) The minimum Rust version? **MCP pick:** whatever <rust> holds when R1 is built.
 56. (t3 rev. 11, 2026-12-01) Where do the tiling's big buffers go once they leave the stack? Today gy_tiles_load uses about 66 KB of stack and gy_layout_undo about 116 KB, which is too much for an app's UI thread. The buffers are the loader's restore copy, the two undo lines and T3's move snapshot. The choices: one work area in GUICy's own memory (the perm arena, VirtualAlloc, no C library needed), made on first use and kept, about 60 KB in the default build and about 193 KB in the full build; a HeapAlloc per call (T6's way); a buffer the app passes in; or static memory in the context. The stack then drops to under 16 KB (measured at the build).
    **Built unless you say otherwise:** the work area in the perm arena, made on first use (t3.md R11.5, step S0, the first commit of T3's branch).
 57. (t3 rev. 11, 2026-12-01) The line caps have 2.3 % (default) and 2.8 % (full) headroom left, and T3 adds 102 bytes in the full build. Raise them now? Proposed: GY__LINE_MAX 36,864 (from 32,768), GY_TILES_LINE 57,344 (from 51,200), and 40,960 with NO_OVERLAY + full (from 36,864). The rule is each cap at or above 1.10 x its worst line, plus a compile-time check for 5 % headroom. The cost is about +104 kB of static memory for full's undo ring, +8 to +12 kB for T1's two line buffers, no code and no stack.

@@ -51,9 +51,7 @@ def toolchain():
     if not (llvm and tools):
         env = os.environ.get('GUICY_LLVM_ENV') or os.path.join(os.path.dirname(ROOT), 'tools', 'llvm', 'env.cmd')
         if not os.path.exists(env):
-            env = os.path.join('X:\\', 'tools', 'llvm', 'env.cmd')
-        if not os.path.exists(env):
-            sys.exit('crtscan: no compiler. Call X:\\tools\\llvm\\env.cmd first, or set GUICY_LLVM_ENV')
+            sys.exit('crtscan: no compiler. Call your LLVM env.cmd first, or set GUICY_LLVM_ENV')
         llvm = os.path.dirname(os.path.abspath(env))
         tools = os.path.dirname(llvm)
     vers = sorted((d for d in os.listdir(llvm) if os.path.exists(os.path.join(llvm, d, 'bin', 'clang.exe'))),

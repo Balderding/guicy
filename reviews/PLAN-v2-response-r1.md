@@ -75,7 +75,7 @@ must win") overrides the draft-1 session-mix rule and the critic's fix for 5.
 29. **Accepted.** The waitable joins the wait only while a frame or animation is pending.
 30. **Accepted.** Readback, timestamps and stubs are behind GUICY_TESTS and not in the 20 KB.
 31. **Accepted.** The first DirectWrite fallback is budgeted at 30 ms, once.
-32. **Partly.** Section 3 now names C:\Users, O:\ and X:\ paths. The banned word stays referenced
+32. **Partly.** Section 3 now names user-folder and local drive paths. The banned word stays referenced
     through AGENT_RULES, not copied: copying it into the repo would make every scan hit the plan.
 33. **Accepted.** G2 raises the pools to 64 tiles and 16 tabs; the » goldens use 8 and 16.
 34. **Accepted.** The "no visible change" claim is now proved by readback before and after; the

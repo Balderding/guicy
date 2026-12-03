@@ -5,9 +5,9 @@
 - One small app per library, all drawing the same scene as `examples/benchscene.c` (named `demo.c` until 2026-11-29) at a 1540x950
   client area: a line of text, 3 buttons (Build, Stop, Open folder), 2 checkboxes, 3 selectables
   (Small, Medium, Large) and 20 lines of text. App sources and the build script are in
-  `X:\gui-compare\apps\` (`build_all.sh`, `run_all.sh`). The exes are in `X:\gui-compare\build\`.
+  `<gui-compare>\apps\` (`build_all.sh`, `run_all.sh`). The exes are in `<gui-compare>\build\`.
 - Every exe was built with clang 23.1.4, MinGW target (`--target=x86_64-w64-windows-gnu
-  --sysroot=X:/tools/gcc/mingw64 -fuse-ld=lld -O2 -static -mwindows`). No library build scripts
+  --sysroot=<mingw64> -fuse-ld=lld -O2 -static -mwindows`). No library build scripts
   were run.
 - Each app was measured by `tools/baseline.py`, the same tool used for the Nuklear apps and the
   GUICy demo. It runs the app on a separate hidden desktop, waits 60 s with no input (idle), then
@@ -15,7 +15,7 @@
 - There were 3 rounds. In each round every app ran once, one at a time, all in the same session
   (20:55-21:31).
 - Each figure is the **median [min-max]** of the 3 runs.
-- The GPU apps and raygui write a frame counter to `X:\gui-compare\build\logs\` every 5 s, so the
+- The GPU apps and raygui write a frame counter to `<gui-compare>\build\logs\` every 5 s, so the
   real frame rate on the hidden desktop is known. That is one small file write per 5 s.
 
 ## Versions
@@ -26,7 +26,7 @@
 | Nuklear (+ demo/d3d11, demo/gdi) | master | bab18497df98 |
 | raylib | 5.5 | c1ab645ca298 |
 | raygui | 4.0 | 25c8c65a6e5f |
-| GUICy demo | `X:\guicy\build\demo.exe` (repo at 0333d67) | see note 5 |
+| GUICy demo | `the repo\build\demo.exe` (repo at 0333d67) | see note 5 |
 
 ## Results
 

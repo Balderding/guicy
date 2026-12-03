@@ -9,12 +9,12 @@ rem Every path is on X: (nothing on C:): RUSTUP_HOME, CARGO_HOME, CARGO_TARGET_D
 setlocal enabledelayedexpansion
 set "HERE=%~dp0"
 for %%I in ("%HERE%..\..") do set "ROOT=%%~fI"
-if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=X:\tools\llvm\env.cmd"
+if not defined GUICY_LLVM_ENV set "GUICY_LLVM_ENV=%~dp0..\..\..\tools\llvm\env.cmd"
 if not exist "%GUICY_LLVM_ENV%" (echo FAIL R1: no compiler env at %GUICY_LLVM_ENV% & exit /b 1)
 call "%GUICY_LLVM_ENV%"
-set "RUSTUP_HOME=X:\tools\rust\rustup"
-set "CARGO_HOME=X:\tools\rust\cargo"
-set "PATH=X:\tools\rust\cargo\bin;%PATH%"
+if not defined RUSTUP_HOME set "RUSTUP_HOME=%~dp0..\..\..\tools\rust\rustup"
+if not defined CARGO_HOME set "CARGO_HOME=%~dp0..\..\..\tools\rust\cargo"
+set "PATH=%CARGO_HOME%\bin;%PATH%"
 set "CARGO_TARGET_DIR=%ROOT%\work\rust-target"
 set "TMP=%ROOT%\work\tmp"
 set "TEMP=%ROOT%\work\tmp"

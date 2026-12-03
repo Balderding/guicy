@@ -13,7 +13,7 @@ Exit code: the number of failures.
 import os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OBJDUMP = os.path.join(os.environ.get('LLVM_HOME', r'X:\tools\llvm'), '23.1.4', 'bin', 'llvm-objdump.exe')
+OBJDUMP = os.path.join(os.environ.get('LLVM_HOME', os.path.join(os.path.join(os.path.dirname(ROOT), 'tools'), 'llvm')), '23.1.4', 'bin', 'llvm-objdump.exe')
 S = {'gy__draw_inst', 'gy__draw_box_cpu', 'gy__box_px', 'gy__box_cov', 'gy__box_mix', 'gy__corner_get', 'gy__draw_line_cpu',
      'gy__line_px', 'gy__seg_dist2', 'gy__draw_image_cpu', 'gy__g1_imap'}
 HELPERS = {'gy__sqrtf', 'gy__minf', 'gy__maxf', 'gy__clampf'}

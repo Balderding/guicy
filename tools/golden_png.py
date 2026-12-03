@@ -4,7 +4,7 @@
     python tools/golden_png.py --sheet    also one contact sheet, work/out/sheet.png
 
 The hashes in tests/golden/hashes.txt are what the tests check; the PNGs are only for eyes.
-Needs Pillow (X:/tools/python315 has it).
+Needs Pillow (<python with Pillow> has it).
 """
 import glob, os, sys
 from PIL import Image

@@ -10,7 +10,7 @@
     python -I tools/r1gen.py --doccheck   no Rust example in the crate's sources or READMEs that opens a window runs
 
 It reads guicy.h's public part through clang's preprocessor (clang -E -P, and -dM for the macros), once per switch
-set, so it needs only the clang in X:/tools/llvm (env LLVM_HOME + SYSROOT from its env.cmd, or GUICY_LLVM_ENV, or
+set, so it needs only a clang (LLVM) (env LLVM_HOME + SYSROOT from its env.cmd, or GUICY_LLVM_ENV, or
 <repo>/../tools/llvm/env.cmd). Anything it can't parse is an error naming the statement, never a skip.
 """
 import os, re, subprocess, sys
@@ -72,9 +72,7 @@ def toolchain():
     if not (llvm and sysroot):
         env = os.environ.get('GUICY_LLVM_ENV') or os.path.join(os.path.dirname(ROOT), 'tools', 'llvm', 'env.cmd')
         if not os.path.exists(env):
-            env = os.path.join('X:\\', 'tools', 'llvm', 'env.cmd')
-        if not os.path.exists(env):
-            raise GenError('r1gen: no clang. Call X:\\tools\\llvm\\env.cmd first, or set GUICY_LLVM_ENV')
+            raise GenError('r1gen: no clang. Call your LLVM env.cmd first, or set GUICY_LLVM_ENV')
         llvm = os.path.dirname(os.path.abspath(env))
         sysroot = os.path.join(os.path.dirname(llvm), 'gcc', 'mingw64')
     vers = sorted((d for d in os.listdir(llvm) if os.path.exists(os.path.join(llvm, d, 'bin', 'clang.exe'))),

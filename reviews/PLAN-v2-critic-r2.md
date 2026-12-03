@@ -1,6 +1,6 @@
 # PLAN-v2: critic review, round 2
 
-Reviewed: X:\guicy\PLAN-v2.md (draft 2, 2026-11-23) and reviews/PLAN-v2-response-r1.md, against
+Reviewed: PLAN-v2.md (draft 2, 2026-11-23) and reviews/PLAN-v2-response-r1.md, against
 the same evidence as round 1 plus build.cmd. Nothing was built or run. Line numbers are
 PLAN-v2.md draft 2 lines unless a file is named.
 

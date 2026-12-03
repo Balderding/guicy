@@ -1,6 +1,6 @@
 # PLAN-v2: critic review, round 3
 
-Reviewed: X:\guicy\PLAN-v2.md (draft 3, 615 lines) and reviews/PLAN-v2-response-r2.md, against
+Reviewed: PLAN-v2.md (draft 3, 615 lines) and reviews/PLAN-v2-response-r2.md, against
 the round-1 and round-2 evidence plus tools/monitors.py, which exists. Nothing was built or run.
 Line numbers are draft-3 PLAN-v2.md lines unless a file is named.
 

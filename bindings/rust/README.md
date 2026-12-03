@@ -13,10 +13,10 @@ Rust bindings for GUICy, built from the `guicy.h` two folders up (plans/r1.md). 
 ## Build
 
 ```bat
-call X:\tools\llvm\env.cmd
-set RUSTUP_HOME=X:\tools\rust\rustup
-set CARGO_HOME=X:\tools\rust\cargo
-set CARGO_TARGET_DIR=X:\guicy\work\rust-target
+call <llvm>\env.cmd
+set RUSTUP_HOME=<rustup>
+set CARGO_HOME=<cargo>
+set CARGO_TARGET_DIR=<target>
 cargo build
 ```
 

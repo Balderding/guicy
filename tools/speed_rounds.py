@@ -3,7 +3,7 @@
     python -I tools/low.py python -I tools/speed_rounds.py [--rounds N] [--extra NAME=EXE ...]
     python -I tools/speed_rounds.py --leaves          only the leave question: one 600-move count run of build\\benchscene.exe
 
-Each round runs X:\\gui-compare\\build\\win32_native.exe, work\\speed\\demo-0.5.0.exe and build\\benchscene.exe
+Each round runs <gui-compare>\\build\\win32_native.exe, work\\speed\\demo-0.5.0.exe and build\\benchscene.exe
 (plus any --extra exe), one at a time, in an order rotated each round, through tools/baseline.py with
 GY_IDLE_S=10 and GY_MOVES=6000, all on baseline.py's own hidden desktop. No priority or affinity changes.
 
@@ -131,7 +131,7 @@ def main():
               % (c["leaves"], r.get("moves", 600), c["leaves"] / max(1, r.get("moves", 600)), c["moves"]))
         return 0
     rounds = 9
-    exes = [("win32", r"X:\gui-compare\build\win32_native.exe"),
+    exes = [("win32", os.path.join(os.environ.get("GUI_COMPARE", os.path.join(os.path.dirname(ROOT), "gui-compare")), "build", "win32_native.exe")),
             ("demo050", os.path.join(ROOT, "work", "speed", "demo-0.5.0.exe")),
             ("demo", demo)]
     i = 0

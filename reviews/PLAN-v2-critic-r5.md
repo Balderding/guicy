@@ -1,6 +1,6 @@
 # PLAN-v2: critic review, round 5 (only the new parts of draft 5)
 
-Reviewed: X:\guicy\PLAN-v2.md (draft 5, 702 lines) and reviews/PLAN-v2-response-r4.md. As asked,
+Reviewed: PLAN-v2.md (draft 5, 702 lines) and reviews/PLAN-v2-response-r4.md. As asked,
 this round covers only what changed since draft 4. Nothing was built or run. Line numbers are
 draft-5 PLAN-v2.md lines.
 

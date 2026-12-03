@@ -89,7 +89,7 @@ README gets a "Fewer frames since 0.6" note that says both plainly:
   bbb_kit commit on guicy-port, not made by this group). S2 may land before that fix, because the
   stale picture is the app's bug and each site below is named in risk 3 with its effect.
   - `examples/` (demo.c, fifteen.c, hello.c): no `SetTimer`, `WM_TIMER` or `CreateThread`. Safe.
-  - bbb_kit `guicy-port` (X:\bases, `gui/bbb_kit.c`, `gui/gy_face.c`, `gui/theme_sample.c`), read
+  - bbb_kit `guicy-port` (the bbb_kit repo, `gui/bbb_kit.c`, `gui/gy_face.c`, `gui/theme_sample.c`), read
     on 2026-11-28 at today's head; the walk above re-checks it. `redraw()` is `gy_wake()`.
     - Reach `redraw()`: the tooltip timer (7); the meters timer (3, falls through to `redraw()` when
       `meters_shown()` changed); the picked-card outline timer (1, `anim++` then `redraw()`);
@@ -693,7 +693,7 @@ seeded inputs for every build.
   idle window. Writing the stats file costs time, so `GY_STATS_FILE` is set only on the idle-only
   runs and the untimed count runs, never on the timed move runs.
 
-**tools/speed_rounds.py** (new): 9 rounds. Each round runs `X:\gui-compare\build\win32_native.exe`,
+**tools/speed_rounds.py** (new): 9 rounds. Each round runs `<gui-compare>\build\win32_native.exe`,
 `work\speed\demo-0.5.0.exe` and `build\demo.exe`, one at a time, in an order rotated each round. It
 uses baseline.py with `GY_IDLE_S=10` and `GY_MOVES=6000`, all on baseline.py's own hidden desktop,
 one run at a time, no priority or affinity changes.

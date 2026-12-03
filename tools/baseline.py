@@ -1,6 +1,6 @@
 """GUICy step 0: measure an existing GUI exe from the outside, hidden.
 
-The exe is copied into X:\\guicy\\work\\baseline\\<name>\\ (with any extra files given) and run
+The exe is copied into work\\baseline\\<name>\\ (with any extra files given) and run
 there with SW_HIDE, so the app's own folder is never touched and no window is shown.
 
 Measures:

@@ -1,6 +1,6 @@
 # PLAN-v2: critic review, round 4
 
-Reviewed: X:\guicy\PLAN-v2.md (draft 4, 646 lines) and reviews/PLAN-v2-response-r3.md. Nothing
+Reviewed: PLAN-v2.md (draft 4, 646 lines) and reviews/PLAN-v2-response-r3.md. Nothing
 was built or run. Line numbers are draft-4 PLAN-v2.md lines.
 
 **The decisions, as stated in the plan:**

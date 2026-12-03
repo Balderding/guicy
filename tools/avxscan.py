@@ -16,7 +16,7 @@ Exit code: the number of failures.
 import os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TOOLS = os.environ.get('TOOLS_HOME', r'X:\tools')
+TOOLS = os.environ.get('TOOLS_HOME', os.path.join(os.path.dirname(ROOT), 'tools'))
 GCC = os.path.join(TOOLS, 'gcc', 'mingw64', 'bin', 'gcc.exe')
 OBJDUMP = os.path.join(os.environ.get('LLVM_HOME', os.path.join(TOOLS, 'llvm')), '23.1.4', 'bin', 'llvm-objdump.exe')
 LEVELS = ['-O1', '-O2', '-O3', '-Os']

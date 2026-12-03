@@ -10,7 +10,7 @@ import os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = os.path.join(ROOT, 'build')
-LLVM = os.path.join(os.environ.get('LLVM_HOME', r'X:\tools\llvm'), '23.1.4', 'bin')
+LLVM = os.path.join(os.environ.get('LLVM_HOME', os.path.join(os.path.join(os.path.dirname(ROOT), 'tools'), 'llvm')), '23.1.4', 'bin')
 
 
 def run(args):

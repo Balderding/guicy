@@ -97,7 +97,7 @@ This is Master Control's evaluated order. What each move unblocks:
   run time: d3d11 and dxgi (G0, G1), imm32, dwrite. Nothing else; no run-time shader compiler; no
   DLL of our own. Test and bench code sits behind `GUICY_TESTS`.
 - **Milestones M1-M5:** scan the repo for the AGENT_RULES list (the real name, email, the banned
-  words, C:\Users, O:\ and X:\ paths, keys, tokens), report the counts, push to the private repo
+  words, user-folder and local drive paths, keys, tokens), report the counts, push to the private repo
   only after the user's yes through Master Control.
 - **No app port** without the user's OK; then on a branch through Master Control.
 
