@@ -1,7 +1,7 @@
 # GUICy benchmarks
 
 Every speed or size claim GUICy makes has a row here, measured on this PC.
-Machine: Windows 11 Pro 26200, RTX 4090 desktop. Compiler: clang 23.1.4 (X:\tools\llvm), MinGW target.
+Machine: Windows 11 Pro 26200, RTX 4090 desktop. Compiler: clang 23.1.4 (<llvm>), MinGW target.
 
 ## Step 0: the three Nuklear apps today (2026-11-22)
 
@@ -476,7 +476,7 @@ Found on the way:
 
 ### bbb_kit walk
 
-Read only, as the first step of S2 and before any S2 code was committed: X:\bases, branch
+Read only, as the first step of S2 and before any S2 code was committed: the bbb_kit repo, branch
 `guicy-port` at af67817 (that day's head). `redraw()` is `gy_wake()` (gui/bbb_kit.c:195). A site that
 changes drawn state without `redraw()` used to show on the next mouse move; with S2 a move that
 crosses no hit rect runs no frame, so it shows only on the next edge input, animation or wake.
@@ -610,7 +610,7 @@ head. 131.8 minutes. Raw lines: bench/speed/results.jsonl.
 
 | exe | CPU ms per move, median [min-max] | cycles per move, median [min-max] | frames for the 6,000 moves (count run) |
 |---|---|---|---|
-| Win32 controls (`X:\gui-compare\build\win32_native.exe`) | **0.0391** [-0.0615-0.0703] | **132,411** [96,515-147,897] | - |
+| Win32 controls (`<gui-compare>\build\win32_native.exe`) | **0.0391** [-0.0615-0.0703] | **132,411** [96,515-147,897] | - |
 | GUICy 0.5.0 | 0.2396 [0.1484-0.3125] | 901,497 [592,982-953,214] | (no counters) |
 | GUICy S0 | 0.2500 [0.1361-0.2865] | 895,324 [586,783-964,445] | 11,998 (and 5,999 leaves) |
 | **GUICy, the branch head** | **0.0651** [0.0188-0.1484] | **245,610** [165,183-274,009] | **0** |
@@ -2786,7 +2786,7 @@ The estimate counted each feature's logic, but not the drawing (about 10.8 kB, r
 - **Rule for every later group** (plans/speed.md 6, item 7): regenerate the bindings in the same commit as any
   public header change; wrap or list each new function.
 
-### The spike re-checked (Rust 1.100.1 at X:\tools\rust, main 9f75c4f)
+### The spike re-checked (Rust 1.100.1 at <rust>, main 9f75c4f)
 
 | Check | Result |
 |---|---|
@@ -3556,3 +3556,42 @@ The `gy__ta_live` menu gate (`gy__ta_on` plus `GY__MENU_MODE()` for T3's workspa
   now records the level's true rect as its block (`gy__menu_place`). This deviates from w2.md 2.6
   ("nblock_cur after the rollback equals its value before the level": it is now that + 1). The spec text
   is not changed yet: that waits for the user's OK in the GUICy session.
+
+## w6: the context behind a pointer (variant P, -DGY__S0_P) against d9b0a3d (w6/p-hoist, 2026-12-03)
+
+tools/w6s0_build.cmd, then `python -I tools/w6s0.py 25 _aa`: base (d9b0a3d), base2 (a byte copy of base: the A/A pair) and P, default and full, rotated per round, hidden, below normal. Rule (MCP 2026-12-03): a cell passes if P's median delta is <= 3 %, or it lies inside that cell's A/A spread. Run 1 (03:3x UTC, a busy PC: the full A/A spread reached +106 %): 0 cells over.
+
+| build | case | base | P | P vs base | A/A median | A/A spread (per round) | verdict |
+|---|---|---|---|---|---|---|---|
+| default | typical 1080p: hover | 0.04870 | 0.04920 | +1.0 | +0.0 | -5.3 .. +10.5 | pass (<= 3 %) |
+| default | typical 1080p: typing | 0.02570 | 0.02610 | +1.6 | -0.4 | -5.8 .. +5.3 | pass (<= 3 %) |
+| default | typical 1080p: full redraw | 0.62600 | 0.63010 | +0.7 | -0.7 | -5.0 .. +3.6 | pass (<= 3 %) |
+| default | typical 1080p: unchanged | 0.01090 | 0.01120 | +2.8 | -0.9 | -25.0 .. +56.9 | pass (<= 3 %) |
+| default | 1,000 buttons: unchanged | 0.12570 | 0.12150 | -3.3 | +0.0 | -21.6 .. +5.2 | pass (<= 3 %) |
+| default | 1,000 buttons: hover | 0.18290 | 0.17850 | -2.4 | +0.2 | -4.2 .. +9.1 | pass (<= 3 %) |
+| default | 1,000 buttons: full redraw | 2.14850 | 2.15770 | +0.4 | +1.3 | -3.6 .. +11.3 | pass (<= 3 %) |
+| default | gate 1 move: 1,000 buttons | 0.15240 | 0.14910 | -2.2 | +0.1 | -4.5 .. +4.3 | pass (<= 3 %) |
+| default | gate 1 plain: 1,000 buttons | 0.15020 | 0.14720 | -2.0 | +0.1 | -4.1 .. +4.8 | pass (<= 3 %) |
+| default | gate 2 move: 1,000 stateful + gy_hovered | 0.16480 | 0.16710 | +1.4 | +0.1 | -4.8 .. +4.8 | pass (<= 3 %) |
+| default | gate 2 plain: 1,000 stateful + gy_hovered | 0.16130 | 0.16380 | +1.5 | +0.1 | -4.9 .. +4.9 | pass (<= 3 %) |
+| default | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03970 | 0.04080 | +2.8 | +0.0 | -5.5 .. +5.6 | pass (<= 3 %) |
+| default | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03540 | 0.03670 | +3.7 | +0.0 | -5.9 .. +6.6 | pass (inside A/A) |
+| default | gate 4 plain: demo hover on/off | 0.07850 | 0.08000 | +1.9 | +0.0 | -4.9 .. +4.8 | pass (<= 3 %) |
+| full | typical 1080p: hover | 0.04890 | 0.04950 | +1.2 | +0.0 | -4.5 .. +5.4 | pass (<= 3 %) |
+| full | typical 1080p: typing | 0.02570 | 0.02620 | +1.9 | +0.0 | -41.5 .. +4.0 | pass (<= 3 %) |
+| full | typical 1080p: full redraw | 0.62820 | 0.63010 | +0.3 | -0.2 | -4.5 .. +2.8 | pass (<= 3 %) |
+| full | typical 1080p: unchanged | 0.01090 | 0.01140 | +4.6 | +0.0 | -24.3 .. +33.0 | pass (inside A/A) |
+| full | 1,000 buttons: unchanged | 0.12420 | 0.12100 | -2.6 | -0.1 | -4.5 .. +80.3 | pass (<= 3 %) |
+| full | 1,000 buttons: hover | 0.18120 | 0.17860 | -1.4 | +0.2 | -4.9 .. +64.5 | pass (<= 3 %) |
+| full | 1,000 buttons: full redraw | 2.13950 | 2.12680 | -0.6 | +1.0 | -3.9 .. +106.4 | pass (<= 3 %) |
+| full | gate 1 move: 1,000 buttons | 0.15200 | 0.14980 | -1.4 | +0.0 | -37.4 .. +8.9 | pass (<= 3 %) |
+| full | gate 1 plain: 1,000 buttons | 0.14990 | 0.14750 | -1.6 | +0.0 | -49.6 .. +5.0 | pass (<= 3 %) |
+| full | gate 2 move: 1,000 stateful + gy_hovered | 0.16460 | 0.16750 | +1.8 | -0.1 | -45.7 .. +57.2 | pass (<= 3 %) |
+| full | gate 2 plain: 1,000 stateful + gy_hovered | 0.16110 | 0.16420 | +1.9 | -0.1 | -50.0 .. +5.8 | pass (<= 3 %) |
+| full | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.04060 | 0.04170 | +2.7 | +0.0 | -36.5 .. +4.9 | pass (<= 3 %) |
+| full | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03640 | 0.03730 | +2.5 | -0.3 | -37.5 .. +31.2 | pass (<= 3 %) |
+| full | gate 4 plain: demo hover on/off | 0.07840 | 0.07990 | +1.9 | +0.0 | -32.6 .. +63.3 | pass (<= 3 %) |
+
+cells over: 0
+
+To do before the push: re-measure "full / typical 1080p: unchanged" at a quieter time (run 2 below).
