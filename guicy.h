@@ -16,6 +16,7 @@
                        changed frame goes to the path that measured faster here. Compile the
                        implementation as C, without fast-math (README "GPU renderer")
        GUICY_NO_GPU    drops GUICY_GPU even where it is defined
+       GUICY_NO_STYLES no style overrides and no .gys file (gy_style_*): every widget draws from the theme
 
    Pixels are premultiplied BGRA8 in a uint32_t: 0xAARRGGBB, so the bytes in memory are B, G, R, A.
    Colours are in sRGB space; blending is not linear (it matches what GDI shows).
@@ -1019,6 +1020,79 @@ int  gy_font_add(const char *face, int px, int bold);   /* returns its index; 0 
 void gy_font(int i);                                  /* text from here on uses font i */
 const gy_theme *gy_theme_get(void);
 void gy_theme_set(const gy_theme *t);
+void gy_theme_default(void);                  /* the theme back to the built-in one; style overrides are left alone */
+int  gy_font_face(const char *face);          /* font 0's face (UTF-8, 31 bytes at most; NULL or "": Segoe UI). 1 when
+                                                 it is installed; else Segoe UI is used, gy_last_error says so, and 0 */
+
+/* --- styles: per-control overrides on top of the theme ----------------------------------------- */
+/* A style is the theme plus overrides: one value per control kind and prop. A prop that is not set
+   draws exactly as the theme says (with nothing set, every picture is the same as without styles).
+   While Windows' high contrast is on, the overrides are not used (the system's colours win); they
+   come back when it goes off. #define GUICY_NO_STYLES leaves the overrides and the style file out
+   (gy_style_* then change nothing, and the load and save return 0). */
+enum { GY_CTL_DEFAULT,      /* gy_text, gy_text_col, gy_text_wrap, gy_section (its rule: border); the labels beside widgets */
+       GY_CTL_BUTTON,       /* gy_button, _key, _icon, _image, _repeat, _split, the spin arrows, the calendar's buttons;
+                               on: gy_link's colour and an open split arrow */
+       GY_CTL_ACCENT,       /* gy_button_accent */
+       GY_CTL_TOGGLE,       /* gy_button_toggle, gy_switch, gy_select, gy_chips, the rows of a drop-down list */
+       GY_CTL_CHECK,        /* gy_check, gy_check3, gy_radio, gy_radios (on: the ticked box, the dot) */
+       GY_CTL_SLIDER,       /* gy_slider, _i, _ex, gy_vslider, gy_range, _i, gy_knob: base the knob, border its edge,
+                               text the label and value, on the filled part (the track stays theme.field) */
+       GY_CTL_PROGRESS,     /* gy_progress: base the track, on the filled part */
+       GY_CTL_COMBO,        /* gy_combo, gy_combo_find, _n, and the closed box of the colour picker (open: down) */
+       GY_CTL_FIELD,        /* gy_edit, gy_field*, gy_number*, gy_spin*, gy_textbox, the date, time and key pickers'
+                               boxes and the pickers' text parts (focus: while it has the keys) */
+       GY_CTL_LIST,         /* gy_table_*, gy_list, gy_tree, scroll regions' frames, the calendar's days: base the frame
+                               (normal) and a hot row, on the selected row, border focus the cursor ring */
+       GY_CTL_TABS,         /* the tile tab strips, the auto-hide and closed strips (no call of their own): the shown
+                               tab is down, its fill on */
+       GY_CTL_SCROLL,       /* the scroll bars: base the thumb */
+       GY_CTL_MENU,         /* the menu bar, its menus, context menus, the » lists: base normal the ground, hot and
+                               down the rows; on an open title, the marks, the shown row */
+       GY_CTL_TIP,          /* gy_tip, gy_popup_*, a combo's open list */
+       GY_CTL_TILE,         /* tiles, inner windows, modals: base the title bar, border the edge (focus: the focused
+                               one), text the title; on the shown row of a stacked tile */
+       GY_CTL_STATUS,       /* docks (border: the edge and the handle) and gy_error's banner */
+       GY_CTL_COUNT };
+enum { GY_STATE_NORMAL, GY_STATE_HOT, GY_STATE_DOWN, GY_STATE_OFF, GY_STATE_FOCUS };   /* OFF: disabled */
+#define GY_PROP_BORDER(state) (0 + (state))   /* colours: the edge, */
+#define GY_PROP_BASE(state)   (5 + (state))   /* the fill, */
+#define GY_PROP_TEXT(state)   (10 + (state))  /* the text, in each state. DOWN: pressed, and a chosen toggle's text
+                                                 and edge. FOCUS: the Tab ring's colour (border) and an edit box's
+                                                 fill while it has the keys (base) */
+enum { GY_PROP_BORDER_W = 15,                  /* the edge's width in DIPs, 0..4 */
+       GY_PROP_RADIUS,                         /* the corner radius in em x 1000, 0..1000 */
+       GY_PROP_PAD,                            /* the text's inset from the edge in em x 1000, 0..2000 (buttons,
+                                                  toggles, combos, fields, tips) */
+       GY_PROP_ALIGN,                          /* the label: 0 left, 1 centre, 2 right (buttons, toggles, combos) */
+       GY_PROP_ON,                             /* colour: the fill of a chosen toggle, a ticked box, a selected row */
+       GY_PROP_COUNT };
+/* colours are STRAIGHT 0xAARRGGBB (as GY_RGB and the style file write them); gy_style_get gives back
+   what was set. 0 is a real colour (nothing drawn), not "unset". Sizes are clamped to their ranges.
+   A control or prop out of range is ignored (get: 0) */
+void gy_style_set(int control, int prop, uint32_t value);
+void gy_style_unset(int control, int prop);
+int  gy_style_get(int control, int prop, uint32_t *value);   /* 1 when it is set (and *value is it), 0 when not */
+void gy_style_clear(void);                    /* every override unset; the theme is left alone */
+/* A style file (.gys, UTF-8 text, 64 KB and 256 bytes a line at most): the line "gys 1", then
+   "key = value" lines; # starts a comment (a # right after the = is a colour). Keys:
+       name = Amber terminal
+       font = Cascadia Mono, 15               face and size in DIPs (6..72)
+       theme.<field> = #RRGGBB or #RRGGBBAA   any gy_theme colour by its name (theme.bg, theme.accent_hot, ...)
+       theme.<size> = 0.25                    any gy_theme size in em by its name (theme.radius, theme.row_h, ...)
+       <control>.<border|base|text>.<normal|hot|down|off|focus> = #RRGGBB
+       <control>.<border_w|radius|pad|align|on> = 1 | 0.15 (em) | left, centre, right | #RRGGBB
+   with <control> one of default button accent toggle check slider progress combo field list tabs
+   scroll menu tip tile status. The last line of a key wins; numbers are clamped to their ranges;
+   unknown keys are skipped (the first is named in gy_last_error, and the load still succeeds).
+   A load starts from the built-in theme, no overrides and Segoe UI, then applies the file. It is all
+   or nothing: a file that can't be read, or a line that can't be (no "gys" line first, no =, a bad
+   value, a line over 256 bytes), changes nothing, and gy_last_error says which line. */
+int  gy_style_load(const char *path);         /* 1 on success; path is UTF-8 */
+int  gy_style_load_mem(const char *text, int len);   /* len < 0: up to the NUL */
+int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the font if not the default, the theme's
+                                                 fields that differ from the built-in theme, and the set overrides, in
+                                                 a fixed order: the same style always gives the same bytes. 1: written */
 enum { GY_ISA_SCALAR, GY_ISA_SSE2, GY_ISA_AVX2 };
 int  gy_isa_set(int isa);                     /* returns the one in use (lower if the CPU can't) */
 const char *gy_isa_name(void);
@@ -1755,6 +1829,17 @@ static UINT gy__dpi_of_monitor(HMONITOR m) {
     return 96;
 }
 
+#ifndef GUICY_NO_STYLES
+/* the style overrides: raw is what the app set (straight colours, sizes as given), val what the drawing
+   reads (premultiplied colours; sizes and the alignment as raw). set[c] bit p: prop p of control c is set */
+typedef struct gy__style {
+    uint32_t raw[GY_CTL_COUNT][GY_PROP_COUNT];
+    uint32_t val[GY_CTL_COUNT][GY_PROP_COUNT];
+    uint32_t set[GY_CTL_COUNT];
+    char name[48];                             /* the style file's name line */
+} gy__style;
+#endif
+
 /* the theme's sizes in whole device pixels at the current scale */
 typedef struct gy__sizes {
     int pad, gap, row_h, radius, check, scroll, split, title, tile_w, tile_h, track, knob, button_w, inset;
@@ -1992,6 +2077,13 @@ typedef struct gy__ctx {
     gy__sizes rs;                              /* the theme's sizes, resolved (GY__S) */
     gy_theme app_theme;                        /* the app's colours while high contrast is on */
     int high_contrast;
+#ifndef GUICY_NO_STYLES
+    gy__style sty;                             /* the style overrides (gy_style_set) */
+    int sty_live;                              /* an override is set and high contrast is off: gy__sc looks */
+    int sty_k;                                 /* the control the next focus ring belongs to (gy__kfocus_walk) */
+    int sty_px[GY_CTL_COUNT][3];               /* border_w, radius, pad resolved to device px (gy__resolve) */
+#endif
+    char face0[32];                            /* font 0's face (gy_font_face); "": Segoe UI */
     float scale;                               /* device pixels per DIP: monitor x zoom x font ratio */
     float mon_factor, scale_fixed, zoom;       /* the three terms (mon_factor: the window's monitor) */
     int scale_mode, user_font;
@@ -2357,6 +2449,36 @@ static int gy__ime_load(void);
 static uint64_t gy__mix(uint64_t h, uint64_t v);
 #define GY__T (gy__c.theme)
 #define GY__S (gy__c.rs)
+/* S1: a style prop, or the theme value the widget used before styles (fb). With nothing set (or high
+   contrast on) it is one load and one branch, and fb as it was. gy__sz: a resolved size (border_w,
+   radius, pad: GY_PROP_BORDER_W + 0..2) in device px. GY__SK: the control a focus ring that follows
+   belongs to. GY__SST: the state of a clickable widget (disabled, held over it, over it, at rest) */
+#ifndef GUICY_NO_STYLES
+static inline uint32_t gy__sc(int ctl, int prop, uint32_t fb) {
+    return gy__c.sty_live && (gy__c.sty.set[ctl] >> prop & 1u) ? gy__c.sty.val[ctl][prop] : fb;
+}
+static inline int gy__sz(int ctl, int prop, int fb) {
+    return gy__c.sty_live && (gy__c.sty.set[ctl] >> prop & 1u) ? gy__c.sty_px[ctl][prop - GY_PROP_BORDER_W] : fb;
+}
+#define GY__SK(ctl) (gy__c.sty_k = (ctl))
+static void gy__sty_relive(void) {             /* the "any set" flag, after a change or high contrast */
+    int c, any = 0;
+    for (c = 0; c < GY_CTL_COUNT; c++) any |= gy__c.sty.set[c] != 0;
+    gy__c.sty_live = any && !gy__c.high_contrast;
+}
+#else
+#define gy__sc(ctl, prop, fb) ((void)(ctl), (void)(prop), (fb))   /* the state variables count as used */
+#define gy__sz(ctl, prop, fb) ((void)(ctl), (void)(prop), (fb))
+#define GY__SK(ctl) ((void)0)
+#endif
+#define GY__SB(ctl, st, fb) gy__sc(ctl, GY_PROP_BORDER(st), fb)   /* border, base (fill), text of state st */
+#define GY__SF(ctl, st, fb) gy__sc(ctl, GY_PROP_BASE(st), fb)
+#define GY__STX(ctl, st, fb) gy__sc(ctl, GY_PROP_TEXT(st), fb)
+#define GY__SST(hot, held) (gy__c.disabled ? GY_STATE_OFF : (held) && (hot) ? GY_STATE_DOWN : (hot) ? GY_STATE_HOT : GY_STATE_NORMAL)
+#define GY__SLINE(ctl) gy__sz(ctl, GY_PROP_BORDER_W, GY__S.line)   /* the edge width */
+#define GY__SRAD(ctl) gy__sz(ctl, GY_PROP_RADIUS, GY__S.radius)     /* the corner radius */
+#define GY__SLABEL (gy__c.disabled ? GY__STX(GY_CTL_DEFAULT, GY_STATE_OFF, GY__T.text_off) : GY__STX(GY_CTL_DEFAULT, GY_STATE_NORMAL, GY__T.text))   /* a label beside a widget */
+static float gy__srf(int ctl, float fb) { int v = gy__sz(ctl, GY_PROP_RADIUS, -1); return v < 0 ? fb : (float)v; }   /* a radius whose default is not theme.radius */
 #ifdef GUICY_TILING_FULL                       /* T1: a drag of any kind is held (from its press); one is past its start */
 #define GY__DRAG_HELD() (gy__c.td.tile >= 0 || gy__c.rdrag_c >= 0)
 #define GY__DRAG_ON() (gy__c.td.on || gy__c.rdrag_c >= 0)
@@ -2479,6 +2601,15 @@ GY__SMALL static void gy__resolve(void) {
     z->font_px = gy__px(1.0f);
     z->tgap_in = 2 * (int)(gy__c.gap_in * gy__c.scale * 0.5f + 0.5f);   /* T5: even px (6 DIPs at 125 %: 7.5, gives 8) */
     z->tgap_out = 2 * (int)(gy__c.gap_out * gy__c.scale * 0.5f + 0.5f);
+#ifndef GUICY_NO_STYLES
+    {   int c;                                 /* S1: the style sizes, once per scale (a border of n DIPs is n lines) */
+        for (c = 0; c < GY_CTL_COUNT; c++) {
+            gy__c.sty_px[c][0] = (int)gy__c.sty.raw[c][GY_PROP_BORDER_W] * z->line;
+            gy__c.sty_px[c][1] = gy__px((float)gy__c.sty.raw[c][GY_PROP_RADIUS] / 1000.0f);
+            gy__c.sty_px[c][2] = gy__px((float)gy__c.sty.raw[c][GY_PROP_PAD] / 1000.0f);
+        }
+    }
+#endif
     gy__att_ring_set();
     gy__c.tgen++;                              /* T5 (2.6): every px size, the split, the tile minimums: room may change */
     GY__TEST_INC(gy__test_resolves);
@@ -3172,6 +3303,9 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
         t->pad = keep.pad; t->gap = keep.gap; t->row_h = keep.row_h; t->radius = keep.radius; t->font_px = keep.font_px;
     }
     gy__c.high_contrast = on;
+#ifndef GUICY_NO_STYLES
+    gy__sty_relive();                          /* S1: the overrides rest while high contrast is on */
+#endif
     gy__att_ring_set();                        /* T5: the colours changed with no resolve */
     gy__c.want_full = 1;
     return 1;
@@ -3186,6 +3320,406 @@ float gy_zoom(void) { return gy__init() ? gy__c.zoom : 1.0f; }
 
 int gy_font_add(const char *face, int px, int bold) { if (!gy__init()) return -1; return gy__font_make(face, px, bold); }
 void gy_font(int i) { if (i >= 0 && i < gy__c.nfonts) gy__c.font = i; }
+
+/* ================================================================================================
+   S1: the built-in theme back, font 0's face, the style overrides and the .gys style file
+   ================================================================================================ */
+static GY__PRINTF(3, 4) void gy__fmt(char *out, int cap, const char *f, ...);
+static double gy__atof(const char *s, int *ok);
+static const gy_theme *gy__theme_builtin(void) {
+#ifdef GUICY_TESTS
+    if (gy__test_theme) return gy__test_theme;  /* gytest --old-theme: the theme every context starts with */
+#endif
+    return &gy__theme_dark;
+}
+/* a whole theme in: while high contrast is on, its colours wait in app_theme (the system's stay) */
+GY__SMALL static void gy__theme_put(const gy_theme *t) {
+    if (gy__c.high_contrast) {
+        gy_theme keep = gy__c.theme;
+        gy__c.app_theme = *t;
+        gy__c.theme = *t;
+        gy__memcpy(&gy__c.theme, &keep, sizeof(gy_color) * GY_COL_COUNT);   /* the colours come first in gy_theme */
+    } else gy__c.theme = *t;
+    gy__c.scale = -1;                          /* sizes and fonts are made again even at the same scale */
+    gy__scale_apply();
+}
+void gy_theme_default(void) { if (gy__init()) gy__theme_put(gy__theme_builtin()); }
+
+/* font 0 with face (UTF-8; "" is Segoe UI): 1 when Windows has it, else Segoe UI and 0. The caller remakes
+   the sizes and the atlas (gy__scale_apply after scale = -1) */
+GY__SMALL static int gy__font0_face(const char *face) {
+    WCHAR want[64], got[64];
+    int ok = 1;
+    if (!face || !face[0] || gy__streq(face, "Segoe UI")) face = "";
+    else if (gy__strlen(face) > 31 || !MultiByteToWideChar(CP_UTF8, 0, face, -1, want, 64)) ok = 0;
+    if (ok && face[0]) {
+        ok = gy__font_fill(&gy__c.fonts[0], face, NULL, 0, 0)
+          && GetTextFaceW(gy__c.dc, 64, got) && !lstrcmpiW(got, want);
+    }
+    if (!ok || !face[0]) {
+        gy__font_fill(&gy__c.fonts[0], "Segoe UI", NULL, 0, 0);
+        gy__c.face0[0] = 0;
+        return ok;
+    }
+    gy__strcpy(gy__c.face0, face, (int)sizeof gy__c.face0);
+    return 1;
+}
+GY__SMALL int gy_font_face(const char *face) {
+    int ok;
+    if (!gy__init()) return 0;
+    ok = gy__font0_face(face);
+    if (!ok) gy__set_error("gy_font_face: not installed (31 bytes at most), Segoe UI is used", face);
+    gy__c.scale = -1;
+    gy__scale_apply();
+    return ok;
+}
+
+#ifndef GUICY_NO_STYLES
+static const char *const gy__ctl_name[GY_CTL_COUNT] = { "default", "button", "accent", "toggle", "check", "slider", "progress",
+    "combo", "field", "list", "tabs", "scroll", "menu", "tip", "tile", "status" };
+static const char *const gy__kind_name[3] = { "border", "base", "text" };
+static const char *const gy__state_name[5] = { "normal", "hot", "down", "off", "focus" };
+static const char *const gy__oprop_name[5] = { "border_w", "radius", "pad", "align", "on" };
+static const char *const gy__align_name[3] = { "left", "centre", "right" };
+static const char *const gy__tcol_name[GY_COL_COUNT] = { "bg", "panel", "card", "border", "text", "text_dim", "text_off",
+    "heading", "button", "button_hot", "button_down", "accent", "accent_hot", "accent_text", "field", "field_hot", "select",
+    "good", "warn", "bad", "divider", "divider_hot", "tip", "shadow" };
+#define GY__TSIZES 14                          /* the em sizes of gy_theme, pad .. inset, in order */
+static const char *const gy__tsize_name[GY__TSIZES] = { "pad", "gap", "row_h", "radius", "check", "scroll", "split", "title",
+    "tile_w", "tile_h", "track", "knob", "button_w", "inset" };
+static int gy__prop_colour(int p) { return p < GY_PROP_BORDER_W || p == GY_PROP_ON; }
+static gy_color *gy__tcol(gy_theme *t) { return &t->bg; }   /* the 24 colours, in order */
+static float *gy__tsize(gy_theme *t) { return &t->pad; }    /* the 14 em sizes, in order */
+
+/* one override into s, clamped; colours stored premultiplied beside the value as given */
+static void gy__sty_put(gy__style *s, int c, int p, uint32_t v) {
+    if (!gy__prop_colour(p)) v = (uint32_t)gy__clampi((int)(v > 100000u ? 100000u : v), 0,
+                                                     p == GY_PROP_BORDER_W ? 4 : p == GY_PROP_RADIUS ? 1000 : p == GY_PROP_PAD ? 2000 : 2);
+    s->raw[c][p] = v;
+    s->val[c][p] = gy__prop_colour(p) ? gy_premul(v) : v;
+    s->set[c] |= 1u << p;
+}
+static void gy__sty_changed(void) {            /* a style change: sizes again, the flag, a full redraw */
+    int c;
+    for (c = 0; c < GY_CTL_COUNT; c++) {
+        gy__c.sty_px[c][0] = (int)gy__c.sty.raw[c][GY_PROP_BORDER_W] * gy__c.rs.line;
+        gy__c.sty_px[c][1] = gy__px((float)gy__c.sty.raw[c][GY_PROP_RADIUS] / 1000.0f);
+        gy__c.sty_px[c][2] = gy__px((float)gy__c.sty.raw[c][GY_PROP_PAD] / 1000.0f);
+    }
+    gy__sty_relive();
+    gy__c.want_full = 1;
+}
+void gy_style_set(int c, int p, uint32_t v) {
+    if (!gy__init() || c < 0 || c >= GY_CTL_COUNT || p < 0 || p >= GY_PROP_COUNT) return;
+    gy__sty_put(&gy__c.sty, c, p, v);
+    gy__sty_changed();
+}
+void gy_style_unset(int c, int p) {
+    if (!gy__init() || c < 0 || c >= GY_CTL_COUNT || p < 0 || p >= GY_PROP_COUNT) return;
+    gy__c.sty.set[c] &= ~(1u << p);
+    gy__c.sty.raw[c][p] = gy__c.sty.val[c][p] = 0;
+    gy__sty_changed();
+}
+int gy_style_get(int c, int p, uint32_t *v) {
+    int on;
+    if (!gy__init() || c < 0 || c >= GY_CTL_COUNT || p < 0 || p >= GY_PROP_COUNT) { if (v) *v = 0; return 0; }
+    on = (int)(gy__c.sty.set[c] >> p & 1u);
+    if (v) *v = on ? gy__c.sty.raw[c][p] : 0;
+    return on;
+}
+void gy_style_clear(void) {
+    char name[sizeof gy__c.sty.name];
+    if (!gy__init()) return;
+    gy__memcpy(name, gy__c.sty.name, sizeof name);
+    gy__memset(&gy__c.sty, 0, sizeof gy__c.sty);
+    gy__memcpy(gy__c.sty.name, name, sizeof name);
+    gy__sty_changed();
+}
+
+/* --- the .gys file ---------------------------------------------------------------------------- */
+typedef struct gy__gys {                       /* a file parsed, not yet in use (all or nothing) */
+    gy_theme theme;
+    gy__style sty;
+    char face[32];
+    char unknown[64];                          /* the first key skipped */
+    char why[96];                              /* a hard error */
+} gy__gys;
+static int gy__gys_space(char c) { return c == ' ' || c == '\t'; }
+static int gy__gys_is(const char *a, int n, const char *b) {   /* the n bytes at a are the word b */
+    int i;
+    for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
+    return !b[n];
+}
+/* a number in [lo, hi] (clamped); 0 when it is not one */
+static int gy__gys_num(const char *s, double lo, double hi, double *out) {
+    int ok;
+    double v = gy__atof(s, &ok);
+    if (!ok) return 0;
+    *out = v < lo ? lo : v > hi ? hi : v;
+    return 1;
+}
+static int gy__gys_round(double v) { return (int)(v + 0.5); }   /* v >= 0 */
+/* one "key = value" line into g; 0 on a hard error (g->why says it) */
+GY__SMALL static int gy__gys_line(gy__gys *g, const char *k, int kn, const char *v) {
+    int c, i, p = -1, dot;
+    double d;
+    uint32_t col;
+    if (gy__gys_is(k, kn, "name")) {
+        int n = gy__strlen(v);
+        if (n > (int)sizeof g->sty.name - 1) { n = (int)sizeof g->sty.name - 1; while (n > 0 && ((unsigned char)v[n] & 0xC0) == 0x80) n--; }
+        gy__memcpy(g->sty.name, v, (size_t)n); g->sty.name[n] = 0;
+        return 1;
+    }
+    if (gy__gys_is(k, kn, "font")) {
+        int comma = -1, n = gy__strlen(v), e;
+        char face[64];
+        for (i = 0; i < n; i++) if (v[i] == ',') comma = i;
+        e = comma >= 0 ? comma : n;
+        while (e > 0 && gy__gys_space(v[e - 1])) e--;
+        if (e > 31) { gy__strcpy(g->why, "the font's face is longer than 31 bytes", (int)sizeof g->why); return 0; }
+        gy__memcpy(face, v, (size_t)e); face[e] = 0;
+        if (comma >= 0) {
+            if (!gy__gys_num(v + comma + 1, 6, 72, &d)) { gy__strcpy(g->why, "the font's size is not a number", (int)sizeof g->why); return 0; }
+            g->theme.font_px = gy__gys_round(d);
+        }
+        gy__strcpy(g->face, face, (int)sizeof g->face);
+        return 1;
+    }
+    if (kn > 6 && gy__gys_is(k, 6, "theme.")) {
+        k += 6; kn -= 6;
+        for (i = 0; i < GY_COL_COUNT; i++) if (gy__gys_is(k, kn, gy__tcol_name[i])) {
+            if (!gy_color_parse(v, &col)) { gy__strcpy(g->why, "not a colour (#RGB, #RRGGBB or #RRGGBBAA)", (int)sizeof g->why); return 0; }
+            gy__tcol(&g->theme)[i] = gy_premul(col);
+            return 1;
+        }
+        for (i = 0; i < GY__TSIZES; i++) if (gy__gys_is(k, kn, gy__tsize_name[i])) {
+            if (!gy__gys_num(v, 0, 64, &d)) { gy__strcpy(g->why, "not a number", (int)sizeof g->why); return 0; }
+            gy__tsize(&g->theme)[i] = (float)d;
+            return 1;
+        }
+        if (gy__gys_is(k, kn, "font_px")) {
+            if (!gy__gys_num(v, 6, 72, &d)) { gy__strcpy(g->why, "not a number", (int)sizeof g->why); return 0; }
+            g->theme.font_px = gy__gys_round(d);
+            return 1;
+        }
+        return -1;
+    }
+    for (dot = 0; dot < kn && k[dot] != '.'; dot++) {}
+    for (c = 0; c < GY_CTL_COUNT; c++) if (gy__gys_is(k, dot, gy__ctl_name[c])) break;
+    if (c == GY_CTL_COUNT || dot >= kn) return -1;
+    k += dot + 1; kn -= dot + 1;
+    for (i = 0; i < 5; i++) if (gy__gys_is(k, kn, gy__oprop_name[i])) p = GY_PROP_BORDER_W + i;
+    if (p < 0) {
+        int j, s;
+        for (dot = 0; dot < kn && k[dot] != '.'; dot++) {}
+        for (j = 0; j < 3; j++) if (gy__gys_is(k, dot, gy__kind_name[j])) break;
+        if (j == 3 || dot >= kn) return -1;
+        for (s = 0; s < 5; s++) if (gy__gys_is(k + dot + 1, kn - dot - 1, gy__state_name[s])) p = j * 5 + s;
+        if (p < 0) return -1;
+    }
+    if (gy__prop_colour(p)) {
+        if (!gy_color_parse(v, &col)) { gy__strcpy(g->why, "not a colour (#RGB, #RRGGBB or #RRGGBBAA)", (int)sizeof g->why); return 0; }
+        gy__sty_put(&g->sty, c, p, col);
+    } else if (p == GY_PROP_ALIGN) {
+        for (i = 0; i < 3; i++) if (gy__streq(v, gy__align_name[i])) break;
+        if (i == 3 && gy__streq(v, "center")) i = 1;
+        if (i == 3) { if (!gy__gys_num(v, 0, 2, &d)) { gy__strcpy(g->why, "not left, centre, right or 0..2", (int)sizeof g->why); return 0; } i = gy__gys_round(d); }
+        gy__sty_put(&g->sty, c, p, (uint32_t)i);
+    } else {
+        double hi = p == GY_PROP_BORDER_W ? 4 : p == GY_PROP_RADIUS ? 1 : 2;
+        if (!gy__gys_num(v, 0, hi, &d)) { gy__strcpy(g->why, "not a number", (int)sizeof g->why); return 0; }
+        gy__sty_put(&g->sty, c, p, (uint32_t)gy__gys_round(p == GY_PROP_BORDER_W ? d : d * 1000));
+    }
+    return 1;
+}
+/* the whole text into g (from the built-in theme, no overrides, Segoe UI); 0 with g->why on a hard error */
+GY__SMALL static int gy__gys_parse(gy__gys *g, const char *t, int len) {
+    int pos = 0, line = 0, head = 0;
+    gy__memset(g, 0, sizeof *g);
+    g->theme = *gy__theme_builtin();
+    if (len < 0) len = gy__strlen(t);
+    if (len > 65536) { gy__strcpy(g->why, "longer than 64 KB", (int)sizeof g->why); return 0; }
+    if (len >= 3 && (unsigned char)t[0] == 0xEF && (unsigned char)t[1] == 0xBB && (unsigned char)t[2] == 0xBF) pos = 3;
+    while (pos < len && t[pos]) {
+        char ln[260];
+        int n = 0, a, b, eq, cut, r;
+        line++;
+        while (pos < len && t[pos] && t[pos] != '\n') {
+            if (t[pos] != '\r') { if (n >= 256) { gy__fmt(g->why, (int)sizeof g->why, "line %d: longer than 256 bytes", line); return 0; } ln[n++] = t[pos]; }
+            pos++;
+        }
+        if (pos < len && t[pos] == '\n') pos++;
+        ln[n] = 0;
+        for (a = 0; a < n && gy__gys_space(ln[a]); a++) {}
+        if (a == n || ln[a] == '#') continue;  /* empty, or a comment */
+        for (eq = a; eq < n && ln[eq] != '='; eq++) {}
+        /* a comment: a # after a space, unless it starts the value (a colour) */
+        {   int vs = eq + 1;
+            while (vs < n && gy__gys_space(ln[vs])) vs++;
+            for (cut = a + 1; cut < n; cut++) if (ln[cut] == '#' && gy__gys_space(ln[cut - 1]) && cut != vs) break;
+        }
+        n = cut; ln[n] = 0;
+        if (eq > n) eq = n;
+        while (n > a && gy__gys_space(ln[n - 1])) ln[--n] = 0;
+        if (!head) {                           /* "gys N" (N >= 1; a newer file loads what it can) */
+            double d;
+            if (n - a < 4 || !gy__gys_is(ln + a, 3, "gys") || !gy__gys_space(ln[a + 3]) || !gy__gys_num(ln + a + 4, 1, 1e9, &d)) {
+                gy__fmt(g->why, (int)sizeof g->why, "line %d: the file does not start with gys 1", line); return 0;
+            }
+            head = 1;
+            continue;
+        }
+        if (eq >= n) { gy__fmt(g->why, (int)sizeof g->why, "line %d: no = in it", line); return 0; }
+        for (b = eq; b > a && gy__gys_space(ln[b - 1]); b--) {}
+        {   int vs = eq + 1;
+            while (vs < n && gy__gys_space(ln[vs])) vs++;
+            r = gy__gys_line(g, ln + a, b - a, ln + vs);
+        }
+        if (!r) {
+            char why[96];
+            gy__strcpy(why, g->why, (int)sizeof why);
+            gy__fmt(g->why, (int)sizeof g->why, "line %d: %s", line, why);
+            return 0;
+        }
+        if (r < 0 && !g->unknown[0]) {
+            ln[b] = 0;
+            gy__fmt(g->unknown, (int)sizeof g->unknown, "line %d: %s", line, ln + a);
+        }
+    }
+    if (!head) { gy__strcpy(g->why, "no gys line (an empty file)", (int)sizeof g->why); return 0; }
+    return 1;
+}
+GY__SMALL int gy_style_load_mem(const char *text, int len) {
+    gy__gys *g;
+    int ok, face_ok = 1;
+    if (!gy__init()) return 0;
+    if (!text) { gy__set_error("gy_style_load_mem", "no text"); return 0; }
+    g = (gy__gys *)HeapAlloc(GetProcessHeap(), 0, sizeof *g);
+    if (!g) { gy__set_error("gy_style_load_mem", "out of memory"); return 0; }
+    ok = gy__gys_parse(g, text, len);
+    if (!ok) gy__set_error("gy_style_load: nothing changed", g->why);
+    else {
+        if (!gy__streq(g->face, gy__c.face0)) face_ok = gy__font0_face(g->face);
+        gy__c.sty = g->sty;
+        gy__theme_put(&g->theme);              /* the sizes and the fonts again (and gy__resolve the style's sizes) */
+        gy__sty_changed();
+        if (!face_ok) gy__set_error("gy_style_load: the font is not installed, Segoe UI is used", g->face);
+        else if (g->unknown[0]) gy__set_error("gy_style_load: unknown key skipped", g->unknown);
+    }
+    HeapFree(GetProcessHeap(), 0, g);
+    return ok;
+}
+GY__SMALL static HANDLE gy__file_open(const char *path, int write) {
+    WCHAR w[1024];
+    if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024)) return INVALID_HANDLE_VALUE;
+    return CreateFileW(w, write ? GENERIC_WRITE : GENERIC_READ, write ? 0 : FILE_SHARE_READ, NULL,
+                       write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+GY__SMALL int gy_style_load(const char *path) {
+    HANDLE f;
+    LARGE_INTEGER sz;
+    char *buf;
+    DWORD got = 0;
+    int ok;
+    if (!gy__init()) return 0;
+    f = gy__file_open(path, 0);
+    if (f == INVALID_HANDLE_VALUE) { gy__set_error("gy_style_load could not open the file", path); return 0; }
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart > 65536) { CloseHandle(f); gy__set_error("gy_style_load: nothing changed", "the file is longer than 64 KB"); return 0; }
+    buf = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)sz.QuadPart + 1);
+    if (!buf) { CloseHandle(f); gy__set_error("gy_style_load", "out of memory"); return 0; }
+    ok = ReadFile(f, buf, (DWORD)sz.QuadPart, &got, NULL) && got == (DWORD)sz.QuadPart;
+    CloseHandle(f);
+    if (!ok) gy__set_error("gy_style_load could not read the file", path);
+    else ok = gy_style_load_mem(buf, (int)got);
+    HeapFree(GetProcessHeap(), 0, buf);
+    return ok;
+}
+/* the straight colour whose premultiplied form is c: the smallest such channel (every c <= alpha has one) */
+static uint32_t gy__unpremul(gy_color c) {
+    uint32_t a = c >> 24, out = a << 24;
+    int sh;
+    if (a == 255 || a == 0) return a == 255 ? c : 0;
+    for (sh = 0; sh < 24; sh += 8) {
+        uint32_t v = (c >> sh) & 255, s;
+        if (v > a) v = a;
+        s = v * 255 / a;
+        while (s > 0 && gy__div255((s - 1) * a) >= v) s--;
+        while (s < 255 && gy__div255(s * a) < v) s++;
+        out |= s << sh;
+    }
+    return out;
+}
+static int gy__gys_colour(char *o, int cap, const char *key, uint32_t argb) {
+    char hex[12];
+    gy_color_hex(argb, (argb >> 24) != 255, hex, (int)sizeof hex);
+    gy__fmt(o, cap, "%s = %s\n", key, hex);
+    return gy__strlen(o);
+}
+/* the style as .gys text into o (cap bytes); the length, or -1 when it does not fit */
+GY__SMALL static int gy__gys_text(char *o, int cap) {
+    const gy_theme *b = gy__theme_builtin();
+    gy_theme t = gy__c.theme, bb = *b;
+    int n = 0, i, c, p;
+    char key[48], line[300];
+#define GY__GYS_ADD(s) do { int l_ = gy__strlen(s); if (n + l_ >= cap) return -1; gy__memcpy(o + n, s, (size_t)l_); n += l_; } while (0)
+    if (gy__c.high_contrast) gy__memcpy(&t, &gy__c.app_theme, sizeof(gy_color) * GY_COL_COUNT);   /* the app's colours */
+    GY__GYS_ADD("gys 1\n");
+    if (gy__c.sty.name[0]) { gy__fmt(line, (int)sizeof line, "name = %s\n", gy__c.sty.name); GY__GYS_ADD(line); }
+    if (gy__c.face0[0] || t.font_px != b->font_px) {
+        gy__fmt(line, (int)sizeof line, "font = %s, %d\n", gy__c.face0[0] ? gy__c.face0 : "Segoe UI", t.font_px);
+        GY__GYS_ADD(line);
+    }
+    for (i = 0; i < GY_COL_COUNT; i++) if (gy__tcol(&t)[i] != gy__tcol(&bb)[i]) {
+        gy__fmt(key, (int)sizeof key, "theme.%s", gy__tcol_name[i]);
+        gy__gys_colour(line, (int)sizeof line, key, gy__unpremul(gy__tcol(&t)[i]));
+        GY__GYS_ADD(line);
+    }
+    for (i = 0; i < GY__TSIZES; i++) if (gy__tsize(&t)[i] != gy__tsize(&bb)[i]) {
+        float v = gy__tsize(&t)[i];
+        gy__fmt(line, (int)sizeof line, "theme.%s = %.4f\n", gy__tsize_name[i], (double)(v < 0 ? 0 : v > 64 ? 64 : v));
+        GY__GYS_ADD(line);
+    }
+    for (c = 0; c < GY_CTL_COUNT; c++) for (p = 0; p < GY_PROP_COUNT; p++) {
+        uint32_t v = gy__c.sty.raw[c][p];
+        if (!(gy__c.sty.set[c] >> p & 1u)) continue;
+        if (p < GY_PROP_BORDER_W) gy__fmt(key, (int)sizeof key, "%s.%s.%s", gy__ctl_name[c], gy__kind_name[p / 5], gy__state_name[p % 5]);
+        else gy__fmt(key, (int)sizeof key, "%s.%s", gy__ctl_name[c], gy__oprop_name[p - GY_PROP_BORDER_W]);
+        if (gy__prop_colour(p)) gy__gys_colour(line, (int)sizeof line, key, v);
+        else if (p == GY_PROP_ALIGN) gy__fmt(line, (int)sizeof line, "%s = %s\n", key, gy__align_name[v > 2 ? 2 : v]);
+        else if (p == GY_PROP_BORDER_W) gy__fmt(line, (int)sizeof line, "%s = %u\n", key, v);
+        else gy__fmt(line, (int)sizeof line, "%s = %u.%03u\n", key, v / 1000, v % 1000);
+        GY__GYS_ADD(line);
+    }
+#undef GY__GYS_ADD
+    o[n] = 0;
+    return n;
+}
+GY__SMALL int gy_style_save(const char *path) {
+    char *buf;
+    HANDLE f;
+    DWORD wrote = 0;
+    int n, ok;
+    if (!gy__init()) return 0;
+    buf = (char *)HeapAlloc(GetProcessHeap(), 0, 65536);
+    if (!buf) { gy__set_error("gy_style_save", "out of memory"); return 0; }
+    n = gy__gys_text(buf, 65536);
+    f = n < 0 ? INVALID_HANDLE_VALUE : gy__file_open(path, 1);
+    if (f == INVALID_HANDLE_VALUE) { HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save could not create the file", path); return 0; }
+    ok = WriteFile(f, buf, (DWORD)n, &wrote, NULL) && wrote == (DWORD)n;
+    CloseHandle(f);
+    HeapFree(GetProcessHeap(), 0, buf);
+    if (!ok) gy__set_error("gy_style_save could not write the file", path);
+    return ok;
+}
+#else   /* GUICY_NO_STYLES: the calls stay, and change nothing */
+void gy_style_set(int c, int p, uint32_t v) { (void)c; (void)p; (void)v; }
+void gy_style_unset(int c, int p) { (void)c; (void)p; }
+int gy_style_get(int c, int p, uint32_t *v) { (void)c; (void)p; if (v) *v = 0; return 0; }
+void gy_style_clear(void) {}
+int gy_style_load_mem(const char *text, int len) { (void)text; (void)len; gy__set_error("gy_style_load", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+int gy_style_load(const char *path) { (void)path; gy__set_error("gy_style_load", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+int gy_style_save(const char *path) { (void)path; gy__set_error("gy_style_save", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+#endif
 static int gy__lineh(void) { return gy__c.fonts[gy__c.font].height; }
 
 /* a place in the atlas for a w x h coverage block; shelves, 1 px apart */
@@ -3990,6 +4524,12 @@ GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
    take Enter and Space themselves, in their own order (plans/w4.md section 1) */
 static int gy__kfocus_walk(uint32_t id, gy__ir r) {
     int g;
+#ifndef GUICY_NO_STYLES
+    int ctl = gy__c.sty_k;                     /* S1: the ring's control (GY__SK before the call), then back to default */
+    gy__c.sty_k = GY_CTL_DEFAULT;
+#else
+    int ctl = 0;
+#endif
     if (gy__c.disabled || gy__c.fold_hide) return 0;
     if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer >= GY__LAY_POP) return 0;   /* P1: a » menu opened by keys traps the walk */
 #ifndef GUICY_NO_OVERLAY
@@ -4003,7 +4543,7 @@ static int gy__kfocus_walk(uint32_t id, gy__ir r) {
     if (gy__c.pressed[0] && gy__mouse_in(r)) { gy__c.kfocus = id; gy__c.kvis = 0; }
     if (id != gy__c.kfocus || !gy__c.kvis) return 0;
     g = 2 * GY__S.line;
-    gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__T.accent, (float)(GY__S.radius + g), (float)GY__S.line);
+    gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__SB(ctl, GY_STATE_FOCUS, GY__T.accent), (float)(GY__SRAD(ctl) + g), (float)GY__S.line);
     return 1;
 }
 static int gy__kfocus(uint32_t id, gy__ir r) {
@@ -4049,10 +4589,10 @@ static void gy__text_v(gy_color col, const char *fmt, va_list ap) {
     gy__ir r = gy__next();
     gy__vfmt(buf, sizeof buf, fmt, ap);
     GY__NAT(gy__text_w(buf, NULL) + 2 * GY__S.gap, gy__text_w(buf, NULL) + 2 * GY__S.gap);
-    gy__draw_text_n(r.x, gy__text_y(r), buf, NULL, gy__c.disabled ? GY__T.text_off : col);
+    gy__draw_text_n(r.x, gy__text_y(r), buf, NULL, gy__c.disabled ? GY__STX(GY_CTL_DEFAULT, GY_STATE_OFF, GY__T.text_off) : col);
 }
 
-void gy_text(const char *fmt, ...) { va_list ap; va_start(ap, fmt); gy__text_v(GY__T.text, fmt, ap); va_end(ap); }
+void gy_text(const char *fmt, ...) { va_list ap; va_start(ap, fmt); gy__text_v(GY__STX(GY_CTL_DEFAULT, GY_STATE_NORMAL, GY__T.text), fmt, ap); va_end(ap); }
 void gy_text_col(gy_color c, const char *fmt, ...) { va_list ap; va_start(ap, fmt); gy__text_v(c, fmt, ap); va_end(ap); }
 
 void gy_section(const char *title) {
@@ -4060,7 +4600,7 @@ void gy_section(const char *title) {
     gy_row(0, NULL);
     r = gy__next();
     gy__draw_text_n(r.x, gy__text_y(r), title, gy__label_end(title), GY__T.heading);
-    gy__rectf((gy__ir){ r.x, r.y + r.h - 2 * GY__S.line, r.w, GY__S.line }, GY__T.border, 0);
+    gy__rectf((gy__ir){ r.x, r.y + r.h - 2 * GY__S.line, r.w, GY__S.line }, GY__SB(GY_CTL_DEFAULT, GY_STATE_NORMAL, GY__T.border), 0);
 }
 
 void gy_text_wrap(const char *text) {
@@ -4068,7 +4608,7 @@ void gy_text_wrap(const char *text) {
     gy__lay *l = &GY__L;
     int lh = gy__lineh(), y = r.y + (gy__rowh(l) - lh) / 2, lines = 0;
     const char *s = text;
-    gy_color col = gy__c.disabled ? GY__T.text_off : GY__T.text;
+    gy_color col = gy__c.disabled ? GY__STX(GY_CTL_DEFAULT, GY_STATE_OFF, GY__T.text_off) : GY__STX(GY_CTL_DEFAULT, GY_STATE_NORMAL, GY__T.text);
     if (gy__c.ir_nat_ok) {                     /* P1: in a cell it never folds; in the » menu it is one line */
         int one = gy__text_w(text, NULL);
         gy__c.ir_row->wrapc_now |= 1u << gy__c.ir_cell;
@@ -4094,11 +4634,17 @@ void gy_text_wrap(const char *text) {
     gy__c.last.h = gy__rowh(l) + l->row_extra;
 }
 
+/* S1: a label's x in r with the control's alignment (def when unset) and pad: too long for the room, at the left */
+static int gy__salign(int ctl, gy__ir r, int tw, int pad, int def) {
+    int a = (int)gy__sc(ctl, GY_PROP_ALIGN, (uint32_t)def);
+    return tw > r.w - 2 * pad || a == 0 ? r.x + pad : a == 2 ? r.x + r.w - pad - tw : r.x + (r.w - tw) / 2;
+}
+
 static int gy__button_impl(const char *label, int accent, int key) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked;
+    int hot, held, clicked, st, ctl = accent ? GY_CTL_ACCENT : GY_CTL_BUTTON;
     gy_color bg;
     GY__NAT(gy__text_w(label, end) + 2 * GY__S.gap, gy__text_w(label, end) + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
@@ -4108,23 +4654,26 @@ static int gy__button_impl(const char *label, int accent, int key) {
         if (gy__c.modal_enter == id && !gy__c.disabled) { clicked = 1; gy__c.modal_enter = 0; }
     }
 #endif
+    GY__SK(ctl);
     if (gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
     if (key && !gy__c.disabled && !gy__c.focus && gy__take_key(key, 0)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;   /* P1: a click in the » menu closes it */
     if (gy__c.fold_in) {                       /* P1: in the » menu, the flat menu look (as a popup select) */
         int tw = gy__text_w(label, end);
         bg = held && hot ? (accent ? GY__T.accent : GY__T.button_down) : hot ? (accent ? GY__T.accent_hot : GY__T.button_hot) : 0;
-        if (bg && !gy__c.disabled) gy__rectf(r, bg, (float)GY__S.radius);
+        if (hot) bg = GY__SF(ctl, st, bg);
+        if (bg && !gy__c.disabled) gy__rectf(r, bg, (float)GY__SRAD(ctl));
         gy__label_cut(r.x + GY__S.gap, gy__text_y(r), gy__maxi(tw, r.w - 2 * GY__S.gap), label, end,
-                      gy__c.disabled ? GY__T.text_off : accent && hot ? GY__T.accent_text : GY__T.text, r, id);
+                      GY__STX(ctl, st, gy__c.disabled ? GY__T.text_off : accent && hot ? GY__T.accent_text : GY__T.text), r, id);
         return clicked;
     }
     if (accent) bg = gy__c.disabled ? GY__T.button : held && hot ? GY__T.accent : hot ? GY__T.accent_hot : GY__T.accent;
     else bg = gy__c.disabled ? GY__T.button : held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button;
-    gy__box(r, bg, hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    {   int room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);
-        gy__label_cut(tw <= room ? r.x + (r.w - tw) / 2 : r.x + GY__S.gap, gy__text_y(r), tw <= room ? tw : room, label, end,
-                      gy__c.disabled ? GY__T.text_off : accent ? GY__T.accent_text : GY__T.text, r, id);
+    gy__box(r, GY__SF(ctl, st, bg), GY__SB(ctl, st, hot ? GY__T.accent : GY__T.border), (float)GY__SRAD(ctl), (float)GY__SLINE(ctl));
+    {   int pad = gy__sz(ctl, GY_PROP_PAD, GY__S.gap), room = r.w - 2 * pad, tw = gy__text_w(label, end);
+        gy__label_cut(gy__salign(ctl, r, tw, pad, 1), gy__text_y(r), tw <= room ? tw : room, label, end,
+                      GY__STX(ctl, st, gy__c.disabled ? GY__T.text_off : accent ? GY__T.accent_text : GY__T.text), r, id);
     }
     return clicked;
 }
@@ -4136,18 +4685,21 @@ int gy_check(const char *label, int *on) {
     gy__ir r = gy__next(), box;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, size = GY__S.check;
+    int hot, held, clicked, size = GY__S.check, st;
+    float rad;
     GY__NAT(GY__S.check + GY__S.gap + gy__text_w(label, end), GY__S.check + GY__S.gap + gy__text_w(label, end));
     clicked = gy__button_logic(id, r, &hot, &held);
-    (void)held;
+    GY__SK(GY_CTL_CHECK);
     if (gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
     if (clicked) *on = !*on;
     box.x = r.x; box.y = r.y + (r.h - size) / 2; box.w = box.h = size;
+    rad = gy__srf(GY_CTL_CHECK, (float)(GY__S.check * 3) / 16.0f);
     if (*on) {
-        gy__box(box, gy__c.disabled ? GY__T.button : hot ? GY__T.accent_hot : GY__T.accent, 0, (float)(GY__S.check * 3) / 16.0f, 0);
+        gy__box(box, gy__c.disabled ? GY__SF(GY_CTL_CHECK, st, GY__T.button) : gy__sc(GY_CTL_CHECK, GY_PROP_ON, hot ? GY__T.accent_hot : GY__T.accent), 0, rad, 0);
         gy__draw_icon(GY__I_CHECK, box.x, box.y, size, gy__c.disabled ? GY__T.text_off : GY__T.accent_text);
-    } else gy__box(box, hot ? GY__T.field_hot : GY__T.field, hot ? GY__T.accent : GY__T.border, (float)(GY__S.check * 3) / 16.0f, (float)GY__S.line);
-    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    } else gy__box(box, GY__SF(GY_CTL_CHECK, st, hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_CHECK, st, hot ? GY__T.accent : GY__T.border), rad, (float)GY__SLINE(GY_CTL_CHECK));
+    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, GY__STX(GY_CTL_CHECK, st, gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
     return clicked;
 }
 
@@ -4155,18 +4707,25 @@ int gy_select(const char *label, int on) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked;
+    int hot, held, clicked, st, son;
     gy_color bg;
-    int flat = gy__c.layer >= GY__LAY_POP GY__FLAT_TEST, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);   /* flat: a row of a popup list */
+    int flat = gy__c.layer >= GY__LAY_POP GY__FLAT_TEST, tw = gy__text_w(label, end);   /* flat: a row of a popup list */
     GY__NAT(tw + 2 * GY__S.gap, tw + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_TOGGLE);
     if (gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
+    son = gy__c.disabled ? GY_STATE_OFF : GY_STATE_DOWN;   /* S1: a chosen one takes the down text and edge */
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;   /* P1: a pick in the » menu closes it */
-    bg = on ? (gy__c.disabled ? GY__T.button : hot ? GY__T.accent_hot : GY__T.accent) : held && hot ? GY__T.button_down : hot ? GY__T.button_hot : flat ? 0 : GY__T.button;
-    if (flat) { if (bg) gy__rectf(r, bg, (float)GY__S.radius); }
-    else gy__box(r, bg, on ? (gy__c.disabled ? GY__T.text_off : GY__T.text) : hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)(on ? 2 * GY__S.line : GY__S.line));   /* chosen: more than a colour, a thick light edge */
-    gy__label_cut(flat || tw > room ? r.x + GY__S.gap : r.x + (r.w - tw) / 2, gy__text_y(r), room, label, end,
-                  gy__c.disabled ? GY__T.text_off : on ? GY__T.accent_text : GY__T.text, r, id);
+    bg = on ? (gy__c.disabled ? GY__SF(GY_CTL_TOGGLE, st, GY__T.button) : gy__sc(GY_CTL_TOGGLE, GY_PROP_ON, hot ? GY__T.accent_hot : GY__T.accent))
+       : GY__SF(GY_CTL_TOGGLE, st, held && hot ? GY__T.button_down : hot ? GY__T.button_hot : flat ? 0 : GY__T.button);
+    if (flat) { if (bg) gy__rectf(r, bg, (float)GY__SRAD(GY_CTL_TOGGLE)); }
+    else gy__box(r, bg, on ? GY__SB(GY_CTL_TOGGLE, son, gy__c.disabled ? GY__T.text_off : GY__T.text) : GY__SB(GY_CTL_TOGGLE, st, hot ? GY__T.accent : GY__T.border),
+                 (float)GY__SRAD(GY_CTL_TOGGLE), (float)(on ? 2 * GY__SLINE(GY_CTL_TOGGLE) : GY__SLINE(GY_CTL_TOGGLE)));   /* chosen: more than a colour, a thick light edge */
+    {   int pad = gy__sz(GY_CTL_TOGGLE, GY_PROP_PAD, GY__S.gap);
+        gy__label_cut(flat ? r.x + pad : gy__salign(GY_CTL_TOGGLE, r, tw, pad, 1), gy__text_y(r), r.w - 2 * pad, label, end,
+                      on ? GY__STX(GY_CTL_TOGGLE, son, gy__c.disabled ? GY__T.text_off : GY__T.accent_text) : GY__STX(GY_CTL_TOGGLE, st, gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
+    }
     return clicked;
 }
 
@@ -4186,9 +4745,10 @@ void gy_progress(float done) {
     GY__NAT(gy__px(8.0f), 0);
     h = gy__mini(r.h, GY__S.scroll);
     r.y += (r.h - h) / 2; r.h = h;
-    gy__rectf(r, GY__T.field, (float)h / 2);
+    gy__box(r, GY__SF(GY_CTL_PROGRESS, gy__c.disabled ? GY_STATE_OFF : GY_STATE_NORMAL, GY__T.field), GY__SB(GY_CTL_PROGRESS, gy__c.disabled ? GY_STATE_OFF : GY_STATE_NORMAL, 0),
+            gy__srf(GY_CTL_PROGRESS, (float)h / 2), (float)gy__sz(GY_CTL_PROGRESS, GY_PROP_BORDER_W, 0));
     f = r; f.w = (int)((float)r.w * gy__clampf(done, 0, 1) + 0.5f);
-    if (f.w > 0) gy__rectf(f, gy__c.disabled ? GY__T.text_off : GY__T.accent, (float)h / 2);
+    if (f.w > 0) gy__rectf(f, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_PROGRESS, GY_PROP_ON, GY__T.accent), gy__srf(GY_CTL_PROGRESS, (float)h / 2));
 }
 
 /* --- sliders and numbers ------------------------------------------------------------------------- */
@@ -4239,6 +4799,7 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
     if (!(lo > 0 && hi > lo)) flags &= ~GY_SLIDER_LOG;   /* also NaN ends: linear */
     lg = flags & GY_SLIDER_LOG;
     (void)gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_SLIDER);
     (void)gy__kfocus(id, r);
     {   int k = gy__kfocus_step(id), page = 0, ek = 0;
         if (!(flags & GY__SLIDER_V1) && id == gy__c.kfocus && gy__c.kvis && !gy__c.focus && !gy__c.disabled && !gy__c.fold_hide) {
@@ -4279,13 +4840,16 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
         }
     }
     fill = tr; fill.w = (int)((float)tr.w * t);
-    if (fill.w > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : GY__T.accent, (float)GY__S.track / 2);
+    if (fill.w > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_SLIDER, GY_PROP_ON, GY__T.accent), (float)GY__S.track / 2);
     knob.w = knob.h = GY__S.knob; knob.x = tr.x + (int)((float)(tr.w - GY__S.knob) * t); knob.y = tr.y - (GY__S.knob - GY__S.track) / 2;
-    gy__box(knob, gy__c.disabled ? GY__T.button : hot || held ? GY__T.accent_hot : GY__T.text, GY__T.border, (float)GY__S.knob / 2, (float)GY__S.line);
-    gy__draw_text_n(r.x, r.y + GY__S.line, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
-    if (!(flags & GY_SLIDER_NOVALUE)) {
-        tw = gy__text_w(shown, NULL);
-        gy__draw_text_n(r.x + r.w - tw, r.y + GY__S.line, shown, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    {   int st = gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;
+        gy__box(knob, GY__SF(GY_CTL_SLIDER, st, gy__c.disabled ? GY__T.button : hot || held ? GY__T.accent_hot : GY__T.text), GY__SB(GY_CTL_SLIDER, st, GY__T.border),
+                gy__srf(GY_CTL_SLIDER, (float)GY__S.knob / 2), (float)GY__SLINE(GY_CTL_SLIDER));
+        gy__draw_text_n(r.x, r.y + GY__S.line, label, end, GY__STX(GY_CTL_SLIDER, st, gy__c.disabled ? GY__T.text_off : GY__T.text_dim));
+        if (!(flags & GY_SLIDER_NOVALUE)) {
+            tw = gy__text_w(shown, NULL);
+            gy__draw_text_n(r.x + r.w - tw, r.y + GY__S.line, shown, NULL, GY__STX(GY_CTL_SLIDER, st, gy__c.disabled ? GY__T.text_off : GY__T.text));
+        }
     }
     return changed;
 }
@@ -4353,15 +4917,16 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
     uint32_t id = gy__id(label), tid = id ^ 0x5bd1e995u;
     const char *end = gy__label_end(label);
     gy__st *st = gy__state(id);
-    int hot, held, hl, hr2, dl, dr, lw = gy__text_w(label, end), changed = 0;
+    int hot, held, hl, hr2, dl, dr, lw = gy__text_w(label, end), changed = 0, sst;
     float old = *v;
     char s[64];
     if (lw) lw += GY__S.gap;
     GY__NAT(lw + gy__px(8.0f), lw + gy__maxi(gy__px(4.0f), 2 * GY__S.button_w + gy__px(1.0f)));
-    gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__STX(GY_CTL_DEFAULT, gy__c.disabled ? GY_STATE_OFF : GY_STATE_NORMAL, gy__c.disabled ? GY__T.text_off : GY__T.text));
     r.x += lw; r.w -= lw;
     bl = r; bl.w = GY__S.button_w; br = r; br.x = r.x + r.w - GY__S.button_w; br.w = GY__S.button_w;
     mid = r; mid.x += GY__S.button_w; mid.w -= 2 * GY__S.button_w;
+    GY__SK(GY_CTL_FIELD);
     {   int press = gy__kfocus(id, r), k = gy__kfocus_step(id);
         *v += (float)k * step;
         if (press && !st->i0) {                /* Enter or Space: type the value */
@@ -4393,11 +4958,12 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
         if ((hot || hl || hr2) && gy__c.wheel != 0 && !gy__c.disabled && gy__wheel_ok(id)) { *v += step * gy__c.wheel; gy__c.wheel = 0; }
         if (is_int) *v = (float)(int)(*v + (*v >= 0 ? 0.5f : -0.5f));
         *v = gy__clampf(*v, lo, hi);
-        gy__box(r, hot || held ? GY__T.field_hot : GY__T.field, hot || hl || hr2 ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        sst = gy__c.disabled ? GY_STATE_OFF : held || dl || dr ? GY_STATE_DOWN : hot || hl || hr2 ? GY_STATE_HOT : GY_STATE_NORMAL;
+        gy__box(r, GY__SF(GY_CTL_FIELD, sst, hot || held ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, hot || hl || hr2 ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
         gy__draw_icon(GY__I_MINUS, bl.x + (GY__S.button_w - GY__S.check) / 2, bl.y + (bl.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : hl ? GY__T.accent_hot : GY__T.text_dim);
         gy__draw_icon(GY__I_PLUS, br.x + (GY__S.button_w - GY__S.check) / 2, br.y + (br.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : hr2 ? GY__T.accent_hot : GY__T.text_dim);
         if (is_int) gy__fmt(s, sizeof s, "%d", (int)*v); else gy__fmt(s, sizeof s, "%.2f", (double)*v);
-        gy__draw_text_n(mid.x + (mid.w - gy__text_w(s, NULL)) / 2, gy__text_y(mid), s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(mid.x + (mid.w - gy__text_w(s, NULL)) / 2, gy__text_y(mid), s, NULL, GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text));
     }
     changed = *v != old;
     return changed;
@@ -4642,14 +5208,17 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
     if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
     if (!(flags & (GY__FIELD_NUMBOX | GY__FIELD_INNER))) {   /* a number box's typing field walks as the number box (W4: a picker's as the picker) */
         if (GY__IN_TOP_MODAL && gy__c.kfocus == id && gy__c.kvis) gy__c.focus = id;   /* W5 core: the key focus takes the keys back */
+        GY__SK(GY_CTL_FIELD);
         (void)gy__kfocus(id, r);
         if (gy__c.ktabbed == id) { gy__c.focus = id; st->i0 = len; st->i1 = 0; }   /* a Tab here: the keys, all selected */
     }
     if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_IBEAM);
     focused = gy__c.focus == id;
     st->i0 = gy__clampi(st->i0, 0, len); st->i1 = gy__clampi(st->i1, 0, len);
-    tr = r; tr.x += GY__S.inset; tr.w -= 2 * GY__S.inset;
-    if (search) { tr.x += GY__S.check + GY__S.radius; tr.w -= GY__S.check + GY__S.radius + r.h - GY__S.inset; }
+    {   int pad = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset);
+        tr = r; tr.x += pad; tr.w -= 2 * pad;
+        if (search) { tr.x += GY__S.check + GY__S.radius; tr.w -= GY__S.check + GY__S.radius + r.h - pad; }
+    }
     if (pw) dt = gy__dots(buf);
     x0 = tr.x - (int)st->f0;
     if (menu && gy__c.pressed[1] && !gy__c.disabled && gy__mouse_in(r)) {   /* a right-click: the keys, the caret there */
@@ -4700,8 +5269,11 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
         int cx = ime ? gy__text_w(dt, dt + da) + gy__text_w(gy__c.ime, gy__c.ime + gy__c.ime_cur) : gy__text_w(dt, dt + gy__dp(buf, st->i0, pw));
         if (cx - st->f0 > tr.w) st->f0 = (float)(cx - tr.w);
         if (cx - st->f0 < 0) st->f0 = (float)cx;
+        int sst = gy__c.disabled ? GY_STATE_OFF : focused ? GY_STATE_FOCUS : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;
+        gy_color tc = GY__STX(GY_CTL_FIELD, sst, GY__T.text);   /* S1: the text while it is not disabled */
         x0 = tr.x - (int)st->f0;
-        gy__box(r, ro ? GY__T.panel : focused || hot ? GY__T.field_hot : GY__T.field, focused ? GY__T.accent : hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        gy__box(r, ro ? GY__T.panel : GY__SF(GY_CTL_FIELD, sst, focused || hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, focused ? GY__T.accent : hot ? GY__T.accent : GY__T.border),
+                (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
         if (search) {
             gy__draw_icon(GY__I_SEARCH, r.x + GY__S.inset, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
             if (buf[0]) gy__draw_icon(GY__I_CLOSE, clr.x + (clr.w - GY__S.check) / 2, clr.y + (clr.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : ch ? GY__T.accent_hot : GY__T.text_dim);
@@ -4712,21 +5284,21 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
             GY__L.clip = clip;
             if (ime) {
                 int ax = x0 + gy__text_w(buf, buf + a), cw = gy__text_w(gy__c.ime, NULL);
-                gy__draw_text_n(x0, ty, buf, buf + a, GY__T.text);
-                gy__draw_text_n(ax, ty, gy__c.ime, NULL, GY__T.text);
-                gy__rectf((gy__ir){ ax, ty + gy__lineh() - GY__S.line, cw, GY__S.line }, GY__T.text, 0);   /* underlined */
-                gy__draw_text_n(ax + cw, ty, buf + b, NULL, GY__T.text);
+                gy__draw_text_n(x0, ty, buf, buf + a, tc);
+                gy__draw_text_n(ax, ty, gy__c.ime, NULL, tc);
+                gy__rectf((gy__ir){ ax, ty + gy__lineh() - GY__S.line, cw, GY__S.line }, tc, 0);   /* underlined */
+                gy__draw_text_n(ax + cw, ty, buf + b, NULL, tc);
             } else {
                 if (focused && a != b) gy__rectf((gy__ir){ x0 + gy__text_w(dt, dt + da), ty, gy__text_w(dt + da, dt + db), gy__lineh() }, GY__T.select, 0);
                 if (!buf[0] && hint && hint[0]) gy__draw_text_n(x0, ty, hint, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
-                gy__draw_text_n(x0, ty, dt, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+                gy__draw_text_n(x0, ty, dt, NULL, gy__c.disabled ? GY__STX(GY_CTL_FIELD, sst, GY__T.text_off) : tc);
             }
             if (focused) {                     /* where the IME puts its windows */
                 gy__c.ime_x = x0 + cx; gy__c.ime_y = ty; gy__c.ime_h = gy__lineh();
             }
             if (focused && !ro) {              /* the caret blinks: on 530 ms, off 530 ms */
                 unsigned t = gy__c.now - (unsigned)st->i2;
-                if ((t / 530) % 2 == 0) gy__rectf((gy__ir){ x0 + cx, ty, GY__S.line, gy__lineh() }, GY__T.text, 0);
+                if ((t / 530) % 2 == 0) gy__rectf((gy__ir){ x0 + cx, ty, GY__S.line, gy__lineh() }, tc, 0);
                 gy_animate((int)(530 - t % 530));
             }
             GY__L.clip = saved;
@@ -4754,7 +5326,7 @@ GY__SMALL int gy_field(const char *label, char *buf, int cap, int flags, const c
     int lw = gy__text_w(label, end);
     GY__NAT((lw ? lw + GY__S.gap : 0) + gy__px(8.0f), (lw ? lw + GY__S.gap : 0) + gy__px(4.0f));
     if (lw) {
-        gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__SLABEL);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
     {   int o = gy__field_core(gy__id(label), r, buf, cap, flags & 63, hint);
@@ -4766,7 +5338,7 @@ void gy_unfocus(void) { gy__c.focus = 0; gy__ask(1); }
 
 /* --- tooltips ----------------------------------------------------------------------------------------- */
 GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
-    int w, h, x, y, pad = GY__S.inset;
+    int w, h, x, y, pad = gy__sz(GY_CTL_TIP, GY_PROP_PAD, GY__S.inset);
     if (gy__c.tip_id != id) { gy__c.tip_id = id; gy__c.tip_since = gy__c.now; }
     gy__c.tip_shown = 1;
     if (gy__c.now - gy__c.tip_since < 500) { gy_animate((int)(500 - (gy__c.now - gy__c.tip_since))); return; }
@@ -4776,9 +5348,9 @@ GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
     {
         int saved_layer = gy__c.layer, saved_clip = GY__L.clip;
         gy__c.layer = GY__LAY_TIP; GY__L.clip = 0;
-        gy__box((gy__ir){ x + 2 * GY__S.line, y + 3 * GY__S.line, w, h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
-        gy__box((gy__ir){ x, y, w, h }, GY__T.tip, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-        gy__textxy(x + pad, y + pad, text, GY__T.text);
+        gy__box((gy__ir){ x + 2 * GY__S.line, y + 3 * GY__S.line, w, h }, GY__T.shadow, 0, (float)GY__SRAD(GY_CTL_TIP), 0);
+        gy__box((gy__ir){ x, y, w, h }, GY__SF(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.tip), GY__SB(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TIP), (float)GY__SLINE(GY_CTL_TIP));
+        gy__textxy(x + pad, y + pad, text, GY__STX(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.text));
         gy__c.layer = saved_layer; GY__L.clip = saved_clip;
     }
 }
@@ -4826,19 +5398,19 @@ static int gy__pk_keys(void) { return gy__c.pk.id && gy__c.popup_id == gy__c.pk.
    is drawn with clip 0, as a tip's (a submenu, or a drop-down of a bar inside a tile, must not lose it to the caller's clip) */
 static gy__lay *gy__popup_lay_at(gy__ir r, int layer, int menu) {
     gy__lay *l;
-    int from = gy__c.layer;
+    int from = gy__c.layer, pc = menu ? GY_CTL_MENU : GY_CTL_TIP;   /* S1: a menu's or a popup's style */
     gy__c.layer = layer;
     gy__block_own(r, GY__OWN_MENU(layer - GY__LAY_POP));
     if (menu) {
         int saved_clip = GY__L.clip;
         GY__L.clip = 0;
-        gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+        gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__SRAD(pc), 0);
         GY__L.clip = saved_clip;
-    } else gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+    } else gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, GY__T.shadow, 0, (float)GY__SRAD(pc), 0);
     l = gy__lay_push(GY__L_POPUP, (gy__ir){ r.x + GY__S.radius, r.y + GY__S.radius, r.w - 2 * GY__S.radius, r.h - 2 * GY__S.radius }, 0);
     l->clip = gy__clip_push(r);
     l->prev_layer = from;                      /* P1: popup_lay_end goes back to it */
-    gy__box(r, GY__T.tip, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    gy__box(r, GY__SF(pc, GY_STATE_NORMAL, GY__T.tip), GY__SB(pc, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(pc), (float)GY__SLINE(pc));
     gy__c.popup_used = 1;
     return l;
 }
@@ -4855,9 +5427,11 @@ static void gy__popup_lay_end(void) {
 static int gy__more_button(uint32_t id, gy__ir r, int open) {
     int hot, held, hit = gy__button_logic(id, r, &hot, &held), k;
     float h = (float)r.h / 3, half = h / 2, cx = (float)r.x + (float)r.w / 2, cy = (float)r.y + (float)r.h / 2;
-    gy_color col = hot ? GY__T.text : GY__T.text_dim;
+    int st = GY__SST(hot, held);
+    gy_color col = GY__STX(GY_CTL_BUTTON, st, hot ? GY__T.text : GY__T.text_dim);
+    GY__SK(GY_CTL_BUTTON);
     hit |= gy__kfocus(id, r);
-    gy__box(r, hot ? GY__T.button_hot : GY__T.button, open ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    gy__box(r, GY__SF(GY_CTL_BUTTON, st, hot ? GY__T.button_hot : GY__T.button), GY__SB(GY_CTL_BUTTON, open ? GY_STATE_DOWN : st, open ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_BUTTON), (float)GY__SLINE(GY_CTL_BUTTON));
     for (k = 0; k < 2; k++) {
         float x0 = cx - half + (float)k * half;
         gy__line(x0, cy - half, x0 + half, cy, (float)GY__S.line, col);
@@ -4870,7 +5444,7 @@ int gy_combo(const char *label, int *sel, const char *items) {
     gy__ir r = gy__next(), list;
     uint32_t id = gy__id(label);
     const char *end = gy__label_end(label), *it;
-    int hot, held, n = 0, i, changed = 0, lw = gy__text_w(label, end), rowh = gy__rowh(&GY__L), nofold = gy__in_fold_cell();
+    int hot, held, st, n = 0, i, changed = 0, lw = gy__text_w(label, end), rowh = gy__rowh(&GY__L), nofold = gy__in_fold_cell();
     for (it = items; *it; it += gy__strlen(it) + 1) n++;
     if (gy__c.ir_nat_ok) {                     /* P1: its longest item, worked out only in a cell that may report */
         int lg = lw ? lw + GY__S.gap : 0, wmax = 0;
@@ -4878,18 +5452,20 @@ int gy_combo(const char *label, int *sel, const char *items) {
         gy__nat(lg + GY__S.gap + wmax + GY__S.gap + GY__S.check + GY__S.radius, lg + GY__S.gap + wmax + GY__S.gap + GY__S.check + GY__S.radius);
     }
     if (lw) {
-        gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__SLABEL);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
+    GY__SK(GY_CTL_COMBO);
     if (gy__button_logic(id, r, &hot, &held) | gy__kfocus(id, r)) {
         if (gy__c.popup_id == id) gy__c.popup_id = 0;
         else if (nofold) gy__fold_refuse(label);
         else { gy__c.popup_id = id; gy__c.popup_kind = GY__POP_COMBO; }
     }
     if (nofold && gy__c.popup_id == id) gy__c.popup_id = 0;
-    gy__box(r, hot ? GY__T.button_hot : GY__T.button, hot || gy__c.popup_id == id ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    st = gy__c.disabled ? GY_STATE_OFF : gy__c.popup_id == id ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: open is down */
+    gy__box(r, GY__SF(GY_CTL_COMBO, st, hot ? GY__T.button_hot : GY__T.button), GY__SB(GY_CTL_COMBO, st, hot || gy__c.popup_id == id ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_COMBO), (float)GY__SLINE(GY_CTL_COMBO));
     for (it = items, i = 0; *it && i < *sel; it += gy__strlen(it) + 1) i++;
-    if (*it) gy__draw_text_n(r.x + GY__S.gap, gy__text_y(r), it, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    if (*it) gy__draw_text_n(gy__salign(GY_CTL_COMBO, (gy__ir){ r.x, r.y, r.w - GY__S.check - GY__S.radius, r.h }, gy__text_w(it, NULL), gy__sz(GY_CTL_COMBO, GY_PROP_PAD, GY__S.gap), 0), gy__text_y(r), it, NULL, GY__STX(GY_CTL_COMBO, st, gy__c.disabled ? GY__T.text_off : GY__T.text));
     gy__draw_icon(GY__I_DOWN, r.x + r.w - GY__S.check - GY__S.radius, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
     if (gy__c.popup_id == id) {                /* the open list, on the popup layer */
         int saved_row = GY__L.row_h;
@@ -5293,20 +5869,20 @@ GY__SMALL static int gy__ovl_card(int o, gy__ir r, gy_color tcol, int closable) 
     if (GY__T.shadow && !gy__c.high_contrast) {   /* the shadow falls outside the card: on clip 0 */
         int keep = GY__L.clip;
         GY__L.clip = 0;
-        gy__box((gy__ir){ r.x + 2 * ln, r.y + 3 * ln, r.w, r.h }, GY__T.shadow, 0, (float)GY__S.radius, 0);
+        gy__box((gy__ir){ r.x + 2 * ln, r.y + 3 * ln, r.w, r.h }, GY__T.shadow, 0, (float)GY__SRAD(GY_CTL_TILE), 0);
         GY__L.clip = keep;
     }
-    gy__box(r, GY__T.panel, foc ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)(foc ? 2 * ln : ln));
-    gy__box((gy__ir){ r.x + 2 * ln, r.y + 2 * ln, r.w - 4 * ln, t - 2 * ln }, GY__T.card, 0, (float)gy__maxi(0, GY__S.radius - ln), 0);
+    gy__box(r, GY__T.panel, foc ? GY__SB(GY_CTL_TILE, GY_STATE_FOCUS, GY__T.accent) : GY__SB(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TILE), (float)(foc ? 2 * ln : ln));
+    gy__box((gy__ir){ r.x + 2 * ln, r.y + 2 * ln, r.w - 4 * ln, t - 2 * ln }, GY__SF(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.card), 0, (float)gy__maxi(0, GY__SRAD(GY_CTL_TILE) - ln), 0);
     room = r.w - 2 * GY__S.pad - cw - (v->lock ? gy__text_w(lockch, NULL) + GY__S.gap : 0);
-    tw = gy__label_cut(x, gy__text_y(tr), gy__maxi(0, room), v->title, NULL, tcol, tr, v->id);
+    tw = gy__label_cut(x, gy__text_y(tr), gy__maxi(0, room), v->title, NULL, GY__STX(GY_CTL_TILE, GY_STATE_NORMAL, tcol), tr, v->id);
     if (v->lock) gy__draw_text_n(x + tw + GY__S.gap, gy__text_y(tr), lockch, NULL, GY__T.text_dim);
     if (closable) {
         int hot, held;
         gy__ir cb = { r.x + r.w - t, r.y, t, t };
         hit = gy__button_logic(gy__id3(GY__K_WCLOSE, o, 0), cb, &hot, &held);
         (void)held;
-        gy__draw_icon(GY__I_CLOSE, cb.x + (cb.w - GY__S.check) / 2, cb.y + (cb.h - GY__S.check) / 2, GY__S.check, hot ? GY__T.text : GY__T.text_dim);
+        gy__draw_icon(GY__I_CLOSE, cb.x + (cb.w - GY__S.check) / 2, cb.y + (cb.h - GY__S.check) / 2, GY__S.check, hot ? GY__STX(GY_CTL_TILE, GY_STATE_HOT, GY__T.text) : GY__T.text_dim);
     }
     return hit;
 }
@@ -5730,28 +6306,32 @@ GY__SMALL static void gy__label_tip(uint32_t id, gy__ir r, const char *label) {
 }
 
 /* a button's box in the theme's look: down (latched or held), hot, at rest */
-GY__SMALL static void gy__button_box(gy__ir r, int hot, int held, int on) {
-    gy_color bg = gy__c.disabled ? GY__T.button : on ? (hot ? GY__T.accent_hot : GY__T.accent) : held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button;
-    gy__box(r, bg, hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+GY__SMALL static void gy__button_box(int ctl, gy__ir r, int hot, int held, int on) {   /* S1: ctl's style */
+    int st = GY__SST(hot, held);
+    gy_color bg = gy__c.disabled ? GY__SF(ctl, st, GY__T.button) : on ? gy__sc(ctl, GY_PROP_ON, hot ? GY__T.accent_hot : GY__T.accent)
+                : GY__SF(ctl, st, held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button);
+    gy__box(r, bg, on && !gy__c.disabled ? GY__SB(ctl, GY_STATE_DOWN, hot ? GY__T.accent : GY__T.border) : GY__SB(ctl, st, hot ? GY__T.accent : GY__T.border),
+            (float)GY__SRAD(ctl), (float)GY__SLINE(ctl));
 }
 
 GY__SMALL int gy_switch(const char *label, int *on) {
     gy__ir r = gy__next(), tr, kn;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, c = GY__S.check, k = GY__S.check - 4 * GY__S.line;
+    int hot, held, clicked, c = GY__S.check, k = GY__S.check - 4 * GY__S.line, st;
     GY__NAT(2 * c + GY__S.gap + gy__text_w(label, end), 2 * c + GY__S.gap + gy__text_w(label, end));
     clicked = gy__button_logic(id, r, &hot, &held);
-    (void)held;
+    GY__SK(GY_CTL_TOGGLE);
     if (gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
     if (clicked) { *on = !*on; gy__c.fold_hit |= gy__c.fold_in; }
     tr.x = r.x; tr.y = r.y + (r.h - c) / 2; tr.w = 2 * c; tr.h = c;
-    if (*on) gy__box(tr, gy__c.disabled ? GY__T.button : hot ? GY__T.accent_hot : GY__T.accent, 0, (float)c / 2, 0);
-    else gy__box(tr, hot ? GY__T.field_hot : GY__T.field, hot ? GY__T.accent : GY__T.border, (float)c / 2, (float)GY__S.line);
+    if (*on) gy__box(tr, gy__c.disabled ? GY__SF(GY_CTL_TOGGLE, st, GY__T.button) : gy__sc(GY_CTL_TOGGLE, GY_PROP_ON, hot ? GY__T.accent_hot : GY__T.accent), 0, gy__srf(GY_CTL_TOGGLE, (float)c / 2), 0);
+    else gy__box(tr, GY__SF(GY_CTL_TOGGLE, st, hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_TOGGLE, st, hot ? GY__T.accent : GY__T.border), gy__srf(GY_CTL_TOGGLE, (float)c / 2), (float)GY__SLINE(GY_CTL_TOGGLE));
     kn.w = kn.h = k; kn.y = tr.y + 2 * GY__S.line;
     kn.x = *on ? tr.x + tr.w - k - 2 * GY__S.line : tr.x + 2 * GY__S.line;
-    gy__rectf(kn, gy__c.disabled ? GY__T.text_off : *on ? GY__T.accent_text : GY__T.text, (float)k / 2);
-    gy__label_cut(r.x + 2 * c + GY__S.gap, gy__text_y(r), r.w - 2 * c - GY__S.gap, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    gy__rectf(kn, gy__c.disabled ? GY__T.text_off : *on ? GY__STX(GY_CTL_TOGGLE, GY_STATE_DOWN, GY__T.accent_text) : GY__STX(GY_CTL_TOGGLE, st, GY__T.text), gy__srf(GY_CTL_TOGGLE, (float)k / 2));
+    gy__label_cut(r.x + 2 * c + GY__S.gap, gy__text_y(r), r.w - 2 * c - GY__S.gap, label, end, GY__SLABEL, r, id);
     GY__W3REC();
     return clicked;
 }
@@ -5760,18 +6340,21 @@ GY__SMALL int gy_check3(const char *label, int *state) {
     gy__ir r = gy__next(), box;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, size = GY__S.check;
+    int hot, held, clicked, size = GY__S.check, st;
+    float rad;
     GY__NAT(GY__S.check + GY__S.gap + gy__text_w(label, end), GY__S.check + GY__S.gap + gy__text_w(label, end));
     clicked = gy__button_logic(id, r, &hot, &held);
-    (void)held;
+    GY__SK(GY_CTL_CHECK);
     if (gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
     if (clicked) { *state = *state == GY_CHECK_ON ? GY_CHECK_OFF : GY_CHECK_ON; gy__c.fold_hit |= gy__c.fold_in; }
     box.x = r.x; box.y = r.y + (r.h - size) / 2; box.w = box.h = size;
+    rad = gy__srf(GY_CTL_CHECK, (float)(GY__S.check * 3) / 16.0f);
     if (*state == GY_CHECK_ON || *state == GY_CHECK_MIXED) {
-        gy__box(box, gy__c.disabled ? GY__T.button : hot ? GY__T.accent_hot : GY__T.accent, 0, (float)(GY__S.check * 3) / 16.0f, 0);
+        gy__box(box, gy__c.disabled ? GY__SF(GY_CTL_CHECK, st, GY__T.button) : gy__sc(GY_CTL_CHECK, GY_PROP_ON, hot ? GY__T.accent_hot : GY__T.accent), 0, rad, 0);
         gy__draw_icon(*state == GY_CHECK_ON ? GY__I_CHECK : GY__I_MINUS, box.x, box.y, size, gy__c.disabled ? GY__T.text_off : GY__T.accent_text);
-    } else gy__box(box, hot ? GY__T.field_hot : GY__T.field, hot ? GY__T.accent : GY__T.border, (float)(GY__S.check * 3) / 16.0f, (float)GY__S.line);
-    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    } else gy__box(box, GY__SF(GY_CTL_CHECK, st, hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_CHECK, st, hot ? GY__T.accent : GY__T.border), rad, (float)GY__SLINE(GY_CTL_CHECK));
+    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, GY__STX(GY_CTL_CHECK, st, gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
     GY__W3REC();
     return clicked;
 }
@@ -5781,19 +6364,20 @@ GY__SMALL static int gy__radio_one(const char *label, int chosen, int stop, uint
     gy__ir r = gy__next(), box, dot;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, size = GY__S.check;
+    int hot, held, clicked, size = GY__S.check, st;
     GY__NAT(GY__S.check + GY__S.gap + gy__text_w(label, end), GY__S.check + GY__S.gap + gy__text_w(label, end));
     clicked = gy__button_logic(id, r, &hot, &held);
-    (void)held;
+    GY__SK(GY_CTL_CHECK);
     if (stop && gy__kfocus(id, r)) clicked = 1;
+    st = GY__SST(hot, held);
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
     box.x = r.x; box.y = r.y + (r.h - size) / 2; box.w = box.h = size;
-    gy__box(box, hot ? GY__T.field_hot : GY__T.field, hot ? GY__T.accent : GY__T.border, (float)size / 2, (float)GY__S.line);
+    gy__box(box, GY__SF(GY_CTL_CHECK, st, hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_CHECK, st, hot ? GY__T.accent : GY__T.border), (float)size / 2, (float)GY__SLINE(GY_CTL_CHECK));
     if (chosen) {
         dot.w = dot.h = size / 2; dot.x = box.x + (size - dot.w) / 2; dot.y = box.y + (size - dot.h) / 2;
-        gy__rectf(dot, gy__c.disabled ? GY__T.text_off : GY__T.accent, (float)dot.w / 2);
+        gy__rectf(dot, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_CHECK, GY_PROP_ON, GY__T.accent), (float)dot.w / 2);
     }
-    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    gy__label_cut(r.x + size + GY__S.gap, gy__text_y(r), r.w - size - GY__S.gap, label, end, GY__STX(GY_CTL_CHECK, st, gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
     GY__W3REC();
     *idp = id;
     return clicked;
@@ -5828,14 +6412,17 @@ GY__SMALL int gy_button_toggle(const char *label, int *on) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);
+    int hot, held, clicked, tw = gy__text_w(label, end), pad, room, st;
     GY__NAT(tw + 2 * GY__S.gap, tw + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_TOGGLE);
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) { *on = !*on; gy__c.fold_hit |= gy__c.fold_in; }
-    gy__button_box(r, hot, held, *on);
-    gy__label_cut(tw <= room ? r.x + (r.w - tw) / 2 : r.x + GY__S.gap, gy__text_y(r), tw <= room ? tw : room, label, end,
-                  gy__c.disabled ? GY__T.text_off : *on ? GY__T.accent_text : GY__T.text, r, id);
+    gy__button_box(GY_CTL_TOGGLE, r, hot, held, *on);
+    pad = gy__sz(GY_CTL_TOGGLE, GY_PROP_PAD, GY__S.gap); room = r.w - 2 * pad;
+    st = gy__c.disabled ? GY_STATE_OFF : *on ? GY_STATE_DOWN : GY__SST(hot, held);   /* S1: a chosen one takes the down text */
+    gy__label_cut(gy__salign(GY_CTL_TOGGLE, r, tw, pad, 1), gy__text_y(r), tw <= room ? tw : room, label, end,
+                  GY__STX(GY_CTL_TOGGLE, st, gy__c.disabled ? GY__T.text_off : *on ? GY__T.accent_text : GY__T.text), r, id);
     GY__W3REC();
     return clicked;
 }
@@ -5847,10 +6434,11 @@ GY__SMALL int gy_button_icon(const char *label, int icon) {
     GY__NAT(GY__S.row_h, GY__S.row_h);
     r.w = gy__mini(r.w, GY__S.row_h); r.y += (r.h - GY__S.row_h) / 2; r.h = GY__S.row_h;
     clicked = gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
-    gy__button_box(r, hot, held, 0);
-    gy__draw_icon(gy__clampi(icon, 0, GY_ICON_COUNT - 1), r.x + (r.w - c) / 2, r.y + (r.h - c) / 2, c, gy__c.disabled ? GY__T.text_off : hot ? GY__T.text : GY__T.text_dim);
+    gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
+    gy__draw_icon(gy__clampi(icon, 0, GY_ICON_COUNT - 1), r.x + (r.w - c) / 2, r.y + (r.h - c) / 2, c, GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : hot ? GY__T.text : GY__T.text_dim));
     gy__c.last = r;
     gy__label_tip(id, r, label);
     GY__W3REC();
@@ -5867,9 +6455,10 @@ GY__SMALL int gy_button_image(const char *label, int img, float w, float h) {
     if (b.h > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, b.h - gy__rowh(l));   /* the row grows to the picture */
     else { b.y += (gy__rowh(l) - b.h) / 2; }
     clicked = gy__button_logic(id, b, &hot, &held);
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, b)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
-    gy__button_box(b, hot, held, 0);
+    gy__button_box(GY_CTL_BUTTON, b, hot, held, 0);
     ir.x = b.x + (b.w - iw) / 2; ir.y = b.y + GY__S.gap; ir.w = iw; ir.h = ih;
     gy__imagexy(img, ir, 0);
     gy__c.last = b;
@@ -5886,14 +6475,14 @@ GY__SMALL int gy_link(const char *label) {
     GY__NAT(tw, tw);
     r.w = gy__mini(r.w, tw);
     clicked = gy__button_logic(id, r, &hot, &held);
-    (void)held;
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
     if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_HAND);
     ty = gy__text_y(r);
-    gy__label_cut(r.x, ty, r.w, label, end, gy__c.disabled ? GY__T.text_off : GY__T.accent, r, id);
+    gy__label_cut(r.x, ty, r.w, label, end, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_BUTTON, GY_PROP_ON, GY__T.accent), r, id);   /* S1: a link is button.on */
     if ((hot || (gy__c.kfocus == id && gy__c.kvis)) && !gy__c.disabled)
-        gy__rectf((gy__ir){ r.x, ty + gy__c.fonts[gy__c.font].ascent + GY__S.line, r.w, GY__S.line }, GY__T.accent, 0);
+        gy__rectf((gy__ir){ r.x, ty + gy__c.fonts[gy__c.font].ascent + GY__S.line, r.w, GY__S.line }, gy__sc(GY_CTL_BUTTON, GY_PROP_ON, GY__T.accent), 0);
     gy__c.last = r;
     GY__W3REC();
     return clicked;
@@ -5930,13 +6519,14 @@ GY__SMALL int gy_button_repeat(const char *label) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, fires, room = r.w - 2 * GY__S.gap, tw = gy__text_w(label, end);
+    int hot, held, fires, room = r.w - 2 * gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap), tw = gy__text_w(label, end);
     GY__NAT(tw + 2 * GY__S.gap, tw + 2 * GY__S.gap);
     fires = gy__repeat(id, r, &hot, &held);
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, r)) fires++;
-    gy__button_box(r, hot, held, 0);
-    gy__label_cut(tw <= room ? r.x + (r.w - tw) / 2 : r.x + GY__S.gap, gy__text_y(r), tw <= room ? tw : room, label, end,
-                  gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
+    gy__label_cut(gy__salign(GY_CTL_BUTTON, r, tw, gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap), 1), gy__text_y(r), tw <= room ? tw : room, label, end,
+                  GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
     GY__W3REC();
     return fires;
 }
@@ -5957,7 +6547,7 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
         gy__nat(lg + wmax + 2 * GY__S.gap + GY__S.button_w, lg + wmax + 2 * GY__S.gap + GY__S.button_w);
     }
     if (lw) {
-        gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__SLABEL);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
     mr = r; mr.w = r.w - GY__S.button_w; ar = r; ar.x = r.x + mr.w; ar.w = GY__S.button_w;
@@ -5968,6 +6558,7 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
         if (gy__take_key(GY_KEY_ENTER, 0)) { if (n) { *choice = gy__clampi(st->i1, 0, n - 1); ret = 1; } gy__c.popup_id = 0; }
         else if (gy__take_key(GY_KEY_ESC, 0)) gy__c.popup_id = 0;
     }
+    GY__SK(GY_CTL_BUTTON);
     if (gy__button_logic(id, mr, &hot, &held) | gy__kfocus(id, r)) { ret = 1; if (gy__c.popup_id == aid) gy__c.popup_id = 0; }
     if (gy__button_logic(aid, ar, &ahot, &aheld)) {
         if (gy__c.popup_id == aid) gy__c.popup_id = 0;
@@ -5977,12 +6568,12 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
     if (gy__c.popup_id != aid && id == gy__c.kfocus && gy__c.kvis && !gy__c.focus && !gy__c.disabled && !gy__c.fold_hide && n
         && !gy__in_fold_cell() && gy__take_key(GY_KEY_DOWN, 0)) { gy__c.popup_id = aid; gy__c.popup_kind = GY__POP_COMBO; st->i1 = *choice; }
     if (gy__in_fold_cell() && gy__c.popup_id == aid) gy__c.popup_id = 0;
-    gy__button_box(mr, hot, held, 0);
-    gy__button_box(ar, ahot, aheld, gy__c.popup_id == aid);
+    gy__button_box(GY_CTL_BUTTON, mr, hot, held, 0);
+    gy__button_box(GY_CTL_BUTTON, ar, ahot, aheld, gy__c.popup_id == aid);
     for (it = items, i = 0; *it && i < *choice; it += gy__strlen(it) + 1) i++;
     if (*it) {
-        int tw = gy__text_w(it, NULL), room = mr.w - 2 * GY__S.gap;
-        gy__label_cut(tw <= room ? mr.x + (mr.w - tw) / 2 : mr.x + GY__S.gap, gy__text_y(mr), room, it, it + gy__strlen(it), gy__c.disabled ? GY__T.text_off : GY__T.text, mr, id);
+        int tw = gy__text_w(it, NULL), room = mr.w - 2 * gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap);
+        gy__label_cut(gy__salign(GY_CTL_BUTTON, mr, tw, gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap), 1), gy__text_y(mr), room, it, it + gy__strlen(it), GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text), mr, id);
     }
     gy__draw_icon(GY__I_DOWN, ar.x + (ar.w - GY__S.check) / 2, ar.y + (ar.h - GY__S.check) / 2, GY__S.check,
                   gy__c.disabled ? GY__T.text_off : gy__c.popup_id == aid ? GY__T.accent_text : GY__T.text_dim);
@@ -6002,7 +6593,7 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
                 st->f0 = (float)mx; st->f1 = (float)my;
             }
             gy_id_pop();
-            if (i == st->i1) gy__rectf(rr, GY__T.select, (float)GY__S.radius);
+            if (i == st->i1) gy__rectf(rr, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), (float)GY__S.radius);
             gy__draw_text_n(rr.x + GY__S.gap, gy__text_y(rr), it, NULL, GY__T.text);
         }
         gy__popup_lay_end();
@@ -6039,6 +6630,7 @@ GY__SMALL int gy_vslider(const char *label, float *v, float lo, float hi, float 
     cell = r; cell.h = total;
     knob = tr; knob.x = tr.x - (GY__S.knob - GY__S.track) / 2; knob.w = GY__S.knob;   /* the hit area: the track's column, knob wide */
     (void)gy__button_logic(id, knob, &hot, &held);
+    GY__SK(GY_CTL_SLIDER);
     (void)gy__kfocus(id, knob);
     k = gy__kfocus_step2(id, &page, &ek);
     gy__vstep(v, k, page, ek, lo, hi, step);
@@ -6051,12 +6643,13 @@ GY__SMALL int gy_vslider(const char *label, float *v, float lo, float hi, float 
     t = hi > lo ? (*v - lo) / (hi - lo) : 0;
     gy__rectf(tr, GY__T.field, (float)GY__S.track / 2);
     fill = tr; fill.h = (int)((float)tr.h * t); fill.y = tr.y + tr.h - fill.h;
-    if (fill.h > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : GY__T.accent, (float)GY__S.track / 2);
+    if (fill.h > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_SLIDER, GY_PROP_ON, GY__T.accent), (float)GY__S.track / 2);
     knob.w = knob.h = GY__S.knob; knob.x = tr.x - (GY__S.knob - GY__S.track) / 2; knob.y = tr.y + (int)((float)(tr.h - GY__S.knob) * (1 - t));
-    gy__box(knob, gy__c.disabled ? GY__T.button : hot || held ? GY__T.accent_hot : GY__T.text, GY__T.border, (float)GY__S.knob / 2, (float)GY__S.line);
-    gy__draw_text_n(r.x + (r.w - lw) / 2, r.y, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
+    gy__box(knob, GY__SF(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.button : hot || held ? GY__T.accent_hot : GY__T.text), GY__SB(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), GY__T.border),
+            gy__srf(GY_CTL_SLIDER, (float)GY__S.knob / 2), (float)GY__SLINE(GY_CTL_SLIDER));
+    gy__draw_text_n(r.x + (r.w - lw) / 2, r.y, label, end, GY__STX(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.text_off : GY__T.text_dim));
     tw = gy__text_w(s, NULL);
-    gy__draw_text_n(r.x + (r.w - tw) / 2, tr.y + tr.h + GY__S.gap, s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__draw_text_n(r.x + (r.w - tw) / 2, tr.y + tr.h + GY__S.gap, s, NULL, GY__STX(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.text_off : GY__T.text));
     gy__c.last = cell; gy__c.last_id = id;
     GY__W3REC();
     return *v != old;
@@ -6080,7 +6673,9 @@ GY__SMALL int gy_range(const char *label, float *a, float *b, float lo, float hi
     ka.w = ka.h = kb.w = kb.h = GY__S.knob; ka.y = kb.y = tr.y - (GY__S.knob - GY__S.track) / 2;
     ka.x = tr.x + (int)((float)travel * ta); kb.x = tr.x + (int)((float)travel * tb);
     (void)gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_SLIDER);
     (void)gy__kfocus(ida, ka);
+    GY__SK(GY_CTL_SLIDER);
     (void)gy__kfocus(idb, kb);
     if (held && gy__c.pressed[0]) {            /* the press: the nearer knob (a tie: b to the right, a to the left) */
         int mx = gy__mxr(), ca = ka.x + GY__S.knob / 2, cb = kb.x + GY__S.knob / 2, da = mx > ca ? mx - ca : ca - mx, db = mx > cb ? mx - cb : cb - mx;
@@ -6107,12 +6702,14 @@ GY__SMALL int gy_range(const char *label, float *a, float *b, float lo, float hi
     ka.x = tr.x + (int)((float)travel * ta); kb.x = tr.x + (int)((float)travel * tb);
     gy__rectf(tr, GY__T.field, (float)GY__S.track / 2);
     fill = tr; fill.x = ka.x + GY__S.knob / 2; fill.w = kb.x - ka.x;
-    if (fill.w > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : GY__T.accent, (float)GY__S.track / 2);
-    gy__box(ka, gy__c.disabled ? GY__T.button : held && st->i0 == 1 ? GY__T.accent_hot : GY__T.text, GY__T.border, (float)GY__S.knob / 2, (float)GY__S.line);
-    gy__box(kb, gy__c.disabled ? GY__T.button : held && st->i0 == 2 ? GY__T.accent_hot : GY__T.text, GY__T.border, (float)GY__S.knob / 2, (float)GY__S.line);
-    gy__draw_text_n(r.x, r.y + GY__S.line, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
+    if (fill.w > 0) gy__rectf(fill, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_SLIDER, GY_PROP_ON, GY__T.accent), (float)GY__S.track / 2);
+    {   int sa = gy__c.disabled ? GY_STATE_OFF : held && st->i0 == 1 ? GY_STATE_DOWN : GY_STATE_NORMAL, sb = gy__c.disabled ? GY_STATE_OFF : held && st->i0 == 2 ? GY_STATE_DOWN : GY_STATE_NORMAL;
+        gy__box(ka, GY__SF(GY_CTL_SLIDER, sa, gy__c.disabled ? GY__T.button : held && st->i0 == 1 ? GY__T.accent_hot : GY__T.text), GY__SB(GY_CTL_SLIDER, sa, GY__T.border), gy__srf(GY_CTL_SLIDER, (float)GY__S.knob / 2), (float)GY__SLINE(GY_CTL_SLIDER));
+        gy__box(kb, GY__SF(GY_CTL_SLIDER, sb, gy__c.disabled ? GY__T.button : held && st->i0 == 2 ? GY__T.accent_hot : GY__T.text), GY__SB(GY_CTL_SLIDER, sb, GY__T.border), gy__srf(GY_CTL_SLIDER, (float)GY__S.knob / 2), (float)GY__SLINE(GY_CTL_SLIDER));
+    }
+    gy__draw_text_n(r.x, r.y + GY__S.line, label, end, GY__STX(GY_CTL_SLIDER, gy__c.disabled ? GY_STATE_OFF : GY_STATE_NORMAL, gy__c.disabled ? GY__T.text_off : GY__T.text_dim));
     tw = gy__text_w(s, NULL);
-    gy__draw_text_n(r.x + r.w - tw, r.y + GY__S.line, s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__draw_text_n(r.x + r.w - tw, r.y + GY__S.line, s, NULL, GY__STX(GY_CTL_SLIDER, gy__c.disabled ? GY_STATE_OFF : GY_STATE_NORMAL, gy__c.disabled ? GY__T.text_off : GY__T.text));
     gy__c.last = r; gy__c.last_id = id;
     GY__W3REC();
     return *a != oa || *b != ob;
@@ -6168,6 +6765,7 @@ GY__SMALL int gy_knob(const char *label, float *v, float lo, float hi, float def
     kr.x = r.x + (r.w - d) / 2; kr.y = r.y + lh + GY__S.gap; kr.w = kr.h = d;
     cell = r; cell.h = total;
     (void)gy__button_logic(id, kr, &hot, &held);
+    GY__SK(GY_CTL_SLIDER);
     (void)gy__kfocus(id, kr);
     k = gy__kfocus_step2(id, &page, &ek);
     gy__vstep(v, k, page, ek, lo, hi, 0);
@@ -6183,14 +6781,14 @@ GY__SMALL int gy_knob(const char *label, float *v, float lo, float hi, float def
     t = hi > lo ? (*v - lo) / (hi - lo) : 0;
     cx = kr.x + d / 2; cy = kr.y + d / 2; rad = d / 2 - GY__S.track / 2 - GY__S.line;
     gy__arc(cx, cy, rad, 0, 1, (float)GY__S.track, GY__T.field);
-    if (t > 0) gy__arc(cx, cy, rad, 0, t, (float)GY__S.track, gy__c.disabled ? GY__T.text_off : hot || held ? GY__T.accent_hot : GY__T.accent);
+    if (t > 0) gy__arc(cx, cy, rad, 0, t, (float)GY__S.track, gy__c.disabled ? GY__T.text_off : gy__sc(GY_CTL_SLIDER, GY_PROP_ON, hot || held ? GY__T.accent_hot : GY__T.accent));
     gy__arc_at(t, &px, &py);
     gy__line((float)cx + px * ((float)rad - (float)GY__S.track * 1.5f), (float)cy + py * ((float)rad - (float)GY__S.track * 1.5f),
              (float)cx + px * ((float)rad + (float)GY__S.track * 0.5f), (float)cy + py * ((float)rad + (float)GY__S.track * 0.5f),
-             (float)GY__S.line * 2, gy__c.disabled ? GY__T.text_off : GY__T.text);   /* the pointer: a mark across the arc */
-    gy__draw_text_n(r.x + (r.w - lw) / 2, r.y, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
+             (float)GY__S.line * 2, GY__SF(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.text_off : GY__T.text));   /* the pointer: a mark across the arc (S1: the knob's base) */
+    gy__draw_text_n(r.x + (r.w - lw) / 2, r.y, label, end, GY__STX(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.text_off : GY__T.text_dim));
     tw = gy__text_w(s, NULL);
-    gy__draw_text_n(cx - tw / 2, cy - lh / 2, s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    gy__draw_text_n(cx - tw / 2, cy - lh / 2, s, NULL, GY__STX(GY_CTL_SLIDER, (gy__c.disabled ? GY_STATE_OFF : held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL), gy__c.disabled ? GY__T.text_off : GY__T.text));
     gy__c.last = cell; gy__c.last_id = id;
     GY__W3REC();
     return *v != old;
@@ -6220,7 +6818,7 @@ GY__SMALL static int gy__numfield(const char *label, float *v, float lo, float h
     char tmp[64];
     GY__NAT((lw ? lw + GY__S.gap : 0) + gy__px(6.0f) + (arrows ? GY__S.button_w : 0), (lw ? lw + GY__S.gap : 0) + gy__px(3.0f) + (arrows ? GY__S.button_w : 0));
     if (lw) {
-        gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__SLABEL);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
     fr = r;
@@ -6265,7 +6863,9 @@ GY__SMALL static int gy__numfield(const char *label, float *v, float lo, float h
     }
     if (bad) gy__box(fr, 0, GY__T.bad, (float)GY__S.radius, (float)GY__S.line);   /* refused: a violet border for the frame */
     if (arrows) {
-        gy__box((gy__ir){ au.x, r.y, au.w, r.h }, uh || dh ? GY__T.button_hot : GY__T.button, uh || dh ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        {   int sa = gy__c.disabled ? GY_STATE_OFF : (uh && ud) || (dh && dd) ? GY_STATE_DOWN : uh || dh ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: the arrows are a button */
+            gy__box((gy__ir){ au.x, r.y, au.w, r.h }, GY__SF(GY_CTL_BUTTON, sa, uh || dh ? GY__T.button_hot : GY__T.button), GY__SB(GY_CTL_BUTTON, sa, uh || dh ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_BUTTON), (float)GY__SLINE(GY_CTL_BUTTON));
+        }
         {   int ic = gy__mini(GY__S.check, r.h / 2);
             gy__draw_icon(GY__I_UP, au.x + (au.w - ic) / 2, au.y + (au.h - ic) / 2, ic, gy__c.disabled ? GY__T.text_off : uh ? GY__T.accent_hot : GY__T.text_dim);
             gy__draw_icon(GY__I_DOWN, ad.x + (ad.w - ic) / 2, ad.y + (ad.h - ic) / 2, ic, gy__c.disabled ? GY__T.text_off : dh ? GY__T.accent_hot : GY__T.text_dim);
@@ -6812,14 +7412,14 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
     gy__st *st = gy__state(id);                /* i2: the caret's blink start; f1: 1 while it has the keys (DONE) */
     gy__tx *t;
     int H, lh = gy__lineh(), ro = flags & GY_TEXT_READONLY, wrapf = flags & GY_TEXT_WRAP, menu = !(flags & GY_TEXT_NOMENU);
-    int hot, held, focused, out = 0, moved = 0, i, sb = GY__S.scroll, inset = GY__S.inset, vshow, hshow, content, sy, sx, vh, vw, cmd = 0;
+    int hot, held, focused, sst, out = 0, moved = 0, i, sb = GY__S.scroll, inset = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset), vshow, hshow, content, sy, sx, vh, vw, cmd = 0;
     float sc = gy__c.scale > 0 ? gy__c.scale : 1;
     GY__NAT(gy__px(20.0f), gy__px(8.0f));
     H = h > 0 ? gy__dip(h) : gy__maxi(GY__S.row_h, l->area.y + l->area.h - r.y);
     if (H > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, H - gy__rowh(l));
     r.h = H;
     if (gy__c.fold_hide) { if (gy__c.focus == id) gy__c.focus = 0; return 0; }
-    if (!d || !d->buf || d->cap <= 0 || !(t = gy__tx_get(id))) { gy__box(r, GY__T.field, GY__T.border, (float)GY__S.radius, (float)GY__S.line); return 0; }
+    if (!d || !d->buf || d->cap <= 0 || !(t = gy__tx_get(id))) { gy__box(r, GY__SF(GY_CTL_FIELD, GY_STATE_NORMAL, GY__T.field), GY__SB(GY_CTL_FIELD, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD)); return 0; }
     t->seen = gy__c.frames;
     if (d->len < 0 || d->len > d->cap - 1) { int n = 0; while (n < d->cap - 1 && d->buf[n]) n++; d->len = n; }
     d->buf[d->len] = 0;
@@ -6867,6 +7467,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
     (void)gy__button_logic(id, hit, &hot, &held);
     if (hot && gy__c.pressed[0]) { gy__c.focus = id; gy__c.focus_claimed = id; }
     if (GY__IN_TOP_MODAL && gy__c.kfocus == id && gy__c.kvis && !gy__c.disabled) gy__c.focus = id;   /* W5 core: as a field */
+    GY__SK(GY_CTL_FIELD);
     (void)gy__kfocus(id, r);
     if (gy__c.ktabbed == id && !gy__c.disabled) gy__c.focus = id;   /* a Tab here: the keys; the caret stays */
     if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_IBEAM);
@@ -6996,11 +7597,13 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
         sx = wrapf ? 0 : gy__clampi(sx, 0, gy__maxi(0, t->wmax + GY__S.line - vw));
         d->scroll_y = t->sy_f = (float)sy / sc; d->scroll_x = t->sx_f = (float)sx / sc; t->sy_px = sy; t->sx_px = sx;
         /* draw: the box, the visible lines (selection, text, composition), the caret, the scroll bars */
-        gy__box(r, ro ? GY__T.panel : focused || hot ? GY__T.field_hot : GY__T.field, focused || hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        sst = gy__c.disabled ? GY_STATE_OFF : focused ? GY_STATE_FOCUS : hot ? GY_STATE_HOT : GY_STATE_NORMAL;
+        gy__box(r, ro ? GY__T.panel : GY__SF(GY_CTL_FIELD, sst, focused || hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, focused || hot ? GY__T.accent : GY__T.border),
+                (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
         {
             int clip = gy__clip_push(ta), saved = GY__L.clip, first = sy / gy__maxi(1, lh), last = gy__mini(t->nls - 1, (sy + vh) / gy__maxi(1, lh));
             int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor), ime = focused && gy__c.ime[0] && !ro, cw = ime ? gy__text_w(gy__c.ime, NULL) : 0, al = gy__tx_line_of(t, a);
-            gy_color col = gy__c.disabled ? GY__T.text_off : GY__T.text;
+            gy_color col = GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text);
             GY__L.clip = clip;
             for (i = first; i <= last; i++) {
                 int y = ta.y + i * lh - sy, ls = t->ls[i], le = t->ls[i + 1];
@@ -7017,7 +7620,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
                 gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - sy; gy__c.ime_h = lh;
                 if (!ro) {
                     unsigned tt = gy__c.now - (unsigned)st->i2;
-                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, GY__T.text, 0);
+                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, col, 0);
                     gy_animate((int)(530 - tt % 530));
                 }
             }
@@ -7029,14 +7632,14 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
                 th = vb; th.h = gy__maxi(2 * sb, (int)((float)vb.h * (float)vh / (float)gy__maxi(1, content)));
                 th.y = vb.y + (int)((float)(vb.h - th.h) * (float)sy / (float)gy__maxi(1, content - vh));
                 bh = gy__c.active == (id ^ 0xBA5u) || gy__at(vb);
-                gy__rectf(th, bh ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
+                gy__rectf(th, GY__SF(GY_CTL_SCROLL, bh ? GY_STATE_HOT : GY_STATE_NORMAL, bh ? GY__T.accent : GY__T.divider), gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));
             }
             if (hshow) {
                 int cwid = t->wmax + GY__S.line;
                 th = hb; th.w = gy__maxi(2 * sb, (int)((float)hb.w * (float)vw / (float)gy__maxi(1, cwid)));
                 th.x = hb.x + (int)((float)(hb.w - th.w) * (float)sx / (float)gy__maxi(1, cwid - vw));
                 bh = gy__c.active == (id ^ 0xBA6u) || gy__at(hb);
-                gy__rectf(th, bh ? GY__T.accent : GY__T.divider, (float)(3 * GY__S.line));
+                gy__rectf(th, GY__SF(GY_CTL_SCROLL, bh ? GY_STATE_HOT : GY_STATE_NORMAL, bh ? GY__T.accent : GY__T.divider), gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));
             }
         }
     }
@@ -7201,7 +7804,7 @@ static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: n
     if (no_frame) in.w -= GY__S.scroll + 2 * GY__S.line;
     else {
         in.x += GY__S.radius; in.w -= GY__S.radius + GY__S.scroll + 2 * GY__S.line; in.y += GY__S.radius; in.h -= 2 * GY__S.radius;
-        gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        gy__box(r, GY__SF(GY_CTL_LIST, GY_STATE_NORMAL, GY__T.panel), GY__SB(GY_CTL_LIST, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_LIST), (float)GY__SLINE(GY_CTL_LIST));
     }
     l = gy__lay_push(GY__L_SCROLL, in, clip);
     l->id = id;
@@ -7285,7 +7888,8 @@ static void gy__scroll_close(gy__lay *l, float content, int any_wheel) {
         if (held && bar.h > thumb.h) {
             st->f0 = gy__clampf((float)(gy__myr() - bar.y - thumb.h / 2) / (float)(bar.h - thumb.h) * (st->f1 - st->f2), 0, st->f1 - st->f2);
         }
-        gy__rectf(thumb, hot || held ? GY__T.accent : gy__c.mb.depth >= 0 ? GY__T.border : GY__T.divider, (float)(3 * GY__S.line));   /* W2: a menu's
+        gy__rectf(thumb, GY__SF(GY_CTL_SCROLL, held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot || held ? GY__T.accent : gy__c.mb.depth >= 0 ? GY__T.border : GY__T.divider),
+                  gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));   /* W2: a menu's
                                                   thumb in border (divider is the popup ground's colour) */
     }
 }
@@ -7297,10 +7901,11 @@ int gy_tree(const char *label) {
     const char *end = gy__label_end(label);
     int hot, held;
     gy__lay *l;
+    GY__SK(GY_CTL_LIST);
     if (gy__button_logic(id, r, &hot, &held) | gy__kfocus(id, r)) st->i0 = !st->i0;
-    if (hot) gy__rectf(r, GY__T.button_hot, (float)GY__S.radius);
+    if (hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY__SST(hot, held), GY__T.button_hot), (float)GY__SRAD(GY_CTL_LIST));
     gy__draw_icon(st->i0 ? GY__I_DOWN : GY__I_RIGHT, r.x, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
-    gy__label_cut(r.x + GY__S.check + GY__S.radius, gy__text_y(r), r.w - GY__S.check - GY__S.radius, label, end, gy__c.disabled ? GY__T.text_off : GY__T.text, r, id);
+    gy__label_cut(r.x + GY__S.check + GY__S.radius, gy__text_y(r), r.w - GY__S.check - GY__S.radius, label, end, GY__STX(GY_CTL_LIST, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
     if (!st->i0) return 0;
     /* the children: an indented area below this row */
     {
@@ -7913,11 +8518,11 @@ GY__SMALL void gy_dock_begin(const char *idl, int side, float *size, float def) 
         if (lockd) { if (horiz) gy__c.dock_lock_w += want + g; else gy__c.dock_lock_h += want + g; }
         else { if (horiz) gy__c.dock_free_w += px + gg; else gy__c.dock_free_h += px + gg; }
     }
-    if (px > 0) gy__box(strip, GY__T.card, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    if (px > 0) gy__box(strip, GY__SF(GY_CTL_STATUS, GY_STATE_NORMAL, GY__T.card), GY__SB(GY_CTL_STATUS, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_STATUS), (float)GY__SLINE(GY_CTL_STATUS));
     if (!fixed && gg) {
         int t = 2 * GY__S.line;
         gy__rectf(horiz ? (gy__ir){ h.x + (h.w - t) / 2, h.y, t, h.h } : (gy__ir){ h.x, h.y + (h.h - t) / 2, h.w, t },
-                  hot ? GY__T.divider_hot : GY__T.divider, (float)GY__S.line);
+                  GY__SB(GY_CTL_STATUS, hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot ? GY__T.divider_hot : GY__T.divider), (float)GY__S.line);   /* S1: the handle is an edge */
     }
     if (root) {                                /* the root lay is what is left, inset as before */
         gy__c.dock_area = rest; gy__c.dock_cut = 1;
@@ -8149,7 +8754,7 @@ GY__SMALL static void gy__stk_end(gy__lay *l) {
         gy__ir b = { l->area.x, t->pin_y, l->area.w, t->pin_h };
         gy__rectf(b, GY__T.panel, 0);
         gy__draw_text_n(b.x, gy__text_y(b), t->title[t->pin], gy__label_end(t->title[t->pin]), GY__T.heading);
-        gy__rectf((gy__ir){ b.x, b.y + b.h - 2 * GY__S.line, b.w, GY__S.line }, GY__T.border, 0);
+        gy__rectf((gy__ir){ b.x, b.y + b.h - 2 * GY__S.line, b.w, GY__S.line }, GY__SB(GY_CTL_DEFAULT, GY_STATE_NORMAL, GY__T.border), 0);
     }
     if (t->scratch) return;
     changed = t->nh_now != t->nh;
@@ -10529,12 +11134,12 @@ GY__SMALL static int gy__more(gy__more_t *m) {
         gy__ir row = { L.x + GY__S.line, L.y + GY__S.radius + (i - top) * rh, L.w - 2 * GY__S.line, rh };
         const char *s = m->label(m->u, i, &fl);
         int ty = row.y + (rh - gy__lineh()) / 2;
-        if (fl & GY__MORE_DIVIDER) { gy__rectf((gy__ir){ row.x + GY__S.pad, row.y + rh / 2, row.w - 2 * GY__S.pad, GY__S.line }, GY__T.border, 0); continue; }
+        if (fl & GY__MORE_DIVIDER) { gy__rectf((gy__ir){ row.x + GY__S.pad, row.y + rh / 2, row.w - 2 * GY__S.pad, GY__S.line }, GY__SB(GY_CTL_MENU, GY_STATE_NORMAL, GY__T.border), 0); continue; }
         if (gy__button_logic(gy__id3(GY__K_MROW, (int)m->id, i), row, &hot, &held)) pick = i;
-        if (fl & GY__MORE_SHOWN) gy__rectf(row, GY__T.select, (float)GY__S.radius);
-        else if (hot || i == *m->sel) gy__rectf(row, GY__T.button, (float)GY__S.radius);
-        if ((hot || i == *m->sel) && (fl & GY__MORE_SHOWN)) gy__box(row, 0, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-        gy__draw_text_n(row.x + GY__S.pad, ty, s, gy__label_end(s), GY__T.text);
+        if (fl & GY__MORE_SHOWN) gy__rectf(row, gy__sc(GY_CTL_MENU, GY_PROP_ON, GY__T.select), (float)GY__SRAD(GY_CTL_MENU));
+        else if (hot || i == *m->sel) gy__rectf(row, GY__SF(GY_CTL_MENU, GY_STATE_HOT, GY__T.button), (float)GY__SRAD(GY_CTL_MENU));
+        if ((hot || i == *m->sel) && (fl & GY__MORE_SHOWN)) gy__box(row, 0, GY__SB(GY_CTL_MENU, GY_STATE_HOT, GY__T.border), (float)GY__SRAD(GY_CTL_MENU), (float)GY__SLINE(GY_CTL_MENU));
+        gy__draw_text_n(row.x + GY__S.pad, ty, s, gy__label_end(s), GY__STX(GY_CTL_MENU, hot || i == *m->sel ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.text));
         if (fl & GY__MORE_LOCKED) gy__textxy(row.x + GY__S.pad + gy__text_w(s, gy__label_end(s)) + GY__S.gap, ty, lockch, GY__T.text_dim);
         if (fl & GY__MORE_ATTN) gy__att_dot(row, row.w, row);   /* T5: after the row's own fill */
     }
@@ -10610,14 +11215,18 @@ static int gy__strip(gy__strip_t *s) {
         int dummy, th, tdn, w = cut ? room : tw[i], ty = s->bar.y + (s->bar.h - gy__lineh()) / 2;
         const char *lab = s->label(s->u, i, &dummy), *e = gy__label_end(lab);
         gy__ir tab = { x, s->bar.y + 2 * ln, w, s->bar.h - 3 * ln };
-        gy_color col = i == a ? (s->focused ? GY__T.text : GY__T.text_dim) : GY__T.text_off;
+        gy_color col;
         uint32_t id = s->tid(s->u, i);
         if (gy__button_logic(id, tab, &th, &tdn)) ret = i;
+        col = i == a ? GY__STX(GY_CTL_TABS, GY_STATE_DOWN, s->focused ? GY__T.text : GY__T.text_dim)   /* S1: the active tab is down */
+                     : GY__STX(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.text_off);
         if (tdn && gy__c.pressed[0]) s->drag = i;
 #ifdef GUICY_TILING_FULL
         if (gy__c.released[1] && gy__mouse_in(tab)) { s->rtab = i; s->rtab_r = tab; }   /* the title menu opens on it */
         if (lk[i] == 1) gy__textxy(x + w - GY__S.pad - lw + GY__S.gap, ty, lockch, GY__T.text_dim);
-        if (i == a && s->n > 1) gy__rectf(tab, GY__T.button, (float)(3 * ln));
+        if (i == a && s->n > 1) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+        else if (i != a) gy__box(tab, GY__SF(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0), GY__SB(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0),
+                                 gy__srf(GY_CTL_TABS, (float)(3 * ln)), (float)gy__sz(GY_CTL_TABS, GY_PROP_BORDER_W, 0));   /* S1: a style's own look (none by default) */
         if (cut) gy__label_cut(x + GY__S.pad, ty, w - 2 * GY__S.pad - (lk[i] == 2 ? lw + 2 * ln : lk[i] ? lw : 0), lab, e, col, tab, id);
         else gy__draw_text_n(x + GY__S.pad, ty, lab, e, col);
         if (lk[i] == 2) {                      /* the user's padlock: the glyph in accent_text on an accent pill */
@@ -10627,7 +11236,9 @@ static int gy__strip(gy__strip_t *s) {
         }
 #else
         if (lk[i]) gy__textxy(x + w - GY__S.pad - lw + GY__S.gap, ty, lockch, GY__T.text_dim);
-        if (i == a && s->n > 1) gy__rectf(tab, GY__T.button, (float)(3 * ln));
+        if (i == a && s->n > 1) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+        else if (i != a) gy__box(tab, GY__SF(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0), GY__SB(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0),
+                                 gy__srf(GY_CTL_TABS, (float)(3 * ln)), (float)gy__sz(GY_CTL_TABS, GY_PROP_BORDER_W, 0));   /* S1: a style's own look (none by default) */
         if (cut) gy__label_cut(x + GY__S.pad, ty, w - 2 * GY__S.pad - (lk[i] ? lw : 0), lab, e, col, tab, id);
         else gy__draw_text_n(x + GY__S.pad, ty, lab, e, col);
 #endif
@@ -13136,13 +13747,13 @@ GY__SMALL static void gy__hider_chrome(int n) {
     if (GY__HIDES(n)) {
         gy__ir r = t->r, bar = r;
         int focused = gy__c.tfocus >= 0 && gy__tn_under(gy__c.tfocus, n);
-        gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        gy__box(r, GY__T.panel, GY__SB(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TILE), (float)GY__SLINE(GY_CTL_TILE));
         if (t->arr == GY_ARR_TABBED) {
             gy__strip_t s;
             gy__more_t m;
             int k, j;
             bar.h = GY__TITLE_H;
-            gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__T.card, 0, (float)GY__S.radius, 0);
+            gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__SF(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.card), 0, (float)GY__SRAD(GY_CTL_TILE), 0);
             gy__memset(&s, 0, sizeof s);
             s.id = gy__id3(GY__K_TSTRIP, n, 0); s.more_id = gy__id3(GY__K_MORE, n, 1); s.tid = gy__hider_tid; s.bar = bar;
             s.n = t->nkids; s.active = &t->active; s.sfirst = &t->sfirst; s.label = gy__hider_label; s.u = (void *)(intptr_t)n; s.focused = focused;
@@ -13159,9 +13770,11 @@ GY__SMALL static void gy__hider_chrome(int n) {
                 int hot, held;
                 const char *lab = gy__hider_label_of(n, i);
                 int hit = gy__button_logic(id, row, &hot, &held);
+                GY__SK(GY_CTL_TILE);
                 hit |= gy__kfocus(id, row);
-                gy__box(row, i == t->active ? GY__T.select : hot ? GY__T.button : GY__T.card, 0, (float)GY__S.radius, 0);
-                gy__label_cut(row.x + GY__S.pad, row.y + (row.h - gy__lineh()) / 2, row.w - 2 * GY__S.pad, lab, lab + gy__strlen(lab), i == t->active ? GY__T.text : GY__T.text_dim, row, id);
+                gy__box(row, i == t->active ? gy__sc(GY_CTL_TILE, GY_PROP_ON, GY__T.select) : GY__SF(GY_CTL_TILE, hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot ? GY__T.button : GY__T.card), 0, (float)GY__SRAD(GY_CTL_TILE), 0);
+                gy__label_cut(row.x + GY__S.pad, row.y + (row.h - gy__lineh()) / 2, row.w - 2 * GY__S.pad, lab, lab + gy__strlen(lab),
+                              GY__STX(GY_CTL_TILE, i == t->active ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL, i == t->active ? GY__T.text : GY__T.text_dim), row, id);
                 if (gy__sub_att(gy__tn_kid(n, i))) gy__att_dot(row, row.w, row);   /* T5: a dot in that branch */
                 if (hit) gy__hider_pick(n, i);
             }
@@ -13173,8 +13786,8 @@ GY__SMALL static void gy__hider_chrome(int n) {
         gy__strip_t s;
         gy__more_t m;
         int k, j, sa = gy__hact(n), focused = gy__c.tfocus >= 0 && gy__tn_under(gy__c.tfocus, n);
-        gy__box((gy__ir){ bar.x, bar.y, bar.w, bar.h + b.h }, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-        gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__T.card, 0, (float)GY__S.radius, 0);
+        gy__box((gy__ir){ bar.x, bar.y, bar.w, bar.h + b.h }, GY__T.panel, GY__SB(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TILE), (float)GY__SLINE(GY_CTL_TILE));
+        gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__SF(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.card), 0, (float)GY__SRAD(GY_CTL_TILE), 0);
         gy__memset(&s, 0, sizeof s);
         s.id = gy__id3(GY__K_TSTRIP, n, 0); s.more_id = gy__id3(GY__K_MORE, n, 1); s.tid = gy__hider_tid; s.bar = bar;
         s.n = gy__hn(n); s.active = &sa; s.sfirst = &t->sfirst; s.label = gy__auto_label; s.u = (void *)(intptr_t)n; s.focused = focused;
@@ -13319,19 +13932,20 @@ static int gy__leaf_draw(int n, gy__ir r, int o) {
     gy__ir bar;
     gy__strip_t s;
     int k;
-    gy__box(r, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    gy__box(r, GY__T.panel, GY__SB(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TILE), (float)GY__SLINE(GY_CTL_TILE));
     bar = r; bar.h = GY__TITLE_H;
-    gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__T.card, 0, (float)GY__S.radius, 0);
+    gy__box((gy__ir){ bar.x + GY__S.line, bar.y + GY__S.line, bar.w - 2 * GY__S.line, bar.h - GY__S.line }, GY__SF(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.card), 0, (float)GY__SRAD(GY_CTL_TILE), 0);
     if (n == gy__c.tfocus && (gy__c.topt & GY_TILES_FOCUS_BORDER)) {   /* the focus outline on its own: four thin sides and four
                                               clipped corners, so a focus move redraws only the edge tiles (T5: a switch) */
-        int cs = GY__S.radius + 2 * GY__S.line, c4, saved = GY__L.clip, ln = GY__S.line;
-        gy__rectf((gy__ir){ r.x + cs, r.y, r.w - 2 * cs, ln }, GY__T.accent, 0);
-        gy__rectf((gy__ir){ r.x + cs, r.y + r.h - ln, r.w - 2 * cs, ln }, GY__T.accent, 0);
-        gy__rectf((gy__ir){ r.x, r.y + cs, ln, r.h - 2 * cs }, GY__T.accent, 0);
-        gy__rectf((gy__ir){ r.x + r.w - ln, r.y + cs, ln, r.h - 2 * cs }, GY__T.accent, 0);
+        int cs = GY__SRAD(GY_CTL_TILE) + 2 * GY__S.line, c4, saved = GY__L.clip, ln = GY__S.line;
+        gy_color fc = GY__SB(GY_CTL_TILE, GY_STATE_FOCUS, GY__T.accent);   /* S1: the focused tile's edge */
+        gy__rectf((gy__ir){ r.x + cs, r.y, r.w - 2 * cs, ln }, fc, 0);
+        gy__rectf((gy__ir){ r.x + cs, r.y + r.h - ln, r.w - 2 * cs, ln }, fc, 0);
+        gy__rectf((gy__ir){ r.x, r.y + cs, ln, r.h - 2 * cs }, fc, 0);
+        gy__rectf((gy__ir){ r.x + r.w - ln, r.y + cs, ln, r.h - 2 * cs }, fc, 0);
         for (c4 = 0; c4 < 4; c4++) {
             GY__L.clip = gy__clip_push((gy__ir){ c4 & 1 ? r.x + r.w - cs : r.x, c4 & 2 ? r.y + r.h - cs : r.y, cs, cs });
-            gy__box(r, 0, GY__T.accent, (float)GY__S.radius, (float)ln);
+            gy__box(r, 0, fc, (float)GY__SRAD(GY_CTL_TILE), (float)ln);
             GY__L.clip = saved;
         }
     }
@@ -13492,11 +14106,15 @@ GY__SMALL static void gy__ah_strips(void) {
             if (pos + tw > end) { v->er = (gy__ir){ 0, 0, 0, 0 }; continue; }   /* cut off at the corner: autohide_show reaches it */
             e = vert ? (gy__ir){ band.x + 2 * ln, pos, T - 3 * ln, tw } : (gy__ir){ pos, band.y + 2 * ln, tw, T - 3 * ln };
             hit = gy__button_logic(id, e, &hot, &held);
+            GY__SK(GY_CTL_TABS);
             if (gy__kfocus(id, e)) hit = 1;
-            if (v->shown) gy__rectf(e, GY__T.select, (float)(3 * ln));
-            else if (hot) gy__rectf(e, GY__T.button, (float)(3 * ln));
-            if (vert) gy__text_turned(e.x + (e.w - gy__c.fonts[gy__c.font].height) / 2, e.y + GY__S.pad, nm, ne, v->shown || hot ? GY__T.text : GY__T.text_dim);
-            else gy__draw_text_n(e.x + GY__S.pad, e.y + (e.h - gy__lineh()) / 2, nm, ne, v->shown || hot ? GY__T.text : GY__T.text_dim);
+            {   int es = v->shown ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: a shown one is down */
+                gy_color ec = GY__STX(GY_CTL_TABS, es, v->shown || hot ? GY__T.text : GY__T.text_dim);
+                if (v->shown) gy__rectf(e, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.select), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+                else gy__rectf(e, GY__SF(GY_CTL_TABS, es, hot ? GY__T.button : 0), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+                if (vert) gy__text_turned(e.x + (e.w - gy__c.fonts[gy__c.font].height) / 2, e.y + GY__S.pad, nm, ne, ec);
+                else gy__draw_text_n(e.x + GY__S.pad, e.y + (e.h - gy__lineh()) / 2, nm, ne, ec);
+            }
             v->er = e;
             if (hit) { if (v->shown) gy__ah_fold(); else gy__ah_show(ord[i]); }
             pos += tw + 2 * ln;
@@ -13528,7 +14146,7 @@ GY__SMALL static void gy__closed_strip(void) {
     A = gy__tile_full();
     S = (gy__ir){ A.x, A.y + A.h + GY__TSPLIT, A.w, GY__TITLE_H };
     GY__L.clip = 0; gy__c.layer = GY__LAY_WIN;
-    gy__box(S, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)ln);
+    gy__box(S, GY__T.panel, GY__SB(GY_CTL_TILE, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TILE), (float)GY__SLINE(GY_CTL_TILE));
     gy__textxy(S.x + GY__S.inset + GY__S.pad, S.y + (S.h - gy__lineh()) / 2, word, GY__T.text_dim);
     x = S.x + GY__S.inset + GY__S.pad + gy__text_w(word, NULL) + GY__S.pad;
     m = S.h - 3 * ln;                          /* G2's » width */
@@ -13543,10 +14161,13 @@ GY__SMALL static void gy__closed_strip(void) {
         if (gy__cs_nrows || x + w > right) { gy__cs_rows[gy__cs_nrows++] = t; gy__c.strip_drawn |= 1ull << t; continue; }
         b = (gy__ir){ x, S.y + 2 * ln, w, S.h - 3 * ln };
         hit = gy__button_logic(id, b, &hot, &held);
+        GY__SK(GY_CTL_TABS);
         if (gy__kfocus(id, b)) hit = 1;
         if (lock) hot = held = 0;
-        gy__rectf(b, held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button, (float)(3 * ln));
-        gy__draw_text_n(b.x + GY__S.pad, S.y + (S.h - gy__lineh()) / 2, gy__c.tl[t].name, gy__c.tl[t].name + gy__c.tl[t].nshow, lock ? GY__T.text_off : GY__T.text);
+        {   int es = lock ? GY_STATE_OFF : held && hot ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;
+            gy__rectf(b, GY__SF(GY_CTL_TABS, es, held && hot ? GY__T.button_down : hot ? GY__T.button_hot : GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+            gy__draw_text_n(b.x + GY__S.pad, S.y + (S.h - gy__lineh()) / 2, gy__c.tl[t].name, gy__c.tl[t].name + gy__c.tl[t].nshow, GY__STX(GY_CTL_TABS, es, lock ? GY__T.text_off : GY__T.text));
+        }
         if (gy__c.tl[t].att) gy__att_dot(b, w, S);
         gy__c.strip_drawn |= 1ull << t;
         if (hit) (void)gy__user_reopen(t);
@@ -15805,7 +16426,7 @@ static int gy__pk_tab(void) {
 }
 static void gy__pk_outline(gy__ir r) {
     int g = 2 * GY__S.line;
-    if (gy__c.pk.bykey) gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__T.accent, (float)(GY__S.radius + g), (float)GY__S.line);
+    if (gy__c.pk.bykey) gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__SB(GY_CTL_FIELD, GY_STATE_FOCUS, GY__T.accent), (float)(GY__SRAD(GY_CTL_FIELD) + g), (float)GY__S.line);
 }
 /* a press (any button) outside r and outside this picker's open popup ends its key focus (W1 3.4's rule) */
 GY__SMALL static void gy__kfocus_drop(uint32_t id, gy__ir r) {
@@ -16202,7 +16823,7 @@ GY__SMALL static gy__ir gy__pk_label(gy__ir r, const char *label, int *lw_out) {
     const char *end = gy__label_end(label);
     int lw = gy__text_w(label, end);
     if (lw) {
-        gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(r.x, gy__text_y(r), label, end, GY__SLABEL);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
     if (lw_out) *lw_out = lw ? lw + GY__S.gap : 0;
@@ -16246,6 +16867,7 @@ GY__SMALL int gy_color_pick(const char *label, uint32_t *argb, int flags) {
         for (k = 0; k < np; k++) {
             int part = pl[k];
             gy__ir pr = part == 0 ? L.sv : part == 1 ? L.hue : part == 2 ? L.al : part == 3 ? L.hex : L.sw[gy__clampi(p->swhl, 0, nsw - 1)];
+            GY__SK(GY_CTL_FIELD);
             (void)gy__kfocus_walk(GY__PK_PART(id, part), pr);
             if (part != 3 && gy__c.kfocus == GY__PK_PART(id, part) && !gy__c.focus && !gy__c.pk.kcap && !gy__pk_keys() && !gy__c.disabled && gy__c.layer >= GY__KGATE)
                 ret |= gy__ckeys(st, argb, part, flags, sw, nsw, 1);
@@ -16281,6 +16903,7 @@ GY__SMALL int gy_color_pick(const char *label, uint32_t *argb, int flags) {
         else if (nofold) gy__fold_refuse(label);
         else { gy__pk_open(id, GY__PK_COLOR, GY__POP_COLOR, np, 0); p->orig = *argb; }
     }
+    GY__SK(GY_CTL_COMBO);
     (void)gy__kfocus_walk(id, r);
     if (gy__pk_st3(id)) {                      /* the closed field's keys */
         if (gy__take_key(GY_KEY_ENTER, 0) || gy__take_key(GY_KEY_SPACE, 0) || gy__pk_f4()) {
@@ -16298,9 +16921,11 @@ GY__SMALL int gy_color_pick(const char *label, uint32_t *argb, int flags) {
     }
     if (nofold && p->id == id) gy__pk_close();
     /* the closed field: a button with the swatch and the hex text */
-    gy__box(r, hot ? GY__T.button_hot : GY__T.button, hot || p->id == id ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    gy__swatch((gy__ir){ r.x + GY__S.inset, r.y + (r.h - GY__S.check) / 2, GY__S.check, GY__S.check }, *argb, GY__T.border);
-    gy__draw_text_n(r.x + GY__S.inset + GY__S.check + GY__S.gap, gy__text_y(r), hx, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    {   int cs = gy__c.disabled ? GY_STATE_OFF : p->id == id ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: a combo, open is down */
+        gy__box(r, GY__SF(GY_CTL_COMBO, cs, hot ? GY__T.button_hot : GY__T.button), GY__SB(GY_CTL_COMBO, cs, hot || p->id == id ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_COMBO), (float)GY__SLINE(GY_CTL_COMBO));
+        gy__swatch((gy__ir){ r.x + GY__S.inset, r.y + (r.h - GY__S.check) / 2, GY__S.check, GY__S.check }, *argb, GY__T.border);
+        gy__draw_text_n(r.x + GY__S.inset + GY__S.check + GY__S.gap, gy__text_y(r), hx, NULL, GY__STX(GY_CTL_COMBO, cs, gy__c.disabled ? GY__T.text_off : GY__T.text));
+    }
     if (p->id == id && gy__pk_keys()) {        /* the open popup: Esc and Enter first, then Tab and the part keys */
         int part = pl[gy__clampi(p->part, 0, np - 1)], closed = 0;
         if (gy__take_key(GY_KEY_ESC, 0)) {
@@ -16426,10 +17051,11 @@ static void gy__seg_step(gy__seg_t *s, int a, int d) {
 /* returns 1 when a value changed (the caller reads v[]), 2 on Enter */
 GY__SMALL static int gy__seg(uint32_t id, gy__ir r, gy__seg_t *s) {
     gy__st *st = gy__state(id);                /* i0 the active segment, i1 digits typed, i2 the typed value */
-    int hot, held, ret = 0, i, focused, x, tx[5], ty, ok, w[4];
+    int hot, held, ret = 0, i, focused, sst, x, tx[5], ty, ok, w[4];
     char t[4][12];
     if (st->i0 < 0 || st->i0 >= s->n) st->i0 = 0;
     (void)gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_COMBO);
     (void)gy__kfocus_walk(id, r);
     focused = gy__c.kfocus == id && !gy__c.disabled;
     if (st->i1 > 0 && !focused) ret |= gy__seg_commit(st, s);   /* the keys went elsewhere: a typed segment completes */
@@ -16502,17 +17128,18 @@ GY__SMALL static int gy__seg(uint32_t id, gy__ir r, gy__seg_t *s) {
         }
     }
     /* draw: an edit box's look; the active segment (while focused) on select */
-    gy__box(r, hot || focused ? GY__T.field_hot : GY__T.field, focused || hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    sst = gy__c.disabled ? GY_STATE_OFF : focused ? GY_STATE_FOCUS : hot ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: a field */
+    gy__box(r, GY__SF(GY_CTL_FIELD, sst, hot || focused ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, focused || hot ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
     ty = gy__text_y(r);
     for (i = 0; i < s->n; i++) {             /* the texts again: a key may have changed a value */
         char sp[2] = { s->sep[i], 0 };
         if (s->digits[i] == 0) gy__strcpy(t[i], s->text[i][s->v[i] & 1], 12);
         else if (i == st->i0 && st->i1 > 0 && focused) gy__pad(t[i], 12, st->i2, st->i1);
         else gy__pad(t[i], 12, s->v[i], s->digits[i]);
-        if (i == 0) x = r.x + GY__S.inset;
+        if (i == 0) x = r.x + gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset);
         w[i] = gy__text_w(t[i], NULL);
         if (focused && i == st->i0) gy__rectf((gy__ir){ x, ty, w[i], gy__lineh() }, GY__T.select, 0);
-        gy__draw_text_n(x, ty, t[i], NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        gy__draw_text_n(x, ty, t[i], NULL, GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text));
         x += w[i];
         if (s->sep[i]) { gy__draw_text_n(x, ty, sp, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text_dim); x += gy__text_w(sp, NULL); }
     }
@@ -16568,11 +17195,11 @@ GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, i
     char t[48];
     if (sun) off = (off + 1) % 7;
     if (gy__button_logic(id ^ 0xCA10u, c->prev, &hot, &held)) { gy__cal_move(oy, om, hl, -1, lo, hi); gy__ask(1); }
-    gy__box(c->prev, hot ? GY__T.button_hot : GY__T.button, outline == 0 ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    gy__draw_icon(GY__I_LEFT, c->prev.x + (c->prev.w - GY__S.check) / 2, c->prev.y + (c->prev.h - GY__S.check) / 2, GY__S.check, GY__T.text);
+    gy__box(c->prev, GY__SF(GY_CTL_BUTTON, GY__SST(hot, held), hot ? GY__T.button_hot : GY__T.button), outline == 0 ? GY__SB(GY_CTL_BUTTON, GY_STATE_FOCUS, GY__T.accent) : GY__SB(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.border), (float)GY__SRAD(GY_CTL_BUTTON), (float)GY__SLINE(GY_CTL_BUTTON));
+    gy__draw_icon(GY__I_LEFT, c->prev.x + (c->prev.w - GY__S.check) / 2, c->prev.y + (c->prev.h - GY__S.check) / 2, GY__S.check, GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.text));
     if (gy__button_logic(id ^ 0xCA11u, c->next, &hot, &held)) { gy__cal_move(oy, om, hl, 1, lo, hi); gy__ask(1); }
-    gy__box(c->next, hot ? GY__T.button_hot : GY__T.button, outline == 1 ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    gy__draw_icon(GY__I_RIGHT, c->next.x + (c->next.w - GY__S.check) / 2, c->next.y + (c->next.h - GY__S.check) / 2, GY__S.check, GY__T.text);
+    gy__box(c->next, GY__SF(GY_CTL_BUTTON, GY__SST(hot, held), hot ? GY__T.button_hot : GY__T.button), outline == 1 ? GY__SB(GY_CTL_BUTTON, GY_STATE_FOCUS, GY__T.accent) : GY__SB(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.border), (float)GY__SRAD(GY_CTL_BUTTON), (float)GY__SLINE(GY_CTL_BUTTON));
+    gy__draw_icon(GY__I_RIGHT, c->next.x + (c->next.w - GY__S.check) / 2, c->next.y + (c->next.h - GY__S.check) / 2, GY__S.check, GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.text));
     gy__fmt(t, sizeof t, "%s %d", gy__month_name(*om), *oy);
     gy__draw_text_n(c->head.x + (c->head.w - gy__text_w(t, NULL)) / 2, gy__text_y(c->head), t, NULL, GY__T.heading);
     gy__rectf((gy__ir){ c->names.x, c->names.y, c->names.w, c->grid.y + c->grid.h - c->names.y }, GY__T.field, (float)GY__S.radius);   /* the well under the days */
@@ -16591,20 +17218,20 @@ GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, i
             else { gy__cal_hl(oy, om, hl, day, lo, hi); }
             gy__ask(1);
         }
-        if (sel) gy__rectf(cr, GY__T.accent, (float)GY__S.radius);
-        else if (hot) gy__rectf(cr, GY__T.button_hot, (float)GY__S.radius);
+        if (sel) gy__rectf(cr, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.accent), (float)GY__SRAD(GY_CTL_LIST));   /* S1: the days are a list */
+        else if (hot) gy__rectf(cr, GY__SF(GY_CTL_LIST, GY__SST(hot, held), GY__T.button_hot), (float)GY__SRAD(GY_CTL_LIST));
         if (!gy__date_cmp(day, today)) gy__box(cr, 0, GY__T.accent, (float)GY__S.radius, (float)GY__S.line);
         if (outline == 2 && !gy__date_cmp(day, *hl)) {
             int g = 2 * GY__S.line;
             gy__box((gy__ir){ cr.x + g, cr.y + g, cr.w - 2 * g, cr.h - 2 * g }, 0, GY__T.text, (float)GY__S.radius, (float)GY__S.line);
         }
-        fg = !inr ? GY__T.text_off : sel ? GY__T.accent_text : cur ? GY__T.text : GY__T.text_dim;
+        fg = !inr ? GY__T.text_off : sel ? GY__STX(GY_CTL_LIST, GY_STATE_DOWN, GY__T.accent_text) : cur ? GY__STX(GY_CTL_LIST, hot ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.text) : GY__T.text_dim;
         gy__fmt(t, sizeof t, "%d", day.d);
         gy__draw_text_n(cr.x + (cr.w - gy__text_w(t, NULL)) / 2, gy__text_y(cr), t, NULL, fg);
     }
     if (gy__button_logic(id ^ 0xCA13u, c->today, &hot, &held)) { gy__cal_hl(oy, om, hl, today, lo, hi); gy__ask(1); }
-    gy__box(c->today, hot ? GY__T.button_hot : GY__T.button, outline == 3 ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    gy__draw_text_n(c->today.x + (c->today.w - gy__text_w("Today", NULL)) / 2, gy__text_y(c->today), "Today", NULL, GY__T.text);
+    gy__box(c->today, GY__SF(GY_CTL_BUTTON, GY__SST(hot, held), hot ? GY__T.button_hot : GY__T.button), outline == 3 ? GY__SB(GY_CTL_BUTTON, GY_STATE_FOCUS, GY__T.accent) : GY__SB(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.border), (float)GY__SRAD(GY_CTL_BUTTON), (float)GY__SLINE(GY_CTL_BUTTON));
+    gy__draw_text_n(c->today.x + (c->today.w - gy__text_w("Today", NULL)) / 2, gy__text_y(c->today), "Today", NULL, GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), GY__T.text));
     return picked;
 }
 
@@ -16822,6 +17449,7 @@ GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int
         else if (nofold) gy__fold_refuse(label);
         else gy__pk_open(id, kind, GY__POP_FIND, nparts, 0);
     }
+    GY__SK(GY_CTL_COMBO);
     (void)gy__kfocus_walk(id, r);
     if (gy__pk_st3(id)) {                      /* the closed field's keys: Enter, Space, F4 open; a letter or digit opens with it */
         if (gy__take_key(GY_KEY_ENTER, 0) || gy__take_key(GY_KEY_SPACE, 0) || gy__pk_f4()) {
@@ -16876,10 +17504,11 @@ GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int
        a click in it is the popup's and the closed field under it can't toggle) */
     if (!open) {
         const char *s = closed ? closed : *sel >= 0 && *sel < n ? gy__item(item, u, *sel) : "";
-        gy__box(r, hot ? GY__T.button_hot : GY__T.button, hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        int cs = gy__c.disabled ? GY_STATE_OFF : hot ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: a combo */
+        gy__box(r, GY__SF(GY_CTL_COMBO, cs, hot ? GY__T.button_hot : GY__T.button), GY__SB(GY_CTL_COMBO, cs, hot ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_COMBO), (float)GY__SLINE(GY_CTL_COMBO));
         {   int saved = GY__L.clip, cl = gy__clip_push((gy__ir){ r.x, r.y, gy__maxi(0, r.w - GY__S.check - GY__S.radius - GY__S.gap), r.h });
             GY__L.clip = cl;
-            gy__draw_text_n(r.x + GY__S.gap, gy__text_y(r), s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+            gy__draw_text_n(r.x + gy__sz(GY_CTL_COMBO, GY_PROP_PAD, GY__S.gap), gy__text_y(r), s, NULL, GY__STX(GY_CTL_COMBO, cs, gy__c.disabled ? GY__T.text_off : GY__T.text));
             GY__L.clip = saved; }
         gy__draw_icon(GY__I_DOWN, r.x + r.w - GY__S.check - GY__S.radius, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
     } else {
@@ -16920,9 +17549,10 @@ GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int
                 uint32_t rid = gy__hash("##pk_row", id) + (uint32_t)i * 0x9E3779B9u;
                 gy_color bg;
                 if (gy__button_logic(rid, rr, &rh, &rd)) { if (*sel != it) { *sel = it; ret |= GY__FIND_CHANGED; } ret |= GY__FIND_DONE; gy__pk_close(); }
-                bg = on ? (rh ? GY__T.accent_hot : GY__T.accent) : rh || i == p->hlrow ? GY__T.button_hot : 0;
-                if (bg) gy__rectf(rr, bg, (float)GY__S.radius);
-                gy__label_cut(rr.x + GY__S.gap, gy__text_y(rr), rr.w - 2 * GY__S.gap, gy__item(item, u, it), NULL, on ? GY__T.accent_text : GY__T.text, rr, rid);
+                bg = on ? gy__sc(GY_CTL_TOGGLE, GY_PROP_ON, rh ? GY__T.accent_hot : GY__T.accent) : rh || i == p->hlrow ? GY__SF(GY_CTL_TOGGLE, GY_STATE_HOT, GY__T.button_hot) : 0;
+                if (bg) gy__rectf(rr, bg, (float)GY__SRAD(GY_CTL_TOGGLE));
+                gy__label_cut(rr.x + GY__S.gap, gy__text_y(rr), rr.w - 2 * GY__S.gap, gy__item(item, u, it), NULL,
+                              on ? GY__STX(GY_CTL_TOGGLE, GY_STATE_DOWN, GY__T.accent_text) : GY__STX(GY_CTL_TOGGLE, rh || i == p->hlrow ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.text), rr, rid);
             }
         }
         gy_scroll_end();
@@ -17053,16 +17683,17 @@ GY__SMALL static void gy__font_extra(uint32_t id, void *ctx) {   /* the font pop
             gy__ir b = { row.x + gy__text_w("Size", NULL) + GY__S.gap, row.y, gy__px(3.5f), row.h };
             gy__draw_text_n(row.x, gy__text_y(row), "Size", NULL, GY__T.text);
             if (gy__button_logic(id ^ 0xF51Eu, b, &hot, &held)) { p->part = x->sizepart; p->bykey = 0; }
-            gy__box(b, GY__T.field, p->part == x->sizepart ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+            gy__box(b, GY__SF(GY_CTL_FIELD, GY_STATE_NORMAL, GY__T.field), p->part == x->sizepart ? GY__SB(GY_CTL_FIELD, GY_STATE_FOCUS, GY__T.accent) : GY__SB(GY_CTL_FIELD, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
             gy__fmt(t, sizeof t, "%d", x->f->px);
-            gy__draw_text_n(b.x + GY__S.inset, gy__text_y(b), t, NULL, GY__T.text);
+            gy__draw_text_n(b.x + gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset), gy__text_y(b), t, NULL, GY__STX(GY_CTL_FIELD, GY_STATE_NORMAL, GY__T.text));
             if (p->bykey && p->part == x->sizepart) gy__pk_outline(b);
             row.x = b.x + b.w + 2 * GY__S.gap;
         }
         if (x->boldpart) {
             gy__ir cb = { row.x, row.y + (row.h - GY__S.check) / 2, GY__S.check, GY__S.check }, hit = { row.x, row.y, GY__S.check + GY__S.gap + gy__text_w("Bold", NULL), row.h };
             if (gy__button_logic(id ^ 0xB01Du, hit, &hot, &held)) { x->f->bold = !x->f->bold; x->ret |= GY_PICK_CHANGED; p->changed = 1; p->part = x->boldpart; p->bykey = 0; gy__ask(1); }
-            gy__box(cb, x->f->bold ? GY__T.accent : GY__T.field, hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+            gy__box(cb, x->f->bold ? gy__sc(GY_CTL_CHECK, GY_PROP_ON, GY__T.accent) : GY__SF(GY_CTL_CHECK, hot ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.field), GY__SB(GY_CTL_CHECK, hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot ? GY__T.accent : GY__T.border),
+                    (float)GY__SRAD(GY_CTL_CHECK), (float)GY__SLINE(GY_CTL_CHECK));
             if (x->f->bold) gy__draw_icon(GY__I_CHECK, cb.x, cb.y, GY__S.check, GY__T.accent_text);
             gy__draw_text_n(cb.x + cb.w + GY__S.gap, gy__text_y(row), "Bold", NULL, GY__T.text);
             if (p->bykey && p->part == x->boldpart) gy__pk_outline(cb);
@@ -17147,6 +17778,7 @@ GY__SMALL int gy_key_pick(const char *label, int *key) {
     if (gy__button_logic(id, *key && p->kcap != id ? (gy__ir){ r.x, r.y, r.w - cr.w, r.h } : r, &hot, &held) && p->kcap != id) {
         p->kcap = id; p->kcap_seen = gy__c.frames; st->i0 = *key; gy__ask(1);
     }
+    GY__SK(GY_CTL_COMBO);
     (void)gy__kfocus_walk(id, r);
     if (p->kcap == id && (gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]) && !gy__at(r)) { p->kcap = 0; gy__ask(1); }   /* a press elsewhere */
     if (p->kcap == id && gy__c.layer >= GY__KGATE) {   /* waiting: the first unused key event is the key */
@@ -17168,12 +17800,14 @@ GY__SMALL int gy_key_pick(const char *label, int *key) {
     }
     gy__kfocus_drop(id, r);
     waiting = p->kcap == id;
-    gy__box(r, hot ? GY__T.field_hot : GY__T.field, waiting || hot ? GY__T.accent : GY__T.border, (float)GY__S.radius, (float)GY__S.line);
-    if (waiting) gy__draw_text_n(r.x + GY__S.inset, gy__text_y(r), "Press a key", NULL, GY__T.text_dim);
+    {   int ks = gy__c.disabled ? GY_STATE_OFF : waiting ? GY_STATE_FOCUS : hot ? GY_STATE_HOT : GY_STATE_NORMAL, pad = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset);   /* S1: a field */
+    gy__box(r, GY__SF(GY_CTL_FIELD, ks, hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, ks, waiting || hot ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
+    if (waiting) gy__draw_text_n(r.x + pad, gy__text_y(r), "Press a key", NULL, GY__T.text_dim);
     else {
         gy__key_text(*key, name, sizeof name);
-        gy__draw_text_n(r.x + GY__S.inset, gy__text_y(r), name, NULL, gy__c.disabled ? GY__T.text_off : *key ? GY__T.text : GY__T.text_dim);
+        gy__draw_text_n(r.x + pad, gy__text_y(r), name, NULL, *key ? GY__STX(GY_CTL_FIELD, ks, gy__c.disabled ? GY__T.text_off : GY__T.text) : gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
         if (*key) gy__draw_icon(GY__I_CLOSE, cr.x + (cr.w - GY__S.check) / 2, cr.y + (cr.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : chot ? GY__T.accent_hot : GY__T.text_dim);
+    }
     }
     if (*key && (cl = gy_key_clash(*key)) != NULL) {   /* the clash note: one line under the field, gold */
         char t[96];
@@ -17547,7 +18181,7 @@ GY__SMALL static void gy__menu_level_end(void) {
 /* a row of the level being drawn (2.6), all four kinds; for a submenu row: 1 while its submenu is open */
 GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, int value) {
     gy__mbar *B = &gy__c.mb;
-    int d = B->depth, k, hot = 0, held = 0, clicked, dis = gy__c.disabled, letter, keyhl, fill, x, opened = 0, cue;
+    int d = B->depth, k, hot = 0, held = 0, clicked, dis = gy__c.disabled, letter, keyhl, fill, ms, x, opened = 0, cue;
     gy__mlev *L;
     const char *key, *kend, *ne;
     uint32_t id;
@@ -17608,11 +18242,13 @@ GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, 
     /* the look (2.6, 3.5) */
     keyhl = L->sel == k && (L->bykey || L->child == id);
     bg = held && hot ? GY__T.button_down : hot || keyhl ? GY__T.button_hot : 0;
+    ms = dis ? GY_STATE_OFF : held && hot ? GY_STATE_DOWN : hot || keyhl ? GY_STATE_HOT : GY_STATE_NORMAL;   /* S1: the row's state */
+    if (bg) bg = GY__SF(GY_CTL_MENU, ms, bg);
     fill = bg && !dis;
-    if (fill) gy__rectf(r, bg, (float)GY__S.radius);
-    tc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text;
+    if (fill) gy__rectf(r, bg, (float)GY__SRAD(GY_CTL_MENU));
+    tc = GY__STX(GY_CTL_MENU, ms, dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text);
     dc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text_dim;
-    ac = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.accent;
+    ac = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : gy__sc(GY_CTL_MENU, GY_PROP_ON, GY__T.accent);   /* S1: the marks are menu.on */
     cue = B->ctx ? (gy__c.mlev[0].bykey || gy__c.mods == GY_MOD_ALT) : B->cues;
     x = r.x + GY__S.gap + (L->mark ? GY__S.check + GY__S.gap : 0);
     if (kind == GY__MR_PLAIN && !key && !L->mark && !gy__menu_has_amp(label, ne))   /* today's plain row (gy_select's flat path) */
@@ -17742,8 +18378,8 @@ int gy_menubar_begin(void) {
         if (r.h < GY__TITLE_H) GY__L.row_extra = gy__maxi(GY__L.row_extra, GY__TITLE_H - r.h);
         r.h = GY__TITLE_H;
     }
-    gy__rectf(r, GY__T.card, 0);
-    gy__rectf((gy__ir){ r.x, r.y + r.h - GY__S.line, r.w, GY__S.line }, GY__T.border, 0);
+    gy__rectf(r, GY__SF(GY_CTL_MENU, GY_STATE_NORMAL, GY__T.card), 0);
+    gy__rectf((gy__ir){ r.x, r.y + r.h - GY__S.line, r.w, GY__S.line }, GY__SB(GY_CTL_MENU, GY_STATE_NORMAL, GY__T.border), 0);
     B->bar = r; B->drawn = 1; B->in_bar = 1; B->tops = 0; B->depth = -1; B->tx = r.x + GY__S.pad / 2; B->thot_cur = 0;
     B->cues = B->mode >= 1 || gy__c.mods == GY_MOD_ALT;
     if (B->hot >= gy__mini(B->tops_prev, GY__MENU_TOPS)) B->hot = 0;
@@ -17805,9 +18441,9 @@ GY__SMALL static int gy__menu_top(const char *label) {   /* a top title in the b
         gy__ask(1);
     }
     open = B->mode == 2 && B->hot == i && gy__c.popup_id == B->bar_id;
-    fill = open ? GY__T.select : (hot || (B->mode == 1 && B->hot == i)) && !dis ? GY__T.button_hot : 0;
-    if (fill) gy__rectf(r, fill, (float)GY__S.radius);
-    tc = dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text;
+    fill = open ? gy__sc(GY_CTL_MENU, GY_PROP_ON, GY__T.select) : (hot || (B->mode == 1 && B->hot == i)) && !dis ? GY__SF(GY_CTL_MENU, GY_STATE_HOT, GY__T.button_hot) : 0;   /* S1: an open title is menu.on */
+    if (fill) gy__rectf(r, fill, (float)GY__SRAD(GY_CTL_MENU));
+    tc = GY__STX(GY_CTL_MENU, dis ? GY_STATE_OFF : open ? GY_STATE_DOWN : fill ? GY_STATE_HOT : GY_STATE_NORMAL, dis ? GY__T.text_off : fill ? GY__MENU_ON_FILL : GY__T.text);
     gy__menu_text(r.x + GY__S.pad, gy__text_y(r), label, ne, tc, (B->cues && !(B->off >> i & 1)) || B->mode >= 1);
     if (!open) return 0;
     gy__menu_level(0, id, (gy__ir){ r.x, B->bar.y + B->bar.h, 0, 0 });
@@ -17839,7 +18475,7 @@ void gy_menu_divider(void) {
     L->row++; L->nrows_cur = L->row;           /* a row for the count, never in can */
     l = &GY__L;
     if (l->col) gy__newline(l);
-    if (!L->measuring) gy__rectf((gy__ir){ l->area.x + GY__S.gap, l->cur_y, l->area.w - 2 * GY__S.gap, GY__S.line }, GY__T.border, 0);   /* border: the theme's divider is the tip ground's colour */
+    if (!L->measuring) gy__rectf((gy__ir){ l->area.x + GY__S.gap, l->cur_y, l->area.w - 2 * GY__S.gap, GY__S.line }, GY__SB(GY_CTL_MENU, GY_STATE_NORMAL, GY__T.border), 0);   /* border: the theme's divider is the tip ground's colour */
     l->cur_y += GY__S.gap + GY__S.line;        /* the rows around it are 2 gaps and a line apart */
 }
 int gy_menu_active(void) { return GY__MENU_MODE(); }
@@ -18605,14 +19241,14 @@ void gy_end(void) {
         const char *m = gy__x->lock_msg[0] ? gy__x->lock_msg : "The window is too small: the locked sizes give way until it grows";
         int w = gy__text_w(m, NULL) + 2 * GY__S.pad, h = gy__lineh() + 2 * GY__S.inset, x = (gy__x->w - w) / 2, sl = gy__x->layer;
         gy__x->layer = GY__LAY_TIP;
-        gy__box((gy__ir){ x, GY__S.pad, w, h }, GY__T.tip, gy__x->lock_msg[0] ? GY__T.accent : GY__T.warn, (float)GY__S.radius, (float)GY__S.line);
+        gy__box((gy__ir){ x, GY__S.pad, w, h }, GY__SF(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.tip), gy__x->lock_msg[0] ? GY__T.accent : GY__T.warn, (float)GY__S.radius, (float)GY__S.line);
         gy__textxy(x + GY__S.pad, GY__S.pad + GY__S.inset, m, gy__x->lock_msg[0] ? GY__T.text : GY__T.warn);
         gy__x->layer = sl;
     }
     if (gy__x->banner[0]) {                     /* an error banner, on the top layer */
         int h = gy__lineh() + 2 * GY__S.inset, sl = gy__x->layer;
         gy__x->layer = GY__LAY_TIP;
-        gy__box((gy__ir){ 0, gy__x->h - h, gy__x->w, h }, GY__T.card, GY__T.warn, 0, (float)GY__S.line);
+        gy__box((gy__ir){ 0, gy__x->h - h, gy__x->w, h }, GY__SF(GY_CTL_STATUS, GY_STATE_NORMAL, GY__T.card), GY__T.warn, 0, (float)GY__S.line);
         gy__textxy(GY__S.pad, gy__x->h - h + GY__S.inset, gy__x->banner, GY__T.warn);
         gy__x->layer = sl;
     }
@@ -22850,7 +23486,7 @@ GY__SMALL static void gy__tb_header(void) {
         lw = gy__text_w(lab, end);
         maxw = C.w - 2 * GY__S.inset - (sorted ? mark : 0);
         x = (c->flags & GY_COLUMN_RIGHT) && lw <= maxw ? C.x + C.w - GY__S.inset - (sorted ? mark : 0) - lw : C.x + GY__S.inset;
-        dw = gy__label_cut(x, gy__text_y(H), maxw, lab, end, hot || sorted ? GY__T.text : GY__T.text_dim, C, hc);
+        dw = gy__label_cut(x, gy__text_y(H), maxw, lab, end, GY__STX(GY_CTL_LIST, hot ? GY_STATE_HOT : sorted ? GY_STATE_DOWN : GY_STATE_NORMAL, hot || sorted ? GY__T.text : GY__T.text_dim), C, hc);   /* S1: a header, sorted is down */
         if (b->fitk == k) b->fitmax = gy__maxi(b->fitmax, lw + (sorted ? mark : 0));
         if (sorted) {                          /* the sort mark: a chevron, up ascending, down descending */
             float x0 = (float)(x + dw + GY__S.gap), cy = (float)H.y + (float)H.h / 2, q = (float)hh / 2, s = t->sort_desc ? -1.0f : 1.0f;
@@ -22860,17 +23496,19 @@ GY__SMALL static void gy__tb_header(void) {
         gy__rectf((gy__ir){ C.x + C.w - GY__S.line, H.y + (ghot || gheld ? 0 : 3 * GY__S.line), GY__S.line, ghot || gheld ? H.h : H.h - 6 * GY__S.line },
                   ghot || gheld ? GY__T.divider_hot : GY__T.border, 0);
         if (gy__c.kfocus == b->hid && gy__c.kvis && st->i1 == k)
-            gy__box((gy__ir){ C.x + GY__S.line, H.y + GY__S.line, C.w - 2 * GY__S.line, H.h - 2 * GY__S.line }, 0, GY__T.accent, 0, (float)GY__S.line);
+            gy__box((gy__ir){ C.x + GY__S.line, H.y + GY__S.line, C.w - 2 * GY__S.line, H.h - 2 * GY__S.line }, 0, GY__SB(GY_CTL_LIST, GY_STATE_FOCUS, GY__T.accent), 0, (float)GY__S.line);
     }
     GY__L.clip = p;
     gy__rectf((gy__ir){ H.x, H.y + H.h, H.w, GY__S.line }, GY__T.border, 0);
     if (b->fz > 0 && b->fz < b->nc) gy__rectf((gy__ir){ b->x[b->fz - 1] + b->w[b->fz - 1] - GY__S.line, H.y, GY__S.line, b->B.y + b->B.h - H.y }, GY__T.border, 0);
+    GY__SK(GY_CTL_LIST);
     if (stop) (void)gy__kfocus(b->hid, H);
     if (b->mw) {                               /* the »: P1's button, G2's list */
         int open = gy__more_is_open() && gy__c.popup_id == b->mid, first = t->coloff > b->fz ? 0 : b->lastshown + 1 - b->fz;
         b->mr = (gy__ir){ H.x + H.w - GY__S.inset - (GY__S.row_h - 3 * GY__S.line), H.y + 3 * GY__S.line / 2, GY__S.row_h - 3 * GY__S.line, GY__S.row_h - 3 * GY__S.line };
         if (gy__more_button(b->mid, b->mr, open)) { gy__more_toggle(b->mid, &ss->i0, first); gy__ask(2); }
     } else if (gy__more_is_open() && gy__c.popup_id == b->mid) gy__c.popup_id = 0;
+    GY__SK(GY_CTL_LIST);
     (void)gy__kfocus(b->bid, b->B);            /* the body stop, outside B's clip (its outline lies outside B) */
     m.id = b->mid; m.n = b->nc - b->fz; m.label = gy__tb_more_label; m.u = b; m.sel = &ss->i0; m.anchor = b->mr;
     {   int nb = gy__c.nblock_cur, j = gy__more(&m);
@@ -22931,7 +23569,7 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     hmin = 2 * GY__S.radius + (b->header ? GY__S.row_h + GY__S.line : 0) + b->pitch;
     hpx = gy__maxi(h > 0 ? gy__rnd(h * gy__c.scale) : room, hmin);
     b->T = gy__take_rows(hpx);
-    gy__box(b->T, GY__T.panel, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+    gy__box(b->T, GY__SF(GY_CTL_LIST, GY_STATE_NORMAL, GY__T.panel), GY__SB(GY_CTL_LIST, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_LIST), (float)GY__SLINE(GY_CTL_LIST));
     b->H = (gy__ir){ b->T.x + GY__S.radius, b->T.y + GY__S.radius, b->T.w - 2 * GY__S.radius, b->header ? GY__S.row_h : 0 };
     b->B.x = b->H.x; b->B.w = b->H.w;
     b->B.y = b->header ? b->H.y + b->H.h + GY__S.line : b->T.y + GY__S.radius;
@@ -22949,6 +23587,7 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     b->kshow = gy__c.kfocus == b->bid && (gy__c.kvis || (st->i2 & 1));
     if (b->header) gy__tb_header();
     else {
+        GY__SK(GY_CTL_LIST);
         (void)gy__kfocus(b->bid, b->B);
         if (gy__more_is_open() && gy__c.popup_id == b->mid) gy__c.popup_id = 0;
     }
@@ -23014,10 +23653,10 @@ int gy_table_row(int i) {
     l = &GY__L;                                /* the cell lay back to the whole row, under the view's clip */
     l->clip = gy__c.lay[b->cell_lay - 1].clip; l->area = r;
     if ((t->flags & GY_TABLE_STRIPES) && (i & 1)) gy__rectf(r, GY__T.field, 0);
-    if (sel) gy__rectf(r, GY__T.select, 0);
-    else if (b->row_hot) gy__rectf(r, GY__T.button_hot, 0);
+    if (sel) gy__rectf(r, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), 0);
+    else if (b->row_hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY_STATE_HOT, GY__T.button_hot), 0);
     if (i == t->cursor && b->kshow)
-        gy__box(r, 0, sel || b->row_hot ? b->rowtext : GY__T.accent, 0, (float)GY__S.line);
+        gy__box(r, 0, GY__SB(GY_CTL_LIST, GY_STATE_FOCUS, sel || b->row_hot ? b->rowtext : GY__T.accent), 0, (float)GY__S.line);
     return sel;
 }
 
@@ -23042,7 +23681,7 @@ static void gy__tb_text(const char *s, int n) {
     gy__tb *b = &GY__TB;
     int k = b->cell - 1, tw = gy__text_w(s, s + n);
     gy__ir r = gy__next();
-    gy_color col = b->row_sel || b->row_hot ? b->rowtext : GY__T.text;
+    gy_color col = GY__STX(GY_CTL_LIST, b->row_sel ? GY_STATE_DOWN : b->row_hot ? GY_STATE_HOT : GY_STATE_NORMAL, b->row_sel || b->row_hot ? b->rowtext : GY__T.text);   /* S1: a selected row is down */
     if (b->fitk == k) b->fitmax = gy__maxi(b->fitmax, tw);
     if (tw <= r.w) gy__draw_text_n((b->cols[k].flags & GY_COLUMN_RIGHT) ? r.x + r.w - tw : r.x, gy__text_y(r), s, s + n, col);
     else (void)gy__label_cut(r.x, gy__text_y(r), r.w, s, s + n, col,
