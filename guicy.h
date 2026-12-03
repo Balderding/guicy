@@ -2941,7 +2941,7 @@ static gy__inst *gy__push(int kind, int x0, int y0, int x1, int y1) {
         gy__ir cl = gy__c.clips[gy__c.nlay ? GY__L.clip : 0];
         if (x1 <= cl.x || y1 <= cl.y || x0 >= cl.x + cl.w || y0 >= cl.y + cl.h || x1 <= x0 || y1 <= y0) {
             gy__c.culled++;
-            gy__memset(&gy__c.cull_scratch, 0, sizeof gy__c.cull_scratch);
+            __builtin_memset(&gy__c.cull_scratch, 0, sizeof gy__c.cull_scratch);
             return &gy__c.cull_scratch;        /* callers may write to it; it is never drawn */
         }
     }
@@ -2953,7 +2953,7 @@ static gy__inst *gy__push(int kind, int x0, int y0, int x1, int y1) {
         gy__c.inst = n; gy__c.cap_inst = cap;
     }
     in = &gy__c.inst[gy__c.ninst++];
-    gy__memset(in, 0, sizeof *in);
+    __builtin_memset(in, 0, sizeof *in);       /* a constant 48 bytes: a few wide stores, not gy__memset's byte loop (padding zeroed too: same_list compares bytes) */
     in->kind = (uint8_t)kind;
     in->x0 = (int16_t)gy__clampi(x0, -32000, 32000); in->y0 = (int16_t)gy__clampi(y0, -32000, 32000);
     in->x1 = (int16_t)gy__clampi(x1, -32000, 32000); in->y1 = (int16_t)gy__clampi(y1, -32000, 32000);
