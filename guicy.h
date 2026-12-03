@@ -1092,7 +1092,9 @@ int  gy_style_load(const char *path);         /* 1 on success; path is UTF-8 */
 int  gy_style_load_mem(const char *text, int len);   /* len < 0: up to the NUL */
 int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the font if not the default, the theme's
                                                  fields that differ from the built-in theme, and the set overrides, in
-                                                 a fixed order: the same style always gives the same bytes. 1: written */
+                                                 a fixed order: the same style always gives the same bytes. 1: written.
+                                                 A theme set by hand with a colour that is not validly premultiplied, or
+                                                 sizes outside the file's ranges (font over 72), comes back clamped */
 enum { GY_ISA_SCALAR, GY_ISA_SSE2, GY_ISA_AVX2 };
 int  gy_isa_set(int isa);                     /* returns the one in use (lower if the CPU can't) */
 const char *gy_isa_name(void);
@@ -2597,6 +2599,11 @@ GY__SMALL static void gy__resolve(void) {
     z->check = gy__px(t->check); z->scroll = gy__px(t->scroll); z->split = gy__px(t->split); z->title = gy__px(t->title);
     z->tile_w = gy__px(t->tile_w); z->tile_h = gy__px(t->tile_h); z->track = gy__px(t->track); z->knob = gy__px(t->knob);
     z->button_w = gy__px(t->button_w); z->inset = gy__px(t->inset);
+    {   int *const one[] = { &z->row_h, &z->check, &z->scroll, &z->split, &z->title, &z->tile_w, &z->tile_h, &z->track, &z->knob, &z->button_w };
+        unsigned i;                            /* S1 review: at least 1 px, so no size a widget divides by is 0 (a theme may say 0) */
+        for (i = 0; i < sizeof one / sizeof one[0]; i++) if (*one[i] < 1) *one[i] = 1;
+        if (z->gap < 0) z->gap = 0;
+    }
     z->line = (int)l < 1 ? 1 : (int)l;
     z->font_px = gy__px(1.0f);
     z->tgap_in = 2 * (int)(gy__c.gap_in * gy__c.scale * 0.5f + 0.5f);   /* T5: even px (6 DIPs at 125 %: 7.5, gives 8) */
@@ -3385,6 +3392,7 @@ static const char *const gy__tcol_name[GY_COL_COUNT] = { "bg", "panel", "card", 
     "heading", "button", "button_hot", "button_down", "accent", "accent_hot", "accent_text", "field", "field_hot", "select",
     "good", "warn", "bad", "divider", "divider_hot", "tip", "shadow" };
 #define GY__TSIZES 14                          /* the em sizes of gy_theme, pad .. inset, in order */
+static const float gy__tsize_min[GY__TSIZES] = { 0, 0, 0.5f, 0, 0.25f, 0.1f, 0.1f, 0.5f, 1, 1, 0.1f, 0.1f, 0.25f, 0 };   /* in em: a usable UI */
 static const char *const gy__tsize_name[GY__TSIZES] = { "pad", "gap", "row_h", "radius", "check", "scroll", "split", "title",
     "tile_w", "tile_h", "track", "knob", "button_w", "inset" };
 static int gy__prop_colour(int p) { return p < GY_PROP_BORDER_W || p == GY_PROP_ON; }
@@ -3479,7 +3487,9 @@ GY__SMALL static int gy__gys_line(gy__gys *g, const char *k, int kn, const char 
         if (e > 31) { gy__strcpy(g->why, "the font's face is longer than 31 bytes", (int)sizeof g->why); return 0; }
         gy__memcpy(face, v, (size_t)e); face[e] = 0;
         if (comma >= 0) {
-            if (!gy__gys_num(v + comma + 1, 6, 72, &d)) { gy__strcpy(g->why, "the font's size is not a number", (int)sizeof g->why); return 0; }
+            const char *sz = v + comma + 1;
+            while (gy__gys_space(*sz)) sz++;               /* spaces and tabs */
+            if (!gy__gys_num(sz, 6, 72, &d)) { gy__strcpy(g->why, "the font's size is not a number", (int)sizeof g->why); return 0; }
             g->theme.font_px = gy__gys_round(d);
         }
         gy__strcpy(g->face, face, (int)sizeof g->face);
@@ -3493,7 +3503,7 @@ GY__SMALL static int gy__gys_line(gy__gys *g, const char *k, int kn, const char 
             return 1;
         }
         for (i = 0; i < GY__TSIZES; i++) if (gy__gys_is(k, kn, gy__tsize_name[i])) {
-            if (!gy__gys_num(v, 0, 64, &d)) { gy__strcpy(g->why, "not a number", (int)sizeof g->why); return 0; }
+            if (!gy__gys_num(v, gy__tsize_min[i], 64, &d)) { gy__strcpy(g->why, "not a number", (int)sizeof g->why); return 0; }
             gy__tsize(&g->theme)[i] = (float)d;
             return 1;
         }
@@ -3563,7 +3573,7 @@ GY__SMALL static int gy__gys_parse(gy__gys *g, const char *t, int len) {
         while (n > a && gy__gys_space(ln[n - 1])) ln[--n] = 0;
         if (!head) {                           /* "gys N" (N >= 1; a newer file loads what it can) */
             double d;
-            if (n - a < 4 || !gy__gys_is(ln + a, 3, "gys") || !gy__gys_space(ln[a + 3]) || !gy__gys_num(ln + a + 4, 1, 1e9, &d)) {
+            if (n - a < 4 || !gy__gys_is(ln + a, 3, "gys") || !gy__gys_space(ln[a + 3]) || !gy__gys_num(ln + a + 4, -1e9, 1e9, &d) || d < 1 || d != (double)(int)d) {
                 gy__fmt(g->why, (int)sizeof g->why, "line %d: the file does not start with gys 1", line); return 0;
             }
             head = 1;
@@ -6367,7 +6377,7 @@ GY__SMALL static int gy__radio_one(const char *label, int chosen, int stop, uint
     int hot, held, clicked, size = GY__S.check, st;
     GY__NAT(GY__S.check + GY__S.gap + gy__text_w(label, end), GY__S.check + GY__S.gap + gy__text_w(label, end));
     clicked = gy__button_logic(id, r, &hot, &held);
-    GY__SK(GY_CTL_CHECK);
+    if (stop) GY__SK(GY_CTL_CHECK);           /* only when its gy__kfocus runs (no ring control left over) */
     if (stop && gy__kfocus(id, r)) clicked = 1;
     st = GY__SST(hot, held);
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
@@ -7620,7 +7630,7 @@ GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
                 gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - sy; gy__c.ime_h = lh;
                 if (!ro) {
                     unsigned tt = gy__c.now - (unsigned)st->i2;
-                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, col, 0);
+                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, GY__STX(GY_CTL_FIELD, sst, GY__T.text), 0);
                     gy_animate((int)(530 - tt % 530));
                 }
             }
@@ -7837,7 +7847,7 @@ void gy_scroll_rows(int n, int *first, int *last) {
 #endif
     if (l->col) gy__newline(l);
     view = gy__c.clips[l->clip];
-    pitch = gy__rowh(l) + GY__S.gap;
+    pitch = gy__maxi(1, gy__rowh(l) + GY__S.gap);
     f = gy__clampi((view.y - l->cur_y) / pitch, 0, n - 1);
     e = gy__clampi((view.y + view.h - l->cur_y) / pitch + 1, f, n - 1);
     l->cur_y += f * pitch;                     /* the rows above the view take their space */
@@ -17431,7 +17441,7 @@ static int gy__find_row(int i) { return gy__c.pk.q[0] ? gy__c.pk.match[i] : i; }
 /* the list's rows: 10, fewer when the window has no room for them (the popup never passes the window) */
 static int gy__find_rows(gy__ir f, int extra_h) {
     int room = gy__maxi(gy__c.h - (f.y + f.h + 2 * GY__S.line), f.y - 2 * GY__S.line) - 4 * GY__S.radius - (extra_h ? GY__S.gap + extra_h : 0);
-    return gy__clampi((room + GY__S.gap) / (GY__S.row_h + GY__S.gap), 1, 10);
+    return gy__clampi((room + GY__S.gap) / gy__maxi(1, GY__S.row_h + GY__S.gap), 1, 10);
 }
 typedef void (*gy__pk_extra_fn)(uint32_t id, void *ctx);
 enum { GY__FIND_CHANGED = 1, GY__FIND_DONE = 2, GY__FIND_ESC = 8 };
@@ -23501,7 +23511,7 @@ GY__SMALL static void gy__tb_header(void) {
     GY__L.clip = p;
     gy__rectf((gy__ir){ H.x, H.y + H.h, H.w, GY__S.line }, GY__T.border, 0);
     if (b->fz > 0 && b->fz < b->nc) gy__rectf((gy__ir){ b->x[b->fz - 1] + b->w[b->fz - 1] - GY__S.line, H.y, GY__S.line, b->B.y + b->B.h - H.y }, GY__T.border, 0);
-    GY__SK(GY_CTL_LIST);
+    if (stop) GY__SK(GY_CTL_LIST);
     if (stop) (void)gy__kfocus(b->hid, H);
     if (b->mw) {                               /* the »: P1's button, G2's list */
         int open = gy__more_is_open() && gy__c.popup_id == b->mid, first = t->coloff > b->fz ? 0 : b->lastshown + 1 - b->fz;

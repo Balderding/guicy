@@ -802,6 +802,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1_set_unset", t_s1_set_unset, 1 },
     { "s1_reset_split", t_s1_reset_split, 1 },
     { "s1_font_face", t_s1_font_face, 1 },
+    { "s1_zero_sizes", t_s1_zero_sizes, 1 },
 #else
     { "s1_off", t_s1_off, 1 },
 #endif
