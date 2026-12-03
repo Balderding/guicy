@@ -27,6 +27,7 @@ BOX = [
     ('Pickers', ['pickers']),
     ('Tiling', ['tiling']),
     ('Images and the canvas', ['images and the canvas']),
+    ('Pixel icons', ['pixel icons']),
     ('Scale', ['scale']),
     ('Fonts, theme, stats, errors', ['fonts, theme']),
 ]
@@ -292,7 +293,7 @@ def build(version, fns, fragment):
 <div class="sheet">
 %(boxes)s
 </div>
-<footer>Made from guicy.h %(v)s by tools/cheatsheet.py. Coordinates and sizes are in DIPs (1/96 inch at 100 %%); colours are gy_color (0xAARRGGBB).</footer>
+<footer>Made from guicy.h %(v)s by tools/cheatsheet.py. Coordinates and sizes are in DIPs (1/96 inch at 100 %%); colours are gy_color (0xAARRGGBB). The pixel icons built in with GUICY_RAYGUI_ICONS are raygui's, by Ramon Santamaria (raysan5), <a href="https://github.com/raysan5/raygui">github.com/raysan5/raygui</a>, under the zlib/libpng licence (LICENSE-raygui-icons.txt), for testing until GUICy has its own set.</footer>
 </div>""" % {'v': version, 'hello': HELLO, 'opts': opts, 'boxes': '\n'.join(boxes)}
     head = ('<title>GUICy cheat sheet</title>\n<meta name="claude:viewport-fit-sides" content="cover">\n'
             '<link rel="preconnect" href="https://fonts.googleapis.com">\n'
