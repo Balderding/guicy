@@ -1093,6 +1093,18 @@ int  gy_style_load_mem(const char *text, int len);   /* len < 0: up to the NUL *
 int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the font if not the default, the theme's
                                                  fields that differ from the built-in theme, and the set overrides, in
                                                  a fixed order: the same style always gives the same bytes. 1: written */
+int  gy_style_save_mem(char *buf, int cap);   /* the same text into buf, NUL-ended: its length, or -1 when it does not
+                                                 fit (cap bytes, the NUL included) */
+/* The ready styles, built in as .gys text (each loads with gy_style_load_mem, so it replaces the theme,
+   the overrides and the font). Dark is the built-in theme with no overrides: the look with no style.
+   Light; high contrast (black and white, a gold focus ring, 2-DIP edges, text at 7:1 or better); amber
+   terminal (amber on brown-black, square corners, Cascadia Mono, else Consolas, else Segoe UI); paper
+   (ink navy on warm off-white, a navy accent, 1-DIP edges). In every one, text is at 4.5:1 or better on
+   its ground, and every button's edge or fill at 3:1 or better against what is behind it. */
+enum { GY_STYLE_DARK, GY_STYLE_LIGHT, GY_STYLE_CONTRAST, GY_STYLE_AMBER, GY_STYLE_PAPER, GY_STYLE_COUNT };
+int  gy_style_ready(int which);               /* 1 when it was loaded (a face that is not installed falls back, as above) */
+const char *gy_style_ready_name(int which);   /* "Dark", "Light", "High contrast", "Amber terminal", "Paper" ("" out of range) */
+const char *gy_style_ready_text(int which);   /* its .gys text ("" out of range) */
 enum { GY_ISA_SCALAR, GY_ISA_SSE2, GY_ISA_AVX2 };
 int  gy_isa_set(int isa);                     /* returns the one in use (lower if the CPU can't) */
 const char *gy_isa_name(void);
@@ -3374,6 +3386,58 @@ GY__SMALL int gy_font_face(const char *face) {
     return ok;
 }
 
+/* --- the ready styles (gy_style_ready): .gys text as gystyler saves it (tools/gystyler) ---------- */
+static const char gy__style_dark[] = "gys 1\nname = Dark\n";
+static const char gy__style_light[] =
+    "gys 1\nname = Light\n"
+    "theme.bg = #E6E8EC\ntheme.panel = #F7F8FA\ntheme.card = #E2E6EC\ntheme.border = #737B89\ntheme.text = #161A22\n"
+    "theme.text_dim = #4A5060\ntheme.text_off = #9A9EA8\ntheme.heading = #7A5600\ntheme.button = #E4E8EE\n"
+    "theme.button_hot = #D0D6E0\ntheme.button_down = #BCC4D0\ntheme.accent = #1E6E32\ntheme.accent_hot = #24803C\n"
+    "theme.accent_text = #FFFFFF\ntheme.field = #FFFFFF\ntheme.field_hot = #F9FAFC\ntheme.select = #C4D4F0\n"
+    "theme.good = #1A6E2E\ntheme.warn = #7A5600\ntheme.bad = #5A3CAA\ntheme.divider = #C8CDD6\ntheme.divider_hot = #1E6E32\n"
+    "theme.tip = #FFFFFF\ntheme.shadow = #00000033\n"
+    "tabs.text.normal = #4A5060\ntabs.text.hot = #161A22\n";
+static const char gy__style_contrast[] =
+    "gys 1\nname = High contrast\n"
+    "theme.bg = #000000\ntheme.panel = #000000\ntheme.card = #1A1A1A\ntheme.border = #FFFFFF\ntheme.text = #FFFFFF\n"
+    "theme.text_dim = #E0E0E0\ntheme.text_off = #9A9A9A\ntheme.heading = #FFD200\ntheme.button = #000000\n"
+    "theme.button_hot = #2A2A2A\ntheme.button_down = #444444\ntheme.accent = #FFD200\ntheme.accent_hot = #FFE45C\n"
+    "theme.accent_text = #000000\ntheme.field = #000000\ntheme.field_hot = #141414\ntheme.select = #1A3A8A\n"
+    "theme.good = #5CE07A\ntheme.warn = #FFD200\ntheme.bad = #C8B4FF\ntheme.divider = #B0B0B0\ntheme.divider_hot = #FFD200\n"
+    "theme.tip = #000000\ntheme.shadow = #00000000\n"
+    "button.border.focus = #FFD200\nbutton.border_w = 2\naccent.border.focus = #FFD200\naccent.border_w = 2\n"
+    "toggle.border.focus = #FFD200\ntoggle.border_w = 2\ncheck.border.focus = #FFD200\ncheck.border_w = 2\n"
+    "slider.border_w = 2\ncombo.border.focus = #FFD200\ncombo.border_w = 2\nfield.border.focus = #FFD200\nfield.border_w = 2\n"
+    "list.border_w = 2\ntabs.text.normal = #E0E0E0\ntabs.text.hot = #FFFFFF\nmenu.border_w = 2\ntip.border_w = 2\n"
+    "tile.border_w = 2\nstatus.border_w = 2\n";
+static const char gy__style_amber[] =
+    "gys 1\nname = Amber terminal\nfont = Cascadia Mono, 15\n"
+    "theme.bg = #120D04\ntheme.panel = #1A1308\ntheme.card = #2A1F0C\ntheme.border = #B07A1E\ntheme.text = #FFB000\n"
+    "theme.text_dim = #D89A2A\ntheme.text_off = #7A5A22\ntheme.heading = #FFD27A\ntheme.button = #2E220E\n"
+    "theme.button_hot = #463410\ntheme.button_down = #221A0A\ntheme.accent = #FFB000\ntheme.accent_hot = #FFC640\n"
+    "theme.accent_text = #140E04\ntheme.field = #0E0A03\ntheme.field_hot = #1C1508\ntheme.select = #5A3E0C\n"
+    "theme.good = #9ED84A\ntheme.warn = #FFD27A\ntheme.bad = #C8A0FF\ntheme.divider = #4A3714\ntheme.divider_hot = #FFB000\n"
+    "theme.tip = #2A1F0C\ntheme.radius = 0.0000\n"
+    "toggle.radius = 0.000\ncheck.radius = 0.000\nslider.radius = 0.000\nprogress.radius = 0.000\n"
+    "tabs.text.normal = #D89A2A\ntabs.text.hot = #FFB000\ntabs.radius = 0.000\nscroll.radius = 0.000\n";
+static const char gy__style_paper[] =
+    "gys 1\nname = Paper\n"
+    "theme.bg = #EFE8D8\ntheme.panel = #FAF6EC\ntheme.card = #EAE2CF\ntheme.border = #6E685C\ntheme.text = #142048\n"
+    "theme.text_dim = #464E6E\ntheme.text_off = #A49C8C\ntheme.heading = #1C2E6E\ntheme.button = #F1EBDC\n"
+    "theme.button_hot = #E4DAC2\ntheme.button_down = #D6CAAE\ntheme.accent = #1E3478\ntheme.accent_hot = #2C4696\n"
+    "theme.accent_text = #FAF6EC\ntheme.field = #FFFDF7\ntheme.field_hot = #FDF9EF\ntheme.select = #C9D3EE\n"
+    "theme.good = #2A6A34\ntheme.warn = #7A5600\ntheme.bad = #5A3CA0\ntheme.divider = #D8CFBA\ntheme.divider_hot = #1E3478\n"
+    "theme.tip = #FFFDF7\ntheme.shadow = #00000026\n"
+    "button.border_w = 1\naccent.border_w = 1\ntoggle.border_w = 1\ncheck.border_w = 1\ncombo.border_w = 1\nfield.border_w = 1\n"
+    "list.border_w = 1\ntabs.text.normal = #464E6E\ntabs.text.hot = #142048\ntip.border_w = 1\ntile.border_w = 1\n";
+static const char *const gy__ready_text[GY_STYLE_COUNT] = { gy__style_dark, gy__style_light, gy__style_contrast, gy__style_amber, gy__style_paper };
+static const char *const gy__ready_name[GY_STYLE_COUNT] = { "Dark", "Light", "High contrast", "Amber terminal", "Paper" };
+#ifndef GUICY_NO_STYLES
+static const char *const gy__ready_face2[GY_STYLE_COUNT] = { NULL, NULL, NULL, "Consolas", NULL };   /* when the file's face is not installed */
+#endif
+const char *gy_style_ready_name(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_name[which] : ""; }
+const char *gy_style_ready_text(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_text[which] : ""; }
+
 #ifndef GUICY_NO_STYLES
 static const char *const gy__ctl_name[GY_CTL_COUNT] = { "default", "button", "accent", "toggle", "check", "slider", "progress",
     "combo", "field", "list", "tabs", "scroll", "menu", "tip", "tile", "status" };
@@ -3711,7 +3775,29 @@ GY__SMALL int gy_style_save(const char *path) {
     if (!ok) gy__set_error("gy_style_save could not write the file", path);
     return ok;
 }
+GY__SMALL int gy_style_save_mem(char *buf, int cap) {
+    int n;
+    if (!buf || cap <= 0) { gy__set_error("gy_style_save_mem", "no room"); return -1; }
+    buf[0] = 0;
+    if (!gy__init()) return -1;
+    n = gy__gys_text(buf, cap);
+    if (n < 0) { buf[0] = 0; gy__set_error("gy_style_save_mem", "the text does not fit"); }
+    return n;
+}
+GY__SMALL int gy_style_ready(int which) {
+    if (which < 0 || which >= GY_STYLE_COUNT) { gy__set_error("gy_style_ready", "no such style"); return 0; }
+    if (!gy_style_load_mem(gy__ready_text[which], -1)) return 0;
+    if (gy__ready_face2[which] && !gy__c.face0[0]) gy_font_face(gy__ready_face2[which]);   /* the first face is not installed */
+    return 1;
+}
 #else   /* GUICY_NO_STYLES: the calls stay, and change nothing */
+int gy_style_save_mem(char *buf, int cap) { if (buf && cap > 0) buf[0] = 0; gy__set_error("gy_style_save", "styles are compiled out (GUICY_NO_STYLES)"); return -1; }
+int gy_style_ready(int which) {               /* Dark is the built-in theme: that much works without styles */
+    if (which != GY_STYLE_DARK || !gy__init()) { gy__set_error("gy_style_ready", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+    gy_theme_default();
+    gy_font_face(NULL);
+    return 1;
+}
 void gy_style_set(int c, int p, uint32_t v) { (void)c; (void)p; (void)v; }
 void gy_style_unset(int c, int p) { (void)c; (void)p; }
 int gy_style_get(int c, int p, uint32_t *v) { (void)c; (void)p; if (v) *v = 0; return 0; }
