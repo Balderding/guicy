@@ -14,7 +14,9 @@
             the closed strip, and a dot on Doc2 while it is a hidden tab; "+t3": the Workspaces page on
             workspace 2, Writing sent there, the Clock pinned in the band on top; "+g1": every frame drawn by the
             GPU, when built with GUICY_GPU; "+w2": the Menus page with File open and its Recent submenu open, by the
-            keys F10, Enter, Down to Recent, Right)
+            keys F10, Enter, Down to Recent, Right; "+move": OUT.png is a prefix, and the Drop zones page writes
+            OUT-NNN.png frames of three title drags and drops, with OUT.txt the pointer per frame, for
+            tools/apng.py)
 
    The tiles: "Guide" (a side panel the code locks in place), "Widgets", "Text", "Canvas" and
    "Pictures" (a tab in Canvas's stack). The Containers page (a choice in Guide) shows the tile
@@ -1284,6 +1286,41 @@ int main(int argc, char **argv) {
             i = write_png(argv[2], gy_pixels(), gy_width(), gy_height());
             gy_shutdown();
             if (!i) { fprintf(stderr, "demo: could not write %s\n", argv[2]); return 1; }
+            return 0;
+        }
+        if (argc >= 6 && !strcmp(argv[5], "+move")) {   /* tiles moving: argv[2] is a prefix; writes PREFIX-NNN.png and PREFIX.txt (the pointer per frame: x y held) */
+            static char fn[1024];
+            FILE *log;
+            int n = 0, k;
+            unsigned now = 10000;
+            gy_rect a, b;
+            snprintf(fn, sizeof fn, "%s.txt", argv[2]);
+            if (!(log = fopen(fn, "w"))) return 1;
+            gy_input_time(now);
+            gy_begin(); ui(); gy_end();
+            page_set(5);                       /* the Drop zones page */
+            for (k = 0; k < 4; k++) { gy_begin(); ui(); gy_end(); }
+#define MOVE_FRAME(mx, my, down, hold) do { int r_; gy_input_time(now += 40); gy_begin(); ui(); gy_end(); \
+            for (r_ = 0; r_ < (hold); r_++) { snprintf(fn, sizeof fn, "%s-%03d.png", argv[2], n++); \
+                if (!write_png(fn, gy_pixels(), gy_width(), gy_height())) return 1; fprintf(log, "%d %d %d\n", (mx), (my), (down)); } } while (0)
+#define MOVE_DRAG(from, fx, fy, to, tx, ty) do { \
+            if (!gy_tile_rect(from, &a) || !gy_tile_rect(to, &b)) { fprintf(stderr, "demo: no tile %s or %s\n", from, to); return 1; } \
+            { int x0 = (int)a.x + (fx), y0 = (int)a.y + (fy), x1 = (int)(b.x + b.w * (tx)), y1 = (int)(b.y + b.h * (ty)), s; \
+              for (s = 1; s <= 6; s++) { int x = gy_width() / 2 + (x0 - gy_width() / 2) * s / 6, y = gy_height() / 2 + (y0 - gy_height() / 2) * s / 6; gy_input_mouse(x, y); MOVE_FRAME(x, y, 0, 1); } \
+              MOVE_FRAME(x0, y0, 0, 4); \
+              gy_input_button(0, 1); MOVE_FRAME(x0, y0, 1, 3); \
+              for (s = 1; s <= 14; s++) { int x = x0 + (x1 - x0) * s / 14, y = y0 + (y1 - y0) * s / 14; gy_input_mouse(x, y); MOVE_FRAME(x, y, 1, 1); } \
+              MOVE_FRAME(x1, y1, 1, 12); \
+              gy_input_button(0, 0); MOVE_FRAME(x1, y1, 0, 3); \
+              gy_input_mouse(-100, -100); MOVE_FRAME(-100, -100, 0, 18); } } while (0)
+            MOVE_FRAME(-100, -100, 0, 10);
+            MOVE_DRAG("Draft", 24, -16, "Outline", 0.12f, 0.5f);      /* dropped on Outline's left side: Outline splits */
+            MOVE_DRAG("Sources", 24, -16, "Inbox", 0.5f, 0.5f);       /* dropped in Inbox's middle: a tab there */
+            MOVE_DRAG("Outline", 24, -16, "Draft", 0.5f, 0.88f);      /* dropped on Draft's bottom side */
+#undef MOVE_DRAG
+#undef MOVE_FRAME
+            fclose(log);
+            gy_shutdown();
             return 0;
         }
         for (i = 0; i < 4; i++) {

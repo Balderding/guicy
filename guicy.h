@@ -28,14 +28,15 @@
            gy_check("Pixel look", &pixel);
        }
 
-   Status (0.6.0, 2026-11-29): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
-   regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks,
-   containers (side by side, top to bottom, tabbed, stacked) and the » tab list, scaling with DPI,
-   resolution, zoom and font size, fallback glyphs for any script, the IME, keyboard focus, a
-   faster input path (a mouse move that changes nothing runs no frame), and every button, slider and
-   edit box (W3: switches, radios, split / repeat / icon buttons, log sliders, ranges, knobs,
-   spinners, password / search / number fields, a multi-line text box). CPU renderer (scalar, SSE2,
-   AVX2, byte-equal); see BENCH.md.
+   Status (0.7.0, 2026-12-03): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
+   regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks, drop
+   zones, layout types, floating / scratchpad / auto-hide tiles, slots, regions and the closed strip,
+   containers and the » tab list, docks, items rows and N-way splits, every button, slider and edit
+   box, tables and lists, pickers, menus and the menu bar, inner windows and modal dialogs, the drag
+   area, scaling with DPI, resolution, zoom and font size, fallback glyphs for any script, the IME and
+   keyboard focus. With GUICY_TILING_FULL: the user's own locks, layout undo, automatic layouts and
+   workspaces. CPU renderer (scalar, SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU);
+   see BENCH.md.
 */
 #ifdef GUICY_NO_GPU                            /* the drop wins over GUICY_GPU (plans/g1.md) */
 #undef GUICY_GPU
@@ -50,7 +51,7 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.6.0"
+#define GUICY_VERSION "0.7.0"
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
@@ -9499,6 +9500,8 @@ static gy__ir gy__tile_area(void) {           /* the tiles' area: the base, less
     gy__ir a = gy__tile_base();
 #ifndef GUICY_NO_OVERLAY
     if (gy__x->ah_sides) gy__ah_shrink(&a);
+#else
+    (void)gy__x;
 #endif
     return gy__t5_cut(a, NULL, NULL);
 }

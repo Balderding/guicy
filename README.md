@@ -27,8 +27,30 @@ int main(void) {
 clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 ```
 
-Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.6.0.exe` from the release.
+Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.7.0.exe` from the release.
+
+## How the tiles move
+
+A GUICy window is made of **tiles**: each part of your tool (a list, an editor, a log) lives in its own tile
+with a title bar. You write the contents; GUICy places the tiles, and the user can rearrange them while the
+program runs. Your app's own locks are never broken.
+
+![Tiles being dragged and dropped](docs/img/tiles-move.png)
+
+- **Drag a title.** Press on a tile's title and move at least 4 DIPs (so a click on a tab never moves it).
+  The tile under the pointer then shows five guides: its four sides and its middle, and a tinted box shows
+  exactly where your tile will land.
+- **Drop on a side** and that tile splits: yours takes the side you picked, the other keeps the rest.
+- **Drop in the middle** and your tile becomes a tab in that tile; a click on a tab shows it.
+- **Hold Ctrl as you let go** to swap the two tiles instead. **Esc** cancels the drag.
+- **By keys:** Alt+Shift+M picks up the focused tile, the arrows pick the tile to drop on, Tab the zone and
+  Enter drops. Alt+Shift+Period and Alt+Shift+Comma step a group of tiles through side by side, top to
+  bottom, tabbed and stacked.
+- **Dividers** between tiles drag to resize them; Alt+F2 floats a tile above the layout, Alt+Shift+F1 sends
+  it to the scratchpad and Alt+F5 folds it into a strip on the edge.
+- A zone your locks forbid, or one that would squeeze a tile under its minimum size, is never offered. The
+  layout saves to one ini line (`gy_tiles_save` / `gy_tiles_load`), so it comes back the same next time.
 
 ## What is in it
 
@@ -42,7 +64,20 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   fields with a hint, float and int fields, an optional right-click edit menu, per-box undo and redo;
   and a multi-line text box with word wrap, selection, scrolling, undo, the IME and the clipboard,
   that stays fast with a 10 MB text.
-- **Menus (new in W2):** `gy_menubar_begin` / `gy_menubar_end` at the root, before any tile, is the
+
+  ![Every button, slider and edit box](docs/img/inputs.png)
+
+- **Docks, items rows and N-way splits (new in 0.7):** `gy_dock_begin` cuts a strip off any side of a
+  tile, a pane or the window, with a handle the user drags or moves with the arrow keys; it can be locked
+  or fixed. `gy_items_begin` is a toolbar row where each widget gets a width in pixels, a percentage, a
+  stretch share or its own natural width, with a min and a max; when the row is too narrow, widgets fold
+  away from the end into a » menu and still work there by mouse and keys. `gy_splitn` is 2 to 16 panes in
+  one split, each in pixels, a percentage or a stretch share, with lockable panes. With GUICY_TILING_FULL:
+  strict rows, wrapping rows and sticky section headings in scroll regions. `examples/docks.c` shows them.
+
+  ![Docks and a toolbar folded into its » menu](docs/img/layout.png)
+
+- **Menus (new in 0.7):** `gy_menubar_begin` / `gy_menubar_end` at the root, before any tile, is the
   window's top strip and the tiles start under it (anywhere else it is one row of the layout);
   `gy_menu_begin` / `gy_menu_end` are a top menu in the bar and a submenu row inside a menu (6 levels);
   `gy_menu_item`, `gy_menu_check`, `gy_menu_radio` and `gy_menu_divider` are its rows, and
@@ -56,9 +91,9 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   (Alt+1..9 are tile keys; F10 then 2 opens it); inside an open menu Alt+digit and the plain digit pick
   "&2" rows, and Alt+Shift+digit does nothing. Shift+F10 and the Apps key (`GY_KEY_APPS`) open the focused
   item's right-click menu at its bottom-left: the edit box with the caret (its edit menu, or your
-  `gy_context_begin` after it), else the widget with the key focus (for a W1 table, the menu of its cursor
+  `gy_context_begin` after it), else the widget with the key focus (for a table, the menu of its cursor
   row), else in GUICY_TILING_FULL the focused tile's title menu; where the item has no menu the key does
-  nothing. While a menu holds the keys (also a right-click menu: a change from before W2) no plain key and
+  nothing. While a menu holds the keys (also a right-click menu: a change from 0.6) no plain key and
   no typed character reaches a widget under it: Tab, Backspace, Delete, PgUp/PgDn and the F keys are dropped
   and the focus stays; with an edit box's caret the Ctrl keys are dropped too. Ctrl keys (with no caret) and
   the other Alt keys (Alt+arrows, Alt+F4) still reach `gy_key_pressed`, and no tile key runs. A mouse press
@@ -67,19 +102,32 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   is off (said in `gy_last_error`, no banner); owning F10 or the Alt key turns that way into the bar off (both:
   F10 stays the bar's); owning `GY_KEY_APPS` or Shift+F10 keeps that key yours. No default tile key is a
   plain Alt+letter, so a menu letter only meets a key the user wrote in the ini: the letter wins, the tile key
-  goes off and a gold banner says so (an ini saved before W2a.0 holds `flip=Alt+F;close=Alt+W;...`: with a File
+  goes off and a gold banner says so (an ini saved by 0.6 holds `flip=Alt+F;close=Alt+W;...`: with a File
   menu the user sees that banner until the line changes). Two top menus with one letter: the first gets the
   Alt shortcut, `gy_last_error` names the second. An app on `gy_attach` must return when `gy_event` returns 1
   (else `DefWindowProc` starts Windows' own menu loop on Alt and F10).
+
+  ![The menu bar with File and its Recent submenu open](docs/img/menus.png)
+
+- **Inner windows and modal dialogs (new in 0.7):** `gy_window_begin` / `gy_window_end` are your own
+  windows inside the GUICy window, with a title bar, move, resize, close and a z order of their own (32 at
+  most). Your app owns their rect, and `GY_LOCK_MOVE`, `GY_LOCK_SIZE` and `GY_LOCK_CLOSE` work on them;
+  `GY_WIN_AUTO_H` makes the height follow the contents. `gy_modal_open` / `gy_modal_begin` /
+  `gy_modal_end` / `gy_modal_close` are a dialog over the dimmed window, up to 4 deep: from the open on,
+  nothing under it takes the mouse or a key; the first widget gets the focus, Tab stays inside, Esc closes
+  it and Enter presses its `gy_button_accent`. Alt+F3 (key name `window_focus`) moves the keys to a window.
+  `GUICY_NO_OVERLAY` leaves all of it out.
+
+  ![An inner window and a modal dialog](docs/img/windows.png)
 - **Tiling:** each part of a tool lives in its own tile. Tiles split, stack as tabs, swap, grow,
   zoom and close with Alt keys or the mouse, and the layout saves as one line for an ini file.
   No default tile key is a plain Alt+letter, so none can meet a menu's Alt+letter: flip is Alt+Shift+F,
-  zoom Alt+Shift+Z, close Alt+Shift+X and the next tab Alt+Shift+N (Alt+F, Alt+Z, Alt+W and Alt+T until
-  W2a.0; a keys line saved before keeps the keys it holds, `flip=`, `zoom=`, `close=`, `next_tab=`).
+  zoom Alt+Shift+Z, close Alt+Shift+X and the next tab Alt+Shift+N (Alt+F, Alt+Z, Alt+W and Alt+T in
+  0.6; a keys line saved by 0.6 keeps the keys it holds, `flip=`, `zoom=`, `close=`, `next_tab=`).
   A container holds any number of tiles side by side, top to bottom, tabbed or stacked
   (`gy_tile_arrange`); a stack whose tabs don't fit shows a » that lists them all (Alt+Shift+T).
   Up to 64 tiles, 16 tabs a stack, names up to 63 bytes.
-- **Drop zones (new in T1):** a title drag starts after 4 DIPs, so a click on a tab never moves it.
+- **Drop zones (new in 0.7):** a title drag starts after 4 DIPs, so a click on a tab never moves it.
   The tile under the pointer shows five guides: its sides split it, its middle stacks the tile there
   as a tab, and a tinted box shows exactly where the tile will land. A zone your locks forbid, or one
   that would put a tile under its smallest size or change GUICy's own zoom, is not offered. Hold Ctrl
@@ -90,7 +138,10 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
   Ctrl+Alt+Shift+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
   Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
-- **Floating tiles, the scratchpad, auto-hide tiles (new in T4):** Alt+F2 (key name `float`) lifts the
+
+  ![A title drag held over a drop zone](docs/img/drop-zones.png)
+
+- **Floating tiles, the scratchpad, auto-hide tiles (new in 0.7):** Alt+F2 (key name `float`) lifts the
   focused tile out of the layout into a card above it; drag its title to move it, an edge or a corner to
   size it; Alt+F2 again puts it back exactly where it was when nothing there changed. Alt+Shift+F1
   (`scratch_send`) sends it to the scratchpad, Alt+F1 (`scratch`) shows and hides it (several: one after
@@ -100,7 +151,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   the layout (GUICY_TILING_FULL). Locked tiles never leave the layout. Your code: `gy_tile_place`,
   `gy_tile_place_get`, `gy_tile_float_rect`, `gy_tile_float_set`, and `gy_rule.place` to open a tile
   floating, in the scratchpad or folded. They save in the layout line; `GUICY_NO_OVERLAY` leaves them out.
-- **Slots, regions and the closed strip (new in T5):** `gy_tiles_template("H0.250({tools},<docs>V0.700({editor},{log}))")`
+- **Slots, regions and the closed strip (new in 0.7):** `gy_tiles_template("H0.250({tools},<docs>V0.700({editor},{log}))")`
   gives the layout named empty places: a tools column, and a docs region holding an editor over a log. A
   rule with `.slot = "log"` opens its tile in that place the first time, wherever the focus is; an empty
   slot takes no room and opens out at its old size when a tile lands in it. A rule with `.region = "docs"`
@@ -112,7 +163,10 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   between and around the tiles, and `gy_tiles_options` turns the strip, focus follows the mouse and the
   focus border on or off. An app that adds regions to a layout people already saved should bump
   `gy_tiles_version`: an older line without the regions is refused and the template comes back.
-- **Layout types (new in T2):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
+
+  ![Slots with gaps, the closed strip and an attention dot](docs/img/slots.png)
+
+- **Layout types (new in 0.7):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
   arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
   automatic ones (`GY_ARR_MASTER`, `GRID`, `SPIRAL`, `CENTRED`, `MONOCLE`): master and stack, a grid,
@@ -154,7 +208,9 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   `undo=`; a build without the switch applies every other key in it and returns 0 for those two names.
   A line with user locks loads only in a GUICY_TILING_FULL build.
 
-- **Workspaces (`#define GUICY_TILING_FULL`):** `gy_workspaces(3)` gives the user three workspaces, each a
+  ![A tile pinned by the user, its title menu open](docs/img/user-lock.png)
+
+- **Workspaces (new in 0.7, `#define GUICY_TILING_FULL`):** `gy_workspaces(3)` gives the user three workspaces, each a
   layout of its own. Alt+1..3 (`workspace_1`..) show one, Alt+Shift+1..3 (`send_1`..) send the focused tile
   to one (the focus stays where you are), and Alt+Shift+P (`pin`) pins the focused tile into the pinned band:
   a strip along one side of the window that shows on every workspace, with a divider of its own (Alt+= and
@@ -174,6 +230,8 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   after `gy_tiles_load` (where a MOVE tile is belongs to your code). A plain float belongs to the workspace it
   was floated on; scratchpad and auto-hide tiles show on every workspace.
 
+  ![Workspace 2 with the Clock pinned in the band](docs/img/workspaces.png)
+
 - **Containers (new in 0.6):** a container holds any number of tiles and lays them out side by side,
   top to bottom, tabbed (one shown, with a tab strip) or stacked (one title row each, one shown under
   them). The app or the user can switch a container's arrangement, and switching back keeps the sizes.
@@ -184,7 +242,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
 
   ![A stack of twelve tabs with its » list open](docs/img/tab-list.png)
 
-- **Tables and lists (W1):** `gy_table_begin` / `gy_table_row` / `gy_table_text` / `gy_table_end` draw
+- **Tables and lists (new in 0.7):** `gy_table_begin` / `gy_table_row` / `gy_table_text` / `gy_table_end` draw
   a table on the clipper: the app draws only the rows on screen, so 100 rows and 100,000 cost the
   same per frame. Rows are picked with the mouse and keys (one, or many with `GY_TABLE_MULTI`: Ctrl,
   Shift, Ctrl+A), headers sort (the app sorts its own data) and resize (drag the edge, Shift+arrows,
@@ -213,7 +271,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   if (gy_table_end() & GY_TABLE_ACTIVATE) open_file(order[t.cursor]);
   ```
 
-- **Pickers (W4):** `gy_color_pick` (a swatch that opens a saturation/value square, a hue bar, an
+- **Pickers (new in 0.7):** `gy_color_pick` (a swatch that opens a saturation/value square, a hue bar, an
   optional alpha bar, a hex field and your preset swatches; or the same body inline), `gy_date_pick`
   (a typeable `2026-11-28` field with a calendar; `GY_DATE_DMY` / `GY_DATE_MDY`, Monday or
   `GY_DATE_SUNDAY` first, `gy_date_range` limits that nothing passes), `gy_time_pick` (24 h or
@@ -225,7 +283,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
   itself (also inside a modal). The Windows key's chords and Print Screen never reach a window, so a
   key picker can't record them. Key names: `gy_tile_keys_save` now names F13-F24, Insert, the numpad
   keys and the punctuation keys (`Num0`, `Semicolon`, ...) that it wrote as a raw byte or `none`
-  before, and any other key as `VK<hex>`; a GUICy older than W4 does not read those names, while every
+  before, and any other key as `VK<hex>`; GUICy 0.6 and older do not read those names, while every
   older line still loads.
 
 - **Scaling:** every size is in font units, so the whole UI follows the monitor's DPI, the screen's
@@ -248,7 +306,7 @@ Version 0.6.0. `examples/demo.c` shows every feature in one window: `build\demo.
 - **Keyboard:** Tab and Shift+Tab walk every widget, Enter or Space presses the focused one, and
   arrows step sliders and numbers. The focus outline shows only after a Tab.
 - **Long labels** are cut with "…", and the whole text shows as a tooltip.
-- **Your own view (new in R1):** `gy_drag_area(id, w, h, &d)` is a cell that draws nothing and reads the
+- **Your own view (new in 0.7):** `gy_drag_area(id, w, h, &d)` is a cell that draws nothing and reads the
   mouse for you: how far it moved this frame while the left, right or middle button is held (it keeps
   counting outside the cell until the release), the wheel over it (a scroll region around it doesn't
   scroll; Ctrl+wheel stays GUICy's zoom), the mouse's place in it, and which buttons were pressed or
@@ -338,9 +396,9 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
   not tested yet.
 - gcc users of 0.6.0 and older: on an AVX2 CPU, a MinGW gcc build at `-O1`, `-O2` or `-Os` could crash in
   the AVX2 pixel kernels. gcc copied a 32-byte vector to the stack with an aligned move, and Win64 only aligns the
-  stack to 16 bytes. This is fixed after 0.6.0: the helpers are always inlined, and `build.cmd gcc` checks gcc's
+  stack to 16 bytes. This is fixed in 0.6.1: the helpers are always inlined, and `build.cmd gcc` checks gcc's
   output at every optimisation level. To work around it in an older version, build with `-O3`, or add
-  `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md (gccavx).
+  `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
   script; see the top of the file.
 - `build\gytest.exe` runs 100 tests off screen. Each draws its picture with all three pixel kernels,
