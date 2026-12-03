@@ -926,10 +926,17 @@ static int t_w2_long(void) {
     return 1;
 }
 /* w2_tiles_under_bar: the tile area and the fit see the bar */
+static int w2_px_at(float em, float scale) {     /* gy__px at another scale: the px an em size gets there */
+    float v = em * (float)gy__c.theme.font_px * scale + 0.5f;
+    return (int)v - (v < (float)(int)v);
+}
 static int t_w2_tiles_under_bar(void) {
     gy__ir a, b;
-    int h0, h1;
+    int h0, h1, t1;
+    float s0, s75;
     if (!w2_open(800, 600)) return 0;
+    s0 = gy__c.scale; s75 = s0 * 0.75f;          /* the px below come from the scale, so the test holds at any DPI */
+    t1 = GY__TITLE_H;                            /* the bar at fit zoom 1 */
     gy_tile_rule("Log", (gy_rule){ .side = GY_SIDE_LEFT, .w = 200, .lock = GY_LOCK_SIZE });
     gy_tiles_reset(); frames(w2_ui, 3);
     a = gy__tile_area();
@@ -950,7 +957,7 @@ static int t_w2_tiles_under_bar(void) {
         gy__ir ar, lr;
         gy_tile_rule("Log", (gy_rule){ .side = GY_SIDE_TOP, .h = 400, .lock = GY_LOCK_SIZE });
         gy_tiles_reset(); frames(w2_ui, 3);
-        for (H = 440; H >= 380; H--) {
+        for (H = (int)(440 * s0); H >= (int)(380 * s0); H--) {
             gy_offscreen(800, H); frames(w2_ui, 3);
             if (gy__c.fitz == 0.75f && gy__c.giveway == 1) hmin = H;
             if (gy__c.giveway < 1) break;
@@ -960,10 +967,12 @@ static int t_w2_tiles_under_bar(void) {
         CHECK(hmin >= (int)(lh * 0.75f) && hmin <= (int)(lh * 0.75f) + 2, "the smallest window %d px, want lmin_h %d at 0.75 (%d)", hmin, lh, (int)(lh * 0.75f));
         gy_offscreen(800, hmin); frames(w2_ui, 3);
         ar = gy__tile_area(); lr = gy__c.tn[w2_leaf_of("Log")].r;
-        CHECK(GY__TITLE_H == 18 && ar.y == GY__S.pad / 2 + GY__TITLE_H, "at fz 0.75 the bar is %d px and the tile area starts at %d", GY__TITLE_H, ar.y);
-        CHECK(lr.h == 300 && ar.y + ar.h <= hmin, "at %d px: Log %d px high (want 300), the area ends at %d", hmin, lr.h, ar.y + ar.h);
+        CHECK(GY__TITLE_H == w2_px_at(gy__c.theme.title, s75) && ar.y == GY__S.pad / 2 + GY__TITLE_H, "at fz 0.75 the bar is %d px (want %d) and the tile area starts at %d",
+              GY__TITLE_H, w2_px_at(gy__c.theme.title, s75), ar.y);
+        CHECK(lr.h == w2_px_at(400.0f / (float)gy__c.theme.font_px, s75) && ar.y + ar.h <= hmin, "at %d px: Log %d px high (want %d), the area ends at %d",
+              hmin, lr.h, w2_px_at(400.0f / (float)gy__c.theme.font_px, s75), ar.y + ar.h);
         M.no_bar = 1; frames(w2_ui, 3);
-        CHECK(gy__c.lmin_h == lh - 24, "without the bar lmin_h %d, want %d", gy__c.lmin_h, lh - 24);
+        CHECK(gy__c.lmin_h == lh - t1, "without the bar lmin_h %d, want %d", gy__c.lmin_h, lh - t1);
         M.no_bar = 0; gy_offscreen(800, 600); frames(w2_ui, 3);
     }
     return 1;
@@ -1163,7 +1172,9 @@ static int t_w2_open_press(void) {
     }
     return 1;
 }
-/* w2_window: an inner window under File's drop-down */
+/* w2_window: an inner window under File's drop-down. Its hot check runs on an already-measured File;
+   the frame that measures a menu (and its rolled-back blocks) is w2_measure_blocks' case, and a press
+   in the frame that opens the menu is w2_open_press' */
 static int t_w2_window(void) {
     gy__mlev *L = gy__c.mlev;
     gy__ir w;
@@ -1528,6 +1539,15 @@ static int t_w_w2_real_keys(void) {
     CHECK(gy__c.mb.mode == 1, "F10: mode %d", gy__c.mb.mode);
     w2w_send(h, WM_SYSKEYDOWN, VK_F10, 0x00440001); w2w_send(h, WM_SYSKEYUP, VK_F10, (LPARAM)0xC0440001u); w_pump_frames(w2w_body);
     CHECK(gy__c.mb.mode == 0, "F10 again: mode %d", gy__c.mb.mode);
+    /* Alt+PrintScreen as Windows sends it (W2a review follow-up 4): Alt down, then only a WM_SYSKEYUP of VK_SNAPSHOT
+       (no key-down reaches the window), then Alt up: no tap. Messages to this window only: no screenshot, no clipboard */
+    w2w_send(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001); w_pump_frames(w2w_body);
+    w2w_send(h, WM_SYSKEYUP, VK_SNAPSHOT, (LPARAM)0xE1370001u); w2w_send(h, WM_KEYUP, VK_MENU, (LPARAM)0xC0380001u); w_pump_frames(w2w_body);
+    CHECK(gy__c.mb.mode == 0, "the real Alt+PrintScreen ended in a tap: mode %d", gy__c.mb.mode);
+    w2w_send(h, WM_SYSKEYDOWN, VK_MENU, 0x20380001); w2w_send(h, WM_SYSKEYUP, VK_MENU, (LPARAM)0xC0380001u); w_pump_frames(w2w_body);
+    CHECK(gy__c.mb.mode == 1, "a real lone Alt after Alt+PrintScreen: mode %d", gy__c.mb.mode);
+    w2w_send(h, WM_KEYDOWN, VK_ESCAPE, 0x00010001); w2w_send(h, WM_KEYUP, VK_ESCAPE, (LPARAM)0xC0010001u); w_pump_frames(w2w_body);
+    CHECK(gy__c.mb.mode == 0, "Esc after Alt+PrintScreen's check: mode %d", gy__c.mb.mode);
     /* R9.4: Shift+F10 and Apps on a focused button with a menu */
     {   gy__ir b = w2_txt("Menu button");
         int k;
