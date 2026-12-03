@@ -302,8 +302,12 @@ int  gy_spin(const char *label, float *v, float step, float lo, float hi, const 
 int  gy_spin_i(const char *label, int *v, int step, int lo, int hi);
 int  gy_combo(const char *label, int *sel, const char *items);  /* items "a\0b\0c\0"; 1 when changed */
 enum { GY_EDIT_CHANGED = 1, GY_EDIT_ENTER = 2,
-       GY_EDIT_DONE = 4 };                     /* (W3) the box let the keys go this frame: Tab, Esc, a click
+       GY_EDIT_DONE = 4,                       /* (W3) the box let the keys go this frame: Tab, Esc, a click
                                                   elsewhere, gy_unfocus. gy_edit never returns it */
+       GY_EDIT_ESC = 8 };                      /* gy_field only: Esc let the keys go this frame (with DONE). The
+                                                  field takes the Esc key, so gy_key_pressed never sees it; a search
+                                                  field's first Esc empties it (CHANGED), the second sets this. In a
+                                                  modal, Esc goes on to the modal instead, and this is not set */
 int  gy_edit(const char *label, char *buf, int cap);  /* one line; returns GY_EDIT_* flags */
 void gy_unfocus(void);                        /* no edit box has the keys any more */
 /* --- more fields (W3) -------------------------------------------------------------------------- */
@@ -317,7 +321,7 @@ enum { GY_FIELD_PASSWORD = 1,                  /* shown as dots; no copy or cut;
        GY_FIELD_READONLY = 16,                 /* select and copy only: nothing changes the text (final) */
        GY_FIELD_MENU = 32 };                   /* a right-click menu: Undo Redo Cut Copy Paste Delete Select all */
 int  gy_field(const char *label, char *buf, int cap, int flags, const char *hint);   /* a one-line field; hint (or
-                                                 NULL): grey text shown while buf is empty. Returns GY_EDIT_*.
+                                                 NULL): grey text shown while buf is empty. Returns GY_EDIT_* (ESC too).
                                                  gy_edit(l, b, c) is gy_field(l, b, c, 0, NULL) & 3. Limits: one
                                                  paste or IME commit adds at most 255 bytes; undo keeps copies only
                                                  while the text is at most 255 bytes; an IME commit is at most 64
@@ -4531,7 +4535,7 @@ static int gy__edit_replace(char *buf, int cap, int a, int b, const char *ins, i
 
 #define GY__FIELD_NUMBOX (1 << 16)             /* internal: a number box's typing field (number characters, no Tab stop) */
 #define GY__FIELD_INNER (1 << 17)              /* internal (W4): another widget's typing field (any text, no Tab stop, no menu) */
-#define GY__EDIT_ESC (1 << 8)                  /* internal: Esc let the keys go on this run (never returned publicly) */
+#define GY__EDIT_ESC (1 << 8)                  /* internal: Esc let the keys go on this run (gy_field returns it as GY_EDIT_ESC) */
 static void gy__cursor(LPCWSTR shape);
 static int gy__ctx_open(uint32_t owner, gy__ir hit, int n, int may_open, uint32_t item);
 GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can_redo, int has_sel, int ro, int *cmd);
@@ -4753,7 +4757,8 @@ GY__SMALL int gy_field(const char *label, char *buf, int cap, int flags, const c
         gy__draw_text_n(r.x, gy__text_y(r), label, end, gy__c.disabled ? GY__T.text_off : GY__T.text);
         r.x += lw + GY__S.gap; r.w -= lw + GY__S.gap;
     }
-    return gy__field_core(gy__id(label), r, buf, cap, flags & 63, hint) & 7;
+    {   int o = gy__field_core(gy__id(label), r, buf, cap, flags & 63, hint);
+        return (o & 7) | (o & GY__EDIT_ESC ? GY_EDIT_ESC : 0); }
 }
 int gy_edit(const char *label, char *buf, int cap) { return gy_field(label, buf, cap, 0, NULL) & 3; }
 

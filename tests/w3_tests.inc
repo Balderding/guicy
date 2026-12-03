@@ -892,8 +892,9 @@ static int t_w3_search(void) {
     w3_type("xyz"); fd_ra = 0;
     w3_key(0, GY_KEY_ESC);
     CHECK(fd_a[0] == 0 && gy__c.focus == gy__id("A##f") && !(fd_ra & GY_EDIT_DONE), "the first Esc: \"%s\", focus %d", fd_a, gy__c.focus == gy__id("A##f"));
+    CHECK(!(fd_ra & GY_EDIT_ESC), "ESC on the first Esc (it only empties)");
     w3_key(0, GY_KEY_ESC);
-    CHECK(gy__c.focus == 0 && (fd_ra & GY_EDIT_DONE), "the second Esc did not let the keys go with DONE");
+    CHECK(gy__c.focus == 0 && (fd_ra & GY_EDIT_DONE) && (fd_ra & GY_EDIT_ESC), "the second Esc did not let the keys go with DONE and ESC");
     frames(w3_run, 2);
     return 1;
 }
@@ -980,14 +981,15 @@ static int t_w3_done(void) {
     fd_edit = 1; frames(w3_run, 2);
     fd_click_end(0); fd_ra = 0; for (i = 0; i < 3; i++) w3_type("k");
     CHECK(!(fd_ra & GY_EDIT_DONE), "DONE while it has the keys");
-    w3_tab(1); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after Tab away");
+    w3_tab(1); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after Tab away"); CHECK(!(fd_ra & GY_EDIT_ESC), "ESC after Tab away");
     fd_ra = 0; frames(w3_run, 3); CHECK(!(fd_ra & GY_EDIT_DONE), "DONE twice");
-    fd_click_end(0); fd_ra = 0; w3_click(400, 250); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after a click elsewhere");
-    fd_click_end(0); fd_ra = 0; w3_key(0, GY_KEY_ESC); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after Esc");
+    fd_click_end(0); fd_ra = 0; w3_click(400, 250); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after a click elsewhere"); CHECK(!(fd_ra & GY_EDIT_ESC), "ESC after a click elsewhere");
+    fd_click_end(0); fd_ra = 0; w3_key(0, GY_KEY_ESC); CHECK(fd_ra & GY_EDIT_DONE, "no DONE after Esc"); CHECK(fd_ra & GY_EDIT_ESC, "no ESC after Esc");
     fd_click_end(0); fd_ra = 0;
     gy_unfocus();
     CHECK(gy__c.passes >= 1, "gy_unfocus asked for no frame");
     w3_run(); done = fd_ra & GY_EDIT_DONE;
+    CHECK(!(fd_ra & GY_EDIT_ESC), "ESC after gy_unfocus");
     CHECK(done, "no DONE on the frame after gy_unfocus");
     fd_click_end(1); w3_tab(1); fd_click_end(1); w3_click(400, 250);
     CHECK(!(fd_rb & GY_EDIT_DONE), "gy_edit returned DONE");
