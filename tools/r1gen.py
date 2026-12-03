@@ -40,7 +40,7 @@ PATTERNS = {
 FEATURE_MACROS = {'GUICY_H', 'GUICY_TILING_FULL', 'GUICY_NO_OVERLAY', 'GUICY_GPU', 'GUICY_NO_GPU', 'GUICY_NO_ASM',
                   'GUICY_USE_CRT', 'GUICY_NO_CRT', 'GUICY_TESTS', 'GUICY_IMPLEMENTATION'}
 # function-like macros, written by hand in src/sys_hand.rs (an unknown one is an error)
-FN_MACROS = {'GY_RGB', 'GY_KEYCODE', 'GY_ITEM_ALL', 'GY_ITEM', 'GY_ITEM_MM', 'GY_ITEM_FOLD'}
+FN_MACROS = {'GY_RGB', 'GY_KEYCODE', 'GY_ITEM_ALL', 'GY_ITEM', 'GY_ITEM_MM', 'GY_ITEM_FOLD', 'GY_PROP_BORDER', 'GY_PROP_BASE', 'GY_PROP_TEXT'}
 ALIASES = {'gy_draw_box': 'gy_canvas_box', 'gy_draw_text': 'gy_canvas_text'}   # old names: pub use
 LEFT_OUT = {'gy_test_text', 'gy_test_texts', 'gy_test_text_bg', 'gy__test_key_used'}   # GUICY_TESTS only
 

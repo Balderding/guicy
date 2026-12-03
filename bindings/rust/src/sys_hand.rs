@@ -11,6 +11,18 @@ pub const fn GY_RGB(r: u8, g: u8, b: u8) -> gy_color {
 pub const fn GY_KEYCODE(mods: c_int, key: c_int) -> c_int {
     mods << 16 | key
 }
+/// `GY_PROP_BORDER(state)`: the border colour prop of a `GY_STATE_*` (gy_style_set)
+pub const fn GY_PROP_BORDER(state: c_int) -> c_int {
+    state
+}
+/// `GY_PROP_BASE(state)`: the fill colour prop of a `GY_STATE_*`
+pub const fn GY_PROP_BASE(state: c_int) -> c_int {
+    5 + state
+}
+/// `GY_PROP_TEXT(state)`: the text colour prop of a `GY_STATE_*`
+pub const fn GY_PROP_TEXT(state: c_int) -> c_int {
+    10 + state
+}
 /// `GY_ITEM_ALL(unit, v, mn, mx, fold, flags, strict)`
 pub const fn GY_ITEM_ALL(unit: c_int, v: f32, mn: f32, mx: f32, fold: c_int, flags: c_int, strict: f32) -> gy_item {
     gy_item { unit, v, min: mn, max: mx, fold, flags, strict }
