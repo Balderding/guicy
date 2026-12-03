@@ -46,10 +46,10 @@ LEFT_OUT = {'gy_test_text', 'gy_test_texts', 'gy_test_text_bg', 'gy__test_key_us
 
 BASE = {'int': 'c_int', 'signed int': 'c_int', 'unsigned': 'c_uint', 'unsigned int': 'c_uint', 'float': 'f32',
         'void': '()', 'uint32_t': 'u32', 'gy_color': 'u32', 'uintptr_t': 'usize', 'intptr_t': 'isize', 'char': 'c_char',
-        'unsigned char': 'u8', 'unsigned long long': 'u64'}
+        'unsigned char': 'u8', 'unsigned long long': 'u64', 'uint16_t': 'u16'}
 # the reverse map, written separately (sigcheck.c builds the C type back from the Rust one)
 REV = {'c_int': 'int', 'c_uint': 'unsigned', 'f32': 'float', 'u32': 'uint32_t', 'usize': 'uintptr_t', 'isize': 'intptr_t',
-       'c_char': 'char', 'u8': 'unsigned char', 'u64': 'unsigned long long', 'c_void': 'void', '()': 'void'}
+       'c_char': 'char', 'u8': 'unsigned char', 'u16': 'uint16_t', 'u64': 'unsigned long long', 'c_void': 'void', '()': 'void'}
 # CRT things that must never cross the boundary (Master Control's CRT rule): any of these words in the public API fails
 CRT_WORDS = {'FILE', 'fpos_t', 'va_list', '__builtin_va_list', '__gnuc_va_list', 'locale_t', '_locale_t', 'errno',
              'errno_t', 'time_t', 'clock_t', 'jmp_buf', 'div_t', 'ldiv_t', 'mbstate_t', 'wint_t', 'wchar_t', 'size_t',
