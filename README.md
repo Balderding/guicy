@@ -30,6 +30,10 @@ clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
 `guicy-demo-0.7.0.exe` from the release.
 
+**Cheat sheet:** every public function on one page, grouped by area, with a search box:
+[docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
+guicy.h).
+
 ## How the tiles move
 
 A GUICy window is made of **tiles**: each part of your tool (a list, an editor, a log) lives in its own tile
