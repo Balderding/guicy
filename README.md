@@ -323,8 +323,8 @@ The same small scene in each library, built with the same compiler and measured 
 runs each, medians. The method and every run are in [bench/compare.md](bench/compare.md), and
 GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
-The library alone is about 454 kB of code and data (`guicy.o`, clang -O2, text + data, measured after T5):
-about 501 kB with `GUICY_TILING_FULL`, 527 kB with `GUICY_GPU`, and 387 kB with `GUICY_NO_OVERLAY`. The comparison
+The library alone is about 497 kB of code and data (`guicy.o`, clang -O2, text + data, measured at 0.7.0):
+about 578 kB with `GUICY_TILING_FULL`, 570 kB with `GUICY_GPU`, and 438 kB with `GUICY_NO_OVERLAY`. The comparison
 above was measured at 0.6.0, when the library was about 169 kB; BENCH.md gives each group's growth.
 
 ### Fewer frames since 0.6
@@ -401,9 +401,9 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 100 tests off screen. Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 388 tests off screen (510 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
-  people sit beside it). `gytest --windowed` runs 11 more with real windows on a desktop of its own, so
+  people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus.
 
 ## Not in this version

@@ -3594,4 +3594,36 @@ tools/w6s0_build.cmd, then `python -I tools/w6s0.py 25 _aa`: base (d9b0a3d), bas
 
 cells over: 0
 
-To do before the push: re-measure "full / typical 1080p: unchanged" at a quieter time (run 2 below).
+Run 2 (2026-12-03 ~14:40 UTC, a quieter PC, the same exes and rule): "full / typical 1080p: unchanged", the cell to re-measure, is +0.9 % (pass). One other cell is over: full / gate 2 plain, +5.8 % against an A/A spread of -6.5 .. +5.1 (run 1: +1.9 %, pass). P is built only with -DGY__S0_P and is off in the release: a release build reads the static context, as base does. Open item: P does not become the default until a third A/A run decides that cell.
+
+| build | case | base | P | P vs base | A/A median | A/A spread (per round) | verdict |
+|---|---|---|---|---|---|---|---|
+| default | typical 1080p: hover | 0.04650 | 0.04700 | +1.1 | +0.2 | -21.1 .. +66.0 | pass (<= 3 %) |
+| default | typical 1080p: typing | 0.02460 | 0.02490 | +1.2 | +0.0 | -30.2 .. +5.3 | pass (<= 3 %) |
+| default | typical 1080p: full redraw | 0.61240 | 0.61740 | +0.8 | +0.2 | -17.4 .. +27.6 | pass (<= 3 %) |
+| default | typical 1080p: unchanged | 0.01040 | 0.01080 | +3.8 | +0.0 | -30.9 .. +55.6 | pass (inside A/A) |
+| default | 1,000 buttons: unchanged | 0.12010 | 0.11620 | -3.2 | +0.7 | -4.0 .. +5.4 | pass (<= 3 %) |
+| default | 1,000 buttons: hover | 0.17520 | 0.17230 | -1.7 | +0.9 | -4.5 .. +4.6 | pass (<= 3 %) |
+| default | 1,000 buttons: full redraw | 2.08220 | 2.07710 | -0.2 | +0.7 | -2.5 .. +2.7 | pass (<= 3 %) |
+| default | gate 1 move: 1,000 buttons | 0.14610 | 0.14300 | -2.1 | -0.1 | -38.5 .. +52.5 | pass (<= 3 %) |
+| default | gate 1 plain: 1,000 buttons | 0.14410 | 0.14130 | -1.9 | +0.1 | -4.3 .. +5.0 | pass (<= 3 %) |
+| default | gate 2 move: 1,000 stateful + gy_hovered | 0.15730 | 0.15950 | +1.4 | +0.1 | -4.7 .. +5.1 | pass (<= 3 %) |
+| default | gate 2 plain: 1,000 stateful + gy_hovered | 0.15400 | 0.15620 | +1.4 | +0.0 | -4.8 .. +4.9 | pass (<= 3 %) |
+| default | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03790 | 0.03900 | +2.9 | +0.0 | -5.2 .. +5.0 | pass (<= 3 %) |
+| default | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03380 | 0.03540 | +4.7 | +0.0 | -32.8 .. +4.7 | pass (inside A/A) |
+| default | gate 4 plain: demo hover on/off | 0.07510 | 0.07630 | +1.6 | -0.1 | -5.2 .. +5.2 | pass (<= 3 %) |
+| full | typical 1080p: hover | 0.04660 | 0.04730 | +1.5 | +0.0 | -29.5 .. +41.3 | pass (<= 3 %) |
+| full | typical 1080p: typing | 0.02460 | 0.02510 | +2.0 | +0.4 | -5.4 .. +4.5 | pass (<= 3 %) |
+| full | typical 1080p: full redraw | 0.61430 | 0.61360 | -0.1 | -0.0 | -20.8 .. +1.9 | pass (<= 3 %) |
+| full | typical 1080p: unchanged | 0.01080 | 0.01090 | +0.9 | -3.7 | -28.8 .. +90.3 | pass (<= 3 %) |
+| full | 1,000 buttons: unchanged | 0.11890 | 0.11580 | -2.6 | +0.1 | -4.1 .. +4.9 | pass (<= 3 %) |
+| full | 1,000 buttons: hover | 0.17340 | 0.17070 | -1.6 | +0.0 | -4.2 .. +75.7 | pass (<= 3 %) |
+| full | 1,000 buttons: full redraw | 2.06980 | 2.07030 | +0.0 | +0.7 | -3.8 .. +27.9 | pass (<= 3 %) |
+| full | gate 1 move: 1,000 buttons | 0.14540 | 0.14360 | -1.2 | -0.1 | -32.7 .. +50.0 | pass (<= 3 %) |
+| full | gate 1 plain: 1,000 buttons | 0.14410 | 0.14120 | -2.0 | -0.6 | -30.1 .. +67.8 | pass (<= 3 %) |
+| full | gate 2 move: 1,000 stateful + gy_hovered | 0.15700 | 0.16160 | +2.9 | +0.1 | -23.8 .. +22.5 | pass (<= 3 %) |
+| full | gate 2 plain: 1,000 stateful + gy_hovered | 0.15340 | 0.16230 | +5.8 | +0.1 | -6.5 .. +5.1 | **OVER** |
+| full | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03900 | 0.04010 | +2.8 | -0.5 | -24.7 .. +5.2 | pass (<= 3 %) |
+| full | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03480 | 0.03580 | +2.9 | -0.6 | -38.3 .. +38.8 | pass (<= 3 %) |
+| full | gate 4 plain: demo hover on/off | 0.07490 | 0.07690 | +2.7 | -0.0 | -4.8 .. +4.9 | pass (<= 3 %) |
+cells over: 1
