@@ -4471,10 +4471,14 @@ GY__SMALL static const char *gy__clip_get(void) {
         char *out = NULL;
         if (h) {
             const WCHAR *w = (const WCHAR *)gy__os.glock(h);
-            if (w) {
-                int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-                if (n > 0 && (out = (char *)gy__arena_push(&gy__c.frame, (size_t)n + 1)) != NULL) {
-                    WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL); out[n] = 0;
+            if (w) {                           /* another program's block: read only up to its end, 0 or not */
+                SIZE_T units = gy__os.gsize(h) / 2;
+                int len = 0, lim = units > 0x3FFFFFFF ? 0x3FFFFFFF : (int)units, n;
+                while (len < lim && w[len]) len++;
+                n = len ? WideCharToMultiByte(CP_UTF8, 0, w, len, NULL, 0, NULL, NULL) : 0;
+                if (n >= 0 && (out = (char *)gy__arena_push(&gy__c.frame, (size_t)n + 1)) != NULL) {
+                    if (n) WideCharToMultiByte(CP_UTF8, 0, w, len, out, n, NULL, NULL);
+                    out[n] = 0;
                 }
                 gy__os.gunlock(h);
             }
