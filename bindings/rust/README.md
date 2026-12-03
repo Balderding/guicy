@@ -21,8 +21,9 @@ cargo build
 ```
 
 `build.rs` finds the C compiler as: `GUICY_CC` (a full path to `clang.exe` or `gcc.exe`), then the newest
-`%LLVM_HOME%\<version>\bin\clang.exe`, then a `clang` on PATH. clang needs `SYSROOT` (the MinGW headers;
-`env.cmd` sets it). The C part is always built at `-O2` with `build.cmd`'s library flags, whatever the cargo
+`%LLVM_HOME%\<version>\bin\clang.exe`, then a `clang` on PATH. clang needs the MinGW headers: `GUICY_SYSROOT`, else
+`SYSROOT` (`env.cmd` sets it). Set `GUICY_SYSROOT` and leave `SYSROOT` unset when you run clippy: clippy-driver reads
+`SYSROOT` as the Rust sysroot. The C part is always built at `-O2` with `build.cmd`'s library flags, whatever the cargo
 profile, so a debug Rust build still links the library the goldens hold for. `-Werror` only in our own test run
 (`GUICY_R1_TESTS=1`), so a newer compiler's new warning never breaks your build. The target folder must be one
 where new exes may start (Defender's ASR rule): test the launch of a first exe there, hidden, before anything else.

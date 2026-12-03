@@ -50,7 +50,7 @@ fn main() {
             "guicy build.rs: only x86_64-pc-windows-gnu is supported (this is {arch}-{os}-{tenv}); the MSVC target is a follow-up"
         ));
     }
-    for v in ["GUICY_CC", "LLVM_HOME", "SYSROOT", "GUICY_R1_TESTS"] {
+    for v in ["GUICY_CC", "LLVM_HOME", "GUICY_SYSROOT", "SYSROOT", "GUICY_R1_TESTS"] {
         println!("cargo:rerun-if-env-changed={v}");
     }
     let man = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -79,8 +79,10 @@ fn main() {
     // 2. the flags: exactly build.cmd's library flags (always -O2, whatever the cargo profile)
     let mut flags: Vec<String> = Vec::new();
     if !is_gcc {
-        let sysroot = env::var("SYSROOT")
-            .unwrap_or_else(|_| stop("guicy build.rs: clang needs SYSROOT (the MinGW headers). Run your LLVM env.cmd first, or set SYSROOT"))
+        // GUICY_SYSROOT first: a SYSROOT in the environment is also read by clippy-driver as the Rust sysroot
+        let sysroot = env::var("GUICY_SYSROOT")
+            .or_else(|_| env::var("SYSROOT"))
+            .unwrap_or_else(|_| stop("guicy build.rs: clang needs GUICY_SYSROOT or SYSROOT (the MinGW headers). Run your LLVM env.cmd first, or set GUICY_SYSROOT"))
             .replace('\\', "/");
         flags.push("--target=x86_64-w64-windows-gnu".into());
         flags.push(format!("--sysroot={sysroot}"));
