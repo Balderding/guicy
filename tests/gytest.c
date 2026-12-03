@@ -773,6 +773,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_window", t_w2_window, 0 },
     { "w2_float", t_w2_float, 0 },
     { "w2_measure_blocks", t_w2_measure_blocks, 1 },   /* uses an inner window: overlay builds only */
+    { "w2_open_press", t_w2_open_press, 1 },   /* W2a review: the opening key and a press under the drop-down in one frame */
 #endif
     { "r1_key_down", t_r1_key_down, 1 },       /* R1.0 (plans/r1.md 8): gy_key_down, gy_drag_area, gy_wake's window */
     { "r1_drag_left", t_r1_drag_left, 1 },

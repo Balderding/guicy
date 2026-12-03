@@ -60,7 +60,7 @@ static struct {
     int pick[MP_N], keys[MK_N], wrap, size, go, combo, ctx_chk, ctx_rad, vlast, sel3;
     int no_bar, no_file, in_tile, in_panel, undo_off, first_div, tools, view_rows, digit_top, dup_f, zoom_menu, ctx_on, two_e, deep, win_tools;
     int ubtn, upopup, combo_on, window_on, wopen, modal_on, modal_code, table_on, btn_menu, nomenu_btn, field_menu, disabled_btn, ctx_in_modal;
-    uint32_t off_id;
+    uint32_t off_id, win_btn;
     char text[64], field[32];
     gy_rect wr;
     gy_table tb;
@@ -197,7 +197,7 @@ static void w2_ui(void) {
         if (gy_popup_begin("w2pop", (gy_rect){ 300, 300, 120, 60 })) { gy_text("user popup"); gy_popup_end(); }
     }
 #ifndef GUICY_NO_OVERLAY
-    if (M.window_on && gy_window_begin("Win", &M.wopen, &M.wr, 0)) { if (gy_button("In window")) M.go += 100; gy_window_end(); }
+    if (M.window_on && gy_window_begin("Win", &M.wopen, &M.wr, 0)) { if (gy_button("In window")) M.go += 100; M.win_btn = gy__c.last_id; gy_window_end(); }
     if (M.modal_code) { gy_modal_open("w2modal"); M.modal_code = 0; }
     if (M.modal_on && gy_modal_begin("w2modal", "Modal", 300, 0)) {
         gy_field("Inner", M.field, sizeof M.field, GY_FIELD_MENU, NULL);
@@ -1124,6 +1124,36 @@ static int t_w2_measure_blocks(void) {
     frames(w2_ui, 2);
     CHECK(!w2_hot_on(bx) && gy__c.mb.mode == 2, "later passes: the button is hot (%d), mode %d", w2_hot_on(bx), gy__c.mb.mode);
     LOG("the measuring pass ends with the %d blocks from before the level and the drop-down's true rect; the button under it is not hot; ", nb0);
+    return 1;
+}
+/* w2_open_press (W2a review follow-up 1): the key that opens a menu and a left press under where its drop-down
+   will be, in one frame: the press never reaches the widget below - neither on the menu's first (measuring)
+   opening nor on a later one */
+static int t_w2_open_press(void) {
+    gy__ir bx;
+    int pass, go0;
+    uint32_t act = 0;
+    if (!w2_open(800, 600)) return 0;
+    M.window_on = 1; M.wopen = 1;                 /* an inner window under where Edit's drop-down will be */
+    M.wr = (gy_rect){ (float)gy__c.mb.top_r[1].x - 10, 40, 300, 200 }; frames(w2_ui, 3);
+    bx = w2_btn_box(GY__T.button);
+    CHECK(bx.w > 0, "no button box round \"In window\"");
+    gy_input_mouse(W2CX(bx), W2CY(bx)); frames(w2_ui, 2);
+    CHECK(w2_hot_on(bx), "with no menu the button under the mouse is not hot: the check sees nothing");
+    for (pass = 0; pass < 2; pass++) {           /* 0: Edit's first opening (the measure pass), 1: Edit measured */
+        go0 = M.go;
+        gy_input_key(GY_KEY_ALT, 1); gy_input_key('E', 1); gy_input_button(0, 1);   /* Alt+E and the press: one frame */
+        w2_ui();
+        act = gy__c.active;
+        gy_input_key('E', 0); gy_input_key(GY_KEY_ALT, 0); w2_ui();
+        gy_input_button(0, 0); frames(w2_ui, 3);
+        CHECK(M.go == go0, "pass %d: the press in Alt+E's frame clicked the window's button under the drop-down (go %d -> %d)", pass, go0, M.go);
+        CHECK(act != M.win_btn, "pass %d: the press in Alt+E's frame made the window's button under the drop-down active", pass);
+        CHECK(gy__c.mb.mode == 2 && gy__c.mlev[0].id, "pass %d: Alt+E with a press: mode %d, level 0 %u", pass, gy__c.mb.mode, gy__c.mlev[0].id);
+        CHECK(!w2_hot_on(bx), "pass %d: the button under the open drop-down is hot", pass);
+        w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+        CHECK(w2_closed(), "pass %d: the menus did not close", pass);
+    }
     return 1;
 }
 /* w2_window: an inner window under File's drop-down */
