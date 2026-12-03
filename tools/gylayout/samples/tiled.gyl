@@ -1,0 +1,24 @@
+gyl 1
+name editor
+size 960 600
+dock menu flags=fixed
+  items menu_row
+    button file label="File" cell=auto size=0
+    button edit label="Edit" cell=auto size=0
+    button view label="View" cell=auto size=0
+    spacer menu_gap
+    toggle wrap_on label="Wrap" on=1 cell=auto size=0
+tile t_files label="Files" side=left w=220 flags=size
+  section h_files label="Project"
+  text tf1 label="main.c"
+  text tf2 label="editor.c"
+tile t_edit label="Editor"
+  wrap body label="The editor tile: an app draws its text box here. Tiles fill the window under the dock."
+  row pos widths="-1 -1"
+    text line label="Line 12, column 4"
+    link help label="Help"
+tile t_log label="Log" side=bottom h=140
+  text l1 label="Built in 1.2 s"
+  progress build value=1
+tile t_out label="Outline" tab_of="Files"
+  text o1 label="main()"

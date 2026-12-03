@@ -1,0 +1,33 @@
+gyl 1
+name tool
+size 900 560
+dock toolbar flags=fixed
+  items tools
+    button open label="Open" cell=auto size=0
+    button save label="Save" cell=auto size=0
+    button export_ label="Export" cell=auto size=0 fold=2
+    spacer gap
+    field search label="##search" hint="Search" flags=search cell=px size=180
+    button settings label="Settings" cell=auto size=0 fold=1
+dock status side=bottom flags=fixed
+  text status_text label="Ready. 3 files, 1 selected."
+dock files side=left def=220
+  section files_head label="Files"
+  tree src label="src"
+  text f1 label="main.c"
+  text f2 label="layout.c"
+  text f3 label="notes.txt"
+splitn main dir=v
+  pane top
+    table list rows=40 flags=stripes
+      col c_name label="Name" w=200 flags=sort
+      col c_size label="Size" w=90 flags=sort|right
+      col c_date label="Changed" w=140 flags=stretch
+  pane bottom cell=px size=150 min=80
+    section props label="Properties"
+    row prow widths="100 -1 100 -1"
+      text p1 label="Owner"
+      text p1v label="admin"
+      text p2 label="Size"
+      text p2v label="12 KB"
+    progress copy value=0.4
