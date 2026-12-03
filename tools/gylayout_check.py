@@ -71,7 +71,7 @@ def main():
         base = os.path.splitext(os.path.basename(s))[0]
         d = os.path.join(OUT, base)
         os.makedirs(d, exist_ok=True)
-        text = open(s, 'rb').read()
+        text = open(s, 'rb').read().replace(b'\r\n', b'\n')   # a checkout may turn the samples' LF into CRLF; gylayout writes LF
         lines = text.decode('utf-8').split('\n')
         name = lines[1].split(' ', 1)[1]
         w, h = lines[2].split(' ')[1:3]
