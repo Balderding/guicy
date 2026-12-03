@@ -66,7 +66,7 @@ static void frame(body_fn body) {
 static void row(const char *name, double budget, int which, const char *bud_txt) {
     double mt = pct(s_tot, s_n, 0.5), pt = pct(s_tot, s_n, 0.95), mu = pct(s_ui, s_n, 0.5), me = pct(s_end, s_n, 0.5);
     double v = which == 'u' ? mu : mt;
-    printf("| %s | %d | %.3f | %.3f | %.3f | %.3f | %d | %d | %s%s |\n", name, s_n, mt, pt, mu, me, pcti(s_dirty, s_n), pcti(s_inst, s_n),
+    printf("| %s | %d | %.5f | %.5f | %.5f | %.5f | %d | %d | %s%s |\n", name, s_n, mt, pt, mu, me, pcti(s_dirty, s_n), pcti(s_inst, s_n),
            budget > 0 ? bud_txt : "", budget > 0 ? (v <= budget ? " **pass**" : " **MISS**") : "");
     fflush(stdout);
 }
