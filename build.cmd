@@ -1,6 +1,7 @@
 @echo off
 rem build.cmd - builds GUICy's test programs into build\ with clang (MinGW target).
 rem   build.cmd          gytest.exe, gytest_full.exe and probe_dwrite.exe, plus build\guicy.o and guicy_full.o (the library alone)
+rem                      (and the rest below: demo, benches, the GPU objects, gytest_rgi.exe with raygui's icons, gyicons.exe)
 rem   build.cmd crt      the same with GUICY_USE_CRT (GUICy uses the C library's memset/memcpy)
 rem   build.cmd examples examples\hello.c, fifteen.c and docks.c from a bare folder, with clang and with MinGW gcc
 rem   build.cmd native   G1's contraction-pin proofs (plans/g1.md 2.1, 4.3): -march=native builds with clang and gcc,
@@ -43,6 +44,15 @@ rem the GUICY_TILING_FULL build (plans/full.md 4): user locks, layout undo, the 
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_TILING_FULL -c -o build\guicy_full.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_TILING_FULL -static -o build\gytest_full.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\probe_dwrite.exe tests\probe_dwrite.c || exit /b 1
+rem pixel icons: raygui's notice stands above its icon data (the gate); a library and a test host with that data built
+rem in (GUICY_RAYGUI_ICONS); the default library holds none of it; gyicons (the icon editor, built with the data) and
+rem its hidden smoke test, the main page drawn off screen (no window) into a PNG
+python -I tools\rayicons.py gate || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_RAYGUI_ICONS -c -o build\guicy_rgi.o guicy.h || exit /b 1
+python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 || exit /b 1
+build\gyicons.exe --shot work\tmp\gyicons_smoke.png 1000 760 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 rem the demo with GUICY_TILING_FULL on the command line (T2's Auto layouts page; demo.c sets it itself too)
@@ -66,6 +76,7 @@ clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gp
 clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
 python -I tools\g1check.py || exit /b 1
+echo built (pixel icons) build\guicy_rgi.o build\gytest_rgi.exe build\gyicons.exe, and work\tmp\gyicons_smoke.png
 echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\demo_full.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
 echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
 exit /b 0
