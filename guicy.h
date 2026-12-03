@@ -4778,6 +4778,19 @@ static void gy__block_own(gy__ir r, int o) {
     if (o < -1) gy__c.nblk_menu_cur++;         /* W2: a submenu level's (GY__OWN_MENU(d), d >= 1) */
 }
 static void gy__block(gy__ir r) { gy__block_own(r, -1); }   /* a popup's */
+/* a menu level that was not there last frame (opened by a key, or measured, this frame): its rect also goes into
+   block_prev, so a widget drawn after it in this same frame refuses a press under it (W2a review follow-up) */
+static void gy__block_now(gy__ir r, int o) {
+    int i;
+    for (i = 0; i < gy__c.nblock_prev; i++) {
+        gy__ir b = gy__c.block_prev[i];
+        if (gy__c.block_own_prev[i] == o && b.x == r.x && b.y == r.y && b.w == r.w && b.h == r.h) return;   /* there last frame */
+    }
+    if (gy__c.nblock_prev >= GY__BLOCKS) return;
+    gy__c.block_own_prev[gy__c.nblock_prev] = (signed char)o;
+    gy__c.block_prev[gy__c.nblock_prev++] = r;
+    if (o < -1) gy__c.nblk_menu_prev++;
+}
 /* W2: the menu code (after the tiling code) that the popups here call */
 GY__SMALL static void gy__menu_close_all(void);
 GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, int value);
@@ -17456,6 +17469,7 @@ GY__SMALL static void gy__menu_level(int d, uint32_t id, gy__ir at) {
     gy__c.mb.depth = d;
     if (d > gy__c.mb.dmax) gy__c.mb.dmax = d;
     if (L->measuring) { if (gy__c.mb.nq) gy__c.mb.keep_q = 1; return; }   /* the measure pass reads no key */
+    gy__block_now(r, GY__OWN_MENU(d));       /* known size: later widgets of this frame see it (level_end does the measured one) */
     if (L->scrolled) gy__scroll_begin_px(id ^ 0x5C0u, h - 2 * GY__S.radius, 1);
     gy__menu_level_keys(d);
 }
@@ -17489,7 +17503,9 @@ GY__SMALL static void gy__menu_level_end(void) {
         {   /* the next pass's hit tests see the level at its true size (block_prev), not nothing: a widget under
                the real drop-down is never hot for that pass (2.6 deviation, BENCH w2a) */
             int sc;
-            gy__block_own(gy__menu_place(d, L->at, W, H, 0, &sc), GY__OWN_MENU(d));
+            gy__ir tr = gy__menu_place(d, L->at, W, H, 0, &sc);
+            gy__block_own(tr, GY__OWN_MENU(d));
+            gy__block_now(tr, GY__OWN_MENU(d));   /* and this frame's later widgets: a press in the opening frame */
         }
         if (gy__c.mb.nq || L->want_first) gy__c.mb.keep_q = 1;
         gy__ask(1);

@@ -1128,7 +1128,8 @@ static int t_w2_measure_blocks(void) {
 }
 /* w2_open_press (W2a review follow-up 1): the key that opens a menu and a left press under where its drop-down
    will be, in one frame: the press never reaches the widget below - neither on the menu's first (measuring)
-   opening nor on a later one */
+   opening (that pass reads no input: the menu stays open) nor on a later one (the menu is in place in that
+   frame: the press is the row's under it, as for any widget drawn under a press) */
 static int t_w2_open_press(void) {
     gy__ir bx;
     int pass, go0;
@@ -1149,9 +1150,15 @@ static int t_w2_open_press(void) {
         gy_input_button(0, 0); frames(w2_ui, 3);
         CHECK(M.go == go0, "pass %d: the press in Alt+E's frame clicked the window's button under the drop-down (go %d -> %d)", pass, go0, M.go);
         CHECK(act != M.win_btn, "pass %d: the press in Alt+E's frame made the window's button under the drop-down active", pass);
-        CHECK(gy__c.mb.mode == 2 && gy__c.mlev[0].id, "pass %d: Alt+E with a press: mode %d, level 0 %u", pass, gy__c.mb.mode, gy__c.mlev[0].id);
-        CHECK(!w2_hot_on(bx), "pass %d: the button under the open drop-down is hot", pass);
-        w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+        if (pass == 0) {                         /* the measuring pass reads no input: the menu opens and stays open */
+            CHECK(gy__c.mb.mode == 2 && gy__c.mlev[0].id, "pass 0: Alt+E with a press: mode %d, level 0 %u", gy__c.mb.mode, gy__c.mlev[0].id);
+            CHECK(!w2_hot_on(bx), "pass 0: the button under the open drop-down is hot");
+            w2_key(0, GY_KEY_ESC); w2_key(0, GY_KEY_ESC);
+        } else {                                 /* a measured Edit is in place in that frame: the press is its row's (Copy) */
+            CHECK(M.pick[MP_COPY] == 1 && M.pick[MP_UNDO] + M.pick[MP_CUT] + M.pick[MP_PASTE] + M.pick[MP_CLEAR] == 0,
+                  "pass 1: the press and release under the drop-down picked copy %d, undo %d cut %d paste %d clear %d",
+                  M.pick[MP_COPY], M.pick[MP_UNDO], M.pick[MP_CUT], M.pick[MP_PASTE], M.pick[MP_CLEAR]);
+        }
         CHECK(w2_closed(), "pass %d: the menus did not close", pass);
     }
     return 1;
