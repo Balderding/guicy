@@ -1093,7 +1093,9 @@ static int t_w5_modal_cancels(void) {
 static int t_w5_hc(void) {
     gy__os_t keep = gy__os;
     int i, scrim = 0, shadow = 0, border = 0;
-    gy_color s0, g = gy__sys(COLOR_GRAYTEXT), want;
+    gy_color s0, g, want;
+    gy__os.sys_color = stub_hc_black;          /* fixed colours, not this PC's */
+    g = gy__sys(COLOR_GRAYTEXT);
     want = 0x80000000u | gy__div255(((g >> 16) & 255) * 128) << 16 | gy__div255(((g >> 8) & 255) * 128) << 8 | gy__div255((g & 255) * 128);
     if (!w5_open()) return 0;
     s0 = gy_theme_get()->shadow;

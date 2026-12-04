@@ -1343,7 +1343,7 @@ static int t_t4_hc(void) {
     gy_color s0;
     if (!t4_open("gy2:v1:H0.500([Picker],V0.400([Preview],[Log|Settings]))")) return 0;
     s0 = gy_theme_get()->shadow;
-    gy__os.spi = stub_spi; stub_hc_on = 1; gy__contrast_check();
+    gy__os.spi = stub_spi; gy__os.sys_color = stub_hc_black; stub_hc_on = 1; gy__contrast_check();
     gy_tile_place("Log", GY_PLACE_FLOAT); gy_tile_place("Picker", GY_PLACE_AUTOHIDE); w5_frames(2);
     t4_ahe_click("Picker"); w5_frames(2);
     o = t4_o("Log");
