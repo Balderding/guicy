@@ -171,6 +171,56 @@ impl Gui {
     pub fn theme_set(&mut self, t: &Theme) {
         unsafe { sys::gy_theme_set(t) }
     }
+    /// the theme back to the built-in one; style overrides are left alone
+    pub fn theme_default(&mut self) {
+        unsafe { sys::gy_theme_default() }
+    }
+    /// font 0's face (31 bytes at most; "" is Segoe UI). `false`: not installed (Segoe UI is used and
+    /// `last_error` says so), or the name has a NUL in it (nothing changes)
+    pub fn font_face(&mut self, face: &str) -> bool {
+        if face.contains('\0') {
+            return false;
+        }
+        let f = crate::ui_widgets::cstring(face);
+        unsafe { sys::gy_font_face(f.as_ptr()) != 0 }
+    }
+    /// one style override: `GY_CTL_*`, `GY_PROP_*`; colours straight 0xAARRGGBB
+    pub fn style_set(&mut self, control: i32, prop: i32, value: u32) {
+        unsafe { sys::gy_style_set(control, prop, value) }
+    }
+    pub fn style_unset(&mut self, control: i32, prop: i32) {
+        unsafe { sys::gy_style_unset(control, prop) }
+    }
+    /// the override as it was set, or `None` when it is not set
+    pub fn style_get(&self, control: i32, prop: i32) -> Option<u32> {
+        let mut v = 0u32;
+        (unsafe { sys::gy_style_get(control, prop, &mut v) } != 0).then_some(v)
+    }
+    /// every override unset; the theme is left alone
+    pub fn style_clear(&mut self) {
+        unsafe { sys::gy_style_clear() }
+    }
+    /// a `.gys` style file (all or nothing; `last_error` says why it was refused; a path with a NUL: `false`)
+    pub fn style_load(&mut self, path: &str) -> bool {
+        if path.contains('\0') {
+            return false;
+        }
+        let p = crate::ui_widgets::cstring(path);
+        unsafe { sys::gy_style_load(p.as_ptr()) != 0 }
+    }
+    /// `.gys` text (64 KB at most)
+    pub fn style_load_mem(&mut self, text: &str) -> bool {
+        let n = c_int::try_from(text.len()).unwrap_or(c_int::MAX);
+        unsafe { sys::gy_style_load_mem(text.as_ptr().cast(), n) != 0 }
+    }
+    /// the style as a `.gys` file
+    pub fn style_save(&mut self, path: &str) -> bool {
+        if path.contains('\0') {
+            return false;
+        }
+        let p = crate::ui_widgets::cstring(path);
+        unsafe { sys::gy_style_save(p.as_ptr()) != 0 }
+    }
 }
 
 impl<'g> Ui<'g> {

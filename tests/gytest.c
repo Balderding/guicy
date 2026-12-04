@@ -233,6 +233,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "t3_tests.inc"
 #include "w2_tests.inc"
 #include "speed_tests.inc"
+#include "s1_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -793,6 +794,18 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "speed_settle_audit", t_speed_settle_audit, 1 },
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
+#ifndef GUICY_NO_STYLES                        /* S1a (plans/s1-styles-tools.md 1.5): styles, the .gys file, font 0 */
+    { "s1_round_trip", t_s1_round_trip, 1 },
+    { "s1_parse", t_s1_parse, 1 },
+    { "s1_fuzz", t_s1_fuzz, 1 },
+    { "s1_contrast", t_s1_contrast, 1 },
+    { "s1_set_unset", t_s1_set_unset, 1 },
+    { "s1_reset_split", t_s1_reset_split, 1 },
+    { "s1_font_face", t_s1_font_face, 1 },
+    { "s1_zero_sizes", t_s1_zero_sizes, 1 },
+#else
+    { "s1_off", t_s1_off, 1 },
+#endif
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

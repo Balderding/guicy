@@ -319,6 +319,42 @@ program runs. Your app's own locks are never broken.
 
   ![Polygons and ellipses](docs/img/shapes.png)
 
+## Styles
+
+A style is the theme plus overrides for each kind of control. `gy_style_set(GY_CTL_BUTTON,
+GY_PROP_BASE(GY_STATE_HOT), 0xFF5C6270)` gives hot buttons their own fill; every prop that is not set
+draws exactly as the theme says, so with nothing set every picture is the same as before.
+
+- **Controls:** default (text, sections), button, accent, toggle, check, slider, progress, combo, field,
+  list, tabs, scroll, menu, tip, tile and status. The pickers are a combo (their box) and a field (their
+  text parts).
+- **Props:** the border, base and text colours in five states (normal, hot, down, off and focus), the
+  border width (DIPs), the corner radius and the text pad (em x 1000), the alignment, and the "on"
+  colour of chosen toggles, ticked boxes and selected rows. Colours are straight `0xAARRGGBB`; 0 is a
+  real colour (nothing drawn).
+- **Reset:** `gy_style_clear()` drops the overrides and leaves the theme; `gy_theme_default()` brings
+  back the built-in theme and leaves the overrides.
+- **Font:** `gy_font_face("Cascadia Mono")` changes font 0's face. A face that is not installed falls
+  back to Segoe UI, and `gy_last_error()` says so.
+- **Windows' high contrast** wins: the overrides rest while it is on and come back when it goes off.
+- **Files:** `gy_style_save(path)` writes a `.gys` text file, and `gy_style_load(path)` or
+  `gy_style_load_mem(text, len)` reads one. A load is all or nothing: a file with a bad line changes
+  nothing, and `gy_last_error()` names the line. Unknown keys are skipped, so a newer file still loads.
+
+```
+gys 1
+name = Amber terminal
+font = Cascadia Mono, 15           # face, size in DIPs
+theme.bg = #1a1408
+theme.accent = #e0a030
+button.base.normal = #2a2010
+button.border.hot = #f0c060
+button.border_w = 1
+field.text.off = #6a5a3a
+```
+
+`#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)
