@@ -7699,7 +7699,7 @@ const char *gy_icon_name(int pix) {
     const char *s = gy__pix_names;
     int k = pix - GY_PIX_FIRST;
     if (k < 0 || k >= GY_PIX_COUNT) return "";
-    while (k--) while (*s++) {}
+    while (k--) s += gy__strlen(s) + 1;        /* gy__strlen: clang turns a bare skip loop into a CRT strlen call */
     return s;
 }
 
@@ -7713,7 +7713,7 @@ static int gy__pix_find(const char *n, int len) {   /* a name (len bytes; GY_PIX
     for (k = 0; k < GY_PIX_COUNT; k++) {
         for (i = 0; i < len && s[i] && gy__pix_up((unsigned char)n[i]) == s[i]; i++) {}
         if (i == len && !s[i]) return GY_PIX_FIRST + k;
-        while (*s++) {}
+        s += gy__strlen(s) + 1;
     }
     return 0;
 }
@@ -7829,7 +7829,7 @@ int gy_icons_load(const char *path) {
     return r;
 }
 
-int gy_icons_save(char *buf, int cap) {
+GY__NO_BUILTIN("strlen") int gy_icons_save(char *buf, int cap) {   /* with buf NULL the copy loop only counts: clang makes it strlen */
     static const char hx[] = "0123456789abcdef";
     int n = 0, k, i, ray = 0;
     const char *s;
