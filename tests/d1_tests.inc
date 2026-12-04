@@ -237,12 +237,25 @@ static BOOL WINAPI stub_spi(UINT a, UINT n, PVOID p, UINT w) {
     if (a == SPI_GETHIGHCONTRAST) { HIGHCONTRASTW *h = (HIGHCONTRASTW *)p; h->dwFlags = stub_hc_on ? HCF_HIGHCONTRASTON : 0; return TRUE; }
     return FALSE;
 }
+/* the high-contrast tests' system colours: Windows' High Contrast Black (hcblack.theme), fixed, so a test
+   never depends on the colours of the PC it runs on. The library itself still reads the live ones */
+static DWORD WINAPI stub_hc_black(int i) {
+    switch (i) {
+    case COLOR_WINDOW: case COLOR_BTNFACE: return RGB(32, 32, 32);
+    case COLOR_WINDOWTEXT: return RGB(255, 255, 255);
+    case COLOR_GRAYTEXT: return RGB(166, 166, 166);
+    case COLOR_HIGHLIGHT: return RGB(142, 227, 240);
+    case COLOR_HIGHLIGHTTEXT: return RGB(38, 59, 80);
+    case COLOR_INFOBK: return RGB(0, 0, 0);
+    }
+    return 0;
+}
 static int t_d1_contrast(void) {
     gy_color bg0;
     gy__os_t keep = gy__os;
     if (!v_open()) return 0;
     bg0 = gy_theme_get()->bg;
-    gy__os.spi = stub_spi; stub_hc_on = 1;
+    gy__os.spi = stub_spi; gy__os.sys_color = stub_hc_black; stub_hc_on = 1;
     gy__contrast_check();
     CHECK(gy_theme_get()->bg == gy__sys(COLOR_WINDOW) && gy_theme_get()->text == gy__sys(COLOR_WINDOWTEXT)
           && gy_theme_get()->accent == gy__sys(COLOR_HIGHLIGHT) && gy_theme_get()->accent_text == gy__sys(COLOR_HIGHLIGHTTEXT)
