@@ -29,15 +29,16 @@
            gy_check("Pixel look", &pixel);
        }
 
-   Status (0.7.0, 2026-12-03): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
+   Status (0.8.0, 2026-12-04): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
    regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks, drop
    zones, layout types, floating / scratchpad / auto-hide tiles, slots, regions and the closed strip,
    containers and the » tab list, docks, items rows and N-way splits, every button, slider and edit
    box, tables and lists, pickers, menus and the menu bar, inner windows and modal dialogs, the drag
    area, scaling with DPI, resolution, zoom and font size, fallback glyphs for any script, the IME and
    keyboard focus. With GUICY_TILING_FULL: the user's own locks, layout undo, automatic layouts and
-   workspaces. CPU renderer (scalar, SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU);
-   see BENCH.md.
+   workspaces. Styles: per-control overrides on the theme, the .gys style file, the font face. Pixel
+   icons (GY_PIX_*, the .gyi file; raygui's icons only with GUICY_RAYGUI_ICONS). CPU renderer (scalar,
+   SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU); see BENCH.md.
 */
 #ifdef GUICY_NO_GPU                            /* the drop wins over GUICY_GPU (plans/g1.md) */
 #undef GUICY_GPU
@@ -52,7 +53,7 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.7.0"
+#define GUICY_VERSION "0.8.0"
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))

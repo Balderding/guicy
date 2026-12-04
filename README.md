@@ -27,8 +27,8 @@ int main(void) {
 clang -O2 hello.c -lgdi32 -luser32        (or gcc)
 ```
 
-Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.7.0.exe` from the release.
+Version 0.8.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.8.0.exe` from the release.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
 [docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
@@ -319,7 +319,7 @@ program runs. Your app's own locks are never broken.
 
   ![Polygons and ellipses](docs/img/shapes.png)
 
-## Styles
+## Styles (new in 0.8)
 
 A style is the theme plus overrides for each kind of control. `gy_style_set(GY_CTL_BUTTON,
 GY_PROP_BASE(GY_STATE_HOT), 0xFF5C6270)` gives hot buttons their own fill; every prop that is not set
@@ -355,7 +355,7 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
-## Icons
+## Icons (new in 0.8)
 
 Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
 pictures in one colour, always sharp. Each is drawn at a whole multiple of its size, max(1, floor(scale)), so
@@ -482,7 +482,7 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 `panic = "unwind"` in your release profile on this target. Every test of the crate:
 `python -I tools\low.py bindings\rust\test.cmd`. More in `bindings/rust/README.md`.
 
-## gylayout
+## gylayout (new in 0.8)
 
 gylayout is a layout designer made with GUICy (`build\gylayout.exe`; its source is in `tools/gylayout/`).
 You put rows, item rows, splits, N-way splits, docks, panes, scroll regions, panels, trees, tiles and
