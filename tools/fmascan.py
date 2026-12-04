@@ -30,6 +30,7 @@ def functions(obj):
         elif cur and '\t' in line:
             ins = line.split('\t', 1)[1].strip()
             ins = re.sub(r'0x[0-9a-f]+|\b[0-9a-f]{4,}\b|<[^>]*>', '#', ins)   # addresses and offsets out
+            ins = re.sub(r'\s+', ' ', ins)     # objdump pads its comment column to the address's width: spacing is not code
             fns[cur].append(ins)
     return fns
 
