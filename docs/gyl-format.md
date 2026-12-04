@@ -1,0 +1,161 @@
+# The .gyl layout file (version 1)
+
+gylayout saves a layout as a `.gyl` file: plain UTF-8 text, one line per thing. The same layout always
+gives the same bytes, so a `.gyl` file diffs well under version control. gylayout reads it back to
+edit it, and generates C from it (`<name>.h`, `<name>.c`). An app does not read `.gyl` at run time
+(yet): it uses the generated C.
+
+## An example
+
+```
+gyl 1
+name settings
+size 520 460
+section general label="General"
+row form widths="140 -1"
+  text name_label label="Name"
+  field name label="##name" hint="Your name" text="Lantern"
+check autosave label="Save every five minutes" on=1
+items buttons align=right
+  button cancel label="Cancel" cell=auto size=0
+  accent ok label="OK" cell=auto size=0
+```
+
+## Lines
+
+1. `gyl 1`: always the first line. Another version number is refused.
+2. `name <id>`: the prefix of the generated names (`settings_state`, `settings_setup`, `settings_frame`)
+   and of the generated files. A C name: 1..23 letters, digits and `_`, not starting with a digit or `_`,
+   and not a C keyword.
+3. `size <w> <h>`: the app's size in whole DIPs, 64..4096 each way.
+4. Then one line per node, in the order the generated code calls them:
+   `<indent><kind> <id> <key>=<value> ...`
+   - The indent is two spaces per level. A node one level deeper than the line above it is inside
+     that node. Nesting is at most 12 levels deep.
+   - `<id>` is a C name as above, unique in the file. It names the node's fields in the generated
+     state and its GUICy id (for docks, splits, item rows, scroll regions and tables).
+   - Keys are written in a fixed order, and only when their value is not the default.
+
+Empty lines and lines starting with `#` are skipped (gylayout never writes them).
+
+Values:
+
+| type | written as | notes |
+|---|---|---|
+| string | `"text"` | 0..127 bytes of UTF-8 (a tile's label 1..63); `\"` and `\\` are the only escapes; no control characters |
+| number | `120`, `-1`, `0.62` | at most 5 digits before the point and 3 after; -16000..16000. Sizes in DIPs are whole numbers |
+| choice | `left` | one name from the key's list |
+| flags | `lock\|fixed` | names from the key's list, joined by `\|`, each at most once |
+
+## Kinds and their keys
+
+Containers (each holds the nodes indented under it):
+
+| kind | GUICy call | keys (default) |
+|---|---|---|
+| `row` | `gy_row(n, widths)` ... `gy_row(0, NULL)` | `widths` "1..16 numbers one space apart" (as gy_row: > 1 DIPs, 0..1 a share, <= 0 the rest); holds widgets |
+| `items` | `gy_items_begin` ... `gy_items_end` | `align` left\|centre\|right (left); holds 1..32 one-cell widgets |
+| `split` | `gy_split` ... `gy_pane` ... `gy_split_end` | `dir` h\|v (h), `def` (200), `flags` lock; holds exactly 2 `pane`s |
+| `splitn` | `gy_splitn` ... `gy_pane_next` ... `gy_split_end` | `dir` (h), `flags` lock; holds 2..16 `pane`s |
+| `pane` | one pane of a split | in a `splitn`: its cell keys (below), with `lock` |
+| `dock` | `gy_dock_begin` ... `gy_dock_end` | `side` left\|right\|top\|bottom (top), `def` (0: GUICy's default), `flags` lock\|fixed |
+| `panel` | `gy_panel_begin` ... `gy_panel_end` | none |
+| `scroll` | `gy_scroll_begin` ... `gy_scroll_end` | `h` whole DIPs (0: the rest) |
+| `tree` | `if (gy_tree(label)) { ... gy_tree_end(); }` | `label` |
+| `tile` | `if (gy_tile(label)) { ... }` | `label` (its name), `side` none\|left\|right\|top\|bottom, `w`, `h`, `tab_of` (another tile's label), `flags` move\|size\|close\|float\|tabs\|split (its rule's locks) |
+| `table` | `gy_table_begin` ... rows ... `gy_table_end` | `h` (0: the rest), `rows` (20), `frozen` (0), `flags` multi\|stripes\|lock\|noheader; holds 1..64 `col`s |
+| `col` | one `gy_column` | `label`, `w` (120), `min` (0), `flags` sort\|lock\|right\|stretch |
+
+Widgets (they hold nothing):
+
+| kind | GUICy call | keys (default) |
+|---|---|---|
+| `text`, `wrap`, `section`, `link` | `gy_text`, `gy_text_wrap`, `gy_section`, `gy_link` | `label` |
+| `button`, `accent` | `gy_button`, `gy_button_accent` | `label` |
+| `toggle`, `switch`, `check` | `gy_button_toggle`, `gy_switch`, `gy_check` | `label`, `on` 0\|1 (0) |
+| `radio` | `gy_radio(label, &group, value)` | `label`, `group` (a C name: the field holding the choice), `value` (0), `chosen` 0\|1: the first chosen radio of a group sets its start value |
+| `chips` | `gy_chips` | `items` "a\|b\|c" (1..16), `sel` (0) |
+| `slider` | `gy_slider` | `label`, `value` (0.5), `lo` (0), `hi` (1) |
+| `number` | `gy_number` | `label`, `value` (10), `step` (1), `lo` (0), `hi` (100) |
+| `progress` | `gy_progress` | `value` 0..1 (0.5) |
+| `combo` | `gy_combo` | `label`, `items` "a\|b\|c", `sel` (0) |
+| `field` | `gy_field` | `label`, `hint`, `text` (the start text), `cap` 2..1024 (64), `flags` password\|number\|integer\|search\|readonly |
+| `spacer` | `gy_spacer` | none |
+
+Every widget also takes `disabled` 0\|1 (wrapped in `gy_disable_begin` / `gy_disable_end`) and `tip` (a
+`gy_tip` after it).
+
+A child of an `items` row, or a `pane` of a `splitn`, takes the keys of its cell: `cell`
+px\|pct\|stretch\|auto (stretch), `size` (1), `min` (0), `max` (0), and in an items row `fold` 0..255 (0),
+in a split `lock` 0\|1. They become a `GY_ITEM(...)` in the generated code.
+
+## Rules the reader checks
+
+The reader takes the whole file or nothing: on the first problem it stops, names the line and the
+reason, and the layout being edited stays as it was. Besides the limits above:
+
+- at most 512 nodes, lines of at most 2048 bytes, files of at most 1 MB, no NUL bytes;
+- a key appears once per line, and only keys of that kind (and of its cell, or a widget's) are allowed;
+- a `pane` sits in a split and a split holds only panes; a `col` sits in a table and a table holds only
+  columns; tiles sit at the root; a dock sits at the root or in a tile, pane or dock, and at the root
+  docks come before everything else; with tiles at the root, everything else at the root is a dock;
+- an `items` row holds one-cell widgets (not `section`, not `chips`); a `row` holds widgets;
+- slider and number `lo` below `hi`; `sel` names an item; a field's text is shorter than its `cap`;
+  a tile's `tab_of` names another tile, and tile labels are unique;
+- the generated field names (for example `<id>_clicked`, `<id>_changed`, `<id>_size`, a radio group)
+  never clash.
+
+## The generated C
+
+`gylayout --gen file.gyl DIR` (or the C code button, Ctrl+G) writes `DIR/<name>.h` and `DIR/<name>.c`:
+
+```c
+typedef struct settings_state {
+    char name[64]; int name_flags;   /* field "##name": the text; GY_EDIT_* this frame */
+    int autosave, autosave_changed;  /* check "Save every five minutes" */
+    int cancel_clicked;              /* 1 on the frame "Cancel" was clicked */
+    ...
+} settings_state;
+void settings_setup(settings_state *s);   /* the start values and the tile rules: once, after gy_open */
+void settings_frame(settings_state *s);   /* the layout: once a frame, inside the gy_frame() loop */
+```
+
+`settings_frame` makes the calls an app would write by hand, with the ids and labels from the file:
+
+```c
+    gy_row(2, form_widths);
+        gy_text("Name");
+        s->name_flags = gy_field("##name", s->name, (int)sizeof s->name, 0, "Your name");
+    gy_row(0, NULL);
+    s->autosave_changed = gy_check("Save every five minutes", &s->autosave);
+    gy_items_begin("buttons", 2, buttons_cells, GY_ALIGN_RIGHT);
+        s->cancel_clicked = gy_button("Cancel");
+        s->ok_clicked = gy_button_accent("OK");
+    gy_items_end();
+```
+
+The fields: buttons and links `<id>_clicked`; toggles, switches, checks, chips, combos, sliders and
+numbers `<id>` (the value) and `<id>_changed`; a radio `<id>_changed` and its group's `<group>`; a
+progress bar `<id>`; a field `char <id>[cap]` and `<id>_flags`; a dock `<id>_size`; a split `<id>_pos`;
+an N-way split `<id>_sizes[n]`; a tile `<id>_shown`; a tree `<id>_open`; a table `<id>` (its
+`gy_table`), `<id>_cols`, `<id>_flags`, and `<id>_text` / `<id>_user`, a callback for the cells' text
+(NULL: "<column> <row>").
+
+An app uses it like this:
+
+```c
+#define GUICY_IMPLEMENTATION
+#include "guicy.h"
+#include "settings.h"
+int main(void) {
+    static settings_state s;
+    if (!gy_open(&(gy_desc){ .title = "Settings", .w = 520, .h = 460 })) return 1;
+    settings_setup(&s);
+    while (gy_frame()) {
+        settings_frame(&s);
+        if (s.ok_clicked) save(s.name, s.autosave);
+    }
+    gy_shutdown();
+    return 0;
+}
+```

@@ -14,6 +14,9 @@ rem                      Win64); then gytest_gcc.exe, a plain gcc -O2 test host 
 rem                      runs the AVX2 kernels for real: run it like gytest.exe
 rem   build.cmd t3cmp REV the default build (and NO_OVERLAY, GPU) is byte-equal to commit REV's (T3: t3.md 4.4, against
 rem                      S0's commit): clang (no object timestamp) and MinGW gcc, each from a copy of each header
+rem   build.cmd gylayout the layout designer build\gylayout.exe, then its gate (tools\gylayout_check.py): for every
+rem                      sample layout the generated C builds at these flags and its picture equals the designer's
+rem                      canvas, the reader refuses bad files, and the designer's own page is drawn off screen
 rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
 rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
 rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
@@ -36,6 +39,7 @@ if /i "%1"=="nooverlay" goto nooverlay
 if /i "%1"=="gcc" goto gcc
 if /i "%1"=="nocrt" goto nocrt
 if /i "%1"=="t3cmp" goto t3cmp
+if /i "%1"=="gylayout" goto gylayout
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -65,8 +69,11 @@ clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_NO_G
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
+rem the layout designer (README "gylayout"); build.cmd gylayout also runs its gate
+clang %CLANG_FLAGS% %W% -static -mwindows -o build\gylayout.exe tools\gylayout\gylayout.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
 python -I tools\g1check.py || exit /b 1
 echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\demo_full.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
+echo built build\gylayout.exe
 echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
 exit /b 0
 
@@ -107,6 +114,12 @@ for %%D in (base head) do (
 )
 for %%O in (clang_default clang_noovl clang_gpu gcc_default) do fc /b work\t3cmp\base\%%O.o work\t3cmp\head\%%O.o >nul || (echo t3cmp: %%O.o differs from %2's & exit /b 1)
 echo t3cmp: the default, NO_OVERLAY and GPU objects (clang) and the default object (gcc) equal %2's
+exit /b 0
+
+:gylayout
+clang %CLANG_FLAGS% %W% -static -mwindows -o build\gylayout.exe tools\gylayout\gylayout.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
+python -I tools\gylayout_check.py || exit /b 1
+echo the gylayout gate passed
 exit /b 0
 
 :nocrt

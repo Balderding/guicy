@@ -430,6 +430,53 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 `panic = "unwind"` in your release profile on this target. Every test of the crate:
 `python -I tools\low.py bindings\rust\test.cmd`. More in `bindings/rust/README.md`.
 
+## gylayout
+
+gylayout is a layout designer made with GUICy (`build\gylayout.exe`; its source is in `tools/gylayout/`).
+You put rows, item rows, splits, N-way splits, docks, panes, scroll regions, panels, trees, tiles and
+tables on a canvas at your app's size, fill them with widgets, and set each one's id, label, sizes and
+flags. The canvas is GUICy's own drawing of the layout: gylayout draws it with the same calls the
+generated C makes, in a hidden copy of itself. Click the canvas or the outline to select a node; the
+panel on the right shows its values and applies them as you type (a value the checks refuse waits,
+and the status bar says why).
+
+- **Files.** It saves a `.gyl` file (plain text, described in [docs/gyl-format.md](docs/gyl-format.md))
+  to open and edit again. The same layout always gives the same bytes. A file with any mistake is
+  refused as a whole, with the line and the reason.
+- **Generated C.** The C code button writes `<name>.h` and `<name>.c` beside the `.gyl`: a
+  `<name>_state` struct with a field for each value and each click (`ok_clicked`, `volume`,
+  `name[64]`, ...), `<name>_setup(&s)` to call once after `gy_open`, and `<name>_frame(&s)` to call every
+  frame. It holds exactly the calls you would write by hand, with your ids and labels.
+- **The gate.** `build.cmd gylayout` builds the designer and, for each sample in
+  `tools/gylayout/samples/`, builds a program from the generated C at `-Werror` and checks that its
+  picture is byte for byte the designer's canvas. It also checks that bad files are refused, runs the
+  designer's own self test, and draws the designer's page off screen.
+- **Run it:** `gylayout [file.gyl]`. With no window: `gylayout --shot OUT.png W H [file.gyl]` (the
+  designer's page), `--canvas OUT.png W H file.gyl` (the layout alone), `--gen file.gyl DIR`,
+  `--resave in.gyl out.gyl`, `--selftest`.
+
+Keys (outside text boxes; each action is also a button):
+
+| key | action |
+|---|---|
+| R, I, H, N, Z, K | add a row, items row, split, N-way split, pane, dock |
+| P, O, F, U, T, Shift+T | add a panel, scroll region, tree, tile, table, table column |
+| L, W, S, Shift+L, . | add text, wrapped text, a section, a link, a spacer |
+| B, A, G, X, C, Q | add a button, accent button, toggle button, switch, check box, radio |
+| M, J, Y, V, D, E | add chips, a slider, a number box, a progress bar, a combo, a field |
+| Delete, Ctrl+D | delete the selection (and what it holds), duplicate it |
+| Ctrl+Up, Ctrl+Down | move it before the node above, after the node below |
+| Ctrl+Right, Ctrl+Left | move it into the node above (as its last child), out of its parent |
+| [ and ] (Shift: ten steps) | its size one snap step smaller or bigger (the snap is 1, 2, 4, 8 or 16 DIPs) |
+| Up, Down, Left, Right, Home | select the node above, below, the parent, the first child, the layout |
+| Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z) | undo, redo (200 steps; New and Open can be undone too) |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | new, open, save, save as |
+| Ctrl+G | generate the C |
+| F5, F6 | draw the canvas again; show or hide the containers' outlines |
+
+A new node goes into the selection when it can hold it, else after it; a change the checks refuse
+(a pane outside a split, a dock in a scroll region) is not made, and the status bar says why.
+
 ## Building and testing
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
@@ -439,7 +486,7 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
   stack to 16 bytes. This is fixed in 0.6.1: the helpers are always inlined, and `build.cmd gcc` checks gcc's
   output at every optimisation level. To work around it in an older version, build with `-O3`, or add
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
-- `build.cmd` builds the tests, the demo, the bench scene and the benchmarks into `build\`. It expects an LLVM setup
+- `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
 - `build\gytest.exe` runs 388 tests off screen (510 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for

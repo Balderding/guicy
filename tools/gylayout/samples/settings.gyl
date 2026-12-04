@@ -1,0 +1,24 @@
+gyl 1
+name settings
+size 520 460
+section general label="General"
+row form widths="140 -1"
+  text name_label label="Name"
+  field name label="##name" hint="Your name" text="Lantern"
+  text theme_label label="Theme"
+  combo theme label="##theme" items="Dark|Light|High contrast" sel=1
+  text volume_label label="Volume"
+  slider volume label="##volume" value=0.62
+  text size_label label="Font size"
+  number font_size label="##size" value=15 lo=8 hi=40
+check autosave label="Save every five minutes" on=1
+switch sounds label="Sounds"
+section start label="On start"
+radio start_empty label="Open nothing" group="start_with"
+radio start_last label="Open the last file" group="start_with" value=1 chosen=1
+radio start_pick label="Ask which file" group="start_with" value=2
+panel note
+  wrap note_text label="Changes take effect at once; Cancel puts the old values back."
+items buttons align=right
+  button cancel label="Cancel" cell=auto size=0
+  accent ok label="OK" cell=auto size=0
