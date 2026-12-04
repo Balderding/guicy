@@ -8270,10 +8270,11 @@ GY__SMALL static int gy__button_pix_sq(const char *label, int pix) {
     GY__NAT(GY__S.row_h, GY__S.row_h);
     r.w = gy__mini(r.w, GY__S.row_h); r.y += (r.h - GY__S.row_h) / 2; r.h = GY__S.row_h;
     clicked = gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
-    gy__button_box(r, hot, held, 0);
-    gy__pix_box(pix, r.x + (r.w - b) / 2, r.y + (r.h - b) / 2, b, gy__c.disabled ? GY__T.text_off : hot ? GY__T.text : GY__T.text_dim);
+    gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
+    gy__pix_box(pix, r.x + (r.w - b) / 2, r.y + (r.h - b) / 2, b, GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : hot ? GY__T.text : GY__T.text_dim));
     gy__c.last = r;
     gy__label_tip(id, r, label);
     GY__W3REC();
@@ -8285,13 +8286,15 @@ GY__SMALL int gy_button_pix(const char *label, int pix) {
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
     int hot, held, clicked, b = gy__dip(16), tw = gy__text_w(label, end), cw, x;
-    gy_color col = gy__c.disabled ? GY__T.text_off : GY__T.text;
+    gy_color col;
     cw = b + (end > label ? GY__S.gap + tw : 0);
     GY__NAT(cw + 2 * GY__S.gap, cw + 2 * GY__S.gap);
     clicked = gy__button_logic(id, r, &hot, &held);
+    GY__SK(GY_CTL_BUTTON);
     if (gy__kfocus(id, r)) clicked = 1;
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
-    gy__button_box(r, hot, held, 0);
+    gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
+    col = GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text);
     x = cw <= r.w - 2 * GY__S.gap ? r.x + (r.w - cw) / 2 : r.x + GY__S.gap;   /* centred, or from the left when tight */
     gy__pix_box(pix, x, r.y + (r.h - b) / 2, b, col);
     if (end > label)
