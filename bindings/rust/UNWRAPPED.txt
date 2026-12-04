@@ -1,3 +1,15 @@
 # Raw-only functions: each sys::gy_* that the safe layer does not call, one per line as "gy_name  the reason".
 # tools/r1gen.py --check fails if a function is neither wrapped in src/*.rs nor listed here, or if a listed name is
-# gone from guicy.h (plans/r1.md 5.4). Today the safe layer calls every public function, so the list is empty.
+# gone from guicy.h (plans/r1.md 5.4). The pixel icons are new: their safe methods come with the next bindings pass.
+gy_icon  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_label_icon  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_button_pix  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_canvas_icon  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icons_load  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icons_load_mem  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icons_save  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icon_get  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icon_set  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icon_name  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icon_find  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)
+gy_icons_builtin  pixel icons are new; the safe method comes with the next bindings pass (sys:: works today)

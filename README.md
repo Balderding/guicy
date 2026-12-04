@@ -355,6 +355,58 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
+## Icons
+
+Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
+pictures in one colour, always sharp. Each is drawn at a whole multiple of its size, max(1, floor(scale)), so
+1x up to 175 % and 2x at 200 %, centred in a 16-DIP box. They never go through the font atlas: the CPU and the
+GPU both sample them nearest.
+
+```c
+gy_icon(GY_PIX_FILE_OPEN);                     /* the icon alone */
+gy_label_icon(GY_PIX_GEAR, "Settings");        /* the icon, then text */
+if (gy_button_pix("Open", GY_PIX_FILE_OPEN)) open_file();     /* a button with both */
+if (gy_button_icon("Save##tb", GY_PIX_FILE_SAVE)) save_file(); /* a square button; "Save" is its tooltip */
+```
+
+No icon data is built in by default. An app loads a set with `gy_icons_load("icons.gyi")` (or
+`gy_icons_load_mem`), or sets one icon with `gy_icon_set`; an icon with no data draws nothing and keeps its
+box. A `.gyi` file is text: `gyi 1`, then per icon a line `icon NAME ORIGIN` and 16 rows of hex, top first.
+
+**raygui's icons, for testing:** with `#define GUICY_RAYGUI_ICONS` the icons of
+[raygui](https://github.com/raysan5/raygui) are built in, all 256 of them. They are raygui's, by Ramon
+Santamaria (raysan5), under the zlib/libpng licence (see [LICENSE-raygui-icons.txt](LICENSE-raygui-icons.txt)),
+taken from raygui 5.0 and included only until GUICy has its own set. Only the data is used: the `GY_PIX_*` names
+are GUICy's, and raygui's icon numbers are not part of the API. A build without the switch holds none of it.
+
+**gyicons** (`tools/gyicons.c`, built by `build.cmd` as `build\gyicons.exe`) is the icon editor, made with GUICy:
+a 16 x 16 grid, a preview at 100, 200 and 300 % and beside a text label, the names with a search, and each icon
+marked `raygui`, `raygui-changed` or `own`, with a count of how many still come from raygui. It loads and saves
+`.gyi` files, exports a C table, and its About box carries raygui's credit. `gyicons.exe --shot OUT.png W H`
+draws its main page off screen.
+
+![gyicons, the pixel icon editor](docs/img/gyicons.png)
+
+### gyicons keys
+
+Every action is one click or one key away. The keys work outside the text fields:
+
+| Key | Action |
+|---|---|
+| Up / Down | the previous / next icon in the list |
+| Left mouse button | paint pixels (a drag paints the opposite of the first pixel's value) |
+| Right mouse button | clear pixels |
+| Delete | clear the icon |
+| I | invert |
+| H / V | flip left-right / top-bottom |
+| Shift + arrows | move the picture one pixel |
+| R | put raygui's picture back |
+| O | mark the icon as your own |
+| Ctrl+Z / Ctrl+Y | undo / redo |
+| Ctrl+O / Ctrl+S | load / save the `.gyi` file |
+| Ctrl+E | export the C table |
+| F1 | about: the keys and raygui's credit |
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)
@@ -488,10 +540,10 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 388 tests off screen (510 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 396 tests off screen (518 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
-  they never take your focus.
+  they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
 
 ## Not in this version
 
@@ -504,3 +556,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
 ## Licence
 
 MIT: see [LICENSE](LICENSE).
+
+The pixel icons built in with `GUICY_RAYGUI_ICONS` are raygui's, by Ramon Santamaria (raysan5),
+https://github.com/raysan5/raygui, under the zlib/libpng licence: see
+[LICENSE-raygui-icons.txt](LICENSE-raygui-icons.txt). They are included for testing until GUICy has its own set.
