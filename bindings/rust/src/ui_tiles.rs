@@ -175,9 +175,12 @@ impl Gui {
     pub fn theme_default(&mut self) {
         unsafe { sys::gy_theme_default() }
     }
-    /// font 0's face (31 bytes at most; "" is Segoe UI). `false`: not installed, Segoe UI is used and
-    /// `last_error` says so
+    /// font 0's face (31 bytes at most; "" is Segoe UI). `false`: not installed (Segoe UI is used and
+    /// `last_error` says so), or the name has a NUL in it (nothing changes)
     pub fn font_face(&mut self, face: &str) -> bool {
+        if face.contains('\0') {
+            return false;
+        }
         let f = crate::ui_widgets::cstring(face);
         unsafe { sys::gy_font_face(f.as_ptr()) != 0 }
     }
@@ -197,8 +200,11 @@ impl Gui {
     pub fn style_clear(&mut self) {
         unsafe { sys::gy_style_clear() }
     }
-    /// a `.gys` style file (all or nothing; `last_error` says why it was refused)
+    /// a `.gys` style file (all or nothing; `last_error` says why it was refused; a path with a NUL: `false`)
     pub fn style_load(&mut self, path: &str) -> bool {
+        if path.contains('\0') {
+            return false;
+        }
         let p = crate::ui_widgets::cstring(path);
         unsafe { sys::gy_style_load(p.as_ptr()) != 0 }
     }
@@ -209,6 +215,9 @@ impl Gui {
     }
     /// the style as a `.gys` file
     pub fn style_save(&mut self, path: &str) -> bool {
+        if path.contains('\0') {
+            return false;
+        }
         let p = crate::ui_widgets::cstring(path);
         unsafe { sys::gy_style_save(p.as_ptr()) != 0 }
     }

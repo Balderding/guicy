@@ -101,6 +101,10 @@ static int t_s1_parse(void) {
     CHECK(gy_style_get(GY_CTL_BUTTON, GY_PROP_BASE(GY_STATE_NORMAL), &v) && v == 0xFFFFFFFFu, "the known key after the unknown ones was lost");
     CHECK(!gy_style_get(GY_CTL_COMBO, GY_PROP_ALIGN, &v), "a load did not start from no overrides");
     CHECK(gy_theme_get()->radius == gy__theme_builtin()->radius, "a load did not start from the built-in theme");
+    /* the version is a whole number >= 1; a tab after the font's comma is a space */
+    CHECK(!gy_style_load_mem("gys 0\n", -1) && !gy_style_load_mem("gys -5\n", -1) && !gy_style_load_mem("gys 1.5\n", -1), "a bad version loaded");
+    CHECK(gy_style_load_mem("gys 1\nfont = Segoe UI,\t16\n", -1) && gy_theme_get()->font_px == 16, "a tab after the comma was refused: %s", gy_last_error());
+    CHECK(gy_style_load_mem("gys 1\n", -1), "a bare file was refused: %s", gy_last_error());
     /* hard errors change nothing */
     ks = gy__c.sty; kt = *gy_theme_get(); strcpy(kf, gy__c.face0);
     CHECK(!gy_style_load_mem("button.base.normal = #fff\n", -1) && s1_snap_eq(&ks, &kt, kf), "a file without the gys line loaded");
@@ -126,6 +130,44 @@ static int t_s1_parse(void) {
     CHECK(gy__c.sty.val[GY_CTL_MENU][GY_PROP_TEXT(GY_STATE_FOCUS)] == gy_premul(0x80FF8040u), "set did not store the premultiplied colour");
     gy_style_unset(GY_CTL_MENU, GY_PROP_TEXT(GY_STATE_FOCUS));
     CHECK(!gy_style_get(GY_CTL_MENU, GY_PROP_TEXT(GY_STATE_FOCUS), &v), "unset left it set");
+    return 1;
+}
+
+/* review: theme sizes of 0 (from a file, or from gy_theme_set) never reach a divisor: the file clamps them to
+   a usable minimum, and gy__resolve keeps every size a widget divides by at least 1 px */
+static int z_sel;
+static gy_rect z_find;                        /* where the find combo went */
+static void s1_zero_scene(void) {
+    int first, last, i;
+    gy_begin();
+    gy_combo_find("Find", &z_sel, "alpha\0beta\0gamma\0delta\0");
+    z_find = gy_last_rect();
+    gy_scroll_begin("rows", 120);
+    gy_scroll_rows(500, &first, &last);
+    for (i = first; i <= last; i++) gy_text("row %d", i);
+    gy_scroll_end();
+    gy_end();
+}
+static int t_s1_zero_sizes(void) {
+    gy_theme t;
+    int k;
+    if (!open_at(400, 300)) return 0;
+    CHECK(gy_style_load_mem("gys 1\ntheme.row_h = 0\ntheme.gap = 0\ntheme.check = 0\ntheme.knob = 0\ntheme.track = 0\ntheme.title = 0\n"
+                            "theme.scroll = 0\ntheme.split = 0\ntheme.tile_w = 0\ntheme.tile_h = 0\ntheme.button_w = 0\n", -1), "refused: %s", gy_last_error());
+    CHECK(gy_theme_get()->row_h == 0.5f && gy_theme_get()->tile_w == 1.0f && gy_theme_get()->gap == 0, "the file's sizes were not clamped to the minimums");
+    for (k = 0; k < 2; k++) {                  /* the file's minimums, then a hand-set theme of zeros */
+        if (k) {
+            t = *gy_theme_get(); t.row_h = t.gap = t.check = t.knob = t.track = t.title = t.scroll = t.split = t.tile_w = t.tile_h = t.button_w = 0;
+            gy_theme_set(&t);
+            CHECK(GY__S.row_h >= 1 && GY__S.check >= 1 && GY__S.scroll >= 1 && GY__S.title >= 1 && GY__S.knob >= 1, "a 0 size resolved to 0 px");
+        }
+        gy_input_mouse(-100, -100); frames(s1_zero_scene, 2);
+        click_at(s1_zero_scene, (int)(z_find.x + z_find.w - 8), (int)(z_find.y + z_find.h / 2));   /* opens the find list */
+        frames(s1_zero_scene, 2);
+        CHECK(gy__c.popup_id != 0, "pass %d: the find list did not open", k);
+        gy_input_mouse(100, 100); gy_input_wheel(-3); frames(s1_zero_scene, 2);
+        gy_input_key(GY_KEY_ESC, 1); s1_zero_scene(); gy_input_key(GY_KEY_ESC, 0); s1_zero_scene();
+    }
     return 1;
 }
 

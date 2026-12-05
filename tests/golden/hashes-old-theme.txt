@@ -46,7 +46,7 @@ d1_seams 47e9eb6040dc4681
 d1_zoom 7b71be7cb41cfcec
 d1_monitors 36d13322db2eb963
 w_dpi 692830093a6ad0b5
-d1_contrast 1745cd1495f7ed0f
+d1_contrast fb3b80f2c33e80f4
 d1_sheet_100 43b43a0c7c556f97
 d1_sheet_125 5ab8ba9458081fdc
 d1_sheet_125_portrait 98e45bec754ac1c2
@@ -133,7 +133,7 @@ t1f_presel d59a40b0400a9dce
 t1f_divider_menu bc014f55a36e76ba
 w5_window_basic 9320452d39d798c6
 w5_modal dc33b9e98489a9a4
-w5_hc 177c5f574c25009f
+w5_hc aaf331d1604aa4c8
 w5_125 9c2ba433741e9344
 w5_200 5052525cc0370b72
 t2_master e2365134dc052db5
@@ -166,7 +166,7 @@ t4_autohide_bottom 3eb9479c9629893b
 t4_autohide_left_150 d5ab8fe608e4f082
 t4_autohide_bottom_150 b14a4e11958eaf40
 t4_turned_text 2d291a7941050e2b
-t4_hc c48344105dab6296
+t4_hc ce4824339c6f5ba5
 t4_125 87fdc90f59237122
 t4_200 075cbca71bbedb99
 full_menu_t4 ac2f93613cf35f89
@@ -200,3 +200,7 @@ w2_long 15fa2864c92fd3de
 w2_window fc2c166f43dbd6c7
 w2_float 82382a1a73091b7e
 w2_dropdown cf2e8a8d0ba4a1d3
+s1c_pix_100 64d6a9a7a7457025
+s1c_pix_125 712b8d52a57ba380
+s1c_pix_150 731b7282198eb434
+s1c_pix_200 f91d41e64d0d0cea

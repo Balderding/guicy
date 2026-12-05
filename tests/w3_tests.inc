@@ -1903,8 +1903,13 @@ static int t_w3_contrast(void) {
     gy_theme_set(&gy__theme_dark);             /* the dark theme itself, also in an --old-theme run */
     ok = cr_scene("dark", &worst);
     if (ok) { gy_theme_set(&g_old_theme); cr_old = 1; ok = cr_scene("old theme", &worst); cr_old = 0; }
-    if (ok) { gy__os.spi = stub_spi; stub_hc_on = 1; gy__contrast_check(); ok = cr_scene("high contrast", &worst); stub_hc_on = 0; gy__contrast_check(); }
+    if (ok) { gy__os.spi = stub_spi; gy__os.sys_color = stub_hc_black; stub_hc_on = 1; gy__contrast_check(); ok = cr_scene("high contrast", &worst); stub_hc_on = 0; gy__contrast_check(); }
     gy__os = keep;
+    if (ok) {                                  /* this PC's real colours: reported, never a FAIL (they are the PC's, not ours) */
+        gy_color w = gy__sys(COLOR_WINDOW), h = gy__sys(COLOR_HIGHLIGHT), ht = gy__sys(COLOR_HIGHLIGHTTEXT), wt = gy__sys(COLOR_WINDOWTEXT), gt = gy__sys(COLOR_GRAYTEXT);
+        LOG("this PC's system colours (report only): text %.2f:1, highlight on window %.2f:1, highlight text %.2f:1, gray text %.2f:1; ",
+            contrast(wt, w), contrast(h, w), contrast(ht, h), contrast(gt, w));
+    }
     if (ok) LOG("every text in three themes: worst %.2f:1; no red text or instance; ", worst);
     gy_shutdown();
     return ok && w3_open_at(1);

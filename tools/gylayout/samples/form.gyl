@@ -1,0 +1,21 @@
+gyl 1
+name signup
+size 640 480
+split body def=240
+  pane left
+    section steps label="Steps"
+    chips step items="Account|Profile|Done" sel=1
+    progress done
+    toggle advanced label="Advanced"
+  pane right
+    scroll form_scroll
+      section profile label="Profile"
+      field email label="E-mail" hint="name@example.org"
+      field pass label="Password" text="secret" flags=password
+      field age label="Age" text="42" cap=8 flags=integer
+      check news label="Send me the news" disabled=1 tip="Not ready yet"
+      tree more label="More options"
+        check beta label="Beta builds"
+      panel p
+        text hint label="100% of the fields are optional."
+        button back label="Back"

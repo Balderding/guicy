@@ -235,6 +235,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "speed_tests.inc"
 #include "s1_tests.inc"
 #include "s1b_tests.inc"
+#include "s1c_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -803,6 +804,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1_set_unset", t_s1_set_unset, 1 },
     { "s1_reset_split", t_s1_reset_split, 1 },
     { "s1_font_face", t_s1_font_face, 1 },
+    { "s1_zero_sizes", t_s1_zero_sizes, 1 },
     /* S1b (1.4, 1.5.2): the ready styles, the contrast gate, each style's goldens */
     { "s1b_ready", t_s1b_ready, 1 },
     { "s1b_colours", t_s1b_colours, 1 },
@@ -826,6 +828,14 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
 #else
     { "s1_off", t_s1_off, 1 },
 #endif
+    { "s1c_pix_100", t_s1c_pix_100, 0 },                /* pixel icons: the one-bit path, its API, the .gyi text */
+    { "s1c_pix_125", t_s1c_pix_125, 0 },
+    { "s1c_pix_150", t_s1c_pix_150, 0 },
+    { "s1c_pix_200", t_s1c_pix_200, 0 },
+    { "s1c_pix_scale", t_s1c_pix_scale, 1 },
+    { "s1c_pix_empty", t_s1c_pix_empty, 1 },
+    { "s1c_raygui", t_s1c_raygui, 1 },
+    { "s1c_gyi", t_s1c_gyi, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },
