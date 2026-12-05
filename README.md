@@ -23,9 +23,17 @@ int main(void) {
 }
 ```
 
+**Build** (the flags `build.cmd examples` uses; `-mwindows` makes a program with no console window,
+leave it out to keep one for `printf`):
+
 ```
-clang -O2 hello.c -lgdi32 -luser32        (or gcc)
+clang --target=x86_64-w64-windows-gnu -std=c11 -O2 -static -mwindows -o hello.exe hello.c -lgdi32 -luser32
+clang --target=x86_64-w64-windows-gnu -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
+gcc -std=c11 -O2 -static -mwindows -o hello.exe hello.c -lgdi32 -luser32
+gcc -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
 ```
+
+clang needs a MinGW-w64 sysroot (add `--sysroot=...` when it does not find one); gcc is MinGW-w64 gcc.
 
 Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
 `guicy-demo-0.7.0.exe` from the release.
@@ -540,7 +548,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 404 tests off screen (526 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 406 tests off screen (528 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.

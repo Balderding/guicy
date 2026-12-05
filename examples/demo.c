@@ -35,10 +35,10 @@
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
 #ifndef GUICY_TILING_FULL                      /* (build.cmd's demo_full.exe sets it on the command line too) */
-#define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu (plans/full.md), automatic layouts (T2) */
+#define GUICY_TILING_FULL                      /* user locks, layout undo, the title menu, automatic layouts (T2) */
 #endif
 #define GUICY_IMPLEMENTATION
-#include "../guicy.h"
+#include "guicy.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -804,6 +804,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1_reset_split", t_s1_reset_split, 1 },
     { "s1_font_face", t_s1_font_face, 1 },
     { "s1_zero_sizes", t_s1_zero_sizes, 1 },
+    { "s1_w081", t_s1_w081, 1 },
 #else
     { "s1_off", t_s1_off, 1 },
 #endif
@@ -815,6 +816,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1c_pix_empty", t_s1c_pix_empty, 1 },
     { "s1c_raygui", t_s1c_raygui, 1 },
     { "s1c_gyi", t_s1c_gyi, 1 },
+    { "s1c_w081", t_s1c_w081, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },
