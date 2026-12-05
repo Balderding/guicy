@@ -337,6 +337,11 @@ draws exactly as the theme says, so with nothing set every picture is the same a
 - **Font:** `gy_font_face("Cascadia Mono")` changes font 0's face. A face that is not installed falls
   back to Segoe UI, and `gy_last_error()` says so.
 - **Windows' high contrast** wins: the overrides rest while it is on and come back when it goes off.
+- **Ready styles:** `gy_style_ready(GY_STYLE_LIGHT)` loads one of five built-in styles: Dark (the look
+  with no style), Light, High contrast, Amber terminal (a monospace face; Consolas when Cascadia Mono is
+  not installed) and Paper. `gy_style_ready_name` and `gy_style_ready_text` give each one's name and
+  `.gys` text. Every text in Light, Amber and Paper is at least 4.5:1 on what is under it, and 7:1 in High
+  contrast; a test checks every pair.
 - **Files:** `gy_style_save(path)` writes a `.gys` text file, and `gy_style_load(path)` or
   `gy_style_load_mem(text, len)` reads one. A load is all or nothing: a file with a bad line changes
   nothing, and `gy_last_error()` names the line. Unknown keys are skipped, so a newer file still loads.
@@ -482,6 +487,20 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 `panic = "unwind"` in your release profile on this target. Every test of the crate:
 `python -I tools\low.py bindings\rust\test.cmd`. More in `bindings/rust/README.md`.
 
+## gystyler
+
+`tools/gystyler/gystyler.c` is a style editor made with GUICy (`build.cmd gystyler` builds it and runs
+its self test). Every kind of control is on one page, in every state, drawn live in the style being
+edited. Click a control to see its props: each colour with a picker, the theme field it falls back to
+and a set / unset box; then the edge width, radius, pad, alignment and the "on" colour. Start from a
+ready style, undo every step, open and save `.gys` files, and export a C header for
+`gy_style_load_mem`. A contrast panel lists every pair the test checks and marks a miss with a "!".
+
+Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+E export, Ctrl+1 to Ctrl+5 the ready styles, Ctrl+Z /
+Ctrl+Y undo and redo, Tab the next control, Delete unsets the focused prop, F1 the keys, F2 rename, F5
+every state on the page, F6 a magnifier. `gystyler --sheet OUT.png light` draws a picture sheet of a
+style without a window.
+
 ## gylayout
 
 gylayout is a layout designer made with GUICy (`build\gylayout.exe`; its source is in `tools/gylayout/`).
@@ -540,7 +559,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 404 tests off screen (526 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 423 tests off screen (545 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.

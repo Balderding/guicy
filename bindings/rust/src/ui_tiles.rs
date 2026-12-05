@@ -221,6 +221,32 @@ impl Gui {
         let p = crate::ui_widgets::cstring(path);
         unsafe { sys::gy_style_save(p.as_ptr()) != 0 }
     }
+    /// the style as `.gys` text (what `style_save` would write); `None` when styles are compiled out
+    pub fn style_save_mem(&mut self) -> Option<String> {
+        let mut cap: c_int = 4096;
+        while cap <= 1 << 20 {
+            let mut buf = vec![0u8; cap as usize];
+            let r = unsafe { sys::gy_style_save_mem(buf.as_mut_ptr().cast(), cap) };
+            if r >= 0 {
+                buf.truncate(r as usize);
+                return Some(String::from_utf8_lossy(&buf).into_owned());
+            }
+            cap *= 2;
+        }
+        None
+    }
+    /// one of the ready styles (`GY_STYLE_*`): it replaces the theme and the overrides; `false` out of range
+    pub fn style_ready(&mut self, which: i32) -> bool {
+        unsafe { sys::gy_style_ready(which) != 0 }
+    }
+    /// a ready style's name ("" out of range)
+    pub fn style_ready_name(&self, which: i32) -> String {
+        text::from_c(unsafe { sys::gy_style_ready_name(which) })
+    }
+    /// a ready style's `.gys` text ("" out of range)
+    pub fn style_ready_text(&self, which: i32) -> String {
+        text::from_c(unsafe { sys::gy_style_ready_text(which) })
+    }
 }
 
 impl<'g> Ui<'g> {

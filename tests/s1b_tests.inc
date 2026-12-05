@@ -13,7 +13,10 @@ static double s1b_text_limit(int s) { return s == GY_STYLE_CONTRAST ? 7.0 : 4.5;
 
 /* dark is today's theme, unchanged (no overrides): the pairs it misses are listed here, with why, and nowhere else */
 static int s1b_known_miss(int s, const char *row) {
-    return s == GY_STYLE_DARK && !strcmp(row, "tab text, hidden");   /* text_off on card, 2.38:1, today's look */
+    /* dark is the look with no style: its tab texts stay as today (text_dim for a shown tab without focus,
+       text_off for hidden tabs, 2.38:1 on card), so the gate lists them as known, never as misses */
+    return s == GY_STYLE_DARK && (!strcmp(row, "tab text, hidden") || !strcmp(row, "tab text, hidden, hot")
+                                  || !strcmp(row, "tab text, shown, no focus"));
 }
 
 /* every ready style loads, saves back to exactly its own text, and is small; dark is the look with no style */
@@ -58,7 +61,7 @@ static double s1b_hue(gy_color c, double *sat) {
     return h < 0 ? h + 360 : h;
 }
 static int s1b_teal(gy_color c) { double s, h = s1b_hue(c, &s); return h >= 160 && h <= 200 && s > 0.25; }
-static int s1b_red(gy_color c) { double s, h = s1b_hue(c, &s); return (h >= 0 && h < 20 || h > 340) && s > 0.35 && ((c >> 16) & 255) > 120; }
+static int s1b_red(gy_color c) { double s, h = s1b_hue(c, &s); return ((h >= 0 && h < 20) || h > 340) && s > 0.35 && ((c >> 16) & 255) > 120; }
 static int t_s1b_colours(void) {
     static const int textish[] = { GY_COL_TEXT, GY_COL_TEXT_DIM, GY_COL_TEXT_OFF, GY_COL_HEADING, GY_COL_ACCENT_TEXT, GY_COL_GOOD, GY_COL_WARN, GY_COL_BAD };
     int s, i, c, p, n = 0;

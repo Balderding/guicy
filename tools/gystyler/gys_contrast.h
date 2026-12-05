@@ -187,6 +187,9 @@ static gyc_result gyc_check(int i, double text_limit) {
 }
 /* every row: the number that miss their limit; *worst (when not NULL) the row with the lowest ratio over
    its limit among the limited rows */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))   /* the tests include this file but count the rows themselves */
+#endif
 static int gyc_check_all(double text_limit, int *worst) {
     int i, miss = 0, w = -1;
     double wq = 1e9;

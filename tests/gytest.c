@@ -1120,6 +1120,10 @@ int main(int argc, char **argv) {
         if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more") || !strcmp(TESTS[i].name, "t5_closed_more"))) {   /* W1: they open the column list; T5: the closed strip's list */
             printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
         }
+        if (old_theme && !strncmp(TESTS[i].name, "s1b_", 4) && (strstr(TESTS[i].name, "_widgets") || strstr(TESTS[i].name, "_sheet") || strstr(TESTS[i].name, "_tiles"))) {
+            /* S1b: a ready style sets colours and the font, not the old theme's sizes; Dark is the theme itself */
+            printf("SKIP %s: a ready style's picture is pinned on the new theme only\n", TESTS[i].name); skipped++; continue;
+        }
         g_log[0] = 0;
         g_fz_name = NULL;
         gy__test_twork_nest = 0;
