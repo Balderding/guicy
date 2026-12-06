@@ -479,7 +479,16 @@ static gy_color on_ink(int c) {
     if (gy_style_get(c, GY_PROP_TEXT(GY_STATE_DOWN), &v)) return gy_premul(v);
     return fallback[c][15] == GY_COL_ACCENT ? gy_theme_get()->accent_text : prop_col(c, GY_PROP_TEXT(GY_STATE_DOWN));
 }
-/* the colours of each state, painted (normal, hot, down, off, focus, on): a click selects the control */
+/* the text a control draws in a state, as guicy.h draws it: the style's text prop, else its theme field; a held
+   toggle that is not on draws the plain text (its down text's accent_text is the text of a chosen toggle, on_ink) */
+static gy_color chip_ink(int c, int st) {
+    uint32_t v;
+    if (st == GY_STATE_DOWN && c == GY_CTL_TOGGLE && !gy_style_get(c, GY_PROP_TEXT(st), &v)) return gy_theme_get()->text;
+    return prop_col(c, GY_PROP_TEXT(st));
+}
+/* the colours of each state, painted (normal, hot, down, off, focus, on): a click selects the control. A slider's
+   base is its knob and a scroll bar's its thumb, with no text on them (a slider's text is on the panel): their chip
+   is the mark beside its text on the panel, so every "Aa" stands on the ground the control draws it on */
 static void state_chips(int c, int header) {
     static const char *const nm[6] = { "normal", "hot", "down", "off", "focus", "on" };
     const gy_theme *t = gy_theme_get();
@@ -504,7 +513,15 @@ static void state_chips(int c, int header) {
         gy_rect b = { r.x + st * (cw + 6), r.y + 2, cw, r.h - 4 };
         gy_color fill = st < 5 ? prop_col(c, GY_PROP_BASE(st)) : prop_col(c, GY_PROP_ON);
         gy_color edge = st < 5 ? prop_col(c, GY_PROP_BORDER(st)) : 0;
-        gy_color ink = st < 5 ? prop_col(c, GY_PROP_TEXT(st)) : on_ink(c);   /* "on": the text a chosen control draws on it */
+        gy_color ink = st < 5 ? chip_ink(c, st) : on_ink(c);   /* "on": the text a chosen control draws on it */
+        if (c == GY_CTL_SLIDER || c == GY_CTL_SCROLL) {   /* a mark with no text on it: the mark, then the text on the panel */
+            gy_rect m = { b.x, b.y, b.h, b.h };
+            if (st == GY_STATE_FOCUS && edge) gy_canvas_box((gy_rect){ m.x - 2, m.y - 2, m.w + 4, m.h + 4 }, 0, edge, rad + 2, 2);
+            gy_canvas_box(m, fill, st == GY_STATE_FOCUS ? prop_col(c, GY_PROP_BORDER(GY_STATE_NORMAL)) : edge, rad, edge ? bw : 0);
+            if (st < 5 || c == GY_CTL_SLIDER) gy_canvas_text((int)(m.x + m.w + 8), (int)(b.y + (b.h - fpx * 1.35f) / 2), "Aa",
+                                                             st < 5 ? ink : chip_ink(c, GY_STATE_NORMAL));
+            continue;
+        }
         if (st == GY_STATE_FOCUS && edge) {    /* the Tab ring: outside the box */
             gy_canvas_box((gy_rect){ b.x - 2, b.y - 2, b.w + 4, b.h + 4 }, 0, edge, rad + 2, 2);
             edge = prop_col(c, GY_PROP_BORDER(GY_STATE_NORMAL));
