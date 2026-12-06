@@ -31,6 +31,8 @@
    tinted preview of the exact place. The Pickers page (W4) shows a colour picker (closed and inline), a
    date picker (closed and inline), a time field, a searchable combo over 100,000 items, a key picker
    and a font picker.
+   F12 (or the check in Guide) switches X-ray on: every redrawn screen tile flashes gold and fades, and a
+   small HUD shows each frame's time and redrawn tiles, and when the CPU is asleep.
    The user may pin tiles of their own (Alt+Shift+L, or a right-click
    on a title) and step the layout back (Alt+Backspace): GUICY_TILING_FULL. Everything is made in code:
    no files are read. */
@@ -167,6 +169,14 @@ static void guide_tile(void) {
     gy_text("Draw items: %d, fonts: %d, atlas pages: %d", s.instances, s.fonts, s.atlas_pages);
     gy_text_col(s.next_wake_ms ? t->warn : t->good, s.next_wake_ms ? "A timer is set: frames keep coming" : "No timer: asleep until there is input");
     gy_text_wrap("Leave the mouse still: the numbers stop, because no frame runs and the CPU is idle.");
+    {   int xray = gy_debug_xray_get() != 0;   /* X-ray: each redrawn 64 x 64 tile flashes gold and fades; a HUD in the corner */
+        if (gy_check("X-ray: show redrawn tiles", &xray)) gy_debug_xray(xray ? GY_XRAY_ALL : 0);
+    }
+#ifdef GUICY_GPU
+    gy_text_col(t->text_dim, "F12 too. Off in this GPU build: X-ray is for the CPU renderer.");
+#else
+    gy_text_col(t->text_dim, "F12 too. Gold: tiles drawn again; the HUD says when the CPU sleeps.");
+#endif
 
     gy_section("Size");
     gy_row(3, three);
@@ -1167,6 +1177,7 @@ static void pickers_tile(void) {
 static void ui(void) {
     if (page == PAGE_MENUS) menus_bar();       /* W2: the root bar, before any tile (on this page only) */
     if (gy_key_pressed('A')) animate = !animate;   /* the app's own key (not while typing) */
+    if (gy_key_pressed(GY_KEY_F12)) gy_debug_xray(gy_debug_xray_get() ? 0 : GY_XRAY_ALL);   /* X-ray on and off (GUICy has no F12 key) */
     if (gy_tile("Guide")) guide_tile();
     if (gy_tile("Text")) text_tile();
     if (gy_tile("Widgets")) widgets_tile();

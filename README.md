@@ -419,6 +419,17 @@ The library alone is about 497 kB of code and data (`guicy.o`, clang -O2, text +
 about 578 kB with `GUICY_TILING_FULL`, 570 kB with `GUICY_GPU`, and 438 kB with `GUICY_NO_OVERLAY`. The comparison
 above was measured at 0.6.0, when the library was about 169 kB; BENCH.md gives each group's growth.
 
+### X-ray: see the tiles
+
+GUICy splits the window into 64 x 64 pixel tiles and draws again only the tiles whose content changed;
+when nothing changes, no frame runs and the CPU sleeps. X-ray shows it: every tile drawn again flashes
+gold and fades out over half a second, and a small HUD in the corner draws each frame's time and its
+redrawn tiles, and says "CPU: asleep" when no frame runs. Press F12 in the demo (or tick "X-ray: show
+redrawn tiles" in its Guide panel); in your own app call `gy_debug_xray(GY_XRAY_ALL)` and
+`gy_debug_xray(0)`. It is off by default and changes no pixel and no timing while off; the overlay never
+makes a tile dirty, and its fade runs on a timer without running your frames, so the app still goes back
+to zero CPU. CPU renderer only (with `GUICY_GPU` it stays off); `GUICY_NO_XRAY` leaves it out.
+
 ### Fewer frames since 0.6
 
 A mouse move that changes the answer of no hit test the last frame made now runs no frame at all,
@@ -540,7 +551,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 404 tests off screen (526 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 405 tests off screen (527 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.

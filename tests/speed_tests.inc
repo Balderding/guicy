@@ -1243,6 +1243,112 @@ static int t_speed_carry_fields(void) {
     return tiles_open(720, 460);
 }
 
+/* --- X-ray (gy_debug_xray): off by default; on, the tiles a frame redrew are washed, the fade runs without a
+   frame, and once it has faded the picture is the plain one again and nothing more is scheduled -------------- */
+#ifdef GY__XRAY
+#define XR_W 420
+#define XR_H 250
+static long long xr_dist(const uint32_t *p, const uint32_t *q) {   /* the summed colour difference of two frames */
+    long long s = 0;
+    int i, k;
+    for (i = 0; i < XR_W * XR_H; i++)
+        for (k = 0; k < 24; k += 8) { int d = (int)(p[i] >> k & 255u) - (int)(q[i] >> k & 255u); s += d < 0 ? -d : d; }
+    return s;
+}
+static void xr_click(void) {                  /* a click on "Pixel look" (3 frames), and one frame to settle */
+    gy_input_mouse(40, 90); scene();
+    gy_input_button(0, 1); scene();
+    gy_input_button(0, 0); scene();
+    scene();
+}
+#endif
+static int t_speed_xray(void) {
+#ifndef GY__XRAY
+    s_check_a = 0; s_check_b = 1; s_sel = 1;
+    if (!open_at(420, 250)) return 0;
+    scene();
+    gy_debug_xray(GY_XRAY_ALL);                /* refused (GUICY_GPU: gy_last_error says so) or nothing (GUICY_NO_XRAY) */
+    LOG("X-ray is not built in here (GUICY_GPU or GUICY_NO_XRAY): gy_debug_xray_get %d; ", gy_debug_xray_get());
+    CHECK(gy_debug_xray_get() == 0, "gy_debug_xray_get is not 0 where X-ray is not built in");
+    return 1;
+#else
+    static uint32_t plain[XR_W * XR_H], before[XR_W * XR_H];
+    gy_stats pa, b;
+    int passes0, anim0, i, t, tx, nt, lit = 0, diff = 0, outside = 0, in_hud = 0;
+    long long d0, d1;
+    gy__ir hb;
+    /* the plain run: X-ray never switched on */
+    s_check_a = 0; s_check_b = 1; s_sel = 1;
+    if (!open_at(XR_W, XR_H)) return 0;
+    CHECK(gy_debug_xray_get() == 0, "X-ray is on by default (%d)", gy_debug_xray_get());
+    gy_input_mouse(-100, -100); scene(); scene();
+    xr_click();
+    CHECK(s_check_a == 1, "the plain run's click did not turn the check on");
+    memcpy(plain, gy_pixels(), sizeof plain);
+    pa = gy_get_stats(); passes0 = gy__c.passes; anim0 = gy__c.anim_on;
+    gy_shutdown();
+    /* the same frames with the wash on from before the click */
+    s_check_a = 0; s_check_b = 1; s_sel = 1;
+    if (!open_at(XR_W, XR_H)) return 0;
+    gy_input_mouse(-100, -100); scene(); scene();
+    memcpy(before, gy_pixels(), sizeof before);
+    gy_debug_xray(GY_XRAY_TILES);
+    CHECK(gy_debug_xray_get() == GY_XRAY_TILES, "gy_debug_xray_get %d after gy_debug_xray(GY_XRAY_TILES)", gy_debug_xray_get());
+    CHECK(!memcmp(before, gy_pixels(), sizeof before) && !gy__c.xr.timer, "switching the wash on with nothing redrawn changed the picture or set a timer");
+    xr_click();
+    CHECK(s_check_a == 1, "the X-ray run's click did not turn the check on");
+    b = gy_get_stats();
+    CHECK(b.frames == pa.frames && b.frames_drawn == pa.frames_drawn && b.dirty_tiles == pa.dirty_tiles && b.presents == pa.presents,
+          "the stats differ from the plain run: frames %d/%d, drawn %d/%d, dirty %d/%d, presents %d/%d",
+          b.frames, pa.frames, b.frames_drawn, pa.frames_drawn, b.dirty_tiles, pa.dirty_tiles, b.presents, pa.presents);
+    tx = gy__c.tiles_x; nt = tx * gy__c.tiles_y;
+    for (t = 0; t < nt; t++) lit += gy__c.xr.lit[t];
+    for (i = 0; i < XR_W * XR_H; i++)
+        if (gy_pixels()[i] != plain[i]) { diff++; if (!gy__c.xr.lit[(i / XR_W / 64) * tx + (i % XR_W) / 64]) outside++; }
+    d0 = xr_dist(gy_pixels(), plain);
+    LOG("lit tiles %d of %d, washed pixels %d; ", lit, nt, diff);
+    CHECK(lit > 0 && lit < nt && diff > 0, "after the click: %d tiles lit, %d pixels washed", lit, diff);
+    CHECK(outside == 0, "%d pixels changed outside the lit tiles", outside);
+    CHECK(gy__c.xr.timer, "a wash fades, but no fade step is scheduled");
+    /* half way: weaker, still scheduled, and no frame ran */
+    tick(250); gy__xr_step();
+    d1 = xr_dist(gy_pixels(), plain);
+    LOG("colour distance from the plain frame: %lld at 0 ms, %lld at 250 ms; ", d0, d1);
+    CHECK(d1 > 0 && d1 < d0 && gy__c.xr.timer, "at 250 ms: distance %lld (was %lld), timer %d", d1, d0, gy__c.xr.timer);
+    CHECK(gy_get_stats().frames == b.frames && gy_get_stats().presents == b.presents, "a fade step ran a frame or presented off screen");
+    /* faded: the plain picture, nothing scheduled, nothing asked for */
+    tick(300); gy__xr_step();
+    CHECK(!memcmp(plain, gy_pixels(), sizeof plain), "after the fade the picture differs from the plain run's");
+    CHECK(!gy__c.xr.timer && !gy__c.xr.nshown, "after the fade: timer %d, tiles under the overlay %d", gy__c.xr.timer, gy__c.xr.nshown);
+    CHECK(gy__c.passes == passes0 && gy__c.anim_on == anim0, "X-ray asked for frames: passes %d (plain %d), animation %d (plain %d)", gy__c.passes, passes0, gy__c.anim_on, anim0);
+    tick(1000); gy__xr_step();
+    CHECK(!memcmp(plain, gy_pixels(), sizeof plain) && !gy__c.xr.timer && gy_get_stats().frames == b.frames, "a late step changed something");
+    /* the HUD: only its own corner changes; idle it schedules nothing; after a frame, one wake to say "asleep" */
+    gy_debug_xray(GY_XRAY_ALL);
+    CHECK(gy__xr_hud_box(&hb), "the HUD does not fit %d x %d", XR_W, XR_H);
+    diff = outside = 0;
+    for (i = 0; i < XR_W * XR_H; i++) {
+        int x = i % XR_W, y = i / XR_W, in = x >= hb.x && x < hb.x + hb.w && y >= hb.y && y < hb.y + hb.h;
+        if (gy_pixels()[i] != plain[i]) { if (in) in_hud++; else outside++; }
+    }
+    CHECK(in_hud > 0 && outside == 0, "the HUD changed %d pixels in its box and %d outside it", in_hud, outside);
+    CHECK(!gy__c.xr.timer, "the HUD, switched on while idle, scheduled a step");
+    scene();                                   /* an unchanged frame: "awake", one step to come */
+    CHECK(gy__c.xr.timer && gy_get_stats().dirty_tiles == 0, "after an unchanged frame with the HUD: timer %d, dirty %d (want 1, 0)", gy__c.xr.timer, gy_get_stats().dirty_tiles);
+    tick(600); gy__xr_step();
+    CHECK(!gy__c.xr.timer, "the HUD still schedules steps after it said asleep");
+    for (i = 0, outside = 0; i < XR_W * XR_H; i++) {
+        int x = i % XR_W, y = i / XR_W, in = x >= hb.x && x < hb.x + hb.w && y >= hb.y && y < hb.y + hb.h;
+        if (!in && gy_pixels()[i] != plain[i]) outside++;
+    }
+    CHECK(outside == 0, "with the HUD %d pixels outside its box differ from the plain run", outside);
+    /* off: the plain picture at once (the last frame is the same for every ISA) */
+    gy_debug_xray(0);
+    CHECK(gy_debug_xray_get() == 0 && !gy__c.xr.timer && !memcmp(plain, gy_pixels(), sizeof plain), "switched off, the picture is not the plain one");
+    return 1;
+#endif
+}
+
 /* --- windowed ------------------------------------------------------------------------------------ */
 
 /* pump the queue empty and run every frame it asks for (the gy_frame loop of an app) */

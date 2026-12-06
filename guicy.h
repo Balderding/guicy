@@ -17,6 +17,7 @@
                        implementation as C, without fast-math (README "GPU renderer")
        GUICY_NO_GPU    drops GUICY_GPU even where it is defined
        GUICY_NO_STYLES no style overrides and no .gys file (gy_style_*): every widget draws from the theme
+       GUICY_NO_XRAY   no X-ray overlay (gy_debug_xray then does nothing)
 
    Pixels are premultiplied BGRA8 in a uint32_t: 0xAARRGGBB, so the bytes in memory are B, G, R, A.
    Colours are in sRGB space; blending is not linear (it matches what GDI shows).
@@ -1215,6 +1216,19 @@ typedef struct gy_stats {
     int gpu_lost;                             /* since start: device losses survived */
 } gy_stats;
 gy_stats gy_get_stats(void);
+/* X-ray: the tile renderer made visible (a debugging aid; off by default, switch it at any time, also inside a
+   frame). GY_XRAY_TILES: every 64 x 64 tile a frame drew again gets a gold wash that fades out over about half a
+   second. GY_XRAY_HUD: a small panel in the bottom-right corner: the last 120 frames' time (gold) and redrawn
+   tiles (green), the last frame's numbers, and "CPU: asleep" once no frame has run for half a second. The overlay
+   goes on the picture after the renderer and comes off before the next frame draws, so it never makes a tile
+   dirty, the stats count what they always counted, and the fade runs on a window timer (WM_TIMER; an app with
+   its own window passes it to gy_event as every message) without running the app's frames; once everything
+   has faded no timer is left and the app sleeps again. gy_pixels and gy_shot show the overlay while it is on.
+   Off, no pixel and no timing changes. Built only into CPU-only builds: with GUICY_GPU it stays off (and
+   gy_last_error says so); with GUICY_NO_XRAY it is left out */
+enum { GY_XRAY_TILES = 1, GY_XRAY_HUD = 2, GY_XRAY_ALL = 3 };
+void gy_debug_xray(int flags);                /* 0: off; GY_XRAY_ALL: the wash and the HUD; 1 alone: the wash */
+int  gy_debug_xray_get(void);                 /* the GY_XRAY_* flags on now (0 when it is not built in) */
 const char *gy_last_error(void);              /* "" when there is none */
 
 #ifdef __cplusplus
@@ -2164,6 +2178,12 @@ typedef struct gy__pk {
 enum { GY__PK_COLOR = 1, GY__PK_DATE, GY__PK_FIND, GY__PK_FONT };
 #define GY__PFONT GY__MAX_FONTS                /* the font picker's preview slot: fonts[16], never counted by nfonts */
 
+/* X-ray (gy_debug_xray): built into CPU-only builds; GUICY_NO_XRAY leaves it out */
+#if !defined(GUICY_NO_XRAY) && !defined(GUICY_GPU)
+#define GY__XRAY 1
+#endif
+#define GY__XR_N 120                           /* frames the X-ray HUD remembers */
+
 /* --- the context: one, implicit ---------------------------------------------------------------- */
 typedef struct gy__ctx {
     int ready;
@@ -2507,6 +2527,26 @@ typedef struct gy__ctx {
     void (*k_fill)(uint32_t *d, int n, uint32_t s);
     void (*k_row)(uint32_t *d, const uint32_t *s, int n);
     void (*k_glyph)(uint32_t *d, const unsigned char *cov, int n, uint32_t col);
+#ifdef GY__XRAY
+    struct {                                   /* X-ray (gy_debug_xray; the functions after gy__present) */
+        int on;                                /* GY_XRAY_* flags; 0: off, and nothing below is touched */
+        unsigned *born;                        /* per tile: when the renderer last drew it (GY__MAX_TILES; HeapAlloc) */
+        unsigned char *lit;                    /* per tile: its wash is still fading */
+        unsigned char *shown;                  /* per tile: the overlay is in px; the renderer's own pixels are in clean */
+        unsigned char *show;                   /* per tile: hand it to the window at the next X-ray present */
+        int nshown;                            /* tiles with shown set; 0: px is exactly the renderer's frame */
+        uint32_t *clean;                       /* w * h: the renderer's pixels under the overlay (HeapAlloc) */
+        size_t cap;                            /* clean's size in pixels */
+        uint32_t *px;                          /* the frame and size the overlay went on (another: nothing to put back) */
+        int w, h;
+        int timer;                             /* a fade step is scheduled (a WM_TIMER on a window) */
+        unsigned last;                         /* gy__c.now of the last frame that ran */
+        int64_t t0;                            /* QueryPerformanceCounter at gy_begin (0: not taken) */
+        float ms[GY__XR_N];                    /* the HUD's ring: each frame's time, gy_begin to its present */
+        unsigned short dirty[GY__XR_N];        /* and its redrawn tiles */
+        int head, n;
+    } xr;
+#endif
 #ifdef GUICY_GPU
     gy__g1_t g1;                               /* the GPU renderer (last, so a context swap carries it) */
 #endif
@@ -19301,6 +19341,9 @@ void gy_begin(void) {
     gy__lay *l;
     if (!gy__init()) return;
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
+#ifdef GY__XRAY
+    if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
+#endif
     if (gy__x->hwnd && gy__x->resize_w && (gy__x->resize_w != gy__x->w || gy__x->resize_h != gy__x->h)) gy__dib(gy__x->resize_w, gy__x->resize_h);
     gy__x->resize_w = gy__x->resize_h = 0;
     if (gy__x->attached && gy__x->passes > 0) gy__x->passes--;   /* an app's own loop: this frame is one of the asked-for passes */
@@ -19884,6 +19927,10 @@ void gy_speed(int flags) { if (gy__init()) gy__c.speed = flags & GY_SPEED_ALL; }
 int gy_speed_get(void) { return gy__init() ? gy__c.speed : 0; }
 
 static void gy__present(void);
+#ifdef GY__XRAY
+static void gy__xr_restore(void);
+static void gy__xr_end(void);
+#endif
 
 /* at the end of a frame: the pending passes no longer come from moves alone (a later move can't
    cancel a frame that has run) */
@@ -20037,6 +20084,9 @@ void gy_end(void) {
     gy__settle();
     gy__x->in_frame = 0;
     if (!gy__x->test_norender) {
+#ifdef GY__XRAY
+        if (gy__x->xr.nshown) gy__xr_restore();   /* X-ray: px back to the renderer's own pixels before it draws */
+#endif
         if (gy__render()) {                    /* keep the list: the next frame may equal it (S1) */
             gy__x->inst_prev = gy__x->inst; gy__x->ninst_prev = gy__x->ninst;
             gy__memcpy(gy__x->clips_prev, gy__x->clips, sizeof(gy__ir) * (size_t)gy__x->nclips);
@@ -20048,6 +20098,10 @@ void gy_end(void) {
         if (gy__x->dirty_tiles) { gy__x->frames_drawn++; if (gy__x->hwnd) gy__g1_present_step(); }   /* the one place that presents */
         gy__g1_end();
 #else
+#ifdef GY__XRAY
+        if (gy__x->xr.on) gy__xr_end();       /* X-ray: the same count, then the overlay and its own present */
+        else
+#endif
         if (gy__x->dirty_tiles) { gy__x->frames_drawn++; if (gy__x->hwnd) gy__present(); }
 #endif
     }
@@ -20089,6 +20143,309 @@ static void gy__present(void) {
         }
     ReleaseDC(gy__c.hwnd, wdc);
 }
+
+#ifdef GY__XRAY
+/* ================================================================================================
+   X-ray (gy_debug_xray): the redrawn tiles made visible. Nothing here touches the draw list, the tile
+   hashes, tile_dirty or the kernels: the overlay is plain scalar code on px after gy__render, the same
+   on every ISA, and it is taken off again before the next render draws.
+   - gy__xr_end (gy_end, after gy__render, instead of the plain present): lights the tiles the renderer
+     drew, then gy__xr_apply copies the renderer's own pixels of every tile the overlay will cover into
+     xr.clean and blends the overlay (a gold wash on each lit tile, the HUD) into px.
+   - gy__xr_restore (gy_end before gy__render, and every fade step): puts those pixels back, so the
+     renderer always starts from exactly the frame it left; its dirty tiles stay its own.
+   - the fade: a window timer (GY__XR_TIMER) calls gy__xr_step, which re-blends and hands the changed
+     tiles to the window; it never runs the app's frame (no gy_begin, no stats change). The timer is set
+     only while a wash is still fading, or while the HUD has still to turn to "asleep"; after that no
+     timer is set and the app sleeps at zero CPU. A test (no window) calls gy__xr_step itself.
+   ================================================================================================ */
+#define GY__XR_FADE 500u                       /* ms a wash takes to fade out (and the HUD's "asleep" wait) */
+#define GY__XR_STEP 33                         /* ms between fade steps */
+#define GY__XR_ALPHA 120u                      /* a fresh wash's strength, of 256 (its 1-pixel edge gets it twice) */
+#define GY__XR_TIMER ((UINT_PTR)0x47595852u)   /* the window timer's id ("GYXR"): not one an app picks by chance */
+#define GY__XR_GOLD GY_RGB(255, 200, 40)       /* the wash, and the HUD's frame times */
+#define GY__XR_GREEN GY_RGB(110, 210, 90)      /* the HUD's redrawn tiles, "asleep" */
+#define GY__XR_INK GY_RGB(230, 230, 230)       /* the HUD's text */
+
+static unsigned gy__xr_clock(void) { return gy__c.test_clock ? gy__c.now : (unsigned)gy__os.ticks(); }
+
+static int gy__xr_alloc(void) {                /* the tile tables, once (freed by gy_shutdown) */
+    unsigned char *m;
+    if (gy__c.xr.born) return 1;
+    m = (unsigned char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)GY__MAX_TILES * (sizeof(unsigned) + 3));
+    if (!m) { gy__set_error("gy_debug_xray", "out of memory for its tile tables"); return 0; }
+    gy__c.xr.born = (unsigned *)(void *)m;
+    gy__c.xr.lit = m + (size_t)GY__MAX_TILES * sizeof(unsigned);
+    gy__c.xr.shown = gy__c.xr.lit + GY__MAX_TILES;
+    gy__c.xr.show = gy__c.xr.shown + GY__MAX_TILES;
+    return 1;
+}
+
+/* d toward c by a/256 (a = 256: c itself); c is scaled to d's alpha first, so a premultiplied pixel stays one */
+static uint32_t gy__xr_mix(uint32_t d, uint32_t c, unsigned a) {
+    int da = (int)(d >> 24), k, sh;
+    uint32_t o = d & 0xFF000000u;
+    for (k = 0; k < 3; k++) {
+        int dc, cc;
+        sh = k * 8;
+        dc = (int)(d >> sh & 255u); cc = (int)(c >> sh & 255u) * da / 255;
+        dc += (cc - dc) * (int)a / 256;
+        o |= (uint32_t)dc << sh;
+    }
+    return o;
+}
+
+/* a rect of the frame toward c, clipped to clip (the HUD never writes outside the tiles it saved) */
+static void gy__xr_fill(gy__ir clip, int x, int y, int w, int h, uint32_t c, unsigned a) {
+    int x0 = gy__maxi(x, clip.x), y0 = gy__maxi(y, clip.y), x1 = gy__mini(x + w, clip.x + clip.w), y1 = gy__mini(y + h, clip.y + clip.h), xx, yy;
+    x0 = gy__maxi(x0, 0); y0 = gy__maxi(y0, 0); x1 = gy__mini(x1, gy__c.w); y1 = gy__mini(y1, gy__c.h);
+    for (yy = y0; yy < y1; yy++)
+        for (xx = x0; xx < x1; xx++) {
+            uint32_t *p = gy__c.px + (size_t)yy * gy__c.w + xx;
+            *p = gy__xr_mix(*p, c, a);
+        }
+}
+
+/* the HUD's own 5 x 7 font: only the characters it writes (its text needs no font, atlas or draw list) */
+static const char gy__xr_chars[] = " .:0123456789CPUaeiklmpstw";
+static const unsigned char gy__xr_font[][7] = {
+    { 0, 0, 0, 0, 0, 0, 0 },                               /* ' ' */
+    { 0, 0, 0, 0, 0, 0x0C, 0x0C },                         /* . */
+    { 0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0 },                   /* : */
+    { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E },          /* 0 */
+    { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E },          /* 1 */
+    { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F },          /* 2 */
+    { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E },          /* 3 */
+    { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 },          /* 4 */
+    { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E },          /* 5 */
+    { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E },          /* 6 */
+    { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },          /* 7 */
+    { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E },          /* 8 */
+    { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C },          /* 9 */
+    { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E },          /* C */
+    { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 },          /* P */
+    { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },          /* U */
+    { 0, 0, 0x0E, 0x01, 0x0F, 0x11, 0x0F },                /* a */
+    { 0, 0, 0x0E, 0x11, 0x1F, 0x10, 0x0E },                /* e */
+    { 0x04, 0, 0x0C, 0x04, 0x04, 0x04, 0x0E },             /* i */
+    { 0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12 },          /* k */
+    { 0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E },          /* l */
+    { 0, 0, 0x1A, 0x15, 0x15, 0x11, 0x11 },                /* m */
+    { 0, 0, 0x1E, 0x11, 0x1E, 0x10, 0x10 },                /* p */
+    { 0, 0, 0x0F, 0x10, 0x0E, 0x01, 0x1E },                /* s */
+    { 0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06 },          /* t */
+    { 0, 0, 0x11, 0x11, 0x15, 0x15, 0x0A },                /* w */
+};
+static void gy__xr_text(gy__ir clip, int x, int y, int s, const char *str, uint32_t col) {
+    for (; *str; str++, x += 6 * s) {
+        int g, r, c;
+        for (g = 0; gy__xr_chars[g] && gy__xr_chars[g] != *str; g++) {}
+        if (!gy__xr_chars[g]) continue;        /* a character the font lacks: a space */
+        for (r = 0; r < 7; r++)
+            for (c = 0; c < 5; c++)
+                if (gy__xr_font[g][r] >> (4 - c) & 1) gy__xr_fill(clip, x + c * s, y + r * s, s, s, col, 256);
+    }
+}
+
+static int gy__xr_s(void) { return gy__maxi(1, (int)(gy__c.scale + 0.5f)); }   /* the HUD's pixel size */
+
+/* the HUD's place: the bottom-right corner; 0 when it is off or the frame is too small for it */
+static int gy__xr_hud_box(gy__ir *b) {
+    int s = gy__xr_s();
+    b->w = (GY__XR_N + 8) * s; b->h = 64 * s;
+    b->x = gy__c.w - b->w - 4 * s; b->y = gy__c.h - b->h - 4 * s;
+    return (gy__c.xr.on & GY_XRAY_HUD) && b->x >= 0 && b->y >= 0;
+}
+
+/* the HUD: a dark panel, the frame times (gold) and redrawn tiles (green) of the last GY__XR_N frames, the
+   newest on the right, the last frame's numbers, and "CPU: asleep" once no frame ran for GY__XR_FADE ms */
+static void gy__xr_hud(unsigned now, gy__ir b) {
+    gy__ctx *const X = &gy__c;
+    int s = gy__xr_s(), x0 = b.x + 4 * s, k, nt = gy__maxi(1, X->tiles_x * X->tiles_y), asleep = now - X->xr.last >= GY__XR_FADE;
+    float top = 2.0f;                          /* the time scale: the slowest frame shown, at least 2 ms */
+    char line[48];
+    gy__xr_fill(b, b.x, b.y, b.w, b.h, GY_RGB(0, 0, 0), 200);
+    for (k = 0; k < X->xr.n; k++) if (X->xr.ms[k] > top) top = X->xr.ms[k];
+    gy__xr_fill(b, x0, b.y + 30 * s, GY__XR_N * s, s, GY__XR_INK, 48);   /* the two base lines */
+    gy__xr_fill(b, x0, b.y + 48 * s, GY__XR_N * s, s, GY__XR_INK, 48);
+    for (k = 0; k < X->xr.n; k++) {            /* k = 0: the oldest kept */
+        int i = (X->xr.head - X->xr.n + k + GY__XR_N) % GY__XR_N, x = x0 + (GY__XR_N - X->xr.n + k) * s;
+        int hm = (int)(X->xr.ms[i] / top * (float)(16 * s) + 0.5f), hd = X->xr.dirty[i] ? gy__maxi(1, X->xr.dirty[i] * 16 * s / nt) : 0;
+        hm = gy__mini(gy__maxi(hm, X->xr.ms[i] > 0 ? 1 : 0), 16 * s); hd = gy__mini(hd, 16 * s);
+        gy__xr_fill(b, x, b.y + 30 * s - hm, s, hm, GY__XR_GOLD, 256);
+        gy__xr_fill(b, x, b.y + 48 * s - hd, s, hd, GY__XR_GREEN, 256);
+    }
+    if (X->xr.n) {                             /* the last frame: its redrawn tiles and its time */
+        int i = (X->xr.head + GY__XR_N - 1) % GY__XR_N, c = gy__mini((int)(X->xr.ms[i] * 100.0f + 0.5f), 99999);
+        gy__fmt(line, (int)sizeof line, "%d tiles %d.%02d ms", (int)X->xr.dirty[i], c / 100, c % 100);
+        gy__xr_text(b, x0, b.y + 4 * s, s, line, GY__XR_INK);
+    }
+    gy__xr_text(b, x0, b.y + 52 * s, s, asleep ? "CPU: asleep" : "CPU: awake", asleep ? GY__XR_GREEN : GY__XR_GOLD);
+}
+
+/* schedule the next fade step in ms (a window timer; without a window only xr.timer: a test steps itself); 0: none */
+static void gy__xr_timer(int ms) {
+    if (ms > 0) {
+        if (gy__c.hwnd) SetTimer(gy__c.hwnd, GY__XR_TIMER, (UINT)ms, NULL);
+        gy__c.xr.timer = 1;
+    } else if (gy__c.xr.timer) {
+        if (gy__c.hwnd) KillTimer(gy__c.hwnd, GY__XR_TIMER);
+        gy__c.xr.timer = 0;
+    }
+}
+
+/* take the overlay off: the renderer's own pixels back into every tile it covers (each to be shown again) */
+static void gy__xr_restore(void) {
+    gy__ctx *const X = &gy__c;
+    int t, tx, nt, ok;
+    if (!X->xr.nshown) return;
+    ok = X->xr.clean && X->xr.px == X->px && X->xr.w == X->w && X->xr.h == X->h;   /* else a new frame: nothing to put back */
+    tx = (X->xr.w + GY__TILE - 1) / GY__TILE; nt = gy__mini(tx * ((X->xr.h + GY__TILE - 1) / GY__TILE), GY__MAX_TILES);
+    for (t = 0; t < nt; t++) {
+        int ax, ay, aw, ah, y;
+        if (!X->xr.shown[t]) continue;
+        X->xr.shown[t] = 0;
+        if (!ok) continue;
+        ax = (t % tx) * GY__TILE; ay = (t / tx) * GY__TILE;
+        aw = gy__mini(GY__TILE, X->w - ax); ah = gy__mini(GY__TILE, X->h - ay);
+        for (y = ay; y < ay + ah; y++) gy__memcpy(X->px + (size_t)y * X->w + ax, X->xr.clean + (size_t)y * X->w + ax, (size_t)aw * 4);
+        X->xr.show[t] = 1;
+    }
+    X->xr.nshown = 0;
+}
+
+/* put the overlay on (px must be the renderer's own frame: gy__xr_restore first): save each tile it covers,
+   wash the lit ones (fading with their age), draw the HUD; then schedule the next step, or none */
+static void gy__xr_apply(unsigned now) {
+    gy__ctx *const X = &gy__c;
+    int tx = (X->w + GY__TILE - 1) / GY__TILE, nt = tx * ((X->h + GY__TILE - 1) / GY__TILE), t, live = 0, hud;
+    size_t need = (size_t)X->w * (size_t)X->h;
+    gy__ir b;
+    if (!X->px || nt > GY__MAX_TILES) { gy__xr_timer(0); return; }
+    if (X->xr.cap < need) {                    /* the copy of the renderer's pixels: the frame's size */
+        if (X->xr.clean) HeapFree(GetProcessHeap(), 0, X->xr.clean);
+        X->xr.clean = (uint32_t *)HeapAlloc(GetProcessHeap(), 0, need * 4);
+        X->xr.cap = X->xr.clean ? need : 0;
+        if (!X->xr.clean) { gy__set_error("gy_debug_xray", "out of memory for the overlay"); gy__xr_timer(0); return; }
+    }
+    X->xr.px = X->px; X->xr.w = X->w; X->xr.h = X->h;
+    hud = gy__xr_hud_box(&b);
+    for (t = 0; t < nt; t++) {
+        int ax = (t % tx) * GY__TILE, ay = (t / tx) * GY__TILE, aw = gy__mini(GY__TILE, X->w - ax), ah = gy__mini(GY__TILE, X->h - ay), y;
+        int under = hud && ax < b.x + b.w && ax + aw > b.x && ay < b.y + b.h && ay + ah > b.y;
+        unsigned age = 0;
+        if (X->xr.lit[t] && (!(X->xr.on & GY_XRAY_TILES) || (age = now - X->xr.born[t]) >= GY__XR_FADE))
+            X->xr.lit[t] = 0;                  /* faded out (or the wash was switched off): gy__xr_restore marked it shown */
+        if (!X->xr.lit[t] && !under) continue;
+        for (y = ay; y < ay + ah; y++) gy__memcpy(X->xr.clean + (size_t)y * X->w + ax, X->px + (size_t)y * X->w + ax, (size_t)aw * 4);
+        X->xr.shown[t] = 1; X->xr.nshown++; X->xr.show[t] = 1;
+        if (X->xr.lit[t]) {                    /* the wash, weaker with age; its 1-pixel edge blended twice */
+            unsigned a = GY__XR_ALPHA * (GY__XR_FADE - age) / GY__XR_FADE;
+            gy__ir tr;
+            tr.x = ax; tr.y = ay; tr.w = aw; tr.h = ah;
+            live = 1;
+            gy__xr_fill(tr, ax, ay, aw, ah, GY__XR_GOLD, a);
+            gy__xr_fill(tr, ax, ay, aw, 1, GY__XR_GOLD, a);  gy__xr_fill(tr, ax, ay + ah - 1, aw, 1, GY__XR_GOLD, a);
+            gy__xr_fill(tr, ax, ay + 1, 1, ah - 2, GY__XR_GOLD, a); gy__xr_fill(tr, ax + aw - 1, ay + 1, 1, ah - 2, GY__XR_GOLD, a);
+        }
+    }
+    if (hud) gy__xr_hud(now, b);
+    if (live) gy__xr_timer(GY__XR_STEP);       /* a wash still fades */
+    else if (hud && now - X->xr.last < GY__XR_FADE) gy__xr_timer((int)(GY__XR_FADE - (now - X->xr.last)));   /* the HUD's "asleep" */
+    else gy__xr_timer(0);                      /* all done: nothing scheduled, the app sleeps */
+}
+
+/* hand the tiles marked in show to the window (runs of tiles, as gy__present), then forget them */
+static void gy__xr_present(void) {
+    gy__ctx *const X = &gy__c;
+    int tx = (X->w + GY__TILE - 1) / GY__TILE, ty = (X->h + GY__TILE - 1) / GY__TILE, x, y, any = 0;
+    HDC wdc;
+    if (tx * ty > GY__MAX_TILES) return;
+    for (x = 0; x < tx * ty; x++) any |= X->xr.show[x];
+    if (!any) return;
+    if (X->hwnd && X->memdc && (wdc = GetDC(X->hwnd)) != NULL) {
+        X->presents++;
+        for (y = 0; y < ty; y++)
+            for (x = 0; x < tx; x++) {
+                int run;
+                if (!X->xr.show[y * tx + x]) continue;
+                for (run = x; run + 1 < tx && X->xr.show[y * tx + run + 1]; run++) {}
+                BitBlt(wdc, x * GY__TILE, y * GY__TILE, gy__mini((run + 1) * GY__TILE, X->w) - x * GY__TILE,
+                       gy__mini(GY__TILE, X->h - y * GY__TILE), X->memdc, x * GY__TILE, y * GY__TILE, SRCCOPY);
+                x = run;
+            }
+        ReleaseDC(X->hwnd, wdc);
+    }
+    gy__memset(X->xr.show, 0, (size_t)(tx * ty));
+}
+
+/* gy_end with X-ray on, after gy__render (gy__xr_restore ran before it): the HUD's sample, frames_drawn as
+   always, a fresh wash on every tile the renderer drew, the overlay, and one present of everything it changed */
+static void gy__xr_end(void) {
+    gy__ctx *const X = &gy__c;
+    int t, nt = gy__mini(X->tiles_x * X->tiles_y, GY__MAX_TILES);
+    float ms = 0;
+    if (X->xr.t0) {
+        LARGE_INTEGER q, f;
+        QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+        ms = (float)((double)(q.QuadPart - X->xr.t0) * 1000.0 / (double)f.QuadPart);
+        X->xr.t0 = 0;
+    }
+    X->xr.ms[X->xr.head] = ms;
+    X->xr.dirty[X->xr.head] = (unsigned short)gy__mini(X->dirty_tiles, 65535);
+    X->xr.head = (X->xr.head + 1) % GY__XR_N;
+    if (X->xr.n < GY__XR_N) X->xr.n++;
+    X->xr.last = X->now;
+    if (X->dirty_tiles) {
+        X->frames_drawn++;
+        for (t = 0; t < nt; t++)
+            if (!X->tile_dirty || X->tile_dirty[t]) {   /* (no tile tables: the renderer drew every tile) */
+                X->xr.show[t] = 1;                      /* the renderer changed it: always shown */
+                if (X->xr.on & GY_XRAY_TILES) { X->xr.lit[t] = 1; X->xr.born[t] = X->now; }
+            }
+    }
+    gy__xr_apply(X->now);
+    gy__xr_present();
+}
+
+/* one fade step (the window timer; a test calls it itself): the overlay off, on again at this time, shown */
+static void gy__xr_step(void) {
+    gy__ctx *const X = &gy__c;
+    if (X->xr.timer && X->hwnd) KillTimer(X->hwnd, GY__XR_TIMER);
+    X->xr.timer = 0;
+    if (!X->xr.on || !X->px) return;
+    gy__xr_restore();
+    gy__xr_apply(gy__xr_clock());
+    gy__xr_present();
+}
+
+void gy_debug_xray(int flags) {
+    gy__ctx *const X = &gy__c;
+    if (!gy__init()) return;
+    flags &= GY_XRAY_ALL;
+    if (flags && !gy__xr_alloc()) return;
+    if (!flags && !X->xr.on) return;
+    X->xr.on = flags;
+    if (!flags) {                              /* off: the renderer's own pixels back at once, every fade forgotten */
+        gy__xr_restore();
+        gy__memset(X->xr.lit, 0, GY__MAX_TILES);
+        gy__xr_timer(0);
+        gy__xr_present();
+        return;
+    }
+    gy__xr_step();                             /* on (or other flags): the overlay now, no frame needed */
+}
+int gy_debug_xray_get(void) { return gy__c.xr.on; }
+#else
+void gy_debug_xray(int flags) {
+#ifdef GUICY_GPU
+    if (flags) gy__set_error("gy_debug_xray", "X-ray is built into CPU-only builds; with GUICY_GPU it stays off");
+#else
+    (void)flags;                               /* GUICY_NO_XRAY */
+#endif
+}
+int gy_debug_xray_get(void) { return 0; }
+#endif
 
 #ifdef GUICY_GPU
 static void gy__g1_resize(int w, int h);
@@ -23330,6 +23687,9 @@ static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
     *res = 0;
     if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__ask(1); return 1; }   /* gy_wake */
+#ifdef GY__XRAY
+    if (msg == WM_TIMER && wp == GY__XR_TIMER) { gy__xr_step(); return 1; }   /* X-ray: a fade step, no frame */
+#endif
 #ifdef GUICY_GPU
     if (gy__g1_handle(hw, msg, wp, lp, res)) return 1;
 #endif
@@ -23640,6 +24000,11 @@ GY__SMALL void gy_shutdown(void) {
     for (i = 1; i < GY__IMAGES; i++) if (gy__c.img[i].px) HeapFree(GetProcessHeap(), 0, gy__c.img[i].px);
     gy__tx_free_all();                         /* W3: the text boxes' caches, the big clipboard */
     if (gy__c.off_px) HeapFree(GetProcessHeap(), 0, gy__c.off_px);
+#ifdef GY__XRAY
+    if (gy__c.xr.timer && gy__c.hwnd) KillTimer(gy__c.hwnd, GY__XR_TIMER);   /* (an attached window lives on) */
+    if (gy__c.xr.born) HeapFree(GetProcessHeap(), 0, gy__c.xr.born);   /* the X-ray tile tables, one block */
+    if (gy__c.xr.clean) HeapFree(GetProcessHeap(), 0, gy__c.xr.clean);
+#endif
     if (gy__c.dc) DeleteDC(gy__c.dc);
     if (gy__c.hwnd && !gy__c.attached) DestroyWindow(gy__c.hwnd);   /* an attached window is the app's */
     if (gy__c.dib) DeleteObject(gy__c.dib);

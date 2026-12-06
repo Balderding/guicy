@@ -795,6 +795,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "speed_settle_audit", t_speed_settle_audit, 1 },
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
+    { "speed_xray", t_speed_xray, 1 },                  /* X-ray: off by default; the wash fades without frames, then idle */
 #ifndef GUICY_NO_STYLES                        /* S1a (plans/s1-styles-tools.md 1.5): styles, the .gys file, font 0 */
     { "s1_round_trip", t_s1_round_trip, 1 },
     { "s1_parse", t_s1_parse, 1 },
