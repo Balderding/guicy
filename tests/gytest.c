@@ -304,6 +304,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "d1_zoom", t_d1_zoom, 0 },
     { "d1_monitors", t_d1_monitors, 0 },
     { "d1_contrast", t_d1_contrast, 0 },
+    { "d1_hc_text", t_d1_hc_text, 1 },
+    { "w3_slider_grid", t_w3_slider_grid, 1 },
     { "d1_settingchange", t_d1_settingchange, 1 },
     { "d1_sheet_100", t_d1_sheet_100, 0 },
     { "d1_sheet_125", t_d1_sheet_125, 0 },
@@ -805,6 +807,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1_reset_split", t_s1_reset_split, 1 },
     { "s1_font_face", t_s1_font_face, 1 },
     { "s1_zero_sizes", t_s1_zero_sizes, 1 },
+    { "s1_w081", t_s1_w081, 1 },
     /* S1b (1.4, 1.5.2): the ready styles, the contrast gate, each style's goldens */
     { "s1b_ready", t_s1b_ready, 1 },
     { "s1b_colours", t_s1b_colours, 1 },
@@ -836,6 +839,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1c_pix_empty", t_s1c_pix_empty, 1 },
     { "s1c_raygui", t_s1c_raygui, 1 },
     { "s1c_gyi", t_s1c_gyi, 1 },
+    { "s1c_w081", t_s1c_w081, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

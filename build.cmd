@@ -65,9 +65,9 @@ rem the style editor (README "gystyler") and its hidden smoke test, the main pag
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 rem the demo with GUICY_TILING_FULL on the command line (T2's Auto layouts page; demo.c sets it itself too)
-clang %CLANG_FLAGS% %W% %D% -DGUICY_TILING_FULL -static -mwindows -o build\demo_full.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -DGUICY_TILING_FULL -static -mwindows -o build\demo_full.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gybench.exe bench\gybench.c -lgdi32 -luser32 || exit /b 1
 rem W1: the table's figures for BENCH.md
 clang %CLANG_FLAGS% %W% -static -o build\w1bench.exe bench\w1bench.c -lgdi32 -luser32 || exit /b 1
@@ -84,7 +84,7 @@ clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_TILING_FULL -c -o build\guicy_gpu_full.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_NO_GPU -c -o build\guicy_nogpu.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
-clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
 rem the layout designer (README "gylayout"); build.cmd gylayout also runs its gate
 clang %CLANG_FLAGS% %W% -static -mwindows -o build\gylayout.exe tools\gylayout\gylayout.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
