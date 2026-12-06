@@ -1376,6 +1376,15 @@ GY__NO_BUILTIN("memmove") void *memmove(void *d, const void *s, size_t n) { retu
 static int gy__mini(int a, int b) { return a < b ? a : b; }
 static int gy__maxi(int a, int b) { return a > b ? a : b; }
 static int gy__clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+/* an int widget's float back to int: rounded, held in [lo, hi] (as a double: (int) of a float past INT_MAX is undefined) */
+static int gy__f2i(float f, int lo, int hi) {
+    double d = (double)f + (f >= 0 ? 0.5 : -0.5);
+    if (lo > hi) { int t = lo; lo = hi; hi = t; }
+    return d <= (double)lo ? lo : d >= (double)hi ? hi : (int)d;
+}
+#define GY__F2I(f) gy__f2i((f), -2147483647 - 1, 2147483647)   /* any int (for "%d" of a widget's float) */
+/* a float rounded to a whole number; from 2^23 up a float is whole already ((int) past INT_MAX is undefined) */
+static float gy__roundw(float f) { return f > -8388608.0f && f < 8388608.0f ? (float)(int)(f + (f >= 0 ? 0.5f : -0.5f)) : f; }
 static float gy__minf(float a, float b) { return a < b ? a : b; }
 static float gy__maxf(float a, float b) { return a > b ? a : b; }
 static float gy__clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -2276,7 +2285,7 @@ typedef struct gy__ctx {
 
     /* ids and widget state */
     uint32_t id_stack[32];
-    int id_depth;
+    int id_depth, id_over;                     /* id_over: pushes past 32 (not kept; their pops come first) */
     uint32_t active, focus, last_id, focus_claimed;
     uint32_t ed_now, ed_pend, ed_done, ed_pick;   /* item state: changed in this frame; changed and not yet let go; let go
                                                   in the last frame, not yet reported (gy_item_done); a picker's DONE */
@@ -3145,6 +3154,7 @@ const uint32_t *gy_pixels(void) { return gy__c.px; }
 #endif
 const gy_theme *gy_theme_get(void) { gy__init(); return &gy__c.theme; }
 void gy_theme_set(const gy_theme *t) {
+    if (!t) { gy__set_error("gy_theme_set", "the theme is NULL"); return; }
     if (!gy__init()) return;
     gy__c.theme = *t;
     gy__c.scale = -1;                          /* sizes and fonts are made again even at the same scale */
@@ -3342,6 +3352,8 @@ static void gy__line(float x0, float y0, float x1, float y1, float width, gy_col
 static void gy__dash(float x0, float y0, float x1, float y1, float width, float dash, gy_color c) {
     float dx = x1 - x0, dy = y1 - y0, len = gy__sqrtf(dx * dx + dy * dy), t;
     if (len <= 0 || dash <= 0) return;
+    if (dash < 0.5f) dash = 0.5f;
+    if (len / dash > 16384) dash = len / 16384;   /* 8192 dashes at most: t always moves */
     for (t = 0; t < len; t += dash * 2) {
         float t1 = gy__minf(t + dash, len);
         gy__line(x0 + dx * t / len, y0 + dy * t / len, x0 + dx * t1 / len, y0 + dy * t1 / len, width, c);
@@ -3360,13 +3372,16 @@ GY__SMALL static int gy__font_build(gy__font *f) {
     HFONT hf = CreateFontW(-px, 0, 0, 0, f->bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, f->face);
     if (!hf) return 0;
-    if (f->hf) DeleteObject(f->hf);
-    f->hf = hf;
-    {   int k;                                 /* the fallback fonts are made again at the new size when asked */
-        for (k = 0; k < GY__FB_N; k++) if (f->fbh[k]) { DeleteObject(f->fbh[k]); f->fbh[k] = NULL; }
+    {   HFONT old = f->hf;                     /* the new font goes into the dc first: a font still selected there
+                                                  can't be deleted (one leaked at every rescale) */
+        int k;
+        f->hf = hf;
+        SelectObject(gy__c.dc, f->hf);
+        gy__c.dc_font = f->hf;
+        if (old) DeleteObject(old);
+        for (k = 0; k < GY__FB_N; k++) if (f->fbh[k]) { DeleteObject(f->fbh[k]); f->fbh[k] = NULL; }   /* the fallback
+                                                  fonts are made again at the new size when asked */
     }
-    SelectObject(gy__c.dc, f->hf);
-    gy__c.dc_font = f->hf;
     gy__os.text_metrics(gy__c.dc, &tm);
     f->px = px; f->ascent = tm.tmAscent; f->descent = tm.tmDescent; f->height = tm.tmHeight;
     gy__memset(f->ascii, 0, sizeof f->ascii);
@@ -4037,7 +4052,11 @@ static int gy__atlas_alloc(int w, int h, int *page, int *u, int *v) {
         gy__c.shelf_y += gy__c.shelf_h + 1; gy__c.shelf_x = 0; gy__c.shelf_h = 0;
     }
     if (!gy__c.npages || gy__c.shelf_y + h + 1 > GY__ATLAS) {
-        if (gy__c.npages == GY__MAX_PAGES) { gy__set_error("GUICy's glyph atlas is full", "8 pages of 1024x1024"); return 0; }
+        if (gy__c.npages == GY__MAX_PAGES) {   /* the next gy_begin starts a fresh atlas (it once stayed full) */
+            gy__c.pk.atlas_reset = 1;
+            gy__set_error("GUICy's glyph atlas is full", "8 pages of 1024x1024");
+            return 0;
+        }
         if (!gy__c.pages[gy__c.npages])        /* a page made before a scale change is reused */
             gy__c.pages[gy__c.npages] = (unsigned char *)gy__arena_push(&gy__c.perm, GY__ATLAS * GY__ATLAS);
         if (!gy__c.pages[gy__c.npages]) { gy__set_error("GUICy ran out of memory for glyphs", NULL); return 0; }
@@ -4060,12 +4079,19 @@ static int gy__atlas_alloc(int w, int h, int *page, int *u, int *v) {
 }
 
 static gy__glyph *gy__slot(uint32_t key) {
-    uint32_t i = (key * 2654435761u) & (GY__GLYPH_SLOTS - 1);
-    for (;;) {
+    static gy__glyph spare;                    /* every slot taken: a glyph made for this draw only */
+    uint32_t i = (key * 2654435761u) & (GY__GLYPH_SLOTS - 1), n;
+    for (n = 0; n < GY__GLYPH_SLOTS; n++) {
         gy__glyph *g = &gy__c.glyphs[i];
-        if (g->key == key || g->key == 0) return g;
+        if (g->key == key || g->key == 0) {
+            if (n >= 256) gy__c.pk.atlas_reset = 1;   /* a long probe: the table is nearly full (it once hung when full) */
+            return g;
+        }
         i = (i + 1) & (GY__GLYPH_SLOTS - 1);
     }
+    gy__c.pk.atlas_reset = 1;
+    gy__memset(&spare, 0, sizeof spare);
+    return &spare;
 }
 
 static void gy__select(HFONT hf) { if (gy__c.dc_font != hf) { SelectObject(gy__c.dc, hf); gy__c.dc_font = hf; } }
@@ -4611,8 +4637,9 @@ static uint32_t gy__id(const char *label) { return gy__hash(label, gy__c.id_dept
 void gy_id_push(int i) {
     uint32_t seed = gy__c.id_depth ? gy__c.id_stack[gy__c.id_depth - 1] : 0, h = (seed ^ (uint32_t)i) * 16777619u + 0x9E3779B9u;
     if (gy__c.id_depth < 32) gy__c.id_stack[gy__c.id_depth++] = h;
+    else { if (!gy__c.id_over++) gy__set_error("gy_id_push", "ids nest 32 deep at most: the deeper ones share an id"); }
 }
-void gy_id_pop(void) { if (gy__c.id_depth) gy__c.id_depth--; }
+void gy_id_pop(void) { if (gy__c.id_over) gy__c.id_over--; else if (gy__c.id_depth) gy__c.id_depth--; }
 void gy_disable_begin(void) { gy__c.disabled++; }
 void gy_disable_end(void) { if (gy__c.disabled) gy__c.disabled--; }
 
@@ -4741,7 +4768,7 @@ static gy__ir gy__take_rows(int h) {
 
 static gy__lay *gy__lay_push(int kind, gy__ir area, int clip) {
     gy__lay *l;
-    if (gy__c.nlay >= 24) return &GY__L;
+    if (gy__c.nlay >= 24) { gy__set_error("GUICy's layouts", "nest 24 deep at most: the deeper ones share their parent's"); return &GY__L; }
     l = &gy__c.lay[gy__c.nlay++];
     gy__memset(l, 0, sizeof *l);
     l->area = area; l->cur_y = area.y; l->clip = clip; l->kind = kind; l->bg_inst = -1;
@@ -5190,7 +5217,7 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
     }
     if (step > 0 && *v != old) {             /* 0.8.1: the step grid only for a move made here; an app's value off the grid
                                                   (or one float ulp off) is left as it is, not reported as a change each frame */
-        float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f));
+        float k = (*v - lo) / step; *v = lo + step * gy__roundw(k);
     }
     *v = gy__clampf(*v, lo, hi);
     changed = *v != old;
@@ -5232,11 +5259,11 @@ static int gy__slider_i_body(const char *label, int *v, int lo, int hi);
 int gy_slider_i(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__slider_i_body(label, v, lo, hi)); }   /* item state: the change marked */
 static int gy__slider_i_body(const char *label, int *v, int lo, int hi) {
     char s[32];
-    float f = (float)*v;
+    float f = (float)*v, f0 = f;
     int ch;
     gy__fmt(s, sizeof s, "%d", *v);
     ch = gy__slider_core(label, &f, (float)lo, (float)hi, 1, s, GY__SLIDER_V1);
-    *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
+    if (ch || f != f0) *v = gy__f2i(f, lo, hi);   /* unchanged: the app's value stays exact */
     return ch;
 }
 
@@ -5303,7 +5330,7 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
         *v += (float)k * step;
         if (press && !st->i0) {                /* Enter or Space: type the value */
             st->i0 = 1; gy__c.focus = tid; gy__c.focus_claimed = tid;
-            if (is_int) gy__fmt(gy__c.undo[15], 64, "%d", (int)*v); else gy__fmt(gy__c.undo[15], 64, "%.3f", (double)*v);
+            if (is_int) gy__fmt(gy__c.undo[15], 64, "%d", GY__F2I(*v)); else gy__fmt(gy__c.undo[15], 64, "%.3f", (double)*v);
             gy__state(tid)->i0 = gy__strlen(gy__c.undo[15]); gy__state(tid)->i1 = 0;
         }
     }
@@ -5324,17 +5351,17 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
         if (held && gy__mxr() != gy__c.drag_x) *v = gy__c.drag_v + (float)(gy__mxr() - gy__c.drag_x) / (4.0f * gy__c.scale) * step;
         if (hot && gy__c.dbl[0]) {             /* double-click: type the value */
             st->i0 = 1; gy__c.focus = tid; gy__c.focus_claimed = tid; gy__c.active = 0;
-            if (is_int) gy__fmt(gy__c.undo[15], 64, "%d", (int)*v); else gy__fmt(gy__c.undo[15], 64, "%.3f", (double)*v);
+            if (is_int) gy__fmt(gy__c.undo[15], 64, "%d", GY__F2I(*v)); else gy__fmt(gy__c.undo[15], 64, "%.3f", (double)*v);
             gy__state(tid)->i0 = gy__strlen(gy__c.undo[15]); gy__state(tid)->i1 = 0;
         }
         if ((hot || hl || hr2) && gy__c.wheel != 0 && !gy__c.disabled && gy__wheel_ok(id)) { *v += step * gy__c.wheel; gy__c.wheel = 0; }
-        if (is_int) *v = (float)(int)(*v + (*v >= 0 ? 0.5f : -0.5f));
+        if (is_int) *v = gy__roundw(*v);
         *v = gy__clampf(*v, lo, hi);
         sst = gy__c.disabled ? GY_STATE_OFF : held || dl || dr ? GY_STATE_DOWN : hot || hl || hr2 ? GY_STATE_HOT : GY_STATE_NORMAL;
         gy__box(r, GY__SF(GY_CTL_FIELD, sst, hot || held ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, hot || hl || hr2 ? GY__T.accent : GY__T.border), (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
         gy__draw_icon(GY__I_MINUS, bl.x + (GY__S.button_w - GY__S.check) / 2, bl.y + (bl.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : hl ? GY__T.accent_hot : GY__T.text_dim);
         gy__draw_icon(GY__I_PLUS, br.x + (GY__S.button_w - GY__S.check) / 2, br.y + (br.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : hr2 ? GY__T.accent_hot : GY__T.text_dim);
-        if (is_int) gy__fmt(s, sizeof s, "%d", (int)*v); else gy__fmt(s, sizeof s, "%.2f", (double)*v);
+        if (is_int) gy__fmt(s, sizeof s, "%d", GY__F2I(*v)); else gy__fmt(s, sizeof s, "%.2f", (double)*v);
         gy__draw_text_n(mid.x + (mid.w - gy__text_w(s, NULL)) / 2, gy__text_y(mid), s, NULL, GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text));
     }
     gy__c.last_id = id;                       /* item state: the number box, also when a click elsewhere took the typing */
@@ -5348,9 +5375,9 @@ static int gy__number_body(const char *label, float *v, float step, float lo, fl
 static int gy__number_i_body(const char *label, int *v, int lo, int hi);
 int gy_number_i(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__number_i_body(label, v, lo, hi)); }   /* item state: the change marked */
 static int gy__number_i_body(const char *label, int *v, int lo, int hi) {
-    float f = (float)*v;
+    float f = (float)*v, f0 = f;
     int ch = gy__number_core(label, &f, 1, (float)lo, (float)hi, 1);
-    *v = (int)f;
+    if (ch || f != f0) *v = gy__f2i(f, lo, hi);
     return ch;
 }
 
@@ -6277,7 +6304,7 @@ static int gy__win_lay_top(void) {
 }
 static void gy__win_pop(int w) {
     gy__c.layer = gy__c.lay[w].prev_layer;
-    gy__c.id_depth = gy__c.lay[w].top;
+    gy__c.id_depth = gy__c.lay[w].top; gy__c.id_over = 0;
     gy__c.nlay = w;
 }
 GY__SMALL static void gy__win_close_open(const char *where) {   /* gy_tile and gy_end: every body left open is an error */
@@ -7001,7 +7028,7 @@ static void gy__vstep(float *v, int k, int page, int ek, float lo, float hi, flo
     if (ek) *v = ek > 0 ? hi : lo;
 }
 static float gy__vsnap(float v, float lo, float hi, float step) {
-    if (step > 0) { float k = (v - lo) / step; v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f)); }
+    if (step > 0) { float k = (v - lo) / step; v = lo + step * gy__roundw(k); }
     return gy__clampf(v, lo, hi);
 }
 
@@ -7278,9 +7305,9 @@ GY__SMALL static int gy__spin_body(const char *label, float *v, float step, floa
 static int gy__spin_i_body(const char *label, int *v, int step, int lo, int hi);
 int gy_spin_i(const char *label, int *v, int step, int lo, int hi) { return gy__edited_if(gy__spin_i_body(label, v, step, lo, hi)); }   /* item state: the change marked */
 GY__SMALL static int gy__spin_i_body(const char *label, int *v, int step, int lo, int hi) {
-    float f = (float)*v;
+    float f = (float)*v, f0 = f;
     int ch = gy__numfield(label, &f, (float)lo, (float)hi, (float)step, "%d", "%d", GY_FIELD_NUMBER, 1);
-    *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
+    if (ch || f != f0) *v = gy__f2i(f, lo, hi);
     return ch;
 }
 static int gy__field_float_body(const char *label, float *v, float lo, float hi, const char *fmt);
@@ -7291,9 +7318,9 @@ GY__SMALL static int gy__field_float_body(const char *label, float *v, float lo,
 static int gy__field_int_body(const char *label, int *v, int lo, int hi);
 int gy_field_int(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__field_int_body(label, v, lo, hi)); }   /* item state: the change marked */
 GY__SMALL static int gy__field_int_body(const char *label, int *v, int lo, int hi) {
-    float f = (float)*v;
+    float f = (float)*v, f0 = f;
     int ch = gy__numfield(label, &f, (float)lo, (float)hi, 0, "%d", "%d", GY_FIELD_INTEGER, 0);
-    *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
+    if (ch || f != f0) *v = gy__f2i(f, lo, hi);
     return ch;
 }
 /* --- the multi-line text box (plans/w3.md 2.2, 2.5-2.7) ------------------------------------------ */
@@ -9032,7 +9059,7 @@ void gy_panel_end(void) {
     l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_PANEL) return;
     bottom = gy__lay_bottom(l) + GY__S.pad;
-    if (l->bg_inst >= 0 && l->bg_inst < gy__c.ninst) gy__c.inst[l->bg_inst].y1 = (int16_t)bottom;
+    if (l->bg_inst >= 0 && l->bg_inst < gy__c.ninst) gy__c.inst[l->bg_inst].y1 = (int16_t)gy__clampi(bottom, -32000, 32000);
     gy__c.nlay--;
     GY__L.cur_y = bottom + GY__S.gap; GY__L.col = 0; GY__L.row_extra = 0;
 }
@@ -19758,7 +19785,7 @@ void gy_begin(void) {
     gy__x->nlay = 0;
     l = gy__lay_push(GY__L_ROOT, (gy__ir){ GY__S.pad, GY__S.pad, gy__x->w - 2 * GY__S.pad, gy__x->h - 2 * GY__S.pad }, 0);
     (void)l;
-    gy__x->id_depth = 0; gy__x->disabled = 0; gy__x->font = 0; gy__x->ncolstack = 0;
+    gy__x->id_depth = 0; gy__x->id_over = 0; gy__x->disabled = 0; gy__x->font = 0; gy__x->ncolstack = 0;
     gy__x->nblock_cur = 0; gy__x->popup_used = 0; gy__x->tip_shown = 0; gy__x->focus_claimed = 0;
     gy__x->nblk_menu_cur = 0;                   /* W2 */
     gy__x->in_tile = 0;
@@ -24195,6 +24222,7 @@ GY__SMALL int gy_open(const gy_desc *d) {
     WNDCLASSEXW wc;
     WCHAR title[256];
     RECT r;
+    if (!d) { gy__set_error("gy_open", "the gy_desc is NULL"); return 0; }
     if (!gy__init() || !gy__desktop_ok()) return 0;
     gy__memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc; wc.lpfnWndProc = gy__wndproc; wc.hInstance = GetModuleHandleW(NULL);
@@ -24311,6 +24339,7 @@ GY__SMALL void gy_shutdown(void) {
 #ifdef GUICY_GPU
     gy__g1_shutdown();
 #endif
+    if (gy__c.dc) { DeleteDC(gy__c.dc); gy__c.dc = NULL; }   /* first: a font still selected into it can't be deleted */
     for (i = 0; i <= GY__MAX_FONTS; i++) {     /* W4: the preview slot too (empty slots hold no handle) */
         int k;
         if (i >= gy__c.nfonts && !(i == GY__PFONT && gy__c.pk.pmade)) continue;
@@ -24326,10 +24355,9 @@ GY__SMALL void gy_shutdown(void) {
     if (gy__c.xr.born) HeapFree(GetProcessHeap(), 0, gy__c.xr.born);   /* the X-ray tile tables, one block */
     if (gy__c.xr.clean) HeapFree(GetProcessHeap(), 0, gy__c.xr.clean);
 #endif
-    if (gy__c.dc) DeleteDC(gy__c.dc);
     if (gy__c.hwnd && !gy__c.attached) DestroyWindow(gy__c.hwnd);   /* an attached window is the app's */
+    if (gy__c.memdc) DeleteDC(gy__c.memdc);    /* before the DIB: it is selected into memdc (its w x h x 4 leaked) */
     if (gy__c.dib) DeleteObject(gy__c.dib);
-    if (gy__c.memdc) DeleteDC(gy__c.memdc);
     if (gy__c.perm.base) VirtualFree(gy__c.perm.base, 0, MEM_RELEASE);
     if (gy__c.frame.base) VirtualFree(gy__c.frame.base, 0, MEM_RELEASE);
     if (gy__c.frame_prev.base) VirtualFree(gy__c.frame_prev.base, 0, MEM_RELEASE);
@@ -25168,7 +25196,7 @@ GY__SMALL int gy_table_end(void) {
     if ((gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]) && !gy__mouse_in(b->T) && !(b->list_on && gy__at(b->list_r))
         && (gy__c.kfocus == b->hid || gy__c.kfocus == b->mid || gy__c.kfocus == b->bid)) { gy__c.kfocus = 0; st->i2 &= ~1; }
     if (gy__c.nlay != b->nlay0 || gy__c.id_depth != b->id0) {
-        gy__c.nlay = b->nlay0; gy__c.id_depth = b->id0;
+        gy__c.nlay = b->nlay0; gy__c.id_depth = b->id0; gy__c.id_over = 0;
         gy__set_error("gy_table", "unbalanced ids in a cell");
     }
     f = b->flags | b->bflags;
