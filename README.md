@@ -401,8 +401,9 @@ are GUICy's, and raygui's icon numbers are not part of the API. A build without 
 **gyicons** (`tools/gyicons.c`, built by `build.cmd` as `build\gyicons.exe`) is the icon editor, made with GUICy:
 a 16 x 16 grid, a preview at 100, 200 and 300 % and beside a text label, the names with a search, and each icon
 marked `raygui`, `raygui-changed` or `own`, with a count of how many still come from raygui. It loads and saves
-`.gyi` files, exports a C table, and its About box carries raygui's credit. `gyicons.exe --shot OUT.png W H`
-draws its main page off screen.
+`.gyi` files, exports a C table, and its About box carries raygui's credit. One paint stroke is one undo step.
+Without a window: `gyicons.exe --shot OUT.png W H` draws its main page, and `gyicons.exe --export [IN.gyi] OUT.h`
+writes the C table (the built-in set, then IN), so a build can make the table from a `.gyi`.
 
 ![gyicons, the pixel icon editor](docs/img/gyicons.png)
 
@@ -522,9 +523,14 @@ ready style, undo every step, open and save `.gys` files, and export a C header 
 `gy_style_load_mem`. A contrast panel lists every pair the test checks and marks a miss with a "!".
 
 Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+E export, Ctrl+1 to Ctrl+5 the ready styles, Ctrl+Z /
-Ctrl+Y undo and redo, Tab the next control, Delete unsets the focused prop, F1 the keys, F2 rename, F5
-every state on the page, F6 a magnifier. `gystyler --sheet OUT.png light` draws a picture sheet of a
-style without a window.
+Ctrl+Y undo and redo, F8 / F7 the next / previous control (Tab walks the widgets), Delete unsets the
+focused prop, F1 the keys, F2 rename, F5 every state on the page, F6 a magnifier. Undo brings back each
+step's file too, and a ready style (Ctrl+1 to Ctrl+5) starts a new, unsaved file.
+
+Without a window, for builds: `gystyler --sheet OUT.png light` draws a picture sheet of a style,
+`gystyler --header in.gys out.h` writes the C header that Ctrl+E exports, and `gystyler --check a.gys
+light ...` runs the contrast test on each style (a file or a ready name), prints every miss and exits 1
+when there is one.
 
 ## gylayout (new in 0.8)
 

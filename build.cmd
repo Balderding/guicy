@@ -61,8 +61,11 @@ python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 || exit /b 1
 build\gyicons.exe --shot work\tmp\gyicons_smoke.png 1000 760 || exit /b 1
+rem its C export without a window (the whole set: it once overflowed its buffer); the table must compile
+build\gyicons.exe --export work\tmp\gyicons_export.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -Wno-unused -fsyntax-only -x c -include guicy.h work\tmp\gyicons_export.h || exit /b 1
 rem the style editor (README "gystyler") and its hidden smoke test, the main page drawn off screen into a PNG
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 -lshell32 || exit /b 1
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -I. -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
@@ -143,11 +146,15 @@ exit /b 0
 
 :gystyler
 rem a -mwindows exe has no console: the self test's lines go to a file, shown after (the exit code is the gate)
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 -lshell32 || exit /b 1
 build\gystyler.exe --selftest > work\tmp\gystyler_selftest.txt
 if errorlevel 1 (type work\tmp\gystyler_selftest.txt & echo the gystyler selftest failed & exit /b 1)
 type work\tmp\gystyler_selftest.txt
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
+rem the build modes: light, high contrast, amber and paper pass the contrast test; amber's exported header compiles
+build\gystyler.exe --check light contrast amber paper > work\tmp\gystyler_check.txt || (type work\tmp\gystyler_check.txt & exit /b 1)
+build\gystyler.exe --header amber work\tmp\gystyler_amber.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -Wno-unused -fsyntax-only -x c -include guicy.h work\tmp\gystyler_amber.h || exit /b 1
 echo the gystyler gate passed
 exit /b 0
 

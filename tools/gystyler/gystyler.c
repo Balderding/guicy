@@ -18,6 +18,7 @@
 #define GUICY_IMPLEMENTATION
 #include "../../guicy.h"
 #include <commdlg.h>
+#include <shellapi.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,7 +107,7 @@ static const char *const KEYS[] = {
     "Ctrl+E             export a C header (gy_style_load_mem)",
     "Ctrl+1 .. Ctrl+5   start from Dark, Light, High contrast, Amber terminal, Paper",
     "Ctrl+Z             undo (Ctrl+Y or Ctrl+Shift+Z: redo)",
-    "Tab / Shift+Tab    the next / previous control in the list",
+    "F8 / F7            the next / previous control in the list (Tab walks the widgets)",
     "Delete             unset the focused prop (back to its theme field)",
     "F1                 these keys",
     "F2                 rename the style",
@@ -126,6 +127,7 @@ static char *saved_text;                       /* the style's text when it was l
 static int unsaved;
 #define HIST_MAX 200
 static char *hist[HIST_MAX];                   /* each step's gy_style_save_mem text */
+static wchar_t *hist_path[HIST_MAX];           /* and its file ("" never saved): undo brings both back */
 static int hist_n, hist_at = -1, last_key;
 static gy_rect live_r;                         /* the live page's area this frame (DIPs) */
 
@@ -215,17 +217,24 @@ static void mark_saved(void) {
     saved_text = style_text();
     update_unsaved();
 }
+static void set_path(const wchar_t *p);
+static void hist_set_path(int at) { free(hist_path[at]); hist_path[at] = _wcsdup(path_w); }
 static void hist_set(int at) {
     char *t = style_text();
     if (!t) return;
     free(hist[at]);
     hist[at] = t;
+    hist_set_path(at);
 }
 static void hist_push(void) {
     int i;
-    for (i = hist_at + 1; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; }
+    for (i = hist_at + 1; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; free(hist_path[i]); hist_path[i] = NULL; }
     hist_n = hist_at + 1;
-    if (hist_n == HIST_MAX) { free(hist[0]); memmove(hist, hist + 1, sizeof(char *) * (HIST_MAX - 1)); hist[HIST_MAX - 1] = NULL; hist_n--; }
+    if (hist_n == HIST_MAX) {
+        free(hist[0]); memmove(hist, hist + 1, sizeof(char *) * (HIST_MAX - 1)); hist[HIST_MAX - 1] = NULL;
+        free(hist_path[0]); memmove(hist_path, hist_path + 1, sizeof(wchar_t *) * (HIST_MAX - 1)); hist_path[HIST_MAX - 1] = NULL;
+        hist_n--;
+    }
     hist_at = hist_n++;
     hist_set(hist_at);
 }
@@ -236,7 +245,7 @@ static void commit(int key) {
         char *t = style_text();
         int same = t && hist_at >= 0 && hist[hist_at] && !strcmp(t, hist[hist_at]);
         free(t);
-        if (same) { last_key = key; return; }  /* nothing really changed: no step */
+        if (same) { hist_set_path(hist_at); last_key = key; return; }   /* the same style: no step (the file may be new) */
         hist_push();
     }
     last_key = key;
@@ -245,6 +254,7 @@ static void commit(int key) {
 static void hist_load(int at) {
     if (!hist[at] || !gy_style_load_mem(hist[at], -1)) { say("Undo: %s", gy_last_error()); return; }
     hist_at = at;
+    if (hist_path[at]) set_path(hist_path[at]);
     last_key = 0;
     update_unsaved();
 }
@@ -272,8 +282,9 @@ static void act_unset_all(int c) {
 }
 static void act_ready(int s) {
     if (!gy_style_ready(s)) { say("Not loaded: %s", gy_last_error()); return; }
+    path_w[0] = 0; path_u[0] = 0;              /* a new style: Ctrl+S asks for a file */
     commit(0);
-    say("Started from %s (Ctrl+Z brings the last style back)", gy_style_ready_name(s));
+    say("Started from %s, not saved yet (Ctrl+Z brings the last style and its file back)", gy_style_ready_name(s));
 }
 static void act_new(void) {
     gy_style_ready(GY_STYLE_DARK);
@@ -324,13 +335,16 @@ static void set_path(const wchar_t *p) {
     WideCharToMultiByte(CP_UTF8, 0, path_w, -1, path_u, (int)sizeof path_u, NULL, NULL);
 }
 static int load_path(const wchar_t *p) {
-    char u[MAX_PATH * 3];
+    char u[MAX_PATH * 3], before[300];
+    const char *e;
     WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
+    snprintf(before, sizeof before, "%s", gy_last_error());   /* a load that works leaves the last error as it was */
     if (!gy_style_load(u)) { say("Not opened: %s", gy_last_error()); return 0; }
     set_path(p);
     commit(0);
     mark_saved();
-    say(gy_last_error()[0] ? "Opened %s (%s)" : "Opened %s%s", path_u, gy_last_error());
+    e = gy_last_error();
+    if (e[0] && strcmp(e, before)) say("Opened %s (%s)", path_u, e); else say("Opened %s", path_u);
     return 1;
 }
 /* mode 0 open a .gys, 1 save a .gys, 2 save a .h into out */
@@ -387,6 +401,9 @@ static char *export_text(void) {
     c_ident(name, id, (int)sizeof id);
     cap = strlen(t) * 4 + 1024;
     if (!(o = (char *)malloc(cap))) { free(t); return NULL; }
+    {   char *q;                               /* a star then a slash in the name would end the comment: a space goes between them */
+        for (q = name; (q = strstr(q, "*/")) != NULL; ) { if (strlen(name) + 2 > sizeof name) { q[1] = ' '; break; } memmove(q + 2, q + 1, strlen(q + 1) + 1); q[1] = ' '; q += 2; }
+    }
     at += (size_t)snprintf(o + at, cap - at, "/* GUICy style \"%s\", exported by gystyler. Load it with\n"
                            "   gy_style_load_mem(gy_style_%s, -1) after the window is open. */\n"
                            "static const char gy_style_%s[] =\n", name[0] ? name : id, id, id);
@@ -405,10 +422,24 @@ static char *export_text(void) {
     free(t);
     return o;
 }
+/* all or nothing: P.tmp, then it replaces P (a failed write never leaves half a file) */
+static int write_text_w(const wchar_t *p, const char *t) {
+    wchar_t tmp[MAX_PATH + 8];
+    FILE *f;
+    size_t n = strlen(t);
+    int ok;
+    if (wcslen(p) + 5 > MAX_PATH + 7) return 0;
+    wcscpy(tmp, p); wcscat(tmp, L".tmp");
+    if (!(f = _wfopen(tmp, L"wb"))) return 0;
+    ok = fwrite(t, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (ok) ok = MoveFileExW(tmp, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(tmp);
+    return ok;
+}
 static void act_export(void) {
     wchar_t p[MAX_PATH], *slash;
     char id[48], name[48], *t;
-    FILE *f;
     int ok;
     cur_name(name, (int)sizeof name);
     c_ident(name, id, (int)sizeof id);
@@ -421,9 +452,7 @@ static void act_export(void) {
     }
     if (!file_dialog(2, p)) return;
     if (!(t = export_text())) { say("Out of memory"); return; }
-    f = _wfopen(p, L"wb");
-    ok = f && fwrite(t, 1, strlen(t), f) == strlen(t);
-    if (f) ok = fclose(f) == 0 && ok;
+    ok = write_text_w(p, t);
     free(t);
     {   char u[MAX_PATH * 3];
         WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
@@ -596,15 +625,23 @@ static void size_row(int c, int p, const char *label) {
     if (gy_select(label, fprop == p)) fprop = p;
     if (p == GY_PROP_BORDER_W) {
         f = on ? (float)v : 1.0f;
+        if (f > 4) f = 4;
         if (gy_slider_ex("##w", &f, 0, 4, 1, "%.0f DIPs", 0)) prop_set(c, p, (uint32_t)(f + 0.5f), 1000 + c * 32 + p);
+        if (gy_item_done() && last_key == 1000 + c * 32 + p) last_key = 0;   /* the next drag is a step of its own */
     } else {
         uint32_t was;
-        f = on ? (float)v / 1000.0f : p == GY_PROP_RADIUS ? t->radius : t->gap;
+        float mx = p == GY_PROP_RADIUS ? 1.0f : 2.0f;
+        /* unset: what the control draws (fields and tips pad by theme.inset, the rest by theme.gap), held in the
+           slider's range: a value past its end would be clamped and reported as a change, setting the prop */
+        f = on ? (float)v / 1000.0f : p == GY_PROP_RADIUS ? t->radius : c == GY_CTL_FIELD || c == GY_CTL_TIP ? t->inset : t->gap;
+        if (f > mx) f = mx;
+        if (f < 0) f = 0;
         was = (uint32_t)((float)(int)(f / 0.005f + 0.5f) * 5.0f + 0.5f);   /* f on the slider's 0.005 grid, in thousandths */
         /* the slider snaps f to its step each frame (a theme radius off the grid, or a float ulp) and calls that a
            change: set the prop only when the user moved it off the snapped value */
-        if (gy_slider_ex("##em", &f, 0, p == GY_PROP_RADIUS ? 1.0f : 2.0f, 0.005f, "%.3f em", 0) && (uint32_t)(f * 1000.0f + 0.5f) != was)
+        if (gy_slider_ex("##em", &f, 0, mx, 0.005f, "%.3f em", 0) && (uint32_t)(f * 1000.0f + 0.5f) != was)
             prop_set(c, p, (uint32_t)(f * 1000.0f + 0.5f), 1000 + c * 32 + p);
+        if (gy_item_done() && last_key == 1000 + c * 32 + p) last_key = 0;
     }
     gy_tip(p == GY_PROP_BORDER_W ? "Unset: theme line (1 DIP)" : p == GY_PROP_RADIUS ? "Unset: theme.radius" : "Unset: the control's own inset (theme.gap or theme.inset)");
     if (gy_check("set##s", &on)) { if (on) prop_set(c, p, p == GY_PROP_BORDER_W ? (uint32_t)(f + 0.5f) : (uint32_t)(f * 1000.0f + 0.5f), 0); else prop_unset(c, p); }
@@ -627,7 +664,7 @@ static void ctl_props(int c) {
     size_row(c, GY_PROP_PAD, "pad");
     gy_id_push(c * 32 + GY_PROP_ALIGN);
     on = gy_style_get(c, GY_PROP_ALIGN, &v);
-    a = on ? (int)v : 1;
+    a = on ? (int)v : c == GY_CTL_COMBO ? 0 : 1;   /* unset: what the control draws (a combo's text is left) */
     gy_row(3, w3);
     if (gy_select("align", fprop == GY_PROP_ALIGN)) fprop = GY_PROP_ALIGN;
     if (gy_combo("##align", &a, "left\0centre\0right\0")) prop_set(c, GY_PROP_ALIGN, (uint32_t)a, 0);
@@ -879,8 +916,8 @@ static void keys(void) {
     if (gy_key_pressed(GY_KEYCODE(C, 'Z'))) act_undo(0);
     if (gy_key_pressed(GY_KEYCODE(C, 'Y')) || gy_key_pressed(GY_KEYCODE(C | S, 'Z'))) act_undo(1);
     for (s = 0; s < GY_STYLE_COUNT; s++) if (gy_key_pressed(GY_KEYCODE(C, '1' + s))) act_ready(s);
-    if (gy_key_pressed(GY_KEY_TAB)) step_ctl(1);
-    if (gy_key_pressed(GY_KEYCODE(S, GY_KEY_TAB))) step_ctl(-1);
+    if (gy_key_pressed(GY_KEY_F8)) step_ctl(1);   /* not Tab: GUICy's focus walk takes Tab before the app sees it */
+    if (gy_key_pressed(GY_KEY_F7)) step_ctl(-1);
     if (gy_key_pressed(GY_KEY_DELETE)) act_unset();
     if (gy_key_pressed(GY_KEY_F1)) gy_modal_open("about");
     if (gy_key_pressed(GY_KEY_F2)) open_rename();
@@ -939,7 +976,7 @@ static int load_style_arg(const char *a) {
 }
 static void hist_start(void) {                 /* the style now is the first undo step and counts as saved */
     int i;
-    for (i = 0; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; }
+    for (i = 0; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; free(hist_path[i]); hist_path[i] = NULL; }
     hist_n = 0; hist_at = -1; last_key = 0;
     hist_push();
     mark_saved();
@@ -995,6 +1032,45 @@ static int mode_sheet(int argc, char **argv) { /* --sheet OUT style */
     gy_shutdown();
     if (!ok) { fprintf(stderr, "gystyler: could not write %s\n", argv[2]); return 1; }
     return 0;
+}
+/* the command line as Unicode (argv is in the ANSI code page, which can't hold every file name) */
+static int warg(int i, wchar_t *out, int cap) {
+    int n, ok = 0;
+    wchar_t **wa = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (wa && i < n && wcslen(wa[i]) < (size_t)cap) { wcscpy(out, wa[i]); ok = 1; }
+    if (wa) LocalFree(wa);
+    return ok;
+}
+static int mode_header(int argc, char **argv) {   /* --header in.gys|ready out.h: the export, for builds */
+    wchar_t out[MAX_PATH];
+    char *t;
+    int ok;
+    if (argc != 4 || !warg(3, out, MAX_PATH)) { fprintf(stderr, "usage: gystyler --header in.gys out.h\n"); return 2; }
+    if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    if (!load_style_arg(argv[2])) { fprintf(stderr, "gystyler: %s: %s\n", argv[2], gy_last_error()); gy_shutdown(); return 1; }
+    t = export_text();
+    ok = t && write_text_w(out, t);
+    free(t);
+    if (!ok) fprintf(stderr, "gystyler: could not write %s\n", argv[3]);
+    gy_shutdown();
+    return ok ? 0 : 1;
+}
+static int mode_check(int argc, char **argv) {    /* --check style...: the contrast gate, for builds (exit 1 on a miss) */
+    int i, s, bad = 0;
+    if (argc < 3) { fprintf(stderr, "usage: gystyler --check in.gys|ready ...\n"); return 2; }
+    if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    for (i = 2; i < argc; i++) {
+        double lim;
+        int worst, miss;
+        if (!load_style_arg(argv[i])) { printf("%s: not loaded: %s\n", argv[i], gy_last_error()); bad++; continue; }
+        lim = text_limit();
+        miss = gyc_check_all(lim, &worst);
+        printf("%s: %d miss(es) at %.1f:1 for text, 3:1 for edges and marks\n", argv[i], miss, lim);
+        for (s = 0; s < GYC_NROWS; s++) { gyc_result r = gyc_check(s, lim); if (r.limit > 0 && !r.pass) printf("    miss: %s %.2f:1 (needs %.1f)\n", gyc_rows[s].name, r.ratio, r.limit); }
+        if (miss) bad++;
+    }
+    gy_shutdown();
+    return bad ? 1 : 0;
 }
 static int mode_resave(int argc, char **argv) {   /* --resave in.gys out.gys */
     int ok;
@@ -1118,6 +1194,40 @@ static int mode_selftest(void) {
     a = export_text();
     st_check(a && strstr(a, "static const char gy_style_amber_terminal[] =\n    \"gys 1\\n\"\n") && strstr(a, "\\n\";\n"), "the export is a C string of the style's text");
     free(a);
+    /* 7. F7 / F8 step the controls; undo brings a step's file back; Start from leaves the file; viewing a control
+          never sets a prop; two drags are two steps; a name can't end the export's comment */
+    gy_style_ready(GY_STYLE_DARK);
+    hist_start();
+    st_frames(2);
+    sel = GY_CTL_BUTTON;
+    st_key(GY_KEY_F8, 0);
+    { int next = sel; st_key(GY_KEY_F7, 0); st_check(next != GY_CTL_BUTTON && sel == GY_CTL_BUTTON, "F8 steps to the next control, F7 back"); }
+    set_path(L"st_a.gys");
+    hist_start();
+    act_ready(GY_STYLE_LIGHT);
+    st_check(!path_w[0], "Start from leaves the open file (Ctrl+S asks for a new one)");
+    act_undo(0);
+    st_check(!wcscmp(path_w, L"st_a.gys"), "undo brings the step's file back with its style");
+    act_undo(1);
+    st_check(!path_w[0], "redo takes it away again");
+    gy_style_ready(GY_STYLE_DARK);
+    { gy_theme t = *gy_theme_get(); t.radius = 1.5f; t.gap = 2.5f; t.inset = 2.5f; gy_theme_set(&t); }
+    hist_start();
+    for (i = 0; i < GY_CTL_COUNT; i++) { sel = i; st_frames(2); }
+    sel = GY_CTL_BUTTON; st_frames(2);
+    st_check(hist_n == 1 && !unsaved, "viewing every control with a theme radius and gap past the sliders sets nothing");
+    gy_style_ready(GY_STYLE_DARK);
+    hist_start();
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 300, 1000 + GY_CTL_BUTTON * 32 + GY_PROP_RADIUS);
+    last_key = 0;                              /* what size_row does when a drag is let go */
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 400, 1000 + GY_CTL_BUTTON * 32 + GY_PROP_RADIUS);
+    st_check(hist_n == 3, "two drags of one slider are two undo steps");
+    act_rename("A */ B");
+    a = export_text();
+    { char *nl = a ? strchr(a, '\n') : NULL; if (nl) *nl = 0;   /* the comment's first line (the string below may hold the name as it is) */
+      st_check(a && strstr(a, "\"A * / B\", exported") && !strstr(a, "A */"), "a */ in the name can't end the export's comment"); }
+    free(a);
+    path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gystyler selftest: %d of %d checks failed\n", st_fails, st_count);
     return st_fails ? 1 : 0;
@@ -1127,16 +1237,19 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "--shot")) return mode_shot(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--sheet")) return mode_sheet(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--resave")) return mode_resave(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--header")) return mode_header(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--check")) return mode_check(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "--selftest")) return mode_selftest();
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
-        fprintf(stderr, "usage: gystyler [file.gys] | --shot OUT.png W H [style] | --sheet OUT.png style | --resave in.gys out.gys | --selftest\n");
+        fprintf(stderr, "usage: gystyler [file.gys] | --shot OUT.png W H [style] | --sheet OUT.png style | --resave in.gys out.gys\n"
+                        "                | --header in.gys out.h | --check style... | --selftest\n");
         return 2;
     }
     if (!gy_open(&(gy_desc){ .title = "gystyler", .w = 1200, .h = 820, .min_w = 900, .min_h = 560 })) return 1;
     gy_style_ready(GY_STYLE_DARK);
     hist_start();
     say("Ready: pick a control on the left (or click it on the page); F1 lists the keys");
-    if (argc == 2) { wchar_t w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, argv[1], -1, w, MAX_PATH); load_path(w); }
+    if (argc == 2) { wchar_t w[MAX_PATH]; if (warg(1, w, MAX_PATH) && load_path(w)) hist_start(); }   /* the file is the first step */
     for (;;) {
         if (!gy_frame()) {
             if (unsaved && !quit_now && gy__c.hwnd) {   /* the window's close: ask first */

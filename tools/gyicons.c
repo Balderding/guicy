@@ -3,6 +3,7 @@
    Build:   clang -O2 gyicons.c -lgdi32 -luser32        (or gcc; build.cmd builds build\gyicons.exe)
    Run:     gyicons.exe [FILE.gyi]          the editor (it starts with the built-in set, then FILE if given)
             gyicons.exe --shot OUT.png W H  draws the main page off screen, writes a PNG, exits (no window)
+            gyicons.exe --export [IN.gyi] OUT.h   writes the C table (the built-in set, then IN if given), exits
 
    It edits GUICy's pixel icons (GY_PIX_*): a 16 x 16 grid per icon, a preview at 100, 200 and 300 % and beside a
    text label, the names with a search, and each icon's origin: "raygui" (raygui's picture, as it came),
@@ -20,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 
 static const char RAYGUI_NOTICE[] =
     "The built-in pixel icons are raygui's, by Ramon Santamaria (raysan5),\n"
@@ -103,12 +105,16 @@ static void counts(int *ray, int *chg, int *own, int *none) {
     }
 }
 
-/* every change goes through here: the undo copy, then the origin follows the picture */
+/* every change goes through here: the undo copy, then the origin follows the picture. A paint stroke (one press
+   held across the grid) keeps one undo copy, taken at its first pixel: in_stroke says one is taken */
+static int in_stroke;
 static void change(int id, const uint16_t *rows, int force_src) {
     uint16_t old[16];
     int s = gy_icon_get(id, old), k = id - GY_PIX_FIRST, n;
-    if (nundo == UNDO) { memmove(undo, undo + 1, sizeof undo[0] * (UNDO - 1)); nundo--; }
-    undo[nundo].id = id; undo[nundo].src = s; memcpy(undo[nundo].rows, old, sizeof old); nundo++; nredo = 0;
+    if (!in_stroke) {
+        if (nundo == UNDO) { memmove(undo, undo + 1, sizeof undo[0] * (UNDO - 1)); nundo--; }
+        undo[nundo].id = id; undo[nundo].src = s; memcpy(undo[nundo].rows, old, sizeof old); nundo++; nredo = 0;
+    }
     if (force_src) n = force_src;
     else if (s == GY_PIX_SRC_RAYGUI || s == GY_PIX_SRC_CHANGED) n = memcmp(rows, orig[k], sizeof old) ? GY_PIX_SRC_CHANGED : GY_PIX_SRC_RAYGUI;
     else n = GY_PIX_SRC_OWN;
@@ -152,12 +158,20 @@ static void act_load(void) {
     if (n < 0) snprintf(status, sizeof status, "Not loaded: %s", gy_last_error());
     else { snprintf(status, sizeof status, "Loaded %d icons from %s", n, path); nundo = nredo = 0; }
 }
+/* all or nothing: the text goes to P.tmp, which then replaces P, so a failed write never leaves half a file */
 static int write_file(const char *p, const char *text, size_t n) {
-    FILE *f = fopen(p, "wb");
+    char tmp[280];
+    FILE *f;
     size_t w;
+    int ok;
+    if (snprintf(tmp, sizeof tmp, "%s.tmp", p) >= (int)sizeof tmp) return 0;
+    f = fopen(tmp, "wb");
     if (!f) return 0;
     w = fwrite(text, 1, n, f);
-    return fclose(f) == 0 && w == n;
+    ok = fclose(f) == 0 && w == n;
+    if (ok) ok = MoveFileExA(tmp, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileA(tmp);
+    return ok;
 }
 static void act_save(void) {
     int n = gy_icons_save(NULL, 0);
@@ -167,36 +181,60 @@ static void act_save(void) {
     snprintf(status, sizeof status, write_file(path, b, (size_t)n) ? "Saved %s" : "Could not write %s", path);
     free(b);
 }
-static void act_export(void) {
-    size_t cap = 160 * GY_PIX_COUNT + sizeof RAYGUI_NOTICE + 4096, at = 0;
-    char *b = (char *)malloc(cap);
+/* a growing text buffer for the export: each piece is measured first, so nothing is ever written past the block
+   (a fixed size once overflowed it: an exported line is about 200 bytes, not the 160 it allowed) */
+typedef struct { char *p; size_t at, cap; int bad; } sbuf;
+static void sb_put(sbuf *sb, const char *fmt, ...) {
+    va_list ap;
+    int n;
+    if (sb->bad) return;
+    va_start(ap, fmt); n = vsnprintf(NULL, 0, fmt, ap); va_end(ap);
+    if (n < 0) { sb->bad = 1; return; }
+    if (sb->at + (size_t)n + 1 > sb->cap) {
+        size_t c = sb->cap ? sb->cap : 4096;
+        char *q;
+        while (sb->at + (size_t)n + 1 > c) c *= 2;
+        q = (char *)realloc(sb->p, c);
+        if (!q) { sb->bad = 1; return; }
+        sb->p = q; sb->cap = c;
+    }
+    va_start(ap, fmt); vsnprintf(sb->p + sb->at, sb->cap - sb->at, fmt, ap); va_end(ap);
+    sb->at += (size_t)n;
+}
+/* the export's whole text (the caller frees .p; .bad is set when memory ran out) */
+static sbuf export_text(void) {
+    sbuf sb = { 0, 0, 0, 0 };
     uint16_t r[16];
     int i, k, ray, chg, own, none;
     const char *s;
-    if (!b) { snprintf(status, sizeof status, "Out of memory"); return; }
     counts(&ray, &chg, &own, &none);
-    at += (size_t)snprintf(b + at, cap - at, "/* GUICy pixel icons, exported by gyicons: %d from raygui (%d of them changed), %d own.\n"
-                           "   Install them with gyicons_install() after including guicy.h. Each line names the icon's origin.\n", ray + chg, chg, own);
+    sb_put(&sb, "/* GUICy pixel icons, exported by gyicons: %d from raygui (%d of them changed), %d own.\n"
+                "   Install them with gyicons_install() after including guicy.h. Each line names the icon's origin.\n", ray + chg, chg, own);
     if (ray + chg) {                           /* raygui's pictures go with raygui's notice */
-        at += (size_t)snprintf(b + at, cap - at, "\n");
+        sb_put(&sb, "\n");
         for (s = RAYGUI_NOTICE; *s; ) {
             const char *e = strchr(s, '\n');
-            at += (size_t)snprintf(b + at, cap - at, "   %.*s\n", (int)(e - s), s);
+            sb_put(&sb, "   %.*s\n", (int)(e - s), s);
             s = e + 1;
         }
     }
-    at += (size_t)snprintf(b + at, cap - at, "*/\nstatic const struct { int id, src; uint16_t rows[16]; } gyicons_set[] = {\n");
+    sb_put(&sb, "*/\nstatic const struct { int id, src; uint16_t rows[16]; } gyicons_set[] = {\n");
     for (i = GY_PIX_FIRST; i < GY_PIX_END; i++) {
         int sr = gy_icon_get(i, r);
         if (!sr) continue;
-        at += (size_t)snprintf(b + at, cap - at, "    { GY_PIX_%s, GY_PIX_SRC_%s, {", gy_icon_name(i), sr == GY_PIX_SRC_RAYGUI ? "RAYGUI" : sr == GY_PIX_SRC_CHANGED ? "CHANGED" : "OWN");
-        for (k = 0; k < 16; k++) at += (size_t)snprintf(b + at, cap - at, "%s0x%04x", k ? ", " : " ", r[k]);
-        at += (size_t)snprintf(b + at, cap - at, " } },   /* %s */\n", src_name(sr));
+        sb_put(&sb, "    { GY_PIX_%s, GY_PIX_SRC_%s, {", gy_icon_name(i), sr == GY_PIX_SRC_RAYGUI ? "RAYGUI" : sr == GY_PIX_SRC_CHANGED ? "CHANGED" : "OWN");
+        for (k = 0; k < 16; k++) sb_put(&sb, "%s0x%04x", k ? ", " : " ", r[k]);
+        sb_put(&sb, " } },   /* %s */\n", src_name(sr));
     }
-    at += (size_t)snprintf(b + at, cap - at, "};\nstatic void gyicons_install(void) {\n    int i;\n"
-                           "    for (i = 0; i < (int)(sizeof gyicons_set / sizeof gyicons_set[0]); i++) gy_icon_set(gyicons_set[i].id, gyicons_set[i].rows, gyicons_set[i].src);\n}\n");
-    snprintf(status, sizeof status, at < cap && write_file(cpath, b, at) ? "Exported %s" : "Could not write %s", cpath);
-    free(b);
+    sb_put(&sb, "};\nstatic void gyicons_install(void) {\n    int i;\n"
+                "    for (i = 0; i < (int)(sizeof gyicons_set / sizeof gyicons_set[0]); i++) gy_icon_set(gyicons_set[i].id, gyicons_set[i].rows, gyicons_set[i].src);\n}\n");
+    return sb;
+}
+static void act_export(void) {
+    sbuf sb = export_text();
+    if (sb.bad) snprintf(status, sizeof status, "Out of memory");
+    else snprintf(status, sizeof status, write_file(cpath, sb.p, sb.at) ? "Exported %s" : "Could not write %s", cpath);
+    free(sb.p);
 }
 static void go(int dir) {                      /* the previous / next icon in the list */
     int i;
@@ -269,9 +307,10 @@ static void grid(void) {
             if (d.pressed & 1) paint_val = !(r[cy] & bit);
             if (!(d.held & 1)) paint_val = -1;
             want = (d.held & 1) && paint_val >= 0 ? (uint16_t)(paint_val ? bit : 0) : (d.held & 2) ? 0 : (uint16_t)(r[cy] & bit);
-            if ((d.held & 3) && (uint16_t)(r[cy] & bit) != want) { r[cy] = (uint16_t)((r[cy] & ~bit) | want); change(cur, r, 0); }
+            if ((d.held & 3) && (uint16_t)(r[cy] & bit) != want) { r[cy] = (uint16_t)((r[cy] & ~bit) | want); change(cur, r, 0); in_stroke = 1; }
         }
     }
+    if (!(d.held & 3)) in_stroke = 0;           /* the stroke ends with the press */
     if (!(d.held & 1)) paint_val = -1;
     gy_canvas_box(g, t->field, t->border, 0, 1);
     for (y = 0; y < 16; y++)
@@ -424,6 +463,17 @@ static int write_png(const char *p, const uint32_t *px, int w, int h) {
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 3 && argc <= 4 && !strcmp(argv[1], "--export")) {   /* the C table without a window, for builds */
+        sbuf sb;
+        int ok;
+        setup(1, argv);
+        if (argc == 4 && gy_icons_load(argv[2]) < 0) { fprintf(stderr, "gyicons: %s: %s\n", argv[2], gy_last_error()); return 1; }
+        sb = export_text();
+        ok = !sb.bad && write_file(argv[argc - 1], sb.p, sb.at);
+        free(sb.p);
+        if (!ok) { fprintf(stderr, "gyicons: could not write %s\n", argv[argc - 1]); return 1; }
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {   /* the main page without a window */
         int w = argc >= 5 ? atoi(argv[3]) : 1000, h = argc >= 5 ? atoi(argv[4]) : 700, i, ok;
         if (w < 200 || h < 200 || w > 8000 || h > 8000) { fprintf(stderr, "gyicons: W and H must be 200..8000\n"); return 1; }
