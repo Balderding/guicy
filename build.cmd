@@ -18,6 +18,9 @@ rem                      S0's commit): clang (no object timestamp) and MinGW gcc
 rem   build.cmd gylayout the layout designer build\gylayout.exe, then its gate (tools\gylayout_check.py): for every
 rem                      sample layout the generated C builds at these flags and its picture equals the designer's
 rem                      canvas, the reader refuses bad files, and the designer's own page is drawn off screen
+rem   build.cmd gystyler the style editor build\gystyler.exe, then its --selftest (each ready style round-trips byte for
+rem                      byte, undo all the way, set / unset, no contrast miss in light, high contrast, amber, paper) and
+rem                      its main page drawn off screen
 rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
 rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
 rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
@@ -41,6 +44,7 @@ if /i "%1"=="gcc" goto gcc
 if /i "%1"=="nocrt" goto nocrt
 if /i "%1"=="t3cmp" goto t3cmp
 if /i "%1"=="gylayout" goto gylayout
+if /i "%1"=="gystyler" goto gystyler
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -57,10 +61,13 @@ python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 || exit /b 1
 build\gyicons.exe --shot work\tmp\gyicons_smoke.png 1000 760 || exit /b 1
+rem the style editor (README "gystyler") and its hidden smoke test, the main page drawn off screen into a PNG
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
+build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 rem the demo with GUICY_TILING_FULL on the command line (T2's Auto layouts page; demo.c sets it itself too)
-clang %CLANG_FLAGS% %W% %D% -DGUICY_TILING_FULL -static -mwindows -o build\demo_full.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -DGUICY_TILING_FULL -static -mwindows -o build\demo_full.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gybench.exe bench\gybench.c -lgdi32 -luser32 || exit /b 1
 rem W1: the table's figures for BENCH.md
 clang %CLANG_FLAGS% %W% -static -o build\w1bench.exe bench\w1bench.c -lgdi32 -luser32 || exit /b 1
@@ -77,7 +84,7 @@ clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_TILING_FULL -c -o build\guicy_gpu_full.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_NO_GPU -c -o build\guicy_nogpu.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_GPU -static -o build\gytest_gpu.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
-clang %CLANG_FLAGS% %W% %D% -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -I. -DGUICY_GPU -static -mwindows -o build\demo_gpu.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\gyrace.exe bench\gyrace.c -lgdi32 -luser32 || exit /b 1
 rem the layout designer (README "gylayout"); build.cmd gylayout also runs its gate
 clang %CLANG_FLAGS% %W% -static -mwindows -o build\gylayout.exe tools\gylayout\gylayout.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
@@ -85,6 +92,7 @@ python -I tools\g1check.py || exit /b 1
 echo built (pixel icons) build\guicy_rgi.o build\gytest_rgi.exe build\gyicons.exe, and work\tmp\gyicons_smoke.png
 echo built build\gytest.exe build\gytest_full.exe build\probe_dwrite.exe build\benchscene.exe build\demo.exe build\demo_full.exe build\gybench.exe build\w1bench.exe build\gystress.exe build\gystress_out.exe build\gyspike.exe build\guicy.o build\guicy_full.o
 echo built build\gylayout.exe
+echo built build\gystyler.exe and work\tmp\gystyler_smoke.png
 echo built (G1) build\gyshader.exe build\guicy_gpu.o build\guicy_gpu_full.o build\guicy_nogpu.o build\gytest_gpu.exe build\demo_gpu.exe build\gyrace.exe
 exit /b 0
 
@@ -131,6 +139,16 @@ exit /b 0
 clang %CLANG_FLAGS% %W% -static -mwindows -o build\gylayout.exe tools\gylayout\gylayout.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
 python -I tools\gylayout_check.py || exit /b 1
 echo the gylayout gate passed
+exit /b 0
+
+:gystyler
+rem a -mwindows exe has no console: the self test's lines go to a file, shown after (the exit code is the gate)
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 || exit /b 1
+build\gystyler.exe --selftest > work\tmp\gystyler_selftest.txt
+if errorlevel 1 (type work\tmp\gystyler_selftest.txt & echo the gystyler selftest failed & exit /b 1)
+type work\tmp\gystyler_selftest.txt
+build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
+echo the gystyler gate passed
 exit /b 0
 
 :nocrt

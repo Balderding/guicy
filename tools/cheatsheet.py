@@ -29,7 +29,7 @@ BOX = [
     ('Images and the canvas', ['images and the canvas']),
     ('Pixel icons', ['pixel icons']),
     ('Scale', ['scale']),
-    ('Fonts, theme, stats, errors', ['fonts, theme']),
+    ('Fonts, theme, styles, stats, errors', ['fonts, theme', 'styles']),   # styles: its header sits before stats, X-ray, errors
 ]
 
 

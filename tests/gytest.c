@@ -234,6 +234,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "w2_tests.inc"
 #include "speed_tests.inc"
 #include "s1_tests.inc"
+#include "s1b_tests.inc"
 #include "s1c_tests.inc"
 #include "a5_tests.inc"
 
@@ -304,6 +305,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "d1_zoom", t_d1_zoom, 0 },
     { "d1_monitors", t_d1_monitors, 0 },
     { "d1_contrast", t_d1_contrast, 0 },
+    { "d1_hc_text", t_d1_hc_text, 1 },
+    { "w3_slider_grid", t_w3_slider_grid, 1 },
     { "d1_settingchange", t_d1_settingchange, 1 },
     { "d1_sheet_100", t_d1_sheet_100, 0 },
     { "d1_sheet_125", t_d1_sheet_125, 0 },
@@ -796,6 +799,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "speed_settle_audit", t_speed_settle_audit, 1 },
     { "speed_hover_app", t_speed_hover_app, 1 },
     { "speed_carry_fields", t_speed_carry_fields, 1 },
+    { "speed_xray", t_speed_xray, 1 },                  /* X-ray: off by default; the wash fades without frames, then idle */
 #ifndef GUICY_NO_STYLES                        /* S1a (plans/s1-styles-tools.md 1.5): styles, the .gys file, font 0 */
     { "s1_round_trip", t_s1_round_trip, 1 },
     { "s1_parse", t_s1_parse, 1 },
@@ -805,6 +809,27 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1_reset_split", t_s1_reset_split, 1 },
     { "s1_font_face", t_s1_font_face, 1 },
     { "s1_zero_sizes", t_s1_zero_sizes, 1 },
+    { "s1_w081", t_s1_w081, 1 },
+    /* S1b (1.4, 1.5.2): the ready styles, the contrast gate, each style's goldens */
+    { "s1b_ready", t_s1b_ready, 1 },
+    { "s1b_colours", t_s1b_colours, 1 },
+    { "s1b_contrast_gate", t_s1b_contrast_gate, 1 },
+    { "s1b_texts_drawn", t_s1b_texts_drawn, 1 },
+    { "s1b_dark_widgets", t_s1b_dark_widgets, 0 },
+    { "s1b_dark_sheet", t_s1b_dark_sheet, 0 },
+    { "s1b_dark_tiles", t_s1b_dark_tiles, 0 },
+    { "s1b_light_widgets", t_s1b_light_widgets, 0 },
+    { "s1b_light_sheet", t_s1b_light_sheet, 0 },
+    { "s1b_light_tiles", t_s1b_light_tiles, 0 },
+    { "s1b_contrast_widgets", t_s1b_contrast_widgets, 0 },
+    { "s1b_contrast_sheet", t_s1b_contrast_sheet, 0 },
+    { "s1b_contrast_tiles", t_s1b_contrast_tiles, 0 },
+    { "s1b_amber_widgets", t_s1b_amber_widgets, 0 },
+    { "s1b_amber_sheet", t_s1b_amber_sheet, 0 },
+    { "s1b_amber_tiles", t_s1b_amber_tiles, 0 },
+    { "s1b_paper_widgets", t_s1b_paper_widgets, 0 },
+    { "s1b_paper_sheet", t_s1b_paper_sheet, 0 },
+    { "s1b_paper_tiles", t_s1b_paper_tiles, 0 },
 #else
     { "s1_off", t_s1_off, 1 },
 #endif
@@ -816,6 +841,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1c_pix_empty", t_s1c_pix_empty, 1 },
     { "s1c_raygui", t_s1c_raygui, 1 },
     { "s1c_gyi", t_s1c_gyi, 1 },
+    { "s1c_w081", t_s1c_w081, 1 },
     { "a5_scroll_100", t_a5_scroll_100, 1 },
     { "a5_scroll_150", t_a5_scroll_150, 1 },
     { "a5_item", t_a5_item, 1 },
@@ -1106,6 +1132,10 @@ int main(int argc, char **argv) {
         }
         if (no_more && (!strcmp(TESTS[i].name, "w1_more") || !strcmp(TESTS[i].name, "w1_table_more") || !strcmp(TESTS[i].name, "t5_closed_more"))) {   /* W1: they open the column list; T5: the closed strip's list */
             printf("SKIP %s: opens a list behind a » (--no-more opens no list)\n", TESTS[i].name); skipped++; continue;
+        }
+        if (old_theme && !strncmp(TESTS[i].name, "s1b_", 4) && (strstr(TESTS[i].name, "_widgets") || strstr(TESTS[i].name, "_sheet") || strstr(TESTS[i].name, "_tiles"))) {
+            /* S1b: a ready style sets colours and the font, not the old theme's sizes; Dark is the theme itself */
+            printf("SKIP %s: a ready style's picture is pinned on the new theme only\n", TESTS[i].name); skipped++; continue;
         }
         g_log[0] = 0;
         g_fz_name = NULL;

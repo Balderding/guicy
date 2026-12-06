@@ -447,6 +447,13 @@ impl Gui {
     pub fn speed_get(&self) -> i32 {
         unsafe { sys::gy_speed_get() }
     }
+    /// X-ray: the redrawn tiles and the frame-time HUD (`GY_XRAY_*`; 0: off; CPU builds only)
+    pub fn debug_xray(&mut self, flags: i32) {
+        unsafe { sys::gy_debug_xray(flags) }
+    }
+    pub fn debug_xray_get(&self) -> i32 {
+        unsafe { sys::gy_debug_xray_get() }
+    }
     /// month and day names for every date picker from now on (12 and 7, from Monday); `None`: English.
     /// The `Gui` keeps the strings while GUICy uses them.
     pub fn pick_names(&mut self, names: Option<(&[&str; 12], &[&str; 7])>) {

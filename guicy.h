@@ -17,6 +17,7 @@
                        implementation as C, without fast-math (README "GPU renderer")
        GUICY_NO_GPU    drops GUICY_GPU even where it is defined
        GUICY_NO_STYLES no style overrides and no .gys file (gy_style_*): every widget draws from the theme
+       GUICY_NO_XRAY   no X-ray overlay (gy_debug_xray then does nothing)
 
    Pixels are premultiplied BGRA8 in a uint32_t: 0xAARRGGBB, so the bytes in memory are B, G, R, A.
    Colours are in sRGB space; blending is not linear (it matches what GDI shows).
@@ -29,15 +30,16 @@
            gy_check("Pixel look", &pixel);
        }
 
-   Status (0.7.0, 2026-12-03): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
+   Status (0.8.1, 2026-12-06): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
    regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks, drop
    zones, layout types, floating / scratchpad / auto-hide tiles, slots, regions and the closed strip,
    containers and the » tab list, docks, items rows and N-way splits, every button, slider and edit
    box, tables and lists, pickers, menus and the menu bar, inner windows and modal dialogs, the drag
    area, scaling with DPI, resolution, zoom and font size, fallback glyphs for any script, the IME and
    keyboard focus. With GUICY_TILING_FULL: the user's own locks, layout undo, automatic layouts and
-   workspaces. CPU renderer (scalar, SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU);
-   see BENCH.md.
+   workspaces. Styles: per-control overrides on the theme, the .gys style file, the font face. Pixel
+   icons (GY_PIX_*, the .gyi file; raygui's icons only with GUICY_RAYGUI_ICONS). CPU renderer (scalar,
+   SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU); see BENCH.md.
 */
 #ifdef GUICY_NO_GPU                            /* the drop wins over GUICY_GPU (plans/g1.md) */
 #undef GUICY_GPU
@@ -52,7 +54,7 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.7.0"
+#define GUICY_VERSION "0.8.1"
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
@@ -1100,7 +1102,8 @@ void gy_canvas_icon(int pix, float x, float y, int mult, gy_color c);   /* the p
                                                  (DIPs), mult device pixels a bit (0: the scale's multiple) */
 int  gy_icons_load(const char *path);         /* a .gyi file (UTF-8 path): the number of icons it set, or -1 on any
                                                  error (then nothing changed; gy_last_error says the line) */
-int  gy_icons_load_mem(const char *text, int len);   /* the same from text in memory (len < 0: up to the zero) */
+int  gy_icons_load_mem(const char *text, int len);   /* the same from text in memory (len < 0: up to the zero, which
+                                                 must come in the first 16 MB) */
 int  gy_icons_save(char *buf, int cap);       /* every icon with a picture as .gyi text, ended by a zero; returns
                                                  its length. When that is cap or more, the text was cut: call again
                                                  with more room (buf NULL, cap 0: only the length) */
@@ -1141,7 +1144,9 @@ const gy_theme *gy_theme_get(void);
 void gy_theme_set(const gy_theme *t);
 void gy_theme_default(void);                  /* the theme back to the built-in one; style overrides are left alone */
 int  gy_font_face(const char *face);          /* font 0's face (UTF-8, 31 bytes at most; NULL or "": Segoe UI). 1 when
-                                                 it is installed; else Segoe UI is used, gy_last_error says so, and 0 */
+                                                 it is installed; else Segoe UI is used, gy_last_error says so, and 0.
+                                                 A face with , or # is refused (0, nothing changed): a .gys could not
+                                                 hold it */
 
 /* --- styles: per-control overrides on top of the theme ----------------------------------------- */
 /* A style is the theme plus overrides: one value per control kind and prop. A prop that is not set
@@ -1212,8 +1217,22 @@ int  gy_style_load_mem(const char *text, int len);   /* len < 0: up to the NUL *
 int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the font if not the default, the theme's
                                                  fields that differ from the built-in theme, and the set overrides, in
                                                  a fixed order: the same style always gives the same bytes. 1: written.
+                                                 It writes <path>.tmp, then puts it in path's place: on a failure the
+                                                 old file stays as it was.
                                                  A theme set by hand with a colour that is not validly premultiplied, or
                                                  sizes outside the file's ranges (font over 72), comes back clamped */
+int  gy_style_save_mem(char *buf, int cap);   /* the same text into buf, NUL-ended: its length, or -1 when it does not
+                                                 fit (cap bytes, the NUL included) */
+/* The ready styles, built in as .gys text (each loads with gy_style_load_mem, so it replaces the theme,
+   the overrides and the font). Dark is the built-in theme with no overrides: the look with no style.
+   Light; high contrast (black and white, a gold focus ring, 2-DIP edges, text at 7:1 or better); amber
+   terminal (amber on brown-black, square corners, Cascadia Mono, else Consolas, else Segoe UI); paper
+   (ink navy on warm off-white, a navy accent, 1-DIP edges). In every one, text is at 4.5:1 or better on
+   its ground, and every button's edge or fill at 3:1 or better against what is behind it. */
+enum { GY_STYLE_DARK, GY_STYLE_LIGHT, GY_STYLE_CONTRAST, GY_STYLE_AMBER, GY_STYLE_PAPER, GY_STYLE_COUNT };
+int  gy_style_ready(int which);               /* 1 when it was loaded (a face that is not installed falls back, as above) */
+const char *gy_style_ready_name(int which);   /* "Dark", "Light", "High contrast", "Amber terminal", "Paper" ("" out of range) */
+const char *gy_style_ready_text(int which);   /* its .gys text ("" out of range) */
 enum { GY_ISA_SCALAR, GY_ISA_SSE2, GY_ISA_AVX2 };
 int  gy_isa_set(int isa);                     /* returns the one in use (lower if the CPU can't) */
 const char *gy_isa_name(void);
@@ -1236,6 +1255,19 @@ typedef struct gy_stats {
     int gpu_lost;                             /* since start: device losses survived */
 } gy_stats;
 gy_stats gy_get_stats(void);
+/* X-ray: the tile renderer made visible (a debugging aid; off by default, switch it at any time, also inside a
+   frame). GY_XRAY_TILES: every 64 x 64 tile a frame drew again gets a gold wash that fades out over about half a
+   second. GY_XRAY_HUD: a small panel in the bottom-right corner: the last 120 frames' time (gold) and redrawn
+   tiles (green), the last frame's numbers, and "CPU: asleep" once no frame has run for half a second. The overlay
+   goes on the picture after the renderer and comes off before the next frame draws, so it never makes a tile
+   dirty, the stats count what they always counted, and the fade runs on a window timer (WM_TIMER; an app with
+   its own window passes it to gy_event as every message) without running the app's frames; once everything
+   has faded no timer is left and the app sleeps again. gy_pixels and gy_shot show the overlay while it is on.
+   Off, no pixel and no timing changes. Built only into CPU-only builds: with GUICY_GPU it stays off (and
+   gy_last_error says so); with GUICY_NO_XRAY it is left out */
+enum { GY_XRAY_TILES = 1, GY_XRAY_HUD = 2, GY_XRAY_ALL = 3 };
+void gy_debug_xray(int flags);                /* 0: off; GY_XRAY_ALL: the wash and the HUD; 1 alone: the wash */
+int  gy_debug_xray_get(void);                 /* the GY_XRAY_* flags on now (0 when it is not built in) */
 const char *gy_last_error(void);              /* "" when there is none */
 
 #ifdef __cplusplus
@@ -2185,6 +2217,12 @@ typedef struct gy__pk {
 enum { GY__PK_COLOR = 1, GY__PK_DATE, GY__PK_FIND, GY__PK_FONT };
 #define GY__PFONT GY__MAX_FONTS                /* the font picker's preview slot: fonts[16], never counted by nfonts */
 
+/* X-ray (gy_debug_xray): built into CPU-only builds; GUICY_NO_XRAY leaves it out */
+#if !defined(GUICY_NO_XRAY) && !defined(GUICY_GPU)
+#define GY__XRAY 1
+#endif
+#define GY__XR_N 120                           /* frames the X-ray HUD remembers */
+
 /* --- the context: one, implicit ---------------------------------------------------------------- */
 typedef struct gy__ctx {
     int ready;
@@ -2535,6 +2573,26 @@ typedef struct gy__ctx {
     void (*k_fill)(uint32_t *d, int n, uint32_t s);
     void (*k_row)(uint32_t *d, const uint32_t *s, int n);
     void (*k_glyph)(uint32_t *d, const unsigned char *cov, int n, uint32_t col);
+#ifdef GY__XRAY
+    struct {                                   /* X-ray (gy_debug_xray; the functions after gy__present) */
+        int on;                                /* GY_XRAY_* flags; 0: off, and nothing below is touched */
+        unsigned *born;                        /* per tile: when the renderer last drew it (GY__MAX_TILES; HeapAlloc) */
+        unsigned char *lit;                    /* per tile: its wash is still fading */
+        unsigned char *shown;                  /* per tile: the overlay is in px; the renderer's own pixels are in clean */
+        unsigned char *show;                   /* per tile: hand it to the window at the next X-ray present */
+        int nshown;                            /* tiles with shown set; 0: px is exactly the renderer's frame */
+        uint32_t *clean;                       /* w * h: the renderer's pixels under the overlay (HeapAlloc) */
+        size_t cap;                            /* clean's size in pixels */
+        uint32_t *px;                          /* the frame and size the overlay went on (another: nothing to put back) */
+        int w, h;
+        int timer;                             /* a fade step is scheduled (a WM_TIMER on a window) */
+        unsigned last;                         /* gy__c.now of the last frame that ran */
+        int64_t t0;                            /* QueryPerformanceCounter at gy_begin (0: not taken) */
+        float ms[GY__XR_N];                    /* the HUD's ring: each frame's time, gy_begin to its present */
+        unsigned short dirty[GY__XR_N];        /* and its redrawn tiles */
+        int head, n;
+    } xr;
+#endif
 #ifdef GUICY_GPU
     gy__g1_t g1;                               /* the GPU renderer (last, so a context swap carries it) */
 #endif
@@ -2701,6 +2759,10 @@ static const unsigned short gy__srgb_lin[256] = {
 };
 GY__SMALL static unsigned gy__lum16(gy_color c) {   /* relative luminance, 0..65535 */
     return (13933u * gy__srgb_lin[c >> 16 & 255] + 46871u * gy__srgb_lin[c >> 8 & 255] + 4732u * gy__srgb_lin[c & 255] + 32768u) >> 16;   /* 0.2126, 0.7152, 0.0722 in 1/65536 */
+}
+static unsigned gy__ratio1000(unsigned x, unsigned y) {   /* the contrast of two luminances (gy__lum16), times 1000 */
+    unsigned hi = x > y ? x : y, lo = x > y ? y : x;
+    return (unsigned)(((unsigned long long)hi + 3277u) * 1000u / ((unsigned long long)lo + 3277u));
 }
 GY__SMALL GY__FN int gy__contrast_ge3(gy_color a, gy_color b) {   /* (L1 + 0.05) / (L2 + 0.05) >= 3 */
     unsigned x = gy__lum16(a), y = gy__lum16(b), hi = x > y ? x : y, lo = x > y ? y : x;
@@ -3428,6 +3490,11 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
         t->text_off = gy__sys(COLOR_GRAYTEXT);
         t->button_hot = t->button_down = t->accent = t->accent_hot = t->select = t->divider_hot = gy__sys(COLOR_HIGHLIGHT);
         t->accent_text = gy__sys(COLOR_HIGHLIGHTTEXT);
+        {   /* 0.8.1: text on the highlight is Windows' HIGHLIGHTTEXT while it has 4.5:1 there; under that, the
+               better of it and WINDOWTEXT (white on #0078d7 is 4.499:1, black 4.67:1) */
+            unsigned L = gy__lum16(t->accent), ra = gy__ratio1000(gy__lum16(t->accent_text), L), rb = gy__ratio1000(gy__lum16(t->text), L);
+            if (ra < 4500u && rb > ra) t->accent_text = t->text;
+        }
         t->tip = gy__sys(COLOR_INFOBK);
         t->shadow = 0;
     } else {
@@ -3498,13 +3565,75 @@ GY__SMALL static int gy__font0_face(const char *face) {
     return 1;
 }
 GY__SMALL int gy_font_face(const char *face) {
-    int ok;
+    int ok, i;
     if (!gy__init()) return 0;
+    for (i = 0; face && face[i]; i++)          /* a , or # would not come back from a saved .gys: refused, nothing changed */
+        if (face[i] == ',' || face[i] == '#') {
+            gy__set_error("gy_font_face: a face with , or # is refused, nothing changed", face);
+            return 0;
+        }
     ok = gy__font0_face(face);
     if (!ok) gy__set_error("gy_font_face: not installed (31 bytes at most), Segoe UI is used", face);
     gy__c.scale = -1;
     gy__scale_apply();
     return ok;
+}
+
+/* --- the ready styles (gy_style_ready): .gys text as gystyler saves it (tools/gystyler) ---------- */
+static const char gy__style_dark[] = "gys 1\nname = Dark\n";
+static const char gy__style_light[] =
+    "gys 1\nname = Light\n"
+    "theme.bg = #E6E8EC\ntheme.panel = #F7F8FA\ntheme.card = #E2E6EC\ntheme.border = #737B89\ntheme.text = #161A22\n"
+    "theme.text_dim = #4A5060\ntheme.text_off = #9A9EA8\ntheme.heading = #7A5600\ntheme.button = #E4E8EE\n"
+    "theme.button_hot = #D0D6E0\ntheme.button_down = #BCC4D0\ntheme.accent = #1E6E32\ntheme.accent_hot = #24803C\n"
+    "theme.accent_text = #FFFFFF\ntheme.field = #FFFFFF\ntheme.field_hot = #F9FAFC\ntheme.select = #C4D4F0\n"
+    "theme.good = #1A6E2E\ntheme.warn = #7A5600\ntheme.bad = #5A3CAA\ntheme.divider = #C8CDD6\ntheme.divider_hot = #1E6E32\n"
+    "theme.tip = #FFFFFF\ntheme.shadow = #00000033\n"
+    "tabs.text.normal = #4A5060\ntabs.text.hot = #161A22\n";
+static const char gy__style_contrast[] =
+    "gys 1\nname = High contrast\n"
+    "theme.bg = #000000\ntheme.panel = #000000\ntheme.card = #1A1A1A\ntheme.border = #FFFFFF\ntheme.text = #FFFFFF\n"
+    "theme.text_dim = #E0E0E0\ntheme.text_off = #9A9A9A\ntheme.heading = #FFD200\ntheme.button = #000000\n"
+    "theme.button_hot = #2A2A2A\ntheme.button_down = #444444\ntheme.accent = #FFD200\ntheme.accent_hot = #FFE45C\n"
+    "theme.accent_text = #000000\ntheme.field = #000000\ntheme.field_hot = #141414\ntheme.select = #1A3A8A\n"
+    "theme.good = #5CE07A\ntheme.warn = #FFD200\ntheme.bad = #C8B4FF\ntheme.divider = #B0B0B0\ntheme.divider_hot = #FFD200\n"
+    "theme.tip = #000000\ntheme.shadow = #00000000\n"
+    "button.border.focus = #FFD200\nbutton.border_w = 2\naccent.border.focus = #FFD200\naccent.border_w = 2\n"
+    "toggle.border.focus = #FFD200\ntoggle.border_w = 2\ncheck.border.focus = #FFD200\ncheck.border_w = 2\n"
+    "slider.border_w = 2\ncombo.border.focus = #FFD200\ncombo.border_w = 2\nfield.border.focus = #FFD200\nfield.border_w = 2\n"
+    "list.border_w = 2\ntabs.text.normal = #E0E0E0\ntabs.text.hot = #FFFFFF\nmenu.border_w = 2\ntip.border_w = 2\n"
+    "tile.border_w = 2\nstatus.border_w = 2\n";
+static const char gy__style_amber[] =
+    "gys 1\nname = Amber terminal\nfont = Cascadia Mono, 15\n"
+    "theme.bg = #120D04\ntheme.panel = #1A1308\ntheme.card = #2A1F0C\ntheme.border = #B07A1E\ntheme.text = #FFB000\n"
+    "theme.text_dim = #D89A2A\ntheme.text_off = #7A5A22\ntheme.heading = #FFD27A\ntheme.button = #2E220E\n"
+    "theme.button_hot = #463410\ntheme.button_down = #221A0A\ntheme.accent = #FFB000\ntheme.accent_hot = #FFC640\n"
+    "theme.accent_text = #140E04\ntheme.field = #0E0A03\ntheme.field_hot = #1C1508\ntheme.select = #5A3E0C\n"
+    "theme.good = #9ED84A\ntheme.warn = #FFD27A\ntheme.bad = #C8A0FF\ntheme.divider = #4A3714\ntheme.divider_hot = #FFB000\n"
+    "theme.tip = #2A1F0C\ntheme.radius = 0.0000\n"
+    "toggle.radius = 0.000\ncheck.radius = 0.000\nslider.radius = 0.000\nprogress.radius = 0.000\n"
+    "tabs.text.normal = #D89A2A\ntabs.text.hot = #FFB000\ntabs.radius = 0.000\nscroll.radius = 0.000\n";
+static const char gy__style_paper[] =
+    "gys 1\nname = Paper\n"
+    "theme.bg = #EFE8D8\ntheme.panel = #FAF6EC\ntheme.card = #EAE2CF\ntheme.border = #6E685C\ntheme.text = #142048\n"
+    "theme.text_dim = #464E6E\ntheme.text_off = #A49C8C\ntheme.heading = #1C2E6E\ntheme.button = #F1EBDC\n"
+    "theme.button_hot = #E4DAC2\ntheme.button_down = #D6CAAE\ntheme.accent = #1E3478\ntheme.accent_hot = #2C4696\n"
+    "theme.accent_text = #FAF6EC\ntheme.field = #FFFDF7\ntheme.field_hot = #FDF9EF\ntheme.select = #C9D3EE\n"
+    "theme.good = #2A6A34\ntheme.warn = #7A5600\ntheme.bad = #5A3CA0\ntheme.divider = #D8CFBA\ntheme.divider_hot = #1E3478\n"
+    "theme.tip = #FFFDF7\ntheme.shadow = #00000026\n"
+    "button.border_w = 1\naccent.border_w = 1\ntoggle.border_w = 1\ncheck.border_w = 1\ncombo.border_w = 1\nfield.border_w = 1\n"
+    "list.border_w = 1\ntabs.text.normal = #464E6E\ntabs.text.hot = #142048\ntip.border_w = 1\ntile.border_w = 1\n";
+static const char *const gy__ready_text[GY_STYLE_COUNT] = { gy__style_dark, gy__style_light, gy__style_contrast, gy__style_amber, gy__style_paper };
+static const char *const gy__ready_name[GY_STYLE_COUNT] = { "Dark", "Light", "High contrast", "Amber terminal", "Paper" };
+#ifndef GUICY_NO_STYLES
+static const char *const gy__ready_face2[GY_STYLE_COUNT] = { NULL, NULL, NULL, "Consolas", NULL };   /* when the file's face is not installed */
+#endif
+const char *gy_style_ready_name(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_name[which] : ""; }
+const char *gy_style_ready_text(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_text[which] : ""; }
+/* a UTF-8 path as the wide one CreateFileW takes (GY__WPATH WCHARs with the 0); 0 when none or too long */
+#define GY__WPATH 1024
+static int gy__path_w(const char *path, WCHAR *w) {
+    return path && MultiByteToWideChar(CP_UTF8, 0, path, -1, w, GY__WPATH) > 0;
 }
 
 #ifndef GUICY_NO_STYLES
@@ -3579,6 +3708,7 @@ typedef struct gy__gys {                       /* a file parsed, not yet in use 
     char why[96];                              /* a hard error */
 } gy__gys;
 static int gy__gys_space(char c) { return c == ' ' || c == '\t'; }
+static int gy__gys_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 static int gy__gys_is(const char *a, int n, const char *b) {   /* the n bytes at a are the word b */
     int i;
     for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
@@ -3689,10 +3819,16 @@ GY__SMALL static int gy__gys_parse(gy__gys *g, const char *t, int len) {
         for (a = 0; a < n && gy__gys_space(ln[a]); a++) {}
         if (a == n || ln[a] == '#') continue;  /* empty, or a comment */
         for (eq = a; eq < n && ln[eq] != '='; eq++) {}
-        /* a comment: a # after a space, unless it starts the value (a colour) */
-        {   int vs = eq + 1;
+        /* a comment: a # after a space, unless it starts the value and a colour follows it (#RGB, #RRGGBB, #RRGGBBAA).
+           A # that starts the value with no colour after it is a comment too: the value is empty */
+        {   int vs = eq + 1, h = 0;
             while (vs < n && gy__gys_space(ln[vs])) vs++;
-            for (cut = a + 1; cut < n; cut++) if (ln[cut] == '#' && gy__gys_space(ln[cut - 1]) && cut != vs) break;
+            if (vs < n && ln[vs] == '#') {
+                while (vs + 1 + h < n && gy__gys_hex(ln[vs + 1 + h])) h++;
+                if ((h != 3 && h != 6 && h != 8) || (vs + 1 + h < n && !gy__gys_space(ln[vs + 1 + h]))) vs = -1;
+            }
+            for (cut = a + 1; cut < n; cut++)
+                if (ln[cut] == '#' && (gy__gys_space(ln[cut - 1]) || cut == eq + 1) && cut != vs) break;
         }
         n = cut; ln[n] = 0;
         if (eq > n) eq = n;
@@ -3745,11 +3881,10 @@ GY__SMALL int gy_style_load_mem(const char *text, int len) {
     HeapFree(GetProcessHeap(), 0, g);
     return ok;
 }
-GY__SMALL static HANDLE gy__file_open(const char *path, int write) {
-    WCHAR w[1024];
-    if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024)) return INVALID_HANDLE_VALUE;
-    return CreateFileW(w, write ? GENERIC_WRITE : GENERIC_READ, write ? 0 : FILE_SHARE_READ, NULL,
-                       write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+GY__SMALL static HANDLE gy__file_open(const char *path) {
+    WCHAR w[GY__WPATH];
+    if (!gy__path_w(path, w)) return INVALID_HANDLE_VALUE;
+    return CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 GY__SMALL int gy_style_load(const char *path) {
     HANDLE f;
@@ -3758,7 +3893,7 @@ GY__SMALL int gy_style_load(const char *path) {
     DWORD got = 0;
     int ok;
     if (!gy__init()) return 0;
-    f = gy__file_open(path, 0);
+    f = gy__file_open(path);
     if (f == INVALID_HANDLE_VALUE) { gy__set_error("gy_style_load could not open the file", path); return 0; }
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart > 65536) { CloseHandle(f); gy__set_error("gy_style_load: nothing changed", "the file is longer than 64 KB"); return 0; }
     buf = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)sz.QuadPart + 1);
@@ -3830,24 +3965,61 @@ GY__SMALL static int gy__gys_text(char *o, int cap) {
     o[n] = 0;
     return n;
 }
+/* the text goes to <path>.tmp first, which then takes the path's place: a failed write leaves the old file whole */
 GY__SMALL int gy_style_save(const char *path) {
     char *buf;
+    WCHAR *w, *tmp;                            /* in the heap block after the text (two 1 KB paths would need a stack probe) */
     HANDLE f;
     DWORD wrote = 0;
-    int n, ok;
+    int n, ok, wl;
     if (!gy__init()) return 0;
-    buf = (char *)HeapAlloc(GetProcessHeap(), 0, 65536);
+    buf = (char *)HeapAlloc(GetProcessHeap(), 0, 65536 + 2 * (GY__WPATH + 8) * sizeof(WCHAR));
     if (!buf) { gy__set_error("gy_style_save", "out of memory"); return 0; }
+    w = (WCHAR *)(buf + 65536); tmp = w + GY__WPATH + 8;
     n = gy__gys_text(buf, 65536);
-    f = n < 0 ? INVALID_HANDLE_VALUE : gy__file_open(path, 1);
+    if (n < 0) {
+        HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save: nothing written", "the style is longer than 64 KB"); return 0;
+    }
+    if (!gy__path_w(path, w)) { HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save: a bad path", path); return 0; }
+    wl = lstrlenW(w);                          /* at most GY__WPATH - 1: tmp has room for ".tmp" */
+    lstrcpyW(tmp, w); lstrcpyW(tmp + wl, L".tmp");
+    f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) { HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save could not create the file", path); return 0; }
     ok = WriteFile(f, buf, (DWORD)n, &wrote, NULL) && wrote == (DWORD)n;
-    CloseHandle(f);
+    ok = CloseHandle(f) && ok;
+    if (ok && !MoveFileExW(tmp, w, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp);                      /* the .tmp this call made; the old file stays as it was */
+        gy__set_error("gy_style_save could not replace the file", path);
+        HeapFree(GetProcessHeap(), 0, buf);
+        return 0;
+    }
+    if (!ok) { DeleteFileW(tmp); gy__set_error("gy_style_save could not write the file", path); }
     HeapFree(GetProcessHeap(), 0, buf);
-    if (!ok) gy__set_error("gy_style_save could not write the file", path);
     return ok;
 }
+GY__SMALL int gy_style_save_mem(char *buf, int cap) {
+    int n;
+    if (!buf || cap <= 0) { gy__set_error("gy_style_save_mem", "no room"); return -1; }
+    buf[0] = 0;
+    if (!gy__init()) return -1;
+    n = gy__gys_text(buf, cap);
+    if (n < 0) { buf[0] = 0; gy__set_error("gy_style_save_mem", "the text does not fit"); }
+    return n;
+}
+GY__SMALL int gy_style_ready(int which) {
+    if (which < 0 || which >= GY_STYLE_COUNT) { gy__set_error("gy_style_ready", "no such style"); return 0; }
+    if (!gy_style_load_mem(gy__ready_text[which], -1)) return 0;
+    if (gy__ready_face2[which] && !gy__c.face0[0]) gy_font_face(gy__ready_face2[which]);   /* the first face is not installed */
+    return 1;
+}
 #else   /* GUICY_NO_STYLES: the calls stay, and change nothing */
+int gy_style_save_mem(char *buf, int cap) { if (buf && cap > 0) buf[0] = 0; gy__set_error("gy_style_save", "styles are compiled out (GUICY_NO_STYLES)"); return -1; }
+int gy_style_ready(int which) {               /* Dark is the built-in theme: that much works without styles */
+    if (which != GY_STYLE_DARK || !gy__init()) { gy__set_error("gy_style_ready", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+    gy_theme_default();
+    gy_font_face(NULL);
+    return 1;
+}
 void gy_style_set(int c, int p, uint32_t v) { (void)c; (void)p; (void)v; }
 void gy_style_unset(int c, int p) { (void)c; (void)p; }
 int gy_style_get(int c, int p, uint32_t *v) { (void)c; (void)p; if (v) *v = 0; return 0; }
@@ -5016,7 +5188,10 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
         else *v += (step > 0 ? step : (hi - lo) / 20) * gy__c.wheel;
         gy__c.wheel = 0;
     }
-    if (step > 0) { float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f)); }
+    if (step > 0 && *v != old) {             /* 0.8.1: the step grid only for a move made here; an app's value off the grid
+                                                  (or one float ulp off) is left as it is, not reported as a change each frame */
+        float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f));
+    }
     *v = gy__clampf(*v, lo, hi);
     changed = *v != old;
     t = lg ? gy__slider_t(*v, lo, hi, 1) : hi > lo ? (*v - lo) / (hi - lo) : 0;
@@ -5100,11 +5275,11 @@ static int gy__edit_core(uint32_t id, gy__ir r, char *buf, int cap, int numeric)
 static double gy__atof(const char *s, int *ok) {
     double v = 0, sc = 1;
     int neg = 0, dig = 0;
-    while (*s == ' ') s++;
+    while (*s == ' ' || *s == '\t') s++;        /* spaces and tabs around the number */
     if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
     while (*s >= '0' && *s <= '9') { v = v * 10 + (*s++ - '0'); dig = 1; }
     if (*s == '.' || *s == ',') { s++; while (*s >= '0' && *s <= '9') { sc /= 10; v += (*s++ - '0') * sc; dig = 1; } }
-    while (*s == ' ') s++;
+    while (*s == ' ' || *s == '\t') s++;
     *ok = dig && !*s;
     return neg ? -v : v;
 }
@@ -8405,7 +8580,7 @@ GY__SMALL int gy_button_pix(const char *label, int pix) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, b = gy__dip(16), tw = gy__text_w(label, end), cw, x;
+    int hot, held, clicked, b = gy__dip(16), tw = gy__text_w(label, end), cw, x, pad;
     gy_color col;
     cw = b + (end > label ? GY__S.gap + tw : 0);
     GY__NAT(cw + 2 * GY__S.gap, cw + 2 * GY__S.gap);
@@ -8415,10 +8590,11 @@ GY__SMALL int gy_button_pix(const char *label, int pix) {
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
     gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
     col = GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text);
-    x = cw <= r.w - 2 * GY__S.gap ? r.x + (r.w - cw) / 2 : r.x + GY__S.gap;   /* centred, or from the left when tight */
+    pad = gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap);
+    x = gy__salign(GY_CTL_BUTTON, r, cw, pad, 1);   /* the button style's pad and alignment, as gy_button's label */
     gy__pix_box(pix, x, r.y + (r.h - b) / 2, b, col);
     if (end > label)
-        gy__label_cut(x + b + GY__S.gap, gy__text_y(r), gy__maxi(0, gy__mini(tw, r.x + r.w - GY__S.gap - (x + b + GY__S.gap))), label, end, col, r, id);
+        gy__label_cut(x + b + GY__S.gap, gy__text_y(r), gy__maxi(0, gy__mini(tw, r.x + r.w - pad - (x + b + GY__S.gap))), label, end, col, r, id);
     gy__c.last = r;
     GY__W3REC();
     return clicked;
@@ -8494,7 +8670,11 @@ static int gy__pix_err(int line, const char *why) {
 int gy_icons_load_mem(const char *text, int len) {
     int at = 0, line = 0, state = 0, k = -1, src = 0, row = 0, n = 0, i;
     if (!text) { gy__set_error("gy_icons_load", "no text"); return -1; }
-    if (len < 0) { len = 0; while (text[len] && len < (1 << 24)) len++; }
+    if (len < 0) {                             /* up to its NUL, which comes within 16 MB (the bound is tested first) */
+        len = 0;
+        while (len < (1 << 24) && text[len]) len++;
+        if (len == (1 << 24)) { gy__set_error("gy_icons_load", "no NUL in the text's first 16 MB, nothing changed"); return -1; }
+    }
     if (len >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) at = 3;   /* a UTF-8 mark */
     gy__memset(&gy__pix_tmp, 0, sizeof gy__pix_tmp);
     while (at < len) {
@@ -8524,7 +8704,8 @@ int gy_icons_load_mem(const char *text, int len) {
         }
         if (!nt || tok[0][0] == '#') continue; /* an empty line or a comment */
         if (state == 0) {
-            if (nt != 2 || !gy__pix_word(tok[0], tl[0], "gyi")) return gy__pix_err(line, "not a .gyi text (it starts with \"gyi 1\")");
+            if (nt < 2 || (nt > 2 && tok[2][0] != '#') || !gy__pix_word(tok[0], tl[0], "gyi"))   /* "gyi 1", then a # comment or nothing */
+                return gy__pix_err(line, "not a .gyi text (it starts with \"gyi 1\")");
             if (!gy__pix_word(tok[1], tl[1], "1")) return gy__pix_err(line, "a .gyi version this GUICy does not read");
             state = 1;
             continue;
@@ -8546,12 +8727,12 @@ int gy_icons_load_mem(const char *text, int len) {
 }
 
 int gy_icons_load(const char *path) {
-    WCHAR w[MAX_PATH];
+    WCHAR w[GY__WPATH];
     HANDLE f;
     DWORD size, got = 0;
     char *buf;
     int r;
-    if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH)) { gy__set_error("gy_icons_load", "a bad path"); return -1; }
+    if (!gy__path_w(path, w)) { gy__set_error("gy_icons_load", "a bad path"); return -1; }
     f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) { gy__set_error("gy_icons_load could not open the file", path); return -1; }
     size = GetFileSize(f, NULL);
@@ -19480,6 +19661,9 @@ void gy_begin(void) {
     gy__lay *l;
     if (!gy__init()) return;
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
+#ifdef GY__XRAY
+    if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
+#endif
     if (gy__x->hwnd && gy__x->resize_w && (gy__x->resize_w != gy__x->w || gy__x->resize_h != gy__x->h)) gy__dib(gy__x->resize_w, gy__x->resize_h);
     gy__x->resize_w = gy__x->resize_h = 0;
     if (gy__x->attached && gy__x->passes > 0) gy__x->passes--;   /* an app's own loop: this frame is one of the asked-for passes */
@@ -20064,6 +20248,10 @@ void gy_speed(int flags) { if (gy__init()) gy__c.speed = flags & GY_SPEED_ALL; }
 int gy_speed_get(void) { return gy__init() ? gy__c.speed : 0; }
 
 static void gy__present(void);
+#ifdef GY__XRAY
+static void gy__xr_restore(void);
+static void gy__xr_end(void);
+#endif
 
 /* at the end of a frame: the pending passes no longer come from moves alone (a later move can't
    cancel a frame that has run) */
@@ -20217,6 +20405,9 @@ void gy_end(void) {
     gy__settle();
     gy__x->in_frame = 0;
     if (!gy__x->test_norender) {
+#ifdef GY__XRAY
+        if (gy__x->xr.nshown) gy__xr_restore();   /* X-ray: px back to the renderer's own pixels before it draws */
+#endif
         if (gy__render()) {                    /* keep the list: the next frame may equal it (S1) */
             gy__x->inst_prev = gy__x->inst; gy__x->ninst_prev = gy__x->ninst;
             gy__memcpy(gy__x->clips_prev, gy__x->clips, sizeof(gy__ir) * (size_t)gy__x->nclips);
@@ -20228,6 +20419,10 @@ void gy_end(void) {
         if (gy__x->dirty_tiles) { gy__x->frames_drawn++; if (gy__x->hwnd) gy__g1_present_step(); }   /* the one place that presents */
         gy__g1_end();
 #else
+#ifdef GY__XRAY
+        if (gy__x->xr.on) gy__xr_end();       /* X-ray: the same count, then the overlay and its own present */
+        else
+#endif
         if (gy__x->dirty_tiles) { gy__x->frames_drawn++; if (gy__x->hwnd) gy__present(); }
 #endif
     }
@@ -20269,6 +20464,309 @@ static void gy__present(void) {
         }
     ReleaseDC(gy__c.hwnd, wdc);
 }
+
+#ifdef GY__XRAY
+/* ================================================================================================
+   X-ray (gy_debug_xray): the redrawn tiles made visible. Nothing here touches the draw list, the tile
+   hashes, tile_dirty or the kernels: the overlay is plain scalar code on px after gy__render, the same
+   on every ISA, and it is taken off again before the next render draws.
+   - gy__xr_end (gy_end, after gy__render, instead of the plain present): lights the tiles the renderer
+     drew, then gy__xr_apply copies the renderer's own pixels of every tile the overlay will cover into
+     xr.clean and blends the overlay (a gold wash on each lit tile, the HUD) into px.
+   - gy__xr_restore (gy_end before gy__render, and every fade step): puts those pixels back, so the
+     renderer always starts from exactly the frame it left; its dirty tiles stay its own.
+   - the fade: a window timer (GY__XR_TIMER) calls gy__xr_step, which re-blends and hands the changed
+     tiles to the window; it never runs the app's frame (no gy_begin, no stats change). The timer is set
+     only while a wash is still fading, or while the HUD has still to turn to "asleep"; after that no
+     timer is set and the app sleeps at zero CPU. A test (no window) calls gy__xr_step itself.
+   ================================================================================================ */
+#define GY__XR_FADE 500u                       /* ms a wash takes to fade out (and the HUD's "asleep" wait) */
+#define GY__XR_STEP 33                         /* ms between fade steps */
+#define GY__XR_ALPHA 120u                      /* a fresh wash's strength, of 256 (its 1-pixel edge gets it twice) */
+#define GY__XR_TIMER ((UINT_PTR)0x47595852u)   /* the window timer's id ("GYXR"): not one an app picks by chance */
+#define GY__XR_GOLD GY_RGB(255, 200, 40)       /* the wash, and the HUD's frame times */
+#define GY__XR_GREEN GY_RGB(110, 210, 90)      /* the HUD's redrawn tiles, "asleep" */
+#define GY__XR_INK GY_RGB(230, 230, 230)       /* the HUD's text */
+
+static unsigned gy__xr_clock(void) { return gy__c.test_clock ? gy__c.now : (unsigned)gy__os.ticks(); }
+
+static int gy__xr_alloc(void) {                /* the tile tables, once (freed by gy_shutdown) */
+    unsigned char *m;
+    if (gy__c.xr.born) return 1;
+    m = (unsigned char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (size_t)GY__MAX_TILES * (sizeof(unsigned) + 3));
+    if (!m) { gy__set_error("gy_debug_xray", "out of memory for its tile tables"); return 0; }
+    gy__c.xr.born = (unsigned *)(void *)m;
+    gy__c.xr.lit = m + (size_t)GY__MAX_TILES * sizeof(unsigned);
+    gy__c.xr.shown = gy__c.xr.lit + GY__MAX_TILES;
+    gy__c.xr.show = gy__c.xr.shown + GY__MAX_TILES;
+    return 1;
+}
+
+/* d toward c by a/256 (a = 256: c itself); c is scaled to d's alpha first, so a premultiplied pixel stays one */
+static uint32_t gy__xr_mix(uint32_t d, uint32_t c, unsigned a) {
+    int da = (int)(d >> 24), k, sh;
+    uint32_t o = d & 0xFF000000u;
+    for (k = 0; k < 3; k++) {
+        int dc, cc;
+        sh = k * 8;
+        dc = (int)(d >> sh & 255u); cc = (int)(c >> sh & 255u) * da / 255;
+        dc += (cc - dc) * (int)a / 256;
+        o |= (uint32_t)dc << sh;
+    }
+    return o;
+}
+
+/* a rect of the frame toward c, clipped to clip (the HUD never writes outside the tiles it saved) */
+static void gy__xr_fill(gy__ir clip, int x, int y, int w, int h, uint32_t c, unsigned a) {
+    int x0 = gy__maxi(x, clip.x), y0 = gy__maxi(y, clip.y), x1 = gy__mini(x + w, clip.x + clip.w), y1 = gy__mini(y + h, clip.y + clip.h), xx, yy;
+    x0 = gy__maxi(x0, 0); y0 = gy__maxi(y0, 0); x1 = gy__mini(x1, gy__c.w); y1 = gy__mini(y1, gy__c.h);
+    for (yy = y0; yy < y1; yy++)
+        for (xx = x0; xx < x1; xx++) {
+            uint32_t *p = gy__c.px + (size_t)yy * gy__c.w + xx;
+            *p = gy__xr_mix(*p, c, a);
+        }
+}
+
+/* the HUD's own 5 x 7 font: only the characters it writes (its text needs no font, atlas or draw list) */
+static const char gy__xr_chars[] = " .:0123456789CPUaeiklmpstw";
+static const unsigned char gy__xr_font[][7] = {
+    { 0, 0, 0, 0, 0, 0, 0 },                               /* ' ' */
+    { 0, 0, 0, 0, 0, 0x0C, 0x0C },                         /* . */
+    { 0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0 },                   /* : */
+    { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E },          /* 0 */
+    { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E },          /* 1 */
+    { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F },          /* 2 */
+    { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E },          /* 3 */
+    { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 },          /* 4 */
+    { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E },          /* 5 */
+    { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E },          /* 6 */
+    { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 },          /* 7 */
+    { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E },          /* 8 */
+    { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C },          /* 9 */
+    { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E },          /* C */
+    { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 },          /* P */
+    { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E },          /* U */
+    { 0, 0, 0x0E, 0x01, 0x0F, 0x11, 0x0F },                /* a */
+    { 0, 0, 0x0E, 0x11, 0x1F, 0x10, 0x0E },                /* e */
+    { 0x04, 0, 0x0C, 0x04, 0x04, 0x04, 0x0E },             /* i */
+    { 0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12 },          /* k */
+    { 0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E },          /* l */
+    { 0, 0, 0x1A, 0x15, 0x15, 0x11, 0x11 },                /* m */
+    { 0, 0, 0x1E, 0x11, 0x1E, 0x10, 0x10 },                /* p */
+    { 0, 0, 0x0F, 0x10, 0x0E, 0x01, 0x1E },                /* s */
+    { 0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06 },          /* t */
+    { 0, 0, 0x11, 0x11, 0x15, 0x15, 0x0A },                /* w */
+};
+static void gy__xr_text(gy__ir clip, int x, int y, int s, const char *str, uint32_t col) {
+    for (; *str; str++, x += 6 * s) {
+        int g, r, c;
+        for (g = 0; gy__xr_chars[g] && gy__xr_chars[g] != *str; g++) {}
+        if (!gy__xr_chars[g]) continue;        /* a character the font lacks: a space */
+        for (r = 0; r < 7; r++)
+            for (c = 0; c < 5; c++)
+                if (gy__xr_font[g][r] >> (4 - c) & 1) gy__xr_fill(clip, x + c * s, y + r * s, s, s, col, 256);
+    }
+}
+
+static int gy__xr_s(void) { return gy__maxi(1, (int)(gy__c.scale + 0.5f)); }   /* the HUD's pixel size */
+
+/* the HUD's place: the bottom-right corner; 0 when it is off or the frame is too small for it */
+static int gy__xr_hud_box(gy__ir *b) {
+    int s = gy__xr_s();
+    b->w = (GY__XR_N + 8) * s; b->h = 64 * s;
+    b->x = gy__c.w - b->w - 4 * s; b->y = gy__c.h - b->h - 4 * s;
+    return (gy__c.xr.on & GY_XRAY_HUD) && b->x >= 0 && b->y >= 0;
+}
+
+/* the HUD: a dark panel, the frame times (gold) and redrawn tiles (green) of the last GY__XR_N frames, the
+   newest on the right, the last frame's numbers, and "CPU: asleep" once no frame ran for GY__XR_FADE ms */
+static void gy__xr_hud(unsigned now, gy__ir b) {
+    gy__ctx *const X = &gy__c;
+    int s = gy__xr_s(), x0 = b.x + 4 * s, k, nt = gy__maxi(1, X->tiles_x * X->tiles_y), asleep = now - X->xr.last >= GY__XR_FADE;
+    float top = 2.0f;                          /* the time scale: the slowest frame shown, at least 2 ms */
+    char line[48];
+    gy__xr_fill(b, b.x, b.y, b.w, b.h, GY_RGB(0, 0, 0), 200);
+    for (k = 0; k < X->xr.n; k++) if (X->xr.ms[k] > top) top = X->xr.ms[k];
+    gy__xr_fill(b, x0, b.y + 30 * s, GY__XR_N * s, s, GY__XR_INK, 48);   /* the two base lines */
+    gy__xr_fill(b, x0, b.y + 48 * s, GY__XR_N * s, s, GY__XR_INK, 48);
+    for (k = 0; k < X->xr.n; k++) {            /* k = 0: the oldest kept */
+        int i = (X->xr.head - X->xr.n + k + GY__XR_N) % GY__XR_N, x = x0 + (GY__XR_N - X->xr.n + k) * s;
+        int hm = (int)(X->xr.ms[i] / top * (float)(16 * s) + 0.5f), hd = X->xr.dirty[i] ? gy__maxi(1, X->xr.dirty[i] * 16 * s / nt) : 0;
+        hm = gy__mini(gy__maxi(hm, X->xr.ms[i] > 0 ? 1 : 0), 16 * s); hd = gy__mini(hd, 16 * s);
+        gy__xr_fill(b, x, b.y + 30 * s - hm, s, hm, GY__XR_GOLD, 256);
+        gy__xr_fill(b, x, b.y + 48 * s - hd, s, hd, GY__XR_GREEN, 256);
+    }
+    if (X->xr.n) {                             /* the last frame: its redrawn tiles and its time */
+        int i = (X->xr.head + GY__XR_N - 1) % GY__XR_N, c = gy__mini((int)(X->xr.ms[i] * 100.0f + 0.5f), 99999);
+        gy__fmt(line, (int)sizeof line, "%d tiles %d.%02d ms", (int)X->xr.dirty[i], c / 100, c % 100);
+        gy__xr_text(b, x0, b.y + 4 * s, s, line, GY__XR_INK);
+    }
+    gy__xr_text(b, x0, b.y + 52 * s, s, asleep ? "CPU: asleep" : "CPU: awake", asleep ? GY__XR_GREEN : GY__XR_GOLD);
+}
+
+/* schedule the next fade step in ms (a window timer; without a window only xr.timer: a test steps itself); 0: none */
+static void gy__xr_timer(int ms) {
+    if (ms > 0) {
+        if (gy__c.hwnd) SetTimer(gy__c.hwnd, GY__XR_TIMER, (UINT)ms, NULL);
+        gy__c.xr.timer = 1;
+    } else if (gy__c.xr.timer) {
+        if (gy__c.hwnd) KillTimer(gy__c.hwnd, GY__XR_TIMER);
+        gy__c.xr.timer = 0;
+    }
+}
+
+/* take the overlay off: the renderer's own pixels back into every tile it covers (each to be shown again) */
+static void gy__xr_restore(void) {
+    gy__ctx *const X = &gy__c;
+    int t, tx, nt, ok;
+    if (!X->xr.nshown) return;
+    ok = X->xr.clean && X->xr.px == X->px && X->xr.w == X->w && X->xr.h == X->h;   /* else a new frame: nothing to put back */
+    tx = (X->xr.w + GY__TILE - 1) / GY__TILE; nt = gy__mini(tx * ((X->xr.h + GY__TILE - 1) / GY__TILE), GY__MAX_TILES);
+    for (t = 0; t < nt; t++) {
+        int ax, ay, aw, ah, y;
+        if (!X->xr.shown[t]) continue;
+        X->xr.shown[t] = 0;
+        if (!ok) continue;
+        ax = (t % tx) * GY__TILE; ay = (t / tx) * GY__TILE;
+        aw = gy__mini(GY__TILE, X->w - ax); ah = gy__mini(GY__TILE, X->h - ay);
+        for (y = ay; y < ay + ah; y++) gy__memcpy(X->px + (size_t)y * X->w + ax, X->xr.clean + (size_t)y * X->w + ax, (size_t)aw * 4);
+        X->xr.show[t] = 1;
+    }
+    X->xr.nshown = 0;
+}
+
+/* put the overlay on (px must be the renderer's own frame: gy__xr_restore first): save each tile it covers,
+   wash the lit ones (fading with their age), draw the HUD; then schedule the next step, or none */
+static void gy__xr_apply(unsigned now) {
+    gy__ctx *const X = &gy__c;
+    int tx = (X->w + GY__TILE - 1) / GY__TILE, nt = tx * ((X->h + GY__TILE - 1) / GY__TILE), t, live = 0, hud;
+    size_t need = (size_t)X->w * (size_t)X->h;
+    gy__ir b;
+    if (!X->px || nt > GY__MAX_TILES) { gy__xr_timer(0); return; }
+    if (X->xr.cap < need) {                    /* the copy of the renderer's pixels: the frame's size */
+        if (X->xr.clean) HeapFree(GetProcessHeap(), 0, X->xr.clean);
+        X->xr.clean = (uint32_t *)HeapAlloc(GetProcessHeap(), 0, need * 4);
+        X->xr.cap = X->xr.clean ? need : 0;
+        if (!X->xr.clean) { gy__set_error("gy_debug_xray", "out of memory for the overlay"); gy__xr_timer(0); return; }
+    }
+    X->xr.px = X->px; X->xr.w = X->w; X->xr.h = X->h;
+    hud = gy__xr_hud_box(&b);
+    for (t = 0; t < nt; t++) {
+        int ax = (t % tx) * GY__TILE, ay = (t / tx) * GY__TILE, aw = gy__mini(GY__TILE, X->w - ax), ah = gy__mini(GY__TILE, X->h - ay), y;
+        int under = hud && ax < b.x + b.w && ax + aw > b.x && ay < b.y + b.h && ay + ah > b.y;
+        unsigned age = 0;
+        if (X->xr.lit[t] && (!(X->xr.on & GY_XRAY_TILES) || (age = now - X->xr.born[t]) >= GY__XR_FADE))
+            X->xr.lit[t] = 0;                  /* faded out (or the wash was switched off): gy__xr_restore marked it shown */
+        if (!X->xr.lit[t] && !under) continue;
+        for (y = ay; y < ay + ah; y++) gy__memcpy(X->xr.clean + (size_t)y * X->w + ax, X->px + (size_t)y * X->w + ax, (size_t)aw * 4);
+        X->xr.shown[t] = 1; X->xr.nshown++; X->xr.show[t] = 1;
+        if (X->xr.lit[t]) {                    /* the wash, weaker with age; its 1-pixel edge blended twice */
+            unsigned a = GY__XR_ALPHA * (GY__XR_FADE - age) / GY__XR_FADE;
+            gy__ir tr;
+            tr.x = ax; tr.y = ay; tr.w = aw; tr.h = ah;
+            live = 1;
+            gy__xr_fill(tr, ax, ay, aw, ah, GY__XR_GOLD, a);
+            gy__xr_fill(tr, ax, ay, aw, 1, GY__XR_GOLD, a);  gy__xr_fill(tr, ax, ay + ah - 1, aw, 1, GY__XR_GOLD, a);
+            gy__xr_fill(tr, ax, ay + 1, 1, ah - 2, GY__XR_GOLD, a); gy__xr_fill(tr, ax + aw - 1, ay + 1, 1, ah - 2, GY__XR_GOLD, a);
+        }
+    }
+    if (hud) gy__xr_hud(now, b);
+    if (live) gy__xr_timer(GY__XR_STEP);       /* a wash still fades */
+    else if (hud && now - X->xr.last < GY__XR_FADE) gy__xr_timer((int)(GY__XR_FADE - (now - X->xr.last)));   /* the HUD's "asleep" */
+    else gy__xr_timer(0);                      /* all done: nothing scheduled, the app sleeps */
+}
+
+/* hand the tiles marked in show to the window (runs of tiles, as gy__present), then forget them */
+static void gy__xr_present(void) {
+    gy__ctx *const X = &gy__c;
+    int tx = (X->w + GY__TILE - 1) / GY__TILE, ty = (X->h + GY__TILE - 1) / GY__TILE, x, y, any = 0;
+    HDC wdc;
+    if (tx * ty > GY__MAX_TILES) return;
+    for (x = 0; x < tx * ty; x++) any |= X->xr.show[x];
+    if (!any) return;
+    if (X->hwnd && X->memdc && (wdc = GetDC(X->hwnd)) != NULL) {
+        X->presents++;
+        for (y = 0; y < ty; y++)
+            for (x = 0; x < tx; x++) {
+                int run;
+                if (!X->xr.show[y * tx + x]) continue;
+                for (run = x; run + 1 < tx && X->xr.show[y * tx + run + 1]; run++) {}
+                BitBlt(wdc, x * GY__TILE, y * GY__TILE, gy__mini((run + 1) * GY__TILE, X->w) - x * GY__TILE,
+                       gy__mini(GY__TILE, X->h - y * GY__TILE), X->memdc, x * GY__TILE, y * GY__TILE, SRCCOPY);
+                x = run;
+            }
+        ReleaseDC(X->hwnd, wdc);
+    }
+    gy__memset(X->xr.show, 0, (size_t)(tx * ty));
+}
+
+/* gy_end with X-ray on, after gy__render (gy__xr_restore ran before it): the HUD's sample, frames_drawn as
+   always, a fresh wash on every tile the renderer drew, the overlay, and one present of everything it changed */
+static void gy__xr_end(void) {
+    gy__ctx *const X = &gy__c;
+    int t, nt = gy__mini(X->tiles_x * X->tiles_y, GY__MAX_TILES);
+    float ms = 0;
+    if (X->xr.t0) {
+        LARGE_INTEGER q, f;
+        QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+        ms = (float)((double)(q.QuadPart - X->xr.t0) * 1000.0 / (double)f.QuadPart);
+        X->xr.t0 = 0;
+    }
+    X->xr.ms[X->xr.head] = ms;
+    X->xr.dirty[X->xr.head] = (unsigned short)gy__mini(X->dirty_tiles, 65535);
+    X->xr.head = (X->xr.head + 1) % GY__XR_N;
+    if (X->xr.n < GY__XR_N) X->xr.n++;
+    X->xr.last = X->now;
+    if (X->dirty_tiles) {
+        X->frames_drawn++;
+        for (t = 0; t < nt; t++)
+            if (!X->tile_dirty || X->tile_dirty[t]) {   /* (no tile tables: the renderer drew every tile) */
+                X->xr.show[t] = 1;                      /* the renderer changed it: always shown */
+                if (X->xr.on & GY_XRAY_TILES) { X->xr.lit[t] = 1; X->xr.born[t] = X->now; }
+            }
+    }
+    gy__xr_apply(X->now);
+    gy__xr_present();
+}
+
+/* one fade step (the window timer; a test calls it itself): the overlay off, on again at this time, shown */
+static void gy__xr_step(void) {
+    gy__ctx *const X = &gy__c;
+    if (X->xr.timer && X->hwnd) KillTimer(X->hwnd, GY__XR_TIMER);
+    X->xr.timer = 0;
+    if (!X->xr.on || !X->px) return;
+    gy__xr_restore();
+    gy__xr_apply(gy__xr_clock());
+    gy__xr_present();
+}
+
+void gy_debug_xray(int flags) {
+    gy__ctx *const X = &gy__c;
+    if (!gy__init()) return;
+    flags &= GY_XRAY_ALL;
+    if (flags && !gy__xr_alloc()) return;
+    if (!flags && !X->xr.on) return;
+    X->xr.on = flags;
+    if (!flags) {                              /* off: the renderer's own pixels back at once, every fade forgotten */
+        gy__xr_restore();
+        gy__memset(X->xr.lit, 0, GY__MAX_TILES);
+        gy__xr_timer(0);
+        gy__xr_present();
+        return;
+    }
+    gy__xr_step();                             /* on (or other flags): the overlay now, no frame needed */
+}
+int gy_debug_xray_get(void) { return gy__c.xr.on; }
+#else
+void gy_debug_xray(int flags) {
+#ifdef GUICY_GPU
+    if (flags) gy__set_error("gy_debug_xray", "X-ray is built into CPU-only builds; with GUICY_GPU it stays off");
+#else
+    (void)flags;                               /* GUICY_NO_XRAY */
+#endif
+}
+int gy_debug_xray_get(void) { return 0; }
+#endif
 
 #ifdef GUICY_GPU
 static void gy__g1_resize(int w, int h);
@@ -23510,6 +24008,9 @@ static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
     *res = 0;
     if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__ask(1); return 1; }   /* gy_wake */
+#ifdef GY__XRAY
+    if (msg == WM_TIMER && wp == GY__XR_TIMER) { gy__xr_step(); return 1; }   /* X-ray: a fade step, no frame */
+#endif
 #ifdef GUICY_GPU
     if (gy__g1_handle(hw, msg, wp, lp, res)) return 1;
 #endif
@@ -23820,6 +24321,11 @@ GY__SMALL void gy_shutdown(void) {
     for (i = 1; i < GY__IMAGES; i++) if (gy__c.img[i].px) HeapFree(GetProcessHeap(), 0, gy__c.img[i].px);
     gy__tx_free_all();                         /* W3: the text boxes' caches, the big clipboard */
     if (gy__c.off_px) HeapFree(GetProcessHeap(), 0, gy__c.off_px);
+#ifdef GY__XRAY
+    if (gy__c.xr.timer && gy__c.hwnd) KillTimer(gy__c.hwnd, GY__XR_TIMER);   /* (an attached window lives on) */
+    if (gy__c.xr.born) HeapFree(GetProcessHeap(), 0, gy__c.xr.born);   /* the X-ray tile tables, one block */
+    if (gy__c.xr.clean) HeapFree(GetProcessHeap(), 0, gy__c.xr.clean);
+#endif
     if (gy__c.dc) DeleteDC(gy__c.dc);
     if (gy__c.hwnd && !gy__c.attached) DestroyWindow(gy__c.hwnd);   /* an attached window is the app's */
     if (gy__c.dib) DeleteObject(gy__c.dib);

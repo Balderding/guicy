@@ -270,6 +270,39 @@ static int t_d1_contrast(void) {
     return 1;
 }
 
+/* 0.8.1: high contrast with a highlight its own text misses 4.5:1 on (white on #0078d7: 4.495:1) takes
+   WINDOWTEXT when that reads better; a HIGHLIGHTTEXT that passes stays as Windows set it */
+static int d1_hl, d1_hlt, d1_wt;
+static DWORD WINAPI d1_hc_stub(int i) {
+    switch (i) {
+    case COLOR_WINDOW: case COLOR_BTNFACE: return RGB(255, 255, 255);
+    case COLOR_WINDOWTEXT: return (DWORD)d1_wt;
+    case COLOR_GRAYTEXT: return RGB(109, 109, 109);
+    case COLOR_HIGHLIGHT: return (DWORD)d1_hl;
+    case COLOR_HIGHLIGHTTEXT: return (DWORD)d1_hlt;
+    case COLOR_INFOBK: return RGB(255, 255, 225);
+    }
+    return 0;
+}
+static int t_d1_hc_text(void) {
+    gy__os_t keep = gy__os;
+    gy_color got;
+    if (!v_open()) return 0;
+    gy__os.spi = stub_spi; gy__os.sys_color = d1_hc_stub;
+    d1_hl = RGB(0, 120, 215); d1_hlt = RGB(255, 255, 255); d1_wt = RGB(0, 0, 0);
+    stub_hc_on = 1; gy__contrast_check(); got = gy_theme_get()->accent_text; stub_hc_on = 0; gy__contrast_check();
+    CHECK(got == GY_RGB(0, 0, 0), "white on #0078d7 (4.495:1): text on the highlight %08x, want WINDOWTEXT black", (unsigned)got);
+    d1_hl = RGB(0, 90, 160);                  /* white has 7:1 here, black less: Windows' choice stays */
+    stub_hc_on = 1; gy__contrast_check(); got = gy_theme_get()->accent_text; stub_hc_on = 0; gy__contrast_check();
+    CHECK(got == GY_RGB(255, 255, 255), "white on #005aa0 passes: text on the highlight %08x, want HIGHLIGHTTEXT white", (unsigned)got);
+    d1_hl = RGB(0, 120, 215); d1_wt = RGB(90, 90, 90);   /* neither better: HIGHLIGHTTEXT stays */
+    stub_hc_on = 1; gy__contrast_check(); got = gy_theme_get()->accent_text; stub_hc_on = 0; gy__contrast_check();
+    CHECK(got == GY_RGB(255, 255, 255), "a worse WINDOWTEXT replaced HIGHLIGHTTEXT (%08x)", (unsigned)got);
+    gy__os = keep;
+    LOG("4.495:1 white -> black; a passing white and a worse WINDOWTEXT keep Windows' colour");
+    return 1;
+}
+
 /* WM_SETTINGCHANGE is broadcast to every window whenever any program changes a setting or an
    environment variable ("Environment"); only a real high-contrast change may cost a frame */
 static int d1_settle(void) {                   /* run the asked-for frames (offscreen gy_begin takes no pass: an app's loop would) */
