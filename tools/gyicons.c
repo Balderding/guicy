@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <shellapi.h>
 
 static const char RAYGUI_NOTICE[] =
     "The built-in pixel icons are raygui's, by Ramon Santamaria (raysan5),\n"
@@ -107,11 +108,12 @@ static void counts(int *ray, int *chg, int *own, int *none) {
 
 /* every change goes through here: the undo copy, then the origin follows the picture. A paint stroke (one press
    held across the grid) keeps one undo copy, taken at its first pixel: in_stroke says one is taken */
-static int in_stroke;
+static int in_stroke, stroke_id, painting;   /* painting: the grid's own change (a key mid-stroke is a step) */
 static void change(int id, const uint16_t *rows, int force_src) {
     uint16_t old[16];
     int s = gy_icon_get(id, old), k = id - GY_PIX_FIRST, n;
-    if (!in_stroke) {
+    if (!painting || !in_stroke || id != stroke_id) {
+        if (!painting) in_stroke = 0;          /* a key's change ends the stroke: its next pixel is a step of its own */
         if (nundo == UNDO) { memmove(undo, undo + 1, sizeof undo[0] * (UNDO - 1)); nundo--; }
         undo[nundo].id = id; undo[nundo].src = s; memcpy(undo[nundo].rows, old, sizeof old); nundo++; nredo = 0;
     }
@@ -123,6 +125,7 @@ static void change(int id, const uint16_t *rows, int force_src) {
 static void step_back(int from_undo) {         /* undo (1) or redo (0) */
     uint16_t now[16];
     int s, id;
+    in_stroke = 0;                             /* an undo mid-stroke: the stroke's next pixel is a new step */
     if (from_undo ? !nundo : !nredo) return;
     if (from_undo) { nundo--; id = undo[nundo].id; s = gy_icon_get(id, now); redo[nredo].id = id; redo[nredo].src = s; memcpy(redo[nredo].rows, now, sizeof now); nredo++;
                      gy_icon_set(id, undo[nundo].src ? undo[nundo].rows : NULL, undo[nundo].src); }
@@ -159,18 +162,19 @@ static void act_load(void) {
     else { snprintf(status, sizeof status, "Loaded %d icons from %s", n, path); nundo = nredo = 0; }
 }
 /* all or nothing: the text goes to P.tmp, which then replaces P, so a failed write never leaves half a file */
-static int write_file(const char *p, const char *text, size_t n) {
-    char tmp[280];
+static int write_file(const char *p, const char *text, size_t n) {   /* p is UTF-8, as gy_icons_load reads it */
+    wchar_t wp[MAX_PATH], tmp[MAX_PATH + 8];
     FILE *f;
     size_t w;
     int ok;
-    if (snprintf(tmp, sizeof tmp, "%s.tmp", p) >= (int)sizeof tmp) return 0;
-    f = fopen(tmp, "wb");
+    if (!MultiByteToWideChar(CP_UTF8, 0, p, -1, wp, MAX_PATH)) return 0;
+    wcscpy(tmp, wp); wcscat(tmp, L".tmp");
+    f = _wfopen(tmp, L"wb");
     if (!f) return 0;
     w = fwrite(text, 1, n, f);
     ok = fclose(f) == 0 && w == n;
-    if (ok) ok = MoveFileExA(tmp, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    if (!ok) DeleteFileA(tmp);
+    if (ok) ok = MoveFileExW(tmp, wp, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (!ok) DeleteFileW(tmp);
     return ok;
 }
 static void act_save(void) {
@@ -307,7 +311,11 @@ static void grid(void) {
             if (d.pressed & 1) paint_val = !(r[cy] & bit);
             if (!(d.held & 1)) paint_val = -1;
             want = (d.held & 1) && paint_val >= 0 ? (uint16_t)(paint_val ? bit : 0) : (d.held & 2) ? 0 : (uint16_t)(r[cy] & bit);
-            if ((d.held & 3) && (uint16_t)(r[cy] & bit) != want) { r[cy] = (uint16_t)((r[cy] & ~bit) | want); change(cur, r, 0); in_stroke = 1; }
+            if ((d.held & 3) && (uint16_t)(r[cy] & bit) != want) {
+                r[cy] = (uint16_t)((r[cy] & ~bit) | want);
+                painting = 1; change(cur, r, 0); painting = 0;
+                in_stroke = 1; stroke_id = cur;
+            }
         }
     }
     if (!(d.held & 3)) in_stroke = 0;           /* the stroke ends with the press */
@@ -462,7 +470,24 @@ static int write_png(const char *p, const uint32_t *px, int w, int h) {
     return ok;
 }
 
+/* the command line as UTF-8 (argv is in the ANSI code page, which can't hold every file name; the library's
+   file calls and the path field take UTF-8) */
+static char **utf8_argv(int *argc) {
+    static char *out[64];
+    static char buf[64][MAX_PATH * 3];
+    int n, i;
+    wchar_t **wa = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!wa) return NULL;
+    if (n > 64) n = 64;
+    for (i = 0; i < n; i++) { if (!WideCharToMultiByte(CP_UTF8, 0, wa[i], -1, buf[i], (int)sizeof buf[i], NULL, NULL)) buf[i][0] = 0; out[i] = buf[i]; }
+    LocalFree(wa);
+    *argc = n;
+    return out;
+}
 int main(int argc, char **argv) {
+    {   char **u = utf8_argv(&argc);
+        if (u) argv = u;
+    }
     if (argc >= 3 && argc <= 4 && !strcmp(argv[1], "--export")) {   /* the C table without a window, for builds */
         sbuf sb;
         int ok;

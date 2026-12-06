@@ -335,16 +335,16 @@ static void set_path(const wchar_t *p) {
     WideCharToMultiByte(CP_UTF8, 0, path_w, -1, path_u, (int)sizeof path_u, NULL, NULL);
 }
 static int load_path(const wchar_t *p) {
-    char u[MAX_PATH * 3], before[300];
+    char u[MAX_PATH * 3];
     const char *e;
     WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
-    snprintf(before, sizeof before, "%s", gy_last_error());   /* a load that works leaves the last error as it was */
+    gy__c.error[0] = 0;                        /* a load that works leaves the last error as it was: start clean */
     if (!gy_style_load(u)) { say("Not opened: %s", gy_last_error()); return 0; }
     set_path(p);
     commit(0);
     mark_saved();
     e = gy_last_error();
-    if (e[0] && strcmp(e, before)) say("Opened %s (%s)", path_u, e); else say("Opened %s", path_u);
+    if (e[0]) say("Opened %s (%s)", path_u, e); else say("Opened %s", path_u);
     return 1;
 }
 /* mode 0 open a .gys, 1 save a .gys, 2 save a .h into out */
@@ -364,7 +364,15 @@ static int file_dialog(int mode, wchar_t *out) {
     return 1;
 }
 static void act_open(void) { wchar_t p[MAX_PATH]; wcscpy(p, path_w); if (file_dialog(0, p)) load_path(p); }
+/* Save As: the steps of the old file are this file's now (else an undo took the old file back, and Ctrl+S wrote
+   over it) */
+static void hist_retarget(const wchar_t *was) {
+    int i;
+    for (i = 0; i < hist_n; i++) if (hist_path[i] && !wcscmp(hist_path[i], was)) { free(hist_path[i]); hist_path[i] = _wcsdup(path_w); }
+}
 static int act_save(int as) {
+    wchar_t was[MAX_PATH];
+    wcscpy(was, path_w);
     if (as || !path_w[0]) {
         wchar_t p[MAX_PATH];
         wcscpy(p, path_w);
@@ -373,6 +381,7 @@ static int act_save(int as) {
         set_path(p);
     }
     if (!gy_style_save(path_u)) { say("Not saved: %s", gy_last_error()); return 0; }
+    hist_retarget(was);
     mark_saved();
     say("Saved %s", path_u);
     return 1;
@@ -402,7 +411,10 @@ static char *export_text(void) {
     cap = strlen(t) * 4 + 1024;
     if (!(o = (char *)malloc(cap))) { free(t); return NULL; }
     {   char *q;                               /* a star then a slash in the name would end the comment: a space goes between them */
-        for (q = name; (q = strstr(q, "*/")) != NULL; ) { if (strlen(name) + 2 > sizeof name) { q[1] = ' '; break; } memmove(q + 2, q + 1, strlen(q + 1) + 1); q[1] = ' '; q += 2; }
+        for (q = name; *q && q[1]; q++) if ((q[0] == '*' && q[1] == '/') || (q[0] == '/' && q[1] == '*')) {
+            if (strlen(name) + 2 > sizeof name) { q[1] = ' '; continue; }
+            memmove(q + 2, q + 1, strlen(q + 1) + 1); q[1] = ' '; q++;
+        }
     }
     at += (size_t)snprintf(o + at, cap - at, "/* GUICy style \"%s\", exported by gystyler. Load it with\n"
                            "   gy_style_load_mem(gy_style_%s, -1) after the window is open. */\n"
@@ -619,12 +631,13 @@ static void size_row(int c, int p, const char *label) {
     const gy_theme *t = gy_theme_get();
     uint32_t v;
     int on = gy_style_get(c, p, &v);
-    float f;
+    float f, fr;
     gy_id_push(c * 32 + p);
     gy_row(3, w3);
     if (gy_select(label, fprop == p)) fprop = p;
     if (p == GY_PROP_BORDER_W) {
         f = on ? (float)v : 1.0f;
+        fr = f;
         if (f > 4) f = 4;
         if (gy_slider_ex("##w", &f, 0, 4, 1, "%.0f DIPs", 0)) prop_set(c, p, (uint32_t)(f + 0.5f), 1000 + c * 32 + p);
         if (gy_item_done() && last_key == 1000 + c * 32 + p) last_key = 0;   /* the next drag is a step of its own */
@@ -634,6 +647,7 @@ static void size_row(int c, int p, const char *label) {
         /* unset: what the control draws (fields and tips pad by theme.inset, the rest by theme.gap), held in the
            slider's range: a value past its end would be clamped and reported as a change, setting the prop */
         f = on ? (float)v / 1000.0f : p == GY_PROP_RADIUS ? t->radius : c == GY_CTL_FIELD || c == GY_CTL_TIP ? t->inset : t->gap;
+        fr = f;                                /* "set" stores this: what the control draws now */
         if (f > mx) f = mx;
         if (f < 0) f = 0;
         was = (uint32_t)((float)(int)(f / 0.005f + 0.5f) * 5.0f + 0.5f);   /* f on the slider's 0.005 grid, in thousandths */
@@ -644,7 +658,7 @@ static void size_row(int c, int p, const char *label) {
         if (gy_item_done() && last_key == 1000 + c * 32 + p) last_key = 0;
     }
     gy_tip(p == GY_PROP_BORDER_W ? "Unset: theme line (1 DIP)" : p == GY_PROP_RADIUS ? "Unset: theme.radius" : "Unset: the control's own inset (theme.gap or theme.inset)");
-    if (gy_check("set##s", &on)) { if (on) prop_set(c, p, p == GY_PROP_BORDER_W ? (uint32_t)(f + 0.5f) : (uint32_t)(f * 1000.0f + 0.5f), 0); else prop_unset(c, p); }
+    if (gy_check("set##s", &on)) { if (on) prop_set(c, p, p == GY_PROP_BORDER_W ? (uint32_t)(fr + 0.5f) : (uint32_t)(fr * 1000.0f + 0.5f), 0); else prop_unset(c, p); }
     gy_id_pop();
 }
 static void ctl_props(int c) {
@@ -740,7 +754,7 @@ static void draw_left(void) {
     gy_section("Controls");
     gy_scroll_begin("ctl_list", 0);
     if (gy_select("Theme##ctl", sel == THEME_SEL)) select_ctl(THEME_SEL);
-    gy_tip("The theme's colours, sizes and font (Tab / Shift+Tab walk this list)");
+    gy_tip("The theme's colours, sizes and font (F8 / F7 walk this list)");
     for (c = 0; c < GY_CTL_COUNT; c++) {
         int n = set_count(c);
         if (n) snprintf(lab, sizeof lab, "%s  (%d set)##ctl%d", ctl_label[c], n, c);
@@ -817,8 +831,8 @@ static void draw_menu(void) {
         if (gy_menu_item("Unset &all of this control")) { if (sel != THEME_SEL) act_unset_all(sel); }
         if (gy_menu_item("Re&name the style...\tF2")) open_rename();
         gy_menu_divider();
-        if (gy_menu_item("Ne&xt control\tTab")) step_ctl(1);
-        if (gy_menu_item("&Previous control\tShift+Tab")) step_ctl(-1);
+        if (gy_menu_item("Ne&xt control\tF8")) step_ctl(1);
+        if (gy_menu_item("&Previous control\tF7")) step_ctl(-1);
         gy_menu_end();
     }
     if (gy_menu_begin("&Style")) {
@@ -1222,10 +1236,29 @@ static int mode_selftest(void) {
     last_key = 0;                              /* what size_row does when a drag is let go */
     prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 400, 1000 + GY_CTL_BUTTON * 32 + GY_PROP_RADIUS);
     st_check(hist_n == 3, "two drags of one slider are two undo steps");
-    act_rename("A */ B");
+    set_path(L"st_a.gys");
+    hist_start();
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 200, 0);
+    set_path(L"st_b.gys"); hist_retarget(L"st_a.gys");   /* what Save As does after the save */
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 250, 0);
+    act_undo(0); act_undo(0);
+    st_check(!wcscmp(path_w, L"st_b.gys"), "after Save As, undo keeps the new file (Ctrl+S can't write the old one)");
+    gy_style_ready(GY_STYLE_DARK);
+    { gy_theme t = *gy_theme_get(); t.radius = 1.5f; gy_theme_set(&t); }
+    hist_start();
+    sel = GY_CTL_BUTTON; st_frames(2);
+    {   uint32_t rv = 0;                       /* what ticking "set" stores: the 1.5 em the button draws, not the slider's 1.0 */
+        prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 1500, 0);
+        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1500, "a radius past the slider is kept as set");
+        st_frames(3);
+        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1500 && hist_n == 2, "showing it doesn't change it");
+    }
+    gy_style_ready(GY_STYLE_DARK);
+    hist_start();
+    act_rename("A */ B /* C");
     a = export_text();
     { char *nl = a ? strchr(a, '\n') : NULL; if (nl) *nl = 0;   /* the comment's first line (the string below may hold the name as it is) */
-      st_check(a && strstr(a, "\"A * / B\", exported") && !strstr(a, "A */"), "a */ in the name can't end the export's comment"); }
+      st_check(a && strstr(a, "\"A * / B / * C\", exported") && !strstr(a, "A */") && !strstr(a, "B /*"), "a */ or /* in the name can't end or open the export's comment"); }
     free(a);
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
@@ -1233,7 +1266,24 @@ static int mode_selftest(void) {
     return st_fails ? 1 : 0;
 }
 
+/* the command line as UTF-8 (argv is in the ANSI code page, which can't hold every file name; the library's
+   file calls take UTF-8) */
+static char **utf8_argv(int *argc) {
+    static char *out[64];
+    static char buf[64][MAX_PATH * 3];
+    int n, i;
+    wchar_t **wa = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (!wa) return NULL;
+    if (n > 64) n = 64;
+    for (i = 0; i < n; i++) { if (!WideCharToMultiByte(CP_UTF8, 0, wa[i], -1, buf[i], (int)sizeof buf[i], NULL, NULL)) buf[i][0] = 0; out[i] = buf[i]; }
+    LocalFree(wa);
+    *argc = n;
+    return out;
+}
 int main(int argc, char **argv) {
+    {   char **u = utf8_argv(&argc);
+        if (u) argv = u;
+    }
     if (argc >= 2 && !strcmp(argv[1], "--shot")) return mode_shot(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--sheet")) return mode_sheet(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--resave")) return mode_resave(argc, argv);

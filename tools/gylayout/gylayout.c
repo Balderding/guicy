@@ -333,9 +333,17 @@ static int file_dialog(int save) {
 }
 static void act_save(int as) {
     char *t;
+    wchar_t was[MAX_PATH];
+    int i;
+    wcscpy(was, path_w);
     if ((as || !path_w[0]) && !file_dialog(1)) return;
     if (!(t = doc_text(&doc))) { say("Out of memory"); return; }
-    if (write_all_w(path_w, t, strlen(t))) { unsaved = 0; say("Saved %s", path_u); } else say("Could not write %s", path_u);
+    if (write_all_w(path_w, t, strlen(t))) {
+        unsaved = 0; say("Saved %s", path_u);
+        /* Save As: the steps of the old file are this file's now (else an undo took the old file back, and Ctrl+S
+           wrote over it) */
+        for (i = 0; i < hist_n; i++) if (!wcscmp(hist[i].path, was)) wcscpy(hist[i].path, path_w);
+    } else say("Could not write %s", path_u);
     free(t);
 }
 /* OUTDIR/<name>.h and .c; 1 on success */
@@ -717,7 +725,7 @@ static void draw_props(void) {
         gy_text_wrap("The name prefixes the generated C: <name>_state, <name>_setup() and <name>_frame(), in <name>.h and <name>.c. Width and height are the app's size in DIPs: the canvas shows the layout at that size.");
     } else {
         gl_node *n = &doc.node[sel];
-        char fl[3][GL_ID + 16];
+        char fl[GL_FIELDS][GL_ID + 16];         /* a table makes 5 (3 rows overflowed) */
         int nf, k, ck = gl_cell_kind(&doc, sel);
         gy_section(gl_kind_name[n->kind]);
         prop_str(idx++, "id", n->id, (size_t)((char *)n->id - (char *)&doc), GL_ID - 1, sync);
