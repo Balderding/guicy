@@ -35,8 +35,8 @@ gcc -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
 
 clang needs a MinGW-w64 sysroot (add `--sysroot=...` when it does not find one); gcc is MinGW-w64 gcc.
 
-Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.7.0.exe` from the release.
+Version 0.8.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.8.0.exe` from the release.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
 [docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
@@ -327,7 +327,7 @@ program runs. Your app's own locks are never broken.
 
   ![Polygons and ellipses](docs/img/shapes.png)
 
-## Styles
+## Styles (new in 0.8)
 
 A style is the theme plus overrides for each kind of control. `gy_style_set(GY_CTL_BUTTON,
 GY_PROP_BASE(GY_STATE_HOT), 0xFF5C6270)` gives hot buttons their own fill; every prop that is not set
@@ -363,7 +363,7 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
-## Icons
+## Icons (new in 0.8)
 
 Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
 pictures in one colour, always sharp. Each is drawn at a whole multiple of its size, max(1, floor(scale)), so
@@ -423,8 +423,8 @@ The same small scene in each library, built with the same compiler and measured 
 runs each, medians. The method and every run are in [bench/compare.md](bench/compare.md), and
 GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
-The library alone is about 497 kB of code and data (`guicy.o`, clang -O2, text + data, measured at 0.7.0):
-about 578 kB with `GUICY_TILING_FULL`, 570 kB with `GUICY_GPU`, and 438 kB with `GUICY_NO_OVERLAY`. The comparison
+The library alone is about 540 kB of code and data (`guicy.o`, clang -O2, text + data, measured at 0.8.0):
+about 622 kB with `GUICY_TILING_FULL`, 614 kB with `GUICY_GPU`, and 481 kB with `GUICY_NO_OVERLAY`. The comparison
 above was measured at 0.6.0, when the library was about 169 kB; BENCH.md gives each group's growth.
 
 ### Fewer frames since 0.6
@@ -490,7 +490,7 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 `panic = "unwind"` in your release profile on this target. Every test of the crate:
 `python -I tools\low.py bindings\rust\test.cmd`. More in `bindings/rust/README.md`.
 
-## gylayout
+## gylayout (new in 0.8)
 
 gylayout is a layout designer made with GUICy (`build\gylayout.exe`; its source is in `tools/gylayout/`).
 You put rows, item rows, splits, N-way splits, docks, panes, scroll regions, panels, trees, tiles and
@@ -548,7 +548,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 406 tests off screen (528 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 408 tests off screen (530 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
