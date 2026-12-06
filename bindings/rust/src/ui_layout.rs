@@ -50,6 +50,19 @@ impl<'g> Ui<'g> {
         unsafe { sys::gy_scroll_rows(n, &mut a, &mut b) };
         a..(b + 1).max(a)
     }
+    /// in a scroll region: its offset from the top, DIPs
+    pub fn scroll_get(&self) -> i32 {
+        unsafe { sys::gy_scroll_get() }
+    }
+    /// in a scroll region: scroll to y DIPs from the top (it shows from the next frame)
+    pub fn scroll_set(&mut self, y: i32) {
+        unsafe { sys::gy_scroll_set(y) }
+    }
+    /// in a scroll region: bring the last widget into view; `at` 0 its top at the top, 0.5 centred,
+    /// 1 its bottom at the bottom; below 0 (`GY_SCROLL_SHOW as f32`): only as far as needed to show it whole
+    pub fn scroll_here(&mut self, at: f32) {
+        unsafe { sys::gy_scroll_here(at) }
+    }
     /// a fold-out row; the closure runs only while it is open. `true` when open
     pub fn tree<L: Label + ?Sized>(&mut self, label: &L, f: impl FnOnce(&mut Ui)) -> bool {
         let p = self.gui.s.p(0, label);

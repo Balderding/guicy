@@ -223,6 +223,35 @@ impl<'g> Ui<'g> {
     pub fn clicked(&self, button: i32) -> bool {
         unsafe { sys::gy_clicked(button) != 0 }
     }
+    /// the last widget has the keyboard focus
+    pub fn item_focused(&self) -> bool {
+        unsafe { sys::gy_item_focused() != 0 }
+    }
+    /// the last widget is held with the mouse, or is an edit box with the keys
+    pub fn item_active(&self) -> bool {
+        unsafe { sys::gy_item_active() != 0 }
+    }
+    /// the last widget changed its value in this frame
+    pub fn item_edited(&self) -> bool {
+        unsafe { sys::gy_item_edited() != 0 }
+    }
+    /// the last widget was let go after a change (once): the time to keep an undo step
+    pub fn item_done(&self) -> bool {
+        unsafe { sys::gy_item_done() != 0 }
+    }
+    /// the next widget that takes the keyboard focus gets it (an edit box: the keys, its text selected)
+    pub fn focus_next(&mut self) {
+        unsafe { sys::gy_focus_next() }
+    }
+    /// put text on the system clipboard
+    pub fn clipboard_set<L: Label + ?Sized>(&mut self, text: &L) {
+        let p = self.gui.s.p(0, text);
+        unsafe { sys::gy_clipboard_set(p) }
+    }
+    /// the clipboard's text ("" when it holds none)
+    pub fn clipboard_get(&self) -> String {
+        crate::text::from_c(unsafe { sys::gy_clipboard_get() })
+    }
     /// DIPs
     pub fn text_width<L: Label + ?Sized>(&mut self, s: &L) -> f32 {
         let p = self.gui.s.p(0, s);

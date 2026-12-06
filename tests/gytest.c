@@ -235,6 +235,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "speed_tests.inc"
 #include "s1_tests.inc"
 #include "s1c_tests.inc"
+#include "a5_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -815,6 +816,13 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1c_pix_empty", t_s1c_pix_empty, 1 },
     { "s1c_raygui", t_s1c_raygui, 1 },
     { "s1c_gyi", t_s1c_gyi, 1 },
+    { "a5_scroll_100", t_a5_scroll_100, 1 },
+    { "a5_scroll_150", t_a5_scroll_150, 1 },
+    { "a5_item", t_a5_item, 1 },
+    { "a5_item_spin", t_a5_item_spin, 1 },
+    { "a5_scroll_table", t_a5_scroll_table, 1 },
+    { "a5_item_review", t_a5_item_review, 1 },
+    { "a5_clipboard", t_a5_clipboard, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

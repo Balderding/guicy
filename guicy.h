@@ -368,6 +368,14 @@ void gy_scroll_begin(const char *id, int h);  /* a scrolled region h px high (h 
 void gy_scroll_end(void);
 void gy_scroll_rows(int n, int *first, int *last);  /* in a scroll region: of n one-line rows, only
                                                  first..last are on screen; draw those, the rest take their space */
+/* scrolling from code, inside gy_scroll_begin .. gy_scroll_end (or a table's rows): the innermost region.
+   A new offset shows from the next frame (GUICy asks for it), kept inside the content measured this frame */
+int  gy_scroll_get(void);                     /* the region's offset from its top, DIPs (0 outside a region) */
+void gy_scroll_set(int y);                    /* scroll to y DIPs from the top */
+void gy_scroll_here(float where);             /* bring the last widget into view: 0 its top at the view's top,
+                                                 0.5 centred, 1 its bottom at the bottom; below 0 (GY_SCROLL_SHOW):
+                                                 only as far as needed to show it whole, no move when it shows */
+#define GY_SCROLL_SHOW (-1)
 int  gy_tree(const char *label);              /* a fold-out row; 1 when open (then call gy_tree_end) */
 void gy_tree_end(void);
 void gy_panel_begin(void);                    /* a card around the widgets until _end */
@@ -989,6 +997,19 @@ void gy_canvas_poly(const float *xy, int n, gy_color fill);
 void gy_canvas_ellipse(float cx, float cy, float rx, float ry, gy_color fill, gy_color border, float border_w, float dash);
 int  gy_hovered(void);                        /* the mouse is over the last widget */
 int  gy_clicked(int button);                  /* the last widget was clicked with that button */
+/* the last widget's state (call right after it) */
+int  gy_item_focused(void);                   /* it has the keyboard focus (Tab, a click or gy_focus_next) */
+int  gy_item_active(void);                    /* it is held with the mouse, or it is an edit box with the keys */
+int  gy_item_edited(void);                    /* it changed its value in this frame */
+int  gy_item_done(void);                      /* it was let go after a change: a drag released, an edit box left,
+                                                 a click or a key that changed it. 1 in one frame only (that one, or
+                                                 the next when it let go after this call): the time to keep an undo step */
+void gy_focus_next(void);                     /* the next widget that takes the keyboard focus gets it, with the ring;
+                                                 an edit box gets the keys with its text selected. Widgets in a popup or
+                                                 menu are not in the walk; unused, it lapses after the next frame */
+/* the system clipboard's text (UTF-8); off screen (no window) GUICy keeps its own */
+void gy_clipboard_set(const char *text);
+const char *gy_clipboard_get(void);           /* "" when it holds no text; the string lasts until the next gy_begin */
 float gy_text_width(const char *s);           /* DIPs */
 float gy_line_height(void);                  /* DIPs */
 /* older names */
@@ -2219,6 +2240,13 @@ typedef struct gy__ctx {
     uint32_t id_stack[32];
     int id_depth;
     uint32_t active, focus, last_id, focus_claimed;
+    uint32_t ed_now, ed_pend, ed_done, ed_pick;   /* item state: changed in this frame; changed and not yet let go; let go
+                                                  in the last frame, not yet reported (gy_item_done); a picker's DONE */
+    uint32_t ed_done2, ed_next;                /* a second let-go of the last frame; a pending one another widget's change
+                                                  displaced in this frame (reported in the next) */
+    int ed_rep, focus_want;                    /* ed_pend's let-go was reported; gy_focus_next waits for a widget */
+    struct { uint32_t id; float y; } swant[8]; /* gy_scroll_set / gy_scroll_here: the region's wanted offset (px) */
+    int nswant;
     uint32_t kf[256], kfocus, ktabbed;         /* keyboard focus: this frame's widgets in order, the focused one,
                                                   the one a Tab just reached */
     int nkf, nkf_prev, kvis;
@@ -4644,6 +4672,11 @@ static int gy__kfocus_walk(uint32_t id, gy__ir r) {
     if (gy__c.layer < gy__c.kgate || (gy__c.nblk_ovl_prev && gy__covered(r))) return 0;   /* under a modal; wholly under a window */
 #endif
     if (gy__c.nkf < 256) gy__c.kf[gy__c.nkf++] = id;
+    if (gy__c.focus_want) {                    /* gy_focus_next: this widget, as if Tabbed to */
+        gy__c.focus_want = 0;
+        if (gy__c.focus && gy__c.focus != id) gy__c.focus = 0;   /* an edit box with the keys lets them go */
+        gy__c.kfocus = gy__c.ktabbed = id; gy__c.kvis = 1; gy__ask(1);
+    }
 #ifndef GUICY_NO_OVERLAY
     if ((gy__c.modal_first | gy__c.ofirst) && gy__ovl_first()) { gy__c.kfocus = gy__c.ktabbed = id; gy__c.kvis = 1; gy__ask(1); }
 #endif
@@ -4685,6 +4718,54 @@ int gy_hovered(void) {
     return a;
 }
 int gy_clicked(int b) { return b >= 0 && b < 3 && gy__c.released[b] && gy__mouse_in(gy__c.last) && !gy__c.disabled; }
+
+/* --- item state, focus from code, the clipboard ------------------------------------------------------
+   A widget that changed its value calls gy__edited (its public function, on a change, with last_id
+   its id). ed_pend keeps that id until it lets go: neither held (active) nor typing (focus). The let-go
+   reads as gy_item_done in that frame, or, when it let go after the app asked (or the app did not ask),
+   in the next one from ed_done (gy__item_frame) */
+static int gy__owns(uint32_t id) {           /* held or typing: the widget, a number box's typing field (id ^ 0x5bd1e995),
+                                                  a spin box's held arrows (id ^ 0xA1, id ^ 0xA2) */
+    uint32_t a = gy__c.active, f = gy__c.focus;
+    if (!id) return 0;
+    return a == id || f == id || f == (id ^ 0x5bd1e995u) || a == (id ^ 0xA1u) || a == (id ^ 0xA2u);
+}
+static void gy__edited(void) {
+    uint32_t id = gy__c.last_id;
+    if (!id) return;
+    if (gy__c.ed_pend && gy__c.ed_pend != id && !gy__c.ed_rep) gy__c.ed_next = gy__c.ed_pend;   /* another widget's change lets it go:
+                                                  reported in the next frame (it may have been asked already in this one) */
+    if (gy__c.ed_pend != id) gy__c.ed_rep = 0;
+    gy__c.ed_now = gy__c.ed_pend = id;
+}
+static int gy__edited_if(int changed) { if (changed) gy__edited(); return changed; }
+static void gy__picked(int r) {               /* a picker: GY_PICK_CHANGED is this frame's change, GY_PICK_DONE its let-go
+                                                  (a popup keeps neither active nor focus, so it reports its own) */
+    if (!gy__c.last_id) return;
+    if (r & GY_PICK_CHANGED) gy__c.ed_now = gy__c.last_id;
+    if (r & GY_PICK_DONE) gy__c.ed_pick = gy__c.last_id;
+}
+static void gy__item_frame(void) {             /* gy_begin: last frame's let-go, this frame's change */
+    gy__c.ed_now = 0; gy__c.ed_pick = 0;
+    gy__c.ed_done = gy__c.ed_next; gy__c.ed_done2 = 0; gy__c.ed_next = 0;
+    if (gy__c.ed_pend && !gy__owns(gy__c.ed_pend)) {
+        if (!gy__c.ed_rep) gy__c.ed_done2 = gy__c.ed_pend;
+        gy__c.ed_pend = 0; gy__c.ed_rep = 0;
+    }
+    if (gy__c.focus_want) gy__c.focus_want--;  /* gy_focus_next: this frame and the next, then it lapses */
+    gy__c.nswant = 0;
+}
+int gy_item_focused(void) { return gy__c.last_id && gy__c.last_id == gy__c.kfocus && !gy__c.disabled; }
+int gy_item_active(void) { return gy__owns(gy__c.last_id); }
+int gy_item_edited(void) { return gy__c.last_id && gy__c.ed_now == gy__c.last_id; }
+int gy_item_done(void) {
+    uint32_t id = gy__c.last_id;
+    if (!id) return 0;
+    if (gy__c.ed_done == id || gy__c.ed_done2 == id || gy__c.ed_pick == id) return 1;
+    if (gy__c.ed_pend == id && !gy__owns(id)) { gy__c.ed_rep = 1; return 1; }
+    return 0;
+}
+void gy_focus_next(void) { gy__c.focus_want = 2; gy__ask(1); }
 
 /* ================================================================================================
    Widgets
@@ -4789,7 +4870,9 @@ int gy_button(const char *label) { return gy__button_impl(label, 0, 0); }
 int gy_button_accent(const char *label) { return gy__button_impl(label, 1, 0); }
 int gy_button_key(const char *label, int key) { return gy__button_impl(label, 0, key); }
 
-int gy_check(const char *label, int *on) {
+static int gy__check_body(const char *label, int *on);
+int gy_check(const char *label, int *on) { return gy__edited_if(gy__check_body(label, on)); }   /* item state: the change marked */
+static int gy__check_body(const char *label, int *on) {
     gy__ir r = gy__next(), box;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
@@ -4962,13 +5045,17 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
     return changed;
 }
 
-int gy_slider(const char *label, float *v, float lo, float hi) {
+static int gy__slider_body(const char *label, float *v, float lo, float hi);
+int gy_slider(const char *label, float *v, float lo, float hi) { return gy__edited_if(gy__slider_body(label, v, lo, hi)); }   /* item state: the change marked */
+static int gy__slider_body(const char *label, float *v, float lo, float hi) {
     char s[32];
     gy__fmt(s, sizeof s, "%.2f", (double)*v);
     return gy__slider_core(label, v, lo, hi, 0, s, GY__SLIDER_V1);
 }
 
-int gy_slider_i(const char *label, int *v, int lo, int hi) {
+static int gy__slider_i_body(const char *label, int *v, int lo, int hi);
+int gy_slider_i(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__slider_i_body(label, v, lo, hi)); }   /* item state: the change marked */
+static int gy__slider_i_body(const char *label, int *v, int lo, int hi) {
     char s[32];
     float f = (float)*v;
     int ch;
@@ -5000,7 +5087,9 @@ static void gy__numfmt(char *out, int cap, const char *fmt, double v, const char
     else if (k == 2) gy__fmt(out, cap, fmt, (int)(v + (v >= 0 ? 0.5 : -0.5)));
     else gy__fmt(out, cap, dflt, v);
 }
-GY__SMALL int gy_slider_ex(const char *label, float *v, float lo, float hi, float step, const char *fmt, int flags) {
+static int gy__slider_ex_body(const char *label, float *v, float lo, float hi, float step, const char *fmt, int flags);
+int gy_slider_ex(const char *label, float *v, float lo, float hi, float step, const char *fmt, int flags) { return gy__edited_if(gy__slider_ex_body(label, v, lo, hi, step, fmt, flags)); }   /* item state: the change marked */
+GY__SMALL static int gy__slider_ex_body(const char *label, float *v, float lo, float hi, float step, const char *fmt, int flags) {
     char s[64];
     gy__numfmt(s, sizeof s, fmt, (double)*v, "%.2f");
     return gy__slider_core(label, v, lo, hi, step, s, flags & 7);
@@ -5073,12 +5162,17 @@ static int gy__number_core(const char *label, float *v, float step, float lo, fl
         if (is_int) gy__fmt(s, sizeof s, "%d", (int)*v); else gy__fmt(s, sizeof s, "%.2f", (double)*v);
         gy__draw_text_n(mid.x + (mid.w - gy__text_w(s, NULL)) / 2, gy__text_y(mid), s, NULL, GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text));
     }
+    gy__c.last_id = id;                       /* item state: the number box, also when a click elsewhere took the typing */
     changed = *v != old;
     return changed;
 }
 
-int gy_number(const char *label, float *v, float step, float lo, float hi) { return gy__number_core(label, v, step, lo, hi, 0); }
-int gy_number_i(const char *label, int *v, int lo, int hi) {
+static int gy__number_body(const char *label, float *v, float step, float lo, float hi);
+int gy_number(const char *label, float *v, float step, float lo, float hi) { return gy__edited_if(gy__number_body(label, v, step, lo, hi)); }   /* item state: the change marked */
+static int gy__number_body(const char *label, float *v, float step, float lo, float hi) { return gy__number_core(label, v, step, lo, hi, 0); }
+static int gy__number_i_body(const char *label, int *v, int lo, int hi);
+int gy_number_i(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__number_i_body(label, v, lo, hi)); }   /* item state: the change marked */
+static int gy__number_i_body(const char *label, int *v, int lo, int hi) {
     float f = (float)*v;
     int ch = gy__number_core(label, &f, 1, (float)lo, (float)hi, 1);
     *v = (int)f;
@@ -5183,6 +5277,8 @@ GY__SMALL static const char *gy__clip_get(void) {
     }
     return gy__c.clip_big_n > 0 ? gy__c.clip_big : gy__c.clip_text;
 }
+void gy_clipboard_set(const char *s) { if (s) gy__clip_set(s, gy__strlen(s)); }   /* the app's own copy and paste */
+const char *gy_clipboard_get(void) { return gy__clip_get(); }
 
 /* replace [a, b) of buf with ins (n bytes); keeps within cap. filter: 0 none, 1 number characters,
    2 whole numbers (digits; + or - only at byte 0 of the result) */
@@ -5428,7 +5524,9 @@ static int gy__edit_core(uint32_t id, gy__ir r, char *buf, int cap, int numeric)
     return gy__field_core(id, r, buf, cap, numeric ? GY__FIELD_NUMBOX : 0, NULL) & 3;
 }
 
-GY__SMALL int gy_field(const char *label, char *buf, int cap, int flags, const char *hint) {
+static int gy__field_body(const char *label, char *buf, int cap, int flags, const char *hint);
+int gy_field(const char *label, char *buf, int cap, int flags, const char *hint) { int r = gy__field_body(label, buf, cap, flags, hint); if (r & GY_EDIT_CHANGED) gy__edited(); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__field_body(const char *label, char *buf, int cap, int flags, const char *hint) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     int lw = gy__text_w(label, end);
@@ -5548,7 +5646,9 @@ static int gy__more_button(uint32_t id, gy__ir r, int open) {
     return hit;
 }
 
-int gy_combo(const char *label, int *sel, const char *items) {
+static int gy__combo_body(const char *label, int *sel, const char *items);
+int gy_combo(const char *label, int *sel, const char *items) { return gy__edited_if(gy__combo_body(label, sel, items)); }   /* item state: the change marked */
+static int gy__combo_body(const char *label, int *sel, const char *items) {
     gy__ir r = gy__next(), list;
     uint32_t id = gy__id(label);
     const char *end = gy__label_end(label), *it;
@@ -6422,7 +6522,9 @@ GY__SMALL static void gy__button_box(int ctl, gy__ir r, int hot, int held, int o
             (float)GY__SRAD(ctl), (float)GY__SLINE(ctl));
 }
 
-GY__SMALL int gy_switch(const char *label, int *on) {
+static int gy__switch_body(const char *label, int *on);
+int gy_switch(const char *label, int *on) { return gy__edited_if(gy__switch_body(label, on)); }   /* item state: the change marked */
+GY__SMALL static int gy__switch_body(const char *label, int *on) {
     gy__ir r = gy__next(), tr, kn;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
@@ -6490,7 +6592,9 @@ GY__SMALL static int gy__radio_one(const char *label, int chosen, int stop, uint
     *idp = id;
     return clicked;
 }
-int gy_radio(const char *label, int *sel, int value) {
+static int gy__radio_body(const char *label, int *sel, int value);
+int gy_radio(const char *label, int *sel, int value) { return gy__edited_if(gy__radio_body(label, sel, value)); }   /* item state: the change marked */
+static int gy__radio_body(const char *label, int *sel, int value) {
     uint32_t id;
     if (gy__radio_one(label, *sel == value, 1, &id) && *sel != value) { *sel = value; return 1; }
     return 0;
@@ -6516,7 +6620,9 @@ GY__SMALL int gy_radios(const char *const *items, int n, int *sel) {
     return changed;
 }
 
-GY__SMALL int gy_button_toggle(const char *label, int *on) {
+static int gy__button_toggle_body(const char *label, int *on);
+int gy_button_toggle(const char *label, int *on) { return gy__edited_if(gy__button_toggle_body(label, on)); }   /* item state: the change marked */
+GY__SMALL static int gy__button_toggle_body(const char *label, int *on) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
@@ -6724,7 +6830,9 @@ static float gy__vsnap(float v, float lo, float hi, float step) {
     return gy__clampf(v, lo, hi);
 }
 
-GY__SMALL int gy_vslider(const char *label, float *v, float lo, float hi, float step, float h) {
+static int gy__vslider_body(const char *label, float *v, float lo, float hi, float step, float h);
+int gy_vslider(const char *label, float *v, float lo, float hi, float step, float h) { return gy__edited_if(gy__vslider_body(label, v, lo, hi, step, h)); }   /* item state: the change marked */
+GY__SMALL static int gy__vslider_body(const char *label, float *v, float lo, float hi, float step, float h) {
     gy__ir r = gy__next(), tr, knob, fill, cell;
     gy__lay *l = &GY__L;
     uint32_t id = gy__id(label);
@@ -6860,7 +6968,9 @@ GY__SMALL static void gy__arc(int cx, int cy, int r, float t0, float t1, float w
     }
 }
 
-GY__SMALL int gy_knob(const char *label, float *v, float lo, float hi, float def, const char *fmt) {
+static int gy__knob_body(const char *label, float *v, float lo, float hi, float def, const char *fmt);
+int gy_knob(const char *label, float *v, float lo, float hi, float def, const char *fmt) { return gy__edited_if(gy__knob_body(label, v, lo, hi, def, fmt)); }   /* item state: the change marked */
+GY__SMALL static int gy__knob_body(const char *label, float *v, float lo, float hi, float def, const char *fmt) {
     gy__ir r = gy__next(), kr, cell;
     gy__lay *l = &GY__L;
     uint32_t id = gy__id(label);
@@ -6985,19 +7095,27 @@ GY__SMALL static int gy__numfield(const char *label, float *v, float lo, float h
     GY__W3REC();
     return *v != old;
 }
-GY__SMALL int gy_spin(const char *label, float *v, float step, float lo, float hi, const char *fmt) {
+static int gy__spin_body(const char *label, float *v, float step, float lo, float hi, const char *fmt);
+int gy_spin(const char *label, float *v, float step, float lo, float hi, const char *fmt) { return gy__edited_if(gy__spin_body(label, v, step, lo, hi, fmt)); }   /* item state: the change marked */
+GY__SMALL static int gy__spin_body(const char *label, float *v, float step, float lo, float hi, const char *fmt) {
     return gy__numfield(label, v, lo, hi, step, fmt, "%.2f", GY_FIELD_NUMBER, 1);
 }
-GY__SMALL int gy_spin_i(const char *label, int *v, int step, int lo, int hi) {
+static int gy__spin_i_body(const char *label, int *v, int step, int lo, int hi);
+int gy_spin_i(const char *label, int *v, int step, int lo, int hi) { return gy__edited_if(gy__spin_i_body(label, v, step, lo, hi)); }   /* item state: the change marked */
+GY__SMALL static int gy__spin_i_body(const char *label, int *v, int step, int lo, int hi) {
     float f = (float)*v;
     int ch = gy__numfield(label, &f, (float)lo, (float)hi, (float)step, "%d", "%d", GY_FIELD_NUMBER, 1);
     *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
     return ch;
 }
-GY__SMALL int gy_field_float(const char *label, float *v, float lo, float hi, const char *fmt) {
+static int gy__field_float_body(const char *label, float *v, float lo, float hi, const char *fmt);
+int gy_field_float(const char *label, float *v, float lo, float hi, const char *fmt) { return gy__edited_if(gy__field_float_body(label, v, lo, hi, fmt)); }   /* item state: the change marked */
+GY__SMALL static int gy__field_float_body(const char *label, float *v, float lo, float hi, const char *fmt) {
     return gy__numfield(label, v, lo, hi, 0, fmt, "%.3f", GY_FIELD_NUMBER, 0);
 }
-GY__SMALL int gy_field_int(const char *label, int *v, int lo, int hi) {
+static int gy__field_int_body(const char *label, int *v, int lo, int hi);
+int gy_field_int(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__field_int_body(label, v, lo, hi)); }   /* item state: the change marked */
+GY__SMALL static int gy__field_int_body(const char *label, int *v, int lo, int hi) {
     float f = (float)*v;
     int ch = gy__numfield(label, &f, (float)lo, (float)hi, 0, "%d", "%d", GY_FIELD_INTEGER, 0);
     *v = (int)(f + (f >= 0 ? 0.5f : -0.5f));
@@ -7515,7 +7633,9 @@ GY__SMALL static void gy__tx_draw_line(const gy__tx *t, const gy_textdoc *d, int
     GY__TXW(p - p0);
 }
 
-GY__SMALL int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) {
+static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, int flags);
+int gy_textbox(const char *idl, gy_textdoc *d, float h, int flags) { int r = gy__textbox_body(idl, d, h, flags); if (r & GY_EDIT_CHANGED) gy__edited(); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, int flags) {
     gy__ir r = gy__next(), ta, vb, hb, th, hit;
     gy__lay *l = &GY__L;
     uint32_t id = gy__id(idl);
@@ -8573,6 +8693,47 @@ void gy_scroll_rows(int n, int *first, int *last) {
     *first = f; *last = e;
 }
 
+/* the innermost scroll region the code is in (not past a window or a popup), or NULL */
+static gy__lay *gy__scroll_lay(void) {
+    int i;
+    for (i = gy__c.nlay - 1; i > 0; i--) {
+        int k = gy__c.lay[i].kind;
+        if (k == GY__L_SCROLL) return &gy__c.lay[i];
+        if (k == GY__L_WIN || k == GY__L_POPUP) break;
+    }
+    return NULL;
+}
+static void gy__scroll_want(uint32_t id, float y) {
+    int i;
+    for (i = 0; i < gy__c.nswant && gy__c.swant[i].id != id; i++) {}
+    if (i == gy__c.nswant) { if (i == 8) return; gy__c.nswant++; }
+    gy__c.swant[i].id = id; gy__c.swant[i].y = gy__maxf(0, y);
+}
+int gy_scroll_get(void) {
+    gy__lay *l = gy__scroll_lay();
+    return l && gy__c.scale > 0 ? gy__rnd(gy__state(l->id)->f0 / gy__c.scale) : 0;
+}
+void gy_scroll_set(int y) {
+    gy__lay *l = gy__scroll_lay();
+    if (!l) { gy__set_error("gy_scroll_set", "not inside a scroll region"); return; }
+    gy__scroll_want(l->id, (float)y * gy__c.scale);
+}
+void gy_scroll_here(float where) {
+    gy__lay *l = gy__scroll_lay();
+    gy__st *st;
+    float top, h, view, f0;
+    if (!l) { gy__set_error("gy_scroll_here", "not inside a scroll region"); return; }
+    st = gy__state(l->id);
+    top = st->f0 + (float)(gy__c.last.y - l->top);   /* the widget's top in the content (l->top: the view's top on screen,
+                                                  for a scroll region and a table's rows alike) */
+    h = (float)gy__c.last.h; view = st->f2;
+    if (where >= 0) f0 = top - (where > 1 ? 1 : where) * (view - h);
+    else if (top < st->f0) f0 = top;
+    else if (top + h > st->f0 + view) f0 = top + h - view;
+    else return;                               /* it shows whole: no move */
+    gy__scroll_want(l->id, f0);
+}
+
 static void gy__scroll_close(gy__lay *l, float content, int any_wheel);
 void gy_scroll_end(void) {
     gy__lay *l;
@@ -8601,6 +8762,14 @@ static void gy__scroll_close(gy__lay *l, float content, int any_wheel) {
     st->f1 = content;
     view = gy__c.clips[l->clip];
     gy__c.nlay--;
+    {   int i;                                 /* gy_scroll_set / gy_scroll_here: the wanted offset, in this frame's content */
+        for (i = 0; i < gy__c.nswant; i++) if (gy__c.swant[i].id == id) {
+            float f = gy__clampf(gy__c.swant[i].y, 0, gy__maxf(0, st->f1 - st->f2));
+            if (f != st->f0) { st->f0 = f; gy__ask(1); }
+            gy__c.swant[i] = gy__c.swant[--gy__c.nswant];
+            break;
+        }
+    }
     if (gy__mouse_in(view) && gy__c.wheel != 0 && (any_wheel || st->f1 > st->f2 + 0.5f)) {   /* the innermost region under the mouse takes the wheel */
         st->f0 -= gy__c.wheel * (float)(GY__S.row_h * 3);
         gy__c.wheel = 0;
@@ -17570,7 +17739,9 @@ GY__SMALL static int gy__color_fit_s(gy__ir field, int flags, int nsw) {
     return S;
 }
 
-GY__SMALL int gy_color_pick(const char *label, uint32_t *argb, int flags) {
+static int gy__color_pick_body(const char *label, uint32_t *argb, int flags);
+int gy_color_pick(const char *label, uint32_t *argb, int flags) { int r = gy__color_pick_body(label, argb, flags); gy__picked(r); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__color_pick_body(const char *label, uint32_t *argb, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label), hid = GY__PK_HID(id);
     const uint32_t *sw = p->sw;
@@ -17963,7 +18134,9 @@ GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, i
     return picked;
 }
 
-GY__SMALL int gy_date_pick(const char *label, gy_date *d, int flags) {
+static int gy__date_pick_body(const char *label, gy_date *d, int flags);
+int gy_date_pick(const char *label, gy_date *d, int flags) { int r = gy__date_pick_body(label, d, flags); gy__picked(r); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__date_pick_body(const char *label, gy_date *d, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy_date lo = p->range_set ? p->lo : (gy_date){ 1601, 1, 1 }, hi = p->range_set ? p->hi : (gy_date){ 9999, 12, 31 }, was = *d;
@@ -18076,7 +18249,9 @@ GY__SMALL int gy_date_pick(const char *label, gy_date *d, int flags) {
     return ret;
 }
 
-GY__SMALL int gy_time_pick(const char *label, gy_time *t, int flags) {
+static int gy__time_pick_body(const char *label, gy_time *t, int flags);
+int gy_time_pick(const char *label, gy_time *t, int flags) { int r = gy__time_pick_body(label, t, flags); gy__picked(r); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__time_pick_body(const char *label, gy_time *t, int flags) {
     uint32_t id = gy__id(label);
     gy__ir r = gy__next();
     gy__seg_t s;
@@ -18441,7 +18616,9 @@ GY__SMALL static void gy__font_extra(uint32_t id, void *ctx) {   /* the font pop
         GY__L.clip = saved;
     }
 }
-GY__SMALL int gy_font_pick(const char *label, gy_font_choice *f, int flags) {
+static int gy__font_pick_body(const char *label, gy_font_choice *f, int flags);
+int gy_font_pick(const char *label, gy_font_choice *f, int flags) { int r = gy__font_pick_body(label, f, flags); gy__picked(r); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__font_pick_body(const char *label, gy_font_choice *f, int flags) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy__ir r = gy__next();
@@ -18488,7 +18665,9 @@ GY__SMALL int gy_font_pick(const char *label, gy_font_choice *f, int flags) {
 }
 
 /* --- the key picker ------------------------------------------------------------------------------- */
-GY__SMALL int gy_key_pick(const char *label, int *key) {
+static int gy__key_pick_body(const char *label, int *key);
+int gy_key_pick(const char *label, int *key) { int r = gy__key_pick_body(label, key); gy__picked(r); return r; }   /* item state: the change marked */
+GY__SMALL static int gy__key_pick_body(const char *label, int *key) {
     gy__pk *p = &gy__c.pk;
     uint32_t id = gy__id(label);
     gy__ir r = gy__next(), cr;
@@ -19364,6 +19543,7 @@ void gy_begin(void) {
         }
     }
     gy__x->nkf = 0;
+    gy__item_frame();                           /* item state: last frame's let-go; no scroll wanted yet */
     gy__x->focus_kind = 0;                      /* W3: set again by the box that has the keys */
 #ifdef GUICY_TESTS
     gy__x->w3_nrect = 0; gy__x->tx_walked = 0; gy__x->tx_rewrapped = 0;

@@ -68,6 +68,12 @@ program runs. Your app's own locks are never broken.
   fields with a hint, float and int fields, an optional right-click edit menu, per-box undo and redo;
   and a multi-line text box with word wrap, selection, scrolling, undo, the IME and the clipboard,
   that stays fast with a 10 MB text.
+- **From code:** `gy_scroll_set`, `gy_scroll_get` and `gy_scroll_here` move a scroll region (`gy_scroll_here(0.5f)`
+  centres the last widget; `GY_SCROLL_SHOW` only brings it into view); `gy_focus_next` gives the next widget
+  the keyboard focus (an edit box the keys, its text selected); `gy_item_focused`, `gy_item_active`,
+  `gy_item_edited` and `gy_item_done` tell the last widget's state (`gy_item_done` is 1 once, when a drag
+  is released or an edit box is left after a change: the moment to keep an undo step); `gy_clipboard_set`
+  and `gy_clipboard_get` copy and paste text.
 
   ![Every button, slider and edit box](docs/img/inputs.png)
 
@@ -540,7 +546,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 404 tests off screen (526 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 411 tests off screen (533 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
