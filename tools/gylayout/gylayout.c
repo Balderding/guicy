@@ -29,7 +29,7 @@ static char path_u[MAX_PATH * 3];
 static char status[300];
 static int unsaved, gen = 1, need_sync = 1, snap = 1, outlines = 1, shot_mode;
 #define HIST_MAX 200
-typedef struct { char *text; int sel; } hist_t;
+typedef struct { char *text; int sel; wchar_t path[MAX_PATH]; } hist_t;   /* a step: the layout, the selection, the file */
 static hist_t hist[HIST_MAX];
 static int hist_n, hist_at = -1, last_key;
 
@@ -53,11 +53,13 @@ static char *doc_text(gl_doc *d) {
     if (!gl_save(d, &b)) { sb_free(&b); return NULL; }
     return b.p;
 }
+static void set_path(const wchar_t *p);
 static void hist_set(int at) {
     char *t = doc_text(&doc);
     if (!t) return;
     free(hist[at].text);
     hist[at].text = t; hist[at].sel = sel;
+    wcscpy(hist[at].path, path_w);             /* undo across Open or New brings the file back too */
 }
 static void hist_push(void) {
     int i;
@@ -68,9 +70,10 @@ static void hist_push(void) {
     hist_set(hist_at);
 }
 static void hist_load(int at) {
-    char err[256];
+    char err[256] = "out of memory";
     if (!hist[at].text || !gl_parse(hist[at].text, strlen(hist[at].text), &doc, err, sizeof err)) { say("undo: %s", err); return; }
     hist_at = at;
+    set_path(hist[at].path);
     sel = hist[at].sel < doc.count ? hist[at].sel : -1;
     gen++; need_sync = 1; unsaved = 1; last_key = 0;
 }
@@ -97,6 +100,7 @@ static gl_node blockbuf[GL_MAXN];
    returns the block's new start */
 static int move_block(gl_doc *d, int a, int b, int to, int dd) {
     int n = b - a, k;
+    if (to == a || to == b) { for (k = a; k < b; k++) d->node[k].depth += dd; return a; }   /* in place (it once ran memmove with a size below 0) */
     memcpy(blockbuf, d->node + a, sizeof(gl_node) * (size_t)n);
     for (k = 0; k < n; k++) blockbuf[k].depth += dd;
     if (to > b) { memmove(d->node + a, d->node + b, sizeof(gl_node) * (size_t)(to - b)); to -= n; }
@@ -350,7 +354,10 @@ static int gen_files(const gl_doc *d, const wchar_t *dir, char *msg, int cap) {
 static void act_gen(void) {
     wchar_t dir[MAX_PATH], *s;
     char m[200];
-    if (!path_w[0] && !file_dialog(1)) { say("Save the layout first: the C goes beside it"); return; }
+    if (!path_w[0]) {                          /* never saved: save it first, the C goes beside it */
+        act_save(0);
+        if (!path_w[0] || unsaved) { say("Save the layout first: the C goes beside it"); return; }
+    }
     wcscpy(dir, path_w);
     s = wcsrchr(dir, L'\\'); if (!s) s = wcsrchr(dir, L'/');
     if (s) *s = 0; else wcscpy(dir, L".");
@@ -993,6 +1000,45 @@ static int mode_selftest(void) {
     { char *u = doc_text(&doc); st_check(u && !strcmp(u, t), "a pane at the root is refused and nothing changes"); free(u); }
     free(t); free(start);
     st_check(canvas_img != 0, "the canvas was drawn by the renderer");
+    /* Out on a parent's last child (it once ran memmove with a size below 0), then undo */
+    for (sel = 0; sel < doc.count && strcmp(doc.node[sel].id, "volume"); sel++) {}
+    if (sel < doc.count && gl_parent(&doc, sel) >= 0 && gl_end(&doc, gl_parent(&doc, sel)) == gl_end(&doc, sel)) {
+        int n1 = doc.count;
+        t = doc_text(&doc);
+        act_move(-2);
+        st_check(doc.count == n1 && sel >= 0 && !strcmp(doc.node[sel].id, "volume") && doc.node[sel].depth == 0 && gl_check(&doc, err, sizeof err),
+                 "Out on a parent's last child moves it up a level");
+        act_undo(0);
+        { char *u = doc_text(&doc); st_check(u && !strcmp(u, t), "undo puts it back"); free(u); }
+        free(t);
+    } else st_check(0, "the starter's slider is its row's last child");
+    /* the name checks: the generated struct and functions must compile */
+    memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.name, "gy");
+    st_check(!gl_check(&tmp, err, sizeof err), "the layout name gy is refused (gy_frame is GUICy's)");
+    for (i = 0; i < doc.count && strcmp(doc.node[i].id, "volume"); i++) {}
+    memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "near");
+    st_check(!gl_check(&tmp, err, sizeof err), "the id near is refused (windows.h makes it nothing)");
+    memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "constexpr");
+    st_check(!gl_check(&tmp, err, sizeof err), "the id constexpr is refused (C23)");
+    memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "unused_");
+    st_check(!gl_check(&tmp, err, sizeof err), "the id unused_ is refused (the struct's own field)");
+    {   gl_sb h = { 0 }, c = { 0 };
+        int ok;
+        memcpy(&tmp, &doc, sizeof doc);
+        for (i = 0; i < tmp.count && strcmp(tmp.node[i].id, "ok"); i++) {}
+        if (i < tmp.count) strcpy(tmp.node[i].str[0], "a */ b /* c");
+        ok = i < tmp.count && gl_check(&tmp, err, sizeof err) && gl_gen(&tmp, tmp.name, &h, &c);
+        st_check(ok && h.p && strstr(h.p, "a * / b / * c") && !strstr(h.p, "a */"), "a label's */ can't end a comment in the header");
+        sb_free(&h); sb_free(&c);
+    }
+    /* undo across New brings the file back */
+    set_path(L"st_a.gyl");
+    hist_set(hist_at);
+    act_new();
+    st_check(!path_w[0], "New has no file");
+    act_undo(0);
+    st_check(!wcscmp(path_w, L"st_a.gyl"), "undo brings the file back with the layout");
+    path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);
     return st_fails ? 1 : 0;

@@ -206,7 +206,10 @@ static int gl_ident_ok(const char *s) {
     static const char *const kw[] = { "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
         "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
         "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
-        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "s", NULL };
+        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "s",
+        /* C23 and GNU words, and windows.h's object-like macros (guicy.h's implementation pulls windows.h in) */
+        "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local",
+        "near", "far", "NEAR", "FAR", "small", "hyper", "interface", "pascal", "cdecl", "IN", "OUT", "OPTIONAL", "CONST", "VOID", NULL };
     size_t i, n = strlen(s);
     if (!n || n >= GL_ID) return 0;
     for (i = 0; i < n; i++) {
@@ -266,7 +269,8 @@ static int gl_cell_kind(const gl_doc *d, int i) {
 }
 
 /* --- the generated struct's field names (also checked for clashes) ------------------------------ */
-static int gl_fields(const gl_node *n, char out[3][GL_ID + 16]) {
+#define GL_FIELDS 5                        /* the most fields one node makes (a table) */
+static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     int c = 0;
     switch (n->kind) {
     case GK_BUTTON: case GK_ACCENT: case GK_LINK: sprintf(out[c++], "%s_clicked", n->id); break;
@@ -280,7 +284,8 @@ static int gl_fields(const gl_node *n, char out[3][GL_ID + 16]) {
     case GK_SPLITN: sprintf(out[c++], "%s_sizes", n->id); break;
     case GK_TILE: sprintf(out[c++], "%s_shown", n->id); break;
     case GK_TREE: sprintf(out[c++], "%s_open", n->id); break;
-    case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id); break;
+    case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id);
+                   sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id); break;
     default: break;
     }
     return c;
@@ -293,15 +298,17 @@ static int gl_fail(char *err, int cap, const char *fmt, ...) {
     return 0;
 }
 static int gl_check(const gl_doc *d, char *err, int cap) {
-    static char names[GL_MAXN * 4][GL_ID + 16];
+    static char names[GL_MAXN * GL_FIELDS + 1][GL_ID + 16];
     int i, j, nn = 0, root_seen_other = 0, root_tiles = 0, root_plain = 0;
     if (!gl_ident_ok(d->name)) return gl_fail(err, cap, "name: a C name of 1..23 letters, digits and _ (not a keyword, not starting with _)");
+    if ((d->name[0] == 'g' || d->name[0] == 'G') && (d->name[1] == 'y' || d->name[1] == 'Y') && (!d->name[2] || d->name[2] == '_'))
+        return gl_fail(err, cap, "name: gy and gy_... belong to GUICy (gy_frame would clash)");
     if (d->w < 64 || d->w > 4096 || d->h < 64 || d->h > 4096) return gl_fail(err, cap, "size: 64..4096 DIPs each way");
     if (d->count < 0 || d->count > GL_MAXN) return gl_fail(err, cap, "at most %d nodes", GL_MAXN);
     for (i = 0; i < d->count; i++) {
         const gl_node *n = &d->node[i];
         int p = gl_parent(d, i), pk = p < 0 ? -1 : d->node[p].kind, k = n->kind, nch = gl_children(d, i), w[GL_LIST], f;
-        char fl[3][GL_ID + 16];
+        char fl[GL_FIELDS][GL_ID + 16];
         if (k < 0 || k >= GK_COUNT) return gl_fail(err, cap, "node %d: unknown kind", i + 1);
         if (n->depth < 0 || n->depth >= GL_DEPTH || (i == 0 ? n->depth != 0 : n->depth > d->node[i - 1].depth + 1))
             return gl_fail(err, cap, "%s: bad nesting (at most %d levels)", n->id, GL_DEPTH);
@@ -342,7 +349,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         }
         /* the generated field names */
         f = gl_fields(n, fl);
-        for (j = 0; j < f; j++) { if (nn >= GL_MAXN * 4) return gl_fail(err, cap, "too many fields"); strcpy(names[nn++], fl[j]); }
+        for (j = 0; j < f; j++) { if (nn >= GL_MAXN * GL_FIELDS) return gl_fail(err, cap, "too many fields"); strcpy(names[nn++], fl[j]); }
     }
     for (i = 0; i < d->count; i++) {           /* tab_of names another tile; radio groups clash with nothing else */
         const gl_node *n = &d->node[i];
@@ -352,13 +359,29 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         }
         if (n->kind == GK_RADIO) {
             for (j = 0; j < i; j++) if (d->node[j].kind == GK_RADIO && !strcmp(d->node[j].str[1], n->str[1])) break;
-            if (j == i) { if (nn >= GL_MAXN * 4) return gl_fail(err, cap, "too many fields"); strcpy(names[nn++], n->str[1]); }
+            if (j == i) { if (nn >= GL_MAXN * GL_FIELDS) return gl_fail(err, cap, "too many fields"); strcpy(names[nn++], n->str[1]); }
         }
     }
+    strcpy(names[nn++], "unused_");            /* the struct's own last field */
     for (i = 0; i < nn; i++) for (j = 0; j < i; j++)
         if (!strcmp(names[i], names[j])) return gl_fail(err, cap, "two generated fields are called %s: change an id or a group", names[i]);
     if (root_tiles && root_plain) return gl_fail(err, cap, "with tiles at the root, everything else at the root is a dock");
     return 1;
+}
+
+/* a label for a generated comment: a star-slash would end the comment and a slash-star warn, so a space goes
+   between the two (two buffers: a line may hold two) */
+static const char *gl_cmt(const char *s) {
+    static char buf[2][GL_STR * 2];
+    static int k;
+    char *o = buf[k ^= 1];
+    size_t n = 0;
+    for (; *s && n < sizeof buf[0] - 3; s++) {
+        o[n++] = *s;
+        if ((s[0] == '*' && s[1] == '/') || (s[0] == '/' && s[1] == '*')) o[n++] = ' ';
+    }
+    o[n] = 0;
+    return o;
 }
 
 /* --- the writer: the same layout always gives the same bytes ----------------------------------- */
@@ -936,7 +959,7 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
     sb_printf(h, "/* the layout's state: the app reads and writes these between frames */\ntypedef struct %s_state {\n", nm);
     for (i = 0; i < d->count; i++) {
         const gl_node *n = &d->node[i];
-        const char *id = n->id, *lb = n->str[0];
+        const char *id = n->id, *lb = gl_cmt(n->str[0]);
         switch (n->kind) {
         case GK_BUTTON: case GK_ACCENT: case GK_LINK: sb_printf(h, "    int %s_clicked;   /* 1 on the frame \"%s\" was clicked */\n", id, lb); break;
         case GK_TOGGLE: case GK_SWITCH: case GK_CHECK: sb_printf(h, "    int %s, %s_changed;   /* %s \"%s\": on; 1 on the frame it changed */\n", id, id, gl_kind_name[n->kind], lb); break;
