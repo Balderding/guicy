@@ -35,8 +35,8 @@ gcc -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
 
 clang needs a MinGW-w64 sysroot (add `--sysroot=...` when it does not find one); gcc is MinGW-w64 gcc.
 
-Version 0.8.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.8.0.exe` from the release.
+Version 0.8.1. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.8.1.exe` from the release.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
 [docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from

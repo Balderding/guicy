@@ -29,7 +29,7 @@
            gy_check("Pixel look", &pixel);
        }
 
-   Status (0.8.0, 2026-12-04): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
+   Status (0.8.1, 2026-12-06): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
    regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks, drop
    zones, layout types, floating / scratchpad / auto-hide tiles, slots, regions and the closed strip,
    containers and the » tab list, docks, items rows and N-way splits, every button, slider and edit
@@ -53,7 +53,7 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.8.0"
+#define GUICY_VERSION "0.8.1"
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
