@@ -196,3 +196,72 @@ static int t_s1c_gyi(void) {
     LOG("save %d bytes; round trip equal; 7 bad texts refused whole; ", la);
     return 1;
 }
+
+/* w081: a gyi line with a comment; a text with no NUL in 16 MB is refused whole; a path past MAX_PATH is
+   converted (the open fails, not the path); gy_button_pix takes the button style's alignment and pad */
+static gy_rect s1c_w_rect;
+static float s1c_w_text_x;
+static void s1c_w_scene(void) {
+    const gy_test_text *t;
+    int i, n;
+    gy_begin(); gy_button_pix("Wide", GY_PIX_GEAR); s1c_w_rect = gy_last_rect(); gy_end();
+    s1c_w_text_x = -1;
+    n = gy_test_texts(&t);
+    for (i = 0; i < n; i++) if (!strcmp(t[i].s, "Wide")) s1c_w_text_x = t[i].r.x;
+}
+static int t_s1c_w081(void) {
+    static char path[1100];
+    uint16_t rows[16];
+    char *big;
+    size_t cap = ((size_t)1 << 24) + 64;
+    int r, n;
+    float x0;
+    s1c_clear();
+    /* item 6: "gyi 1 # comment" is a header; other words after it are not */
+    CHECK(gy_icons_load_mem("gyi 1 # the tests' icons\n", -1) == 0, "gyi 1 # comment: %s", gy_last_error());
+    CHECK(gy_icons_load_mem("gyi 1 x\n", -1) == -1, "gyi 1 x loaded");
+    /* item 5: no NUL in the first 16 MB: -1, nothing changed */
+    CHECK(gy_icons_load_mem(S1C_GYI, -1) == 3, "load: %s", gy_last_error());
+    big = (char *)malloc(cap);
+    CHECK(big != NULL, "no memory for 16 MB");
+    {   static const char head[] = "gyi 1\nicon GEAR own\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n0\n";   /* would load, if read */
+        memcpy(big, head, sizeof head - 1);
+        memset(big + sizeof head - 1, '\n', cap - sizeof head); big[cap - 1] = 0;   /* the NUL past 16 MB */
+    }
+    r = gy_icons_load_mem(big, -1);
+    free(big);
+    CHECK(r == -1 && strstr(gy_last_error(), "16 MB"), "a text with no NUL in 16 MB: %d (%s)", r, gy_last_error());
+    CHECK(gy_icon_get(GY_PIX_GEAR, rows) == GY_PIX_SRC_OWN && rows[0] == 0xcccc, "the refused text changed GEAR");
+    s1c_clear();
+    /* item 4: a 600-byte path is converted; the file is not there */
+    n = snprintf(path, sizeof path, "%s\\work\\tmp\\", g_root);
+    while (n < 600) path[n++] = 'a';
+    memcpy(path + n, "\\x.gyi", 7);
+    CHECK(gy_icons_load(path) == -1 && strstr(gy_last_error(), "could not open"), "a 600-byte path: %s", gy_last_error());
+    /* item 7: the label moves with the button style's alignment, the button stays; unset brings it back */
+    if (!open_at(400, 100)) return 0;
+    gy_scale_set(1);
+    gy_input_mouse(-100, -100); frames(s1c_w_scene, 2);
+    x0 = s1c_w_text_x;
+    CHECK(x0 > 0, "no Wide text drawn");
+#ifndef GUICY_NO_STYLES
+    {   gy_rect r0 = s1c_w_rect;
+        gy_style_set(GY_CTL_BUTTON, GY_PROP_ALIGN, 0);
+        frames(s1c_w_scene, 2);
+        CHECK(s1c_w_text_x < x0 - 20 && s1c_w_rect.x == r0.x && s1c_w_rect.w == r0.w, "align left: text at %.1f, centred %.1f", (double)s1c_w_text_x, (double)x0);
+        gy_style_set(GY_CTL_BUTTON, GY_PROP_ALIGN, 2);
+        frames(s1c_w_scene, 2);
+        CHECK(s1c_w_text_x > x0 + 20, "align right: text at %.1f, centred %.1f", (double)s1c_w_text_x, (double)x0);
+        gy_style_set(GY_CTL_BUTTON, GY_PROP_ALIGN, 0);
+        gy_style_set(GY_CTL_BUTTON, GY_PROP_PAD, 2000);   /* 2 em of pad from the left */
+        { float left = 0; frames(s1c_w_scene, 2); left = s1c_w_text_x;
+          gy_style_unset(GY_CTL_BUTTON, GY_PROP_PAD); frames(s1c_w_scene, 2);
+          CHECK(left > s1c_w_text_x + 10, "pad 2 em did not move the label: %.1f vs %.1f", (double)left, (double)s1c_w_text_x); }
+        gy_style_unset(GY_CTL_BUTTON, GY_PROP_ALIGN);
+        frames(s1c_w_scene, 2);
+        CHECK(s1c_w_text_x == x0, "unset did not bring the label back: %.1f, want %.1f", (double)s1c_w_text_x, (double)x0);
+    }
+#endif
+    LOG("gyi comment line; 16 MB with no NUL refused; long path converted; button_pix aligns; ");
+    return 1;
+}

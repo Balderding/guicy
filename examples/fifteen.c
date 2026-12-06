@@ -1,4 +1,4 @@
-/* fifteen.c - the 15-line example from PLAN.md, written against the real API */
+/* fifteen.c - GUICy in about 15 lines: a split, a few widgets on the left, a canvas on the right */
 #define GUICY_IMPLEMENTATION
 #include "guicy.h"
 
@@ -14,5 +14,6 @@ int main(void) {
         gy_pane(); gy_canvas_rect(gy_avail(), gy_theme_get()->card, 6);
         gy_split_end();
     }
+    gy_shutdown();
     return 0;
 }

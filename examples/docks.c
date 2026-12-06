@@ -1,5 +1,5 @@
 /* docks.c - a toolbar dock whose buttons fold into a » menu, a status bar, and a three-way split
-   (plans/p1.md section 1, as one small program).
+   in one small program.
 
    Build:   clang -O2 docks.c -lgdi32 -luser32        (or gcc)
    Run:     docks.exe      narrow the window: Export, then Settings, go into the » menu */

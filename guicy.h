@@ -30,15 +30,16 @@
            gy_check("Pixel look", &pixel);
        }
 
-   Status (0.7.0, 2026-12-03): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
+   Status (0.8.1, 2026-12-06): every v1 widget, layers (popups, menus, tooltips), split panes, scroll
    regions, images, the canvas (lines, dashes, polygons, ellipses), tiling with developer locks, drop
    zones, layout types, floating / scratchpad / auto-hide tiles, slots, regions and the closed strip,
    containers and the » tab list, docks, items rows and N-way splits, every button, slider and edit
    box, tables and lists, pickers, menus and the menu bar, inner windows and modal dialogs, the drag
    area, scaling with DPI, resolution, zoom and font size, fallback glyphs for any script, the IME and
    keyboard focus. With GUICY_TILING_FULL: the user's own locks, layout undo, automatic layouts and
-   workspaces. CPU renderer (scalar, SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU);
-   see BENCH.md.
+   workspaces. Styles: per-control overrides on the theme, the .gys style file, the font face. Pixel
+   icons (GY_PIX_*, the .gyi file; raygui's icons only with GUICY_RAYGUI_ICONS). CPU renderer (scalar,
+   SSE2, AVX2, byte-equal); an optional GPU renderer (GUICY_GPU); see BENCH.md.
 */
 #ifdef GUICY_NO_GPU                            /* the drop wins over GUICY_GPU (plans/g1.md) */
 #undef GUICY_GPU
@@ -53,7 +54,7 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.7.0"
+#define GUICY_VERSION "0.8.1"
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
@@ -1080,7 +1081,8 @@ void gy_canvas_icon(int pix, float x, float y, int mult, gy_color c);   /* the p
                                                  (DIPs), mult device pixels a bit (0: the scale's multiple) */
 int  gy_icons_load(const char *path);         /* a .gyi file (UTF-8 path): the number of icons it set, or -1 on any
                                                  error (then nothing changed; gy_last_error says the line) */
-int  gy_icons_load_mem(const char *text, int len);   /* the same from text in memory (len < 0: up to the zero) */
+int  gy_icons_load_mem(const char *text, int len);   /* the same from text in memory (len < 0: up to the zero, which
+                                                 must come in the first 16 MB) */
 int  gy_icons_save(char *buf, int cap);       /* every icon with a picture as .gyi text, ended by a zero; returns
                                                  its length. When that is cap or more, the text was cut: call again
                                                  with more room (buf NULL, cap 0: only the length) */
@@ -1121,7 +1123,9 @@ const gy_theme *gy_theme_get(void);
 void gy_theme_set(const gy_theme *t);
 void gy_theme_default(void);                  /* the theme back to the built-in one; style overrides are left alone */
 int  gy_font_face(const char *face);          /* font 0's face (UTF-8, 31 bytes at most; NULL or "": Segoe UI). 1 when
-                                                 it is installed; else Segoe UI is used, gy_last_error says so, and 0 */
+                                                 it is installed; else Segoe UI is used, gy_last_error says so, and 0.
+                                                 A face with , or # is refused (0, nothing changed): a .gys could not
+                                                 hold it */
 
 /* --- styles: per-control overrides on top of the theme ----------------------------------------- */
 /* A style is the theme plus overrides: one value per control kind and prop. A prop that is not set
@@ -1192,8 +1196,22 @@ int  gy_style_load_mem(const char *text, int len);   /* len < 0: up to the NUL *
 int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the font if not the default, the theme's
                                                  fields that differ from the built-in theme, and the set overrides, in
                                                  a fixed order: the same style always gives the same bytes. 1: written.
+                                                 It writes <path>.tmp, then puts it in path's place: on a failure the
+                                                 old file stays as it was.
                                                  A theme set by hand with a colour that is not validly premultiplied, or
                                                  sizes outside the file's ranges (font over 72), comes back clamped */
+int  gy_style_save_mem(char *buf, int cap);   /* the same text into buf, NUL-ended: its length, or -1 when it does not
+                                                 fit (cap bytes, the NUL included) */
+/* The ready styles, built in as .gys text (each loads with gy_style_load_mem, so it replaces the theme,
+   the overrides and the font). Dark is the built-in theme with no overrides: the look with no style.
+   Light; high contrast (black and white, a gold focus ring, 2-DIP edges, text at 7:1 or better); amber
+   terminal (amber on brown-black, square corners, Cascadia Mono, else Consolas, else Segoe UI); paper
+   (ink navy on warm off-white, a navy accent, 1-DIP edges). In every one, text is at 4.5:1 or better on
+   its ground, and every button's edge or fill at 3:1 or better against what is behind it. */
+enum { GY_STYLE_DARK, GY_STYLE_LIGHT, GY_STYLE_CONTRAST, GY_STYLE_AMBER, GY_STYLE_PAPER, GY_STYLE_COUNT };
+int  gy_style_ready(int which);               /* 1 when it was loaded (a face that is not installed falls back, as above) */
+const char *gy_style_ready_name(int which);   /* "Dark", "Light", "High contrast", "Amber terminal", "Paper" ("" out of range) */
+const char *gy_style_ready_text(int which);   /* its .gys text ("" out of range) */
 enum { GY_ISA_SCALAR, GY_ISA_SSE2, GY_ISA_AVX2 };
 int  gy_isa_set(int isa);                     /* returns the one in use (lower if the CPU can't) */
 const char *gy_isa_name(void);
@@ -2714,6 +2732,10 @@ static const unsigned short gy__srgb_lin[256] = {
 GY__SMALL static unsigned gy__lum16(gy_color c) {   /* relative luminance, 0..65535 */
     return (13933u * gy__srgb_lin[c >> 16 & 255] + 46871u * gy__srgb_lin[c >> 8 & 255] + 4732u * gy__srgb_lin[c & 255] + 32768u) >> 16;   /* 0.2126, 0.7152, 0.0722 in 1/65536 */
 }
+static unsigned gy__ratio1000(unsigned x, unsigned y) {   /* the contrast of two luminances (gy__lum16), times 1000 */
+    unsigned hi = x > y ? x : y, lo = x > y ? y : x;
+    return (unsigned)(((unsigned long long)hi + 3277u) * 1000u / ((unsigned long long)lo + 3277u));
+}
 GY__SMALL GY__FN int gy__contrast_ge3(gy_color a, gy_color b) {   /* (L1 + 0.05) / (L2 + 0.05) >= 3 */
     unsigned x = gy__lum16(a), y = gy__lum16(b), hi = x > y ? x : y, lo = x > y ? y : x;
     return hi + 3277u >= 3u * (lo + 3277u);    /* 0.05 = 3277 / 65536 */
@@ -3440,6 +3462,11 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
         t->text_off = gy__sys(COLOR_GRAYTEXT);
         t->button_hot = t->button_down = t->accent = t->accent_hot = t->select = t->divider_hot = gy__sys(COLOR_HIGHLIGHT);
         t->accent_text = gy__sys(COLOR_HIGHLIGHTTEXT);
+        {   /* 0.8.1: text on the highlight is Windows' HIGHLIGHTTEXT while it has 4.5:1 there; under that, the
+               better of it and WINDOWTEXT (white on #0078d7 is 4.499:1, black 4.67:1) */
+            unsigned L = gy__lum16(t->accent), ra = gy__ratio1000(gy__lum16(t->accent_text), L), rb = gy__ratio1000(gy__lum16(t->text), L);
+            if (ra < 4500u && rb > ra) t->accent_text = t->text;
+        }
         t->tip = gy__sys(COLOR_INFOBK);
         t->shadow = 0;
     } else {
@@ -3510,13 +3537,75 @@ GY__SMALL static int gy__font0_face(const char *face) {
     return 1;
 }
 GY__SMALL int gy_font_face(const char *face) {
-    int ok;
+    int ok, i;
     if (!gy__init()) return 0;
+    for (i = 0; face && face[i]; i++)          /* a , or # would not come back from a saved .gys: refused, nothing changed */
+        if (face[i] == ',' || face[i] == '#') {
+            gy__set_error("gy_font_face: a face with , or # is refused, nothing changed", face);
+            return 0;
+        }
     ok = gy__font0_face(face);
     if (!ok) gy__set_error("gy_font_face: not installed (31 bytes at most), Segoe UI is used", face);
     gy__c.scale = -1;
     gy__scale_apply();
     return ok;
+}
+
+/* --- the ready styles (gy_style_ready): .gys text as gystyler saves it (tools/gystyler) ---------- */
+static const char gy__style_dark[] = "gys 1\nname = Dark\n";
+static const char gy__style_light[] =
+    "gys 1\nname = Light\n"
+    "theme.bg = #E6E8EC\ntheme.panel = #F7F8FA\ntheme.card = #E2E6EC\ntheme.border = #737B89\ntheme.text = #161A22\n"
+    "theme.text_dim = #4A5060\ntheme.text_off = #9A9EA8\ntheme.heading = #7A5600\ntheme.button = #E4E8EE\n"
+    "theme.button_hot = #D0D6E0\ntheme.button_down = #BCC4D0\ntheme.accent = #1E6E32\ntheme.accent_hot = #24803C\n"
+    "theme.accent_text = #FFFFFF\ntheme.field = #FFFFFF\ntheme.field_hot = #F9FAFC\ntheme.select = #C4D4F0\n"
+    "theme.good = #1A6E2E\ntheme.warn = #7A5600\ntheme.bad = #5A3CAA\ntheme.divider = #C8CDD6\ntheme.divider_hot = #1E6E32\n"
+    "theme.tip = #FFFFFF\ntheme.shadow = #00000033\n"
+    "tabs.text.normal = #4A5060\ntabs.text.hot = #161A22\n";
+static const char gy__style_contrast[] =
+    "gys 1\nname = High contrast\n"
+    "theme.bg = #000000\ntheme.panel = #000000\ntheme.card = #1A1A1A\ntheme.border = #FFFFFF\ntheme.text = #FFFFFF\n"
+    "theme.text_dim = #E0E0E0\ntheme.text_off = #9A9A9A\ntheme.heading = #FFD200\ntheme.button = #000000\n"
+    "theme.button_hot = #2A2A2A\ntheme.button_down = #444444\ntheme.accent = #FFD200\ntheme.accent_hot = #FFE45C\n"
+    "theme.accent_text = #000000\ntheme.field = #000000\ntheme.field_hot = #141414\ntheme.select = #1A3A8A\n"
+    "theme.good = #5CE07A\ntheme.warn = #FFD200\ntheme.bad = #C8B4FF\ntheme.divider = #B0B0B0\ntheme.divider_hot = #FFD200\n"
+    "theme.tip = #000000\ntheme.shadow = #00000000\n"
+    "button.border.focus = #FFD200\nbutton.border_w = 2\naccent.border.focus = #FFD200\naccent.border_w = 2\n"
+    "toggle.border.focus = #FFD200\ntoggle.border_w = 2\ncheck.border.focus = #FFD200\ncheck.border_w = 2\n"
+    "slider.border_w = 2\ncombo.border.focus = #FFD200\ncombo.border_w = 2\nfield.border.focus = #FFD200\nfield.border_w = 2\n"
+    "list.border_w = 2\ntabs.text.normal = #E0E0E0\ntabs.text.hot = #FFFFFF\nmenu.border_w = 2\ntip.border_w = 2\n"
+    "tile.border_w = 2\nstatus.border_w = 2\n";
+static const char gy__style_amber[] =
+    "gys 1\nname = Amber terminal\nfont = Cascadia Mono, 15\n"
+    "theme.bg = #120D04\ntheme.panel = #1A1308\ntheme.card = #2A1F0C\ntheme.border = #B07A1E\ntheme.text = #FFB000\n"
+    "theme.text_dim = #D89A2A\ntheme.text_off = #7A5A22\ntheme.heading = #FFD27A\ntheme.button = #2E220E\n"
+    "theme.button_hot = #463410\ntheme.button_down = #221A0A\ntheme.accent = #FFB000\ntheme.accent_hot = #FFC640\n"
+    "theme.accent_text = #140E04\ntheme.field = #0E0A03\ntheme.field_hot = #1C1508\ntheme.select = #5A3E0C\n"
+    "theme.good = #9ED84A\ntheme.warn = #FFD27A\ntheme.bad = #C8A0FF\ntheme.divider = #4A3714\ntheme.divider_hot = #FFB000\n"
+    "theme.tip = #2A1F0C\ntheme.radius = 0.0000\n"
+    "toggle.radius = 0.000\ncheck.radius = 0.000\nslider.radius = 0.000\nprogress.radius = 0.000\n"
+    "tabs.text.normal = #D89A2A\ntabs.text.hot = #FFB000\ntabs.radius = 0.000\nscroll.radius = 0.000\n";
+static const char gy__style_paper[] =
+    "gys 1\nname = Paper\n"
+    "theme.bg = #EFE8D8\ntheme.panel = #FAF6EC\ntheme.card = #EAE2CF\ntheme.border = #6E685C\ntheme.text = #142048\n"
+    "theme.text_dim = #464E6E\ntheme.text_off = #A49C8C\ntheme.heading = #1C2E6E\ntheme.button = #F1EBDC\n"
+    "theme.button_hot = #E4DAC2\ntheme.button_down = #D6CAAE\ntheme.accent = #1E3478\ntheme.accent_hot = #2C4696\n"
+    "theme.accent_text = #FAF6EC\ntheme.field = #FFFDF7\ntheme.field_hot = #FDF9EF\ntheme.select = #C9D3EE\n"
+    "theme.good = #2A6A34\ntheme.warn = #7A5600\ntheme.bad = #5A3CA0\ntheme.divider = #D8CFBA\ntheme.divider_hot = #1E3478\n"
+    "theme.tip = #FFFDF7\ntheme.shadow = #00000026\n"
+    "button.border_w = 1\naccent.border_w = 1\ntoggle.border_w = 1\ncheck.border_w = 1\ncombo.border_w = 1\nfield.border_w = 1\n"
+    "list.border_w = 1\ntabs.text.normal = #464E6E\ntabs.text.hot = #142048\ntip.border_w = 1\ntile.border_w = 1\n";
+static const char *const gy__ready_text[GY_STYLE_COUNT] = { gy__style_dark, gy__style_light, gy__style_contrast, gy__style_amber, gy__style_paper };
+static const char *const gy__ready_name[GY_STYLE_COUNT] = { "Dark", "Light", "High contrast", "Amber terminal", "Paper" };
+#ifndef GUICY_NO_STYLES
+static const char *const gy__ready_face2[GY_STYLE_COUNT] = { NULL, NULL, NULL, "Consolas", NULL };   /* when the file's face is not installed */
+#endif
+const char *gy_style_ready_name(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_name[which] : ""; }
+const char *gy_style_ready_text(int which) { return which >= 0 && which < GY_STYLE_COUNT ? gy__ready_text[which] : ""; }
+/* a UTF-8 path as the wide one CreateFileW takes (GY__WPATH WCHARs with the 0); 0 when none or too long */
+#define GY__WPATH 1024
+static int gy__path_w(const char *path, WCHAR *w) {
+    return path && MultiByteToWideChar(CP_UTF8, 0, path, -1, w, GY__WPATH) > 0;
 }
 
 #ifndef GUICY_NO_STYLES
@@ -3591,6 +3680,7 @@ typedef struct gy__gys {                       /* a file parsed, not yet in use 
     char why[96];                              /* a hard error */
 } gy__gys;
 static int gy__gys_space(char c) { return c == ' ' || c == '\t'; }
+static int gy__gys_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 static int gy__gys_is(const char *a, int n, const char *b) {   /* the n bytes at a are the word b */
     int i;
     for (i = 0; i < n; i++) if (a[i] != b[i]) return 0;
@@ -3701,10 +3791,16 @@ GY__SMALL static int gy__gys_parse(gy__gys *g, const char *t, int len) {
         for (a = 0; a < n && gy__gys_space(ln[a]); a++) {}
         if (a == n || ln[a] == '#') continue;  /* empty, or a comment */
         for (eq = a; eq < n && ln[eq] != '='; eq++) {}
-        /* a comment: a # after a space, unless it starts the value (a colour) */
-        {   int vs = eq + 1;
+        /* a comment: a # after a space, unless it starts the value and a colour follows it (#RGB, #RRGGBB, #RRGGBBAA).
+           A # that starts the value with no colour after it is a comment too: the value is empty */
+        {   int vs = eq + 1, h = 0;
             while (vs < n && gy__gys_space(ln[vs])) vs++;
-            for (cut = a + 1; cut < n; cut++) if (ln[cut] == '#' && gy__gys_space(ln[cut - 1]) && cut != vs) break;
+            if (vs < n && ln[vs] == '#') {
+                while (vs + 1 + h < n && gy__gys_hex(ln[vs + 1 + h])) h++;
+                if ((h != 3 && h != 6 && h != 8) || (vs + 1 + h < n && !gy__gys_space(ln[vs + 1 + h]))) vs = -1;
+            }
+            for (cut = a + 1; cut < n; cut++)
+                if (ln[cut] == '#' && (gy__gys_space(ln[cut - 1]) || cut == eq + 1) && cut != vs) break;
         }
         n = cut; ln[n] = 0;
         if (eq > n) eq = n;
@@ -3757,11 +3853,10 @@ GY__SMALL int gy_style_load_mem(const char *text, int len) {
     HeapFree(GetProcessHeap(), 0, g);
     return ok;
 }
-GY__SMALL static HANDLE gy__file_open(const char *path, int write) {
-    WCHAR w[1024];
-    if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1024)) return INVALID_HANDLE_VALUE;
-    return CreateFileW(w, write ? GENERIC_WRITE : GENERIC_READ, write ? 0 : FILE_SHARE_READ, NULL,
-                       write ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+GY__SMALL static HANDLE gy__file_open(const char *path) {
+    WCHAR w[GY__WPATH];
+    if (!gy__path_w(path, w)) return INVALID_HANDLE_VALUE;
+    return CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 }
 GY__SMALL int gy_style_load(const char *path) {
     HANDLE f;
@@ -3770,7 +3865,7 @@ GY__SMALL int gy_style_load(const char *path) {
     DWORD got = 0;
     int ok;
     if (!gy__init()) return 0;
-    f = gy__file_open(path, 0);
+    f = gy__file_open(path);
     if (f == INVALID_HANDLE_VALUE) { gy__set_error("gy_style_load could not open the file", path); return 0; }
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart > 65536) { CloseHandle(f); gy__set_error("gy_style_load: nothing changed", "the file is longer than 64 KB"); return 0; }
     buf = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)sz.QuadPart + 1);
@@ -3842,24 +3937,61 @@ GY__SMALL static int gy__gys_text(char *o, int cap) {
     o[n] = 0;
     return n;
 }
+/* the text goes to <path>.tmp first, which then takes the path's place: a failed write leaves the old file whole */
 GY__SMALL int gy_style_save(const char *path) {
     char *buf;
+    WCHAR *w, *tmp;                            /* in the heap block after the text (two 1 KB paths would need a stack probe) */
     HANDLE f;
     DWORD wrote = 0;
-    int n, ok;
+    int n, ok, wl;
     if (!gy__init()) return 0;
-    buf = (char *)HeapAlloc(GetProcessHeap(), 0, 65536);
+    buf = (char *)HeapAlloc(GetProcessHeap(), 0, 65536 + 2 * (GY__WPATH + 8) * sizeof(WCHAR));
     if (!buf) { gy__set_error("gy_style_save", "out of memory"); return 0; }
+    w = (WCHAR *)(buf + 65536); tmp = w + GY__WPATH + 8;
     n = gy__gys_text(buf, 65536);
-    f = n < 0 ? INVALID_HANDLE_VALUE : gy__file_open(path, 1);
+    if (n < 0) {
+        HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save: nothing written", "the style is longer than 64 KB"); return 0;
+    }
+    if (!gy__path_w(path, w)) { HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save: a bad path", path); return 0; }
+    wl = lstrlenW(w);                          /* at most GY__WPATH - 1: tmp has room for ".tmp" */
+    lstrcpyW(tmp, w); lstrcpyW(tmp + wl, L".tmp");
+    f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) { HeapFree(GetProcessHeap(), 0, buf); gy__set_error("gy_style_save could not create the file", path); return 0; }
     ok = WriteFile(f, buf, (DWORD)n, &wrote, NULL) && wrote == (DWORD)n;
-    CloseHandle(f);
+    ok = CloseHandle(f) && ok;
+    if (ok && !MoveFileExW(tmp, w, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(tmp);                      /* the .tmp this call made; the old file stays as it was */
+        gy__set_error("gy_style_save could not replace the file", path);
+        HeapFree(GetProcessHeap(), 0, buf);
+        return 0;
+    }
+    if (!ok) { DeleteFileW(tmp); gy__set_error("gy_style_save could not write the file", path); }
     HeapFree(GetProcessHeap(), 0, buf);
-    if (!ok) gy__set_error("gy_style_save could not write the file", path);
     return ok;
 }
+GY__SMALL int gy_style_save_mem(char *buf, int cap) {
+    int n;
+    if (!buf || cap <= 0) { gy__set_error("gy_style_save_mem", "no room"); return -1; }
+    buf[0] = 0;
+    if (!gy__init()) return -1;
+    n = gy__gys_text(buf, cap);
+    if (n < 0) { buf[0] = 0; gy__set_error("gy_style_save_mem", "the text does not fit"); }
+    return n;
+}
+GY__SMALL int gy_style_ready(int which) {
+    if (which < 0 || which >= GY_STYLE_COUNT) { gy__set_error("gy_style_ready", "no such style"); return 0; }
+    if (!gy_style_load_mem(gy__ready_text[which], -1)) return 0;
+    if (gy__ready_face2[which] && !gy__c.face0[0]) gy_font_face(gy__ready_face2[which]);   /* the first face is not installed */
+    return 1;
+}
 #else   /* GUICY_NO_STYLES: the calls stay, and change nothing */
+int gy_style_save_mem(char *buf, int cap) { if (buf && cap > 0) buf[0] = 0; gy__set_error("gy_style_save", "styles are compiled out (GUICY_NO_STYLES)"); return -1; }
+int gy_style_ready(int which) {               /* Dark is the built-in theme: that much works without styles */
+    if (which != GY_STYLE_DARK || !gy__init()) { gy__set_error("gy_style_ready", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+    gy_theme_default();
+    gy_font_face(NULL);
+    return 1;
+}
 void gy_style_set(int c, int p, uint32_t v) { (void)c; (void)p; (void)v; }
 void gy_style_unset(int c, int p) { (void)c; (void)p; }
 int gy_style_get(int c, int p, uint32_t *v) { (void)c; (void)p; if (v) *v = 0; return 0; }
@@ -4973,7 +5105,10 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
         else *v += (step > 0 ? step : (hi - lo) / 20) * gy__c.wheel;
         gy__c.wheel = 0;
     }
-    if (step > 0) { float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f)); }
+    if (step > 0 && *v != old) {             /* 0.8.1: the step grid only for a move made here; an app's value off the grid
+                                                  (or one float ulp off) is left as it is, not reported as a change each frame */
+        float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f));
+    }
     *v = gy__clampf(*v, lo, hi);
     changed = *v != old;
     t = lg ? gy__slider_t(*v, lo, hi, 1) : hi > lo ? (*v - lo) / (hi - lo) : 0;
@@ -5051,11 +5186,11 @@ static int gy__edit_core(uint32_t id, gy__ir r, char *buf, int cap, int numeric)
 static double gy__atof(const char *s, int *ok) {
     double v = 0, sc = 1;
     int neg = 0, dig = 0;
-    while (*s == ' ') s++;
+    while (*s == ' ' || *s == '\t') s++;        /* spaces and tabs around the number */
     if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
     while (*s >= '0' && *s <= '9') { v = v * 10 + (*s++ - '0'); dig = 1; }
     if (*s == '.' || *s == ',') { s++; while (*s >= '0' && *s <= '9') { sc /= 10; v += (*s++ - '0') * sc; dig = 1; } }
-    while (*s == ' ') s++;
+    while (*s == ' ' || *s == '\t') s++;
     *ok = dig && !*s;
     return neg ? -v : v;
 }
@@ -8325,7 +8460,7 @@ GY__SMALL int gy_button_pix(const char *label, int pix) {
     gy__ir r = gy__next();
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
-    int hot, held, clicked, b = gy__dip(16), tw = gy__text_w(label, end), cw, x;
+    int hot, held, clicked, b = gy__dip(16), tw = gy__text_w(label, end), cw, x, pad;
     gy_color col;
     cw = b + (end > label ? GY__S.gap + tw : 0);
     GY__NAT(cw + 2 * GY__S.gap, cw + 2 * GY__S.gap);
@@ -8335,10 +8470,11 @@ GY__SMALL int gy_button_pix(const char *label, int pix) {
     if (clicked) gy__c.fold_hit |= gy__c.fold_in;
     gy__button_box(GY_CTL_BUTTON, r, hot, held, 0);
     col = GY__STX(GY_CTL_BUTTON, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text);
-    x = cw <= r.w - 2 * GY__S.gap ? r.x + (r.w - cw) / 2 : r.x + GY__S.gap;   /* centred, or from the left when tight */
+    pad = gy__sz(GY_CTL_BUTTON, GY_PROP_PAD, GY__S.gap);
+    x = gy__salign(GY_CTL_BUTTON, r, cw, pad, 1);   /* the button style's pad and alignment, as gy_button's label */
     gy__pix_box(pix, x, r.y + (r.h - b) / 2, b, col);
     if (end > label)
-        gy__label_cut(x + b + GY__S.gap, gy__text_y(r), gy__maxi(0, gy__mini(tw, r.x + r.w - GY__S.gap - (x + b + GY__S.gap))), label, end, col, r, id);
+        gy__label_cut(x + b + GY__S.gap, gy__text_y(r), gy__maxi(0, gy__mini(tw, r.x + r.w - pad - (x + b + GY__S.gap))), label, end, col, r, id);
     gy__c.last = r;
     GY__W3REC();
     return clicked;
@@ -8414,7 +8550,11 @@ static int gy__pix_err(int line, const char *why) {
 int gy_icons_load_mem(const char *text, int len) {
     int at = 0, line = 0, state = 0, k = -1, src = 0, row = 0, n = 0, i;
     if (!text) { gy__set_error("gy_icons_load", "no text"); return -1; }
-    if (len < 0) { len = 0; while (text[len] && len < (1 << 24)) len++; }
+    if (len < 0) {                             /* up to its NUL, which comes within 16 MB (the bound is tested first) */
+        len = 0;
+        while (len < (1 << 24) && text[len]) len++;
+        if (len == (1 << 24)) { gy__set_error("gy_icons_load", "no NUL in the text's first 16 MB, nothing changed"); return -1; }
+    }
     if (len >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) at = 3;   /* a UTF-8 mark */
     gy__memset(&gy__pix_tmp, 0, sizeof gy__pix_tmp);
     while (at < len) {
@@ -8444,7 +8584,8 @@ int gy_icons_load_mem(const char *text, int len) {
         }
         if (!nt || tok[0][0] == '#') continue; /* an empty line or a comment */
         if (state == 0) {
-            if (nt != 2 || !gy__pix_word(tok[0], tl[0], "gyi")) return gy__pix_err(line, "not a .gyi text (it starts with \"gyi 1\")");
+            if (nt < 2 || (nt > 2 && tok[2][0] != '#') || !gy__pix_word(tok[0], tl[0], "gyi"))   /* "gyi 1", then a # comment or nothing */
+                return gy__pix_err(line, "not a .gyi text (it starts with \"gyi 1\")");
             if (!gy__pix_word(tok[1], tl[1], "1")) return gy__pix_err(line, "a .gyi version this GUICy does not read");
             state = 1;
             continue;
@@ -8466,12 +8607,12 @@ int gy_icons_load_mem(const char *text, int len) {
 }
 
 int gy_icons_load(const char *path) {
-    WCHAR w[MAX_PATH];
+    WCHAR w[GY__WPATH];
     HANDLE f;
     DWORD size, got = 0;
     char *buf;
     int r;
-    if (!path || !MultiByteToWideChar(CP_UTF8, 0, path, -1, w, MAX_PATH)) { gy__set_error("gy_icons_load", "a bad path"); return -1; }
+    if (!gy__path_w(path, w)) { gy__set_error("gy_icons_load", "a bad path"); return -1; }
     f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) { gy__set_error("gy_icons_load could not open the file", path); return -1; }
     size = GetFileSize(f, NULL);

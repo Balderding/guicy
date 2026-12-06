@@ -23,12 +23,20 @@ int main(void) {
 }
 ```
 
+**Build** (the flags `build.cmd examples` uses; `-mwindows` makes a program with no console window,
+leave it out to keep one for `printf`):
+
 ```
-clang -O2 hello.c -lgdi32 -luser32        (or gcc)
+clang --target=x86_64-w64-windows-gnu -std=c11 -O2 -static -mwindows -o hello.exe hello.c -lgdi32 -luser32
+clang --target=x86_64-w64-windows-gnu -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
+gcc -std=c11 -O2 -static -mwindows -o hello.exe hello.c -lgdi32 -luser32
+gcc -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
 ```
 
-Version 0.7.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.7.0.exe` from the release.
+clang needs a MinGW-w64 sysroot (add `--sysroot=...` when it does not find one); gcc is MinGW-w64 gcc.
+
+Version 0.8.1. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-0.8.1.exe` from the release.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
 [docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
@@ -319,7 +327,7 @@ program runs. Your app's own locks are never broken.
 
   ![Polygons and ellipses](docs/img/shapes.png)
 
-## Styles
+## Styles (new in 0.8)
 
 A style is the theme plus overrides for each kind of control. `gy_style_set(GY_CTL_BUTTON,
 GY_PROP_BASE(GY_STATE_HOT), 0xFF5C6270)` gives hot buttons their own fill; every prop that is not set
@@ -337,6 +345,11 @@ draws exactly as the theme says, so with nothing set every picture is the same a
 - **Font:** `gy_font_face("Cascadia Mono")` changes font 0's face. A face that is not installed falls
   back to Segoe UI, and `gy_last_error()` says so.
 - **Windows' high contrast** wins: the overrides rest while it is on and come back when it goes off.
+- **Ready styles:** `gy_style_ready(GY_STYLE_LIGHT)` loads one of five built-in styles: Dark (the look
+  with no style), Light, High contrast, Amber terminal (a monospace face; Consolas when Cascadia Mono is
+  not installed) and Paper. `gy_style_ready_name` and `gy_style_ready_text` give each one's name and
+  `.gys` text. Every text in Light, Amber and Paper is at least 4.5:1 on what is under it, and 7:1 in High
+  contrast; a test checks every pair.
 - **Files:** `gy_style_save(path)` writes a `.gys` text file, and `gy_style_load(path)` or
   `gy_style_load_mem(text, len)` reads one. A load is all or nothing: a file with a bad line changes
   nothing, and `gy_last_error()` names the line. Unknown keys are skipped, so a newer file still loads.
@@ -355,7 +368,7 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
-## Icons
+## Icons (new in 0.8)
 
 Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
 pictures in one colour, always sharp. Each is drawn at a whole multiple of its size, max(1, floor(scale)), so
@@ -415,8 +428,8 @@ The same small scene in each library, built with the same compiler and measured 
 runs each, medians. The method and every run are in [bench/compare.md](bench/compare.md), and
 GUICy's own step-by-step numbers are in [BENCH.md](BENCH.md).
 
-The library alone is about 497 kB of code and data (`guicy.o`, clang -O2, text + data, measured at 0.7.0):
-about 578 kB with `GUICY_TILING_FULL`, 570 kB with `GUICY_GPU`, and 438 kB with `GUICY_NO_OVERLAY`. The comparison
+The library alone is about 540 kB of code and data (`guicy.o`, clang -O2, text + data, measured at 0.8.0):
+about 622 kB with `GUICY_TILING_FULL`, 614 kB with `GUICY_GPU`, and 481 kB with `GUICY_NO_OVERLAY`. The comparison
 above was measured at 0.6.0, when the library was about 169 kB; BENCH.md gives each group's growth.
 
 ### X-ray: see the tiles
@@ -493,7 +506,21 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 `panic = "unwind"` in your release profile on this target. Every test of the crate:
 `python -I tools\low.py bindings\rust\test.cmd`. More in `bindings/rust/README.md`.
 
-## gylayout
+## gystyler
+
+`tools/gystyler/gystyler.c` is a style editor made with GUICy (`build.cmd gystyler` builds it and runs
+its self test). Every kind of control is on one page, in every state, drawn live in the style being
+edited. Click a control to see its props: each colour with a picker, the theme field it falls back to
+and a set / unset box; then the edge width, radius, pad, alignment and the "on" colour. Start from a
+ready style, undo every step, open and save `.gys` files, and export a C header for
+`gy_style_load_mem`. A contrast panel lists every pair the test checks and marks a miss with a "!".
+
+Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+E export, Ctrl+1 to Ctrl+5 the ready styles, Ctrl+Z /
+Ctrl+Y undo and redo, Tab the next control, Delete unsets the focused prop, F1 the keys, F2 rename, F5
+every state on the page, F6 a magnifier. `gystyler --sheet OUT.png light` draws a picture sheet of a
+style without a window.
+
+## gylayout (new in 0.8)
 
 gylayout is a layout designer made with GUICy (`build\gylayout.exe`; its source is in `tools/gylayout/`).
 You put rows, item rows, splits, N-way splits, docks, panes, scroll regions, panels, trees, tiles and
@@ -551,7 +578,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 405 tests off screen (527 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 428 tests off screen (550 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.

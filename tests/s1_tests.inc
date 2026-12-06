@@ -354,6 +354,52 @@ static int t_s1_font_face(void) {
     CHECK(gy_font_face("Segoe UI") == 1 && gy__c.face0[0] == 0 && s1_shot() == plain, "Segoe UI by name differs");
     return 1;
 }
+
+/* w081: a # that starts a value is a colour only when one follows; a face with , or # is refused; a save goes
+   through <path>.tmp (none left behind, a failed replace keeps the old file); tabs in the gys line */
+static int t_s1_w081(void) {
+    static char got[4096];
+    char tmp[MAX_PATH + 8], ro[MAX_PATH];
+    uint32_t v;
+    FILE *f;
+    if (!v_open()) return 0;
+    /* item 1: "# x" and "#zz" after = are comments (an empty value), "#abc" is a colour */
+    CHECK(gy_style_load_mem("gys 1\nname = # x\n", -1) && gy__c.sty.name[0] == 0, "name = # x read '%s'", gy__c.sty.name);
+    CHECK(gy_style_load_mem("gys 1\nname = #zz top\n", -1) && gy__c.sty.name[0] == 0, "name = #zz top read '%s'", gy__c.sty.name);
+    CHECK(gy_style_load_mem("gys 1\nname = #abc\n", -1) && !strcmp(gy__c.sty.name, "#abc"), "name = #abc read '%s'", gy__c.sty.name);
+    CHECK(gy_style_load_mem("gys 1\nname =#12345678\n", -1) && !strcmp(gy__c.sty.name, "#12345678"), "name =#12345678 read '%s'", gy__c.sty.name);
+    CHECK(!gy_style_load_mem("gys 1\nbutton.pad = # later\n", -1) && strstr(gy_last_error(), "line 2"), "button.pad = # later loaded (%s)", gy_last_error());
+    CHECK(!gy_style_load_mem("gys 1\nbutton.base.normal = #12345\n", -1), "a 5-digit colour loaded");
+    CHECK(gy_style_load_mem("gys 1\ntheme.bg = #1a1408 # dark\nbutton.base.normal = #1a1408\n", -1), "a colour was refused: %s", gy_last_error());
+    CHECK(gy_style_get(GY_CTL_BUTTON, GY_PROP_BASE(GY_STATE_NORMAL), &v) && v == 0xFF1A1408u, "the colour read %08x", v);
+    /* item 6: tabs in the gys line, and a comment after it */
+    CHECK(gy_style_load_mem("gys\t\t1\n", -1), "gys TAB TAB 1 was refused: %s", gy_last_error());
+    CHECK(gy_style_load_mem("gys 1 # a comment\n", -1), "gys 1 # a comment was refused: %s", gy_last_error());
+    CHECK(gy_style_load_mem("gys 1\ntheme.radius =\t0.5\t\n", -1) && gy_theme_get()->radius == 0.5f, "a number between tabs: %s", gy_last_error());
+    /* item 2: a face with , or # is refused and changes nothing */
+    CHECK(gy_font_face("Consolas") == 1, "Consolas was refused: %s", gy_last_error());
+    CHECK(gy_font_face("Consolas, 9") == 0 && strstr(gy_last_error(), "refused") && !strcmp(gy__c.face0, "Consolas"), "a face with , was taken (%s)", gy_last_error());
+    CHECK(gy_font_face("Consolas #x") == 0 && !strcmp(gy__c.face0, "Consolas"), "a face with # was taken");
+    gy_font_face(NULL);
+    /* item 3: a good save leaves no .tmp; a save that cannot replace the file keeps the old one */
+    CHECK(gy_style_save(s1_file("s1_w081.gys")), "the save failed: %s", gy_last_error());
+    snprintf(tmp, sizeof tmp, "%s.tmp", s1_path);
+    CHECK(GetFileAttributesA(s1_path) != INVALID_FILE_ATTRIBUTES && GetFileAttributesA(tmp) == INVALID_FILE_ATTRIBUTES, "a .tmp was left behind");
+    CHECK(!gy_style_save(s1_file("no such folder\\s1_w081.gys")) && strstr(gy_last_error(), "could not create"), "a save into a missing folder: %s", gy_last_error());
+    snprintf(ro, sizeof ro, "%s", s1_file("s1_w081_ro.gys"));
+    SetFileAttributesA(ro, FILE_ATTRIBUTE_NORMAL);
+    f = fopen(ro, "wb"); CHECK(f != NULL, "could not write %s", ro); fputs("old\n", f); fclose(f);
+    SetFileAttributesA(ro, FILE_ATTRIBUTE_READONLY);   /* the replace fails: the file must stay as it was */
+    gy_style_set(GY_CTL_BUTTON, GY_PROP_BORDER_W, 2);
+    {   int saved = gy_style_save(ro), n = s1_read(ro, got, (int)sizeof got);
+        snprintf(tmp, sizeof tmp, "%s.tmp", ro);
+        SetFileAttributesA(ro, FILE_ATTRIBUTE_NORMAL);
+        CHECK(!saved && n == 4 && !strcmp(got, "old\n"), "a failed save changed the file (saved %d, %d bytes)", saved, n);
+        CHECK(GetFileAttributesA(tmp) == INVALID_FILE_ATTRIBUTES, "a failed save left its .tmp");
+    }
+    gy_style_clear();
+    return 1;
+}
 #else
 /* GUICY_NO_STYLES: the calls are there and change nothing */
 static int t_s1_off(void) {
