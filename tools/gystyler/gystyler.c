@@ -470,6 +470,15 @@ static int demo_widget(int c, int off) {
     if (off) gy_disable_end();
     return r;
 }
+/* the text GUICy draws on the "on" colour (a chosen toggle, check or row): the down text when the style sets it;
+   else on an accent "on" (toggles, checks) the theme's accent_text (as GY__STX(c, GY_STATE_DOWN, accent_text) in
+   guicy.h), and on a selection or tab "on" (field, list, tabs, menu, tile) the down text's own theme field, as
+   gys_contrast.h pairs them ("list text, selected row": text on select) */
+static gy_color on_ink(int c) {
+    uint32_t v;
+    if (gy_style_get(c, GY_PROP_TEXT(GY_STATE_DOWN), &v)) return gy_premul(v);
+    return fallback[c][15] == GY_COL_ACCENT ? gy_theme_get()->accent_text : prop_col(c, GY_PROP_TEXT(GY_STATE_DOWN));
+}
 /* the colours of each state, painted (normal, hot, down, off, focus, on): a click selects the control */
 static void state_chips(int c, int header) {
     static const char *const nm[6] = { "normal", "hot", "down", "off", "focus", "on" };
@@ -495,7 +504,7 @@ static void state_chips(int c, int header) {
         gy_rect b = { r.x + st * (cw + 6), r.y + 2, cw, r.h - 4 };
         gy_color fill = st < 5 ? prop_col(c, GY_PROP_BASE(st)) : prop_col(c, GY_PROP_ON);
         gy_color edge = st < 5 ? prop_col(c, GY_PROP_BORDER(st)) : 0;
-        gy_color ink = st < 5 ? prop_col(c, GY_PROP_TEXT(st)) : prop_col(c, GY_PROP_TEXT(GY_STATE_DOWN));
+        gy_color ink = st < 5 ? prop_col(c, GY_PROP_TEXT(st)) : on_ink(c);   /* "on": the text a chosen control draws on it */
         if (st == GY_STATE_FOCUS && edge) {    /* the Tab ring: outside the box */
             gy_canvas_box((gy_rect){ b.x - 2, b.y - 2, b.w + 4, b.h + 4 }, 0, edge, rad + 2, 2);
             edge = prop_col(c, GY_PROP_BORDER(GY_STATE_NORMAL));
