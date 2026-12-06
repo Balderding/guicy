@@ -2679,6 +2679,10 @@ static const unsigned short gy__srgb_lin[256] = {
 GY__SMALL static unsigned gy__lum16(gy_color c) {   /* relative luminance, 0..65535 */
     return (13933u * gy__srgb_lin[c >> 16 & 255] + 46871u * gy__srgb_lin[c >> 8 & 255] + 4732u * gy__srgb_lin[c & 255] + 32768u) >> 16;   /* 0.2126, 0.7152, 0.0722 in 1/65536 */
 }
+static unsigned gy__ratio1000(unsigned x, unsigned y) {   /* the contrast of two luminances (gy__lum16), times 1000 */
+    unsigned hi = x > y ? x : y, lo = x > y ? y : x;
+    return (unsigned)(((unsigned long long)hi + 3277u) * 1000u / ((unsigned long long)lo + 3277u));
+}
 GY__SMALL GY__FN int gy__contrast_ge3(gy_color a, gy_color b) {   /* (L1 + 0.05) / (L2 + 0.05) >= 3 */
     unsigned x = gy__lum16(a), y = gy__lum16(b), hi = x > y ? x : y, lo = x > y ? y : x;
     return hi + 3277u >= 3u * (lo + 3277u);    /* 0.05 = 3277 / 65536 */
@@ -3405,6 +3409,11 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
         t->text_off = gy__sys(COLOR_GRAYTEXT);
         t->button_hot = t->button_down = t->accent = t->accent_hot = t->select = t->divider_hot = gy__sys(COLOR_HIGHLIGHT);
         t->accent_text = gy__sys(COLOR_HIGHLIGHTTEXT);
+        {   /* 0.8.1: text on the highlight is Windows' HIGHLIGHTTEXT while it has 4.5:1 there; under that, the
+               better of it and WINDOWTEXT (white on #0078d7 is 4.499:1, black 4.67:1) */
+            unsigned L = gy__lum16(t->accent), ra = gy__ratio1000(gy__lum16(t->accent_text), L), rb = gy__ratio1000(gy__lum16(t->text), L);
+            if (ra < 4500u && rb > ra) t->accent_text = t->text;
+        }
         t->tip = gy__sys(COLOR_INFOBK);
         t->shadow = 0;
     } else {
@@ -4970,7 +4979,10 @@ static int gy__slider_core(const char *label, float *v, float lo, float hi, floa
         else *v += (step > 0 ? step : (hi - lo) / 20) * gy__c.wheel;
         gy__c.wheel = 0;
     }
-    if (step > 0) { float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f)); }
+    if (step > 0 && *v != old) {             /* 0.8.1: the step grid only for a move made here; an app's value off the grid
+                                                  (or one float ulp off) is left as it is, not reported as a change each frame */
+        float k = (*v - lo) / step; *v = lo + step * (float)(int)(k + (k >= 0 ? 0.5f : -0.5f));
+    }
     *v = gy__clampf(*v, lo, hi);
     changed = *v != old;
     t = lg ? gy__slider_t(*v, lo, hi, 1) : hi > lo ? (*v - lo) / (hi - lo) : 0;

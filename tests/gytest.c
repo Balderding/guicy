@@ -303,6 +303,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "d1_zoom", t_d1_zoom, 0 },
     { "d1_monitors", t_d1_monitors, 0 },
     { "d1_contrast", t_d1_contrast, 0 },
+    { "d1_hc_text", t_d1_hc_text, 1 },
+    { "w3_slider_grid", t_w3_slider_grid, 1 },
     { "d1_settingchange", t_d1_settingchange, 1 },
     { "d1_sheet_100", t_d1_sheet_100, 0 },
     { "d1_sheet_125", t_d1_sheet_125, 0 },

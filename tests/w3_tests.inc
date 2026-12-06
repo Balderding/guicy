@@ -2231,3 +2231,21 @@ static int t_w3_modal(void) {
     return 1;
 }
 #endif
+
+/* --- 0.8.1: a slider with a step leaves an app's value off its grid alone (it reported a change every frame) */
+static float w3_sn_v; static int w3_sn_ch; static gy_rect w3_sn_r;
+static void w3_sn_scene(void) { gy_begin(); w3_sn_ch += gy_slider_ex("snap", &w3_sn_v, 0, 1, 0.05f, "%.3f", 0); w3_sn_r = gy_last_rect(); gy_end(); }
+static int t_w3_slider_grid(void) {
+    gy_rect r;
+    if (!open_at(320, 80)) return 0;
+    w3_sn_v = 0.337f; w3_sn_ch = 0;
+    gy_input_mouse(-100, -100); frames(w3_sn_scene, 4);
+    CHECK(w3_sn_v == 0.337f && w3_sn_ch == 0, "untouched: value %f, %d changes reported (want 0.337, 0)", (double)w3_sn_v, w3_sn_ch);
+    r = w3_sn_r;
+    gy_input_mouse((int)(r.x + r.w - 4), (int)(r.y + r.h / 2)); w3_sn_scene();
+    gy_input_button(0, 1); w3_sn_scene(); gy_input_button(0, 0); frames(w3_sn_scene, 2);
+    CHECK(w3_sn_ch >= 1 && w3_sn_v * 20 - (float)(int)(w3_sn_v * 20 + 0.5f) < 1e-4f && w3_sn_v * 20 - (float)(int)(w3_sn_v * 20 + 0.5f) > -1e-4f,
+          "a click: value %f (want a multiple of 0.05), %d changes", (double)w3_sn_v, w3_sn_ch);
+    LOG("an off-grid value stays with no change; a click snaps it to the step");
+    return 1;
+}
