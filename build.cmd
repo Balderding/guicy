@@ -59,7 +59,7 @@ python -I tools\rayicons.py gate || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_RAYGUI_ICONS -c -o build\guicy_rgi.o guicy.h || exit /b 1
 python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 -lshell32 || exit /b 1
 build\gyicons.exe --shot work\tmp\gyicons_smoke.png 1000 760 || exit /b 1
 rem its C export without a window (the whole set: it once overflowed its buffer); the table must compile
 build\gyicons.exe --export work\tmp\gyicons_export.h || exit /b 1

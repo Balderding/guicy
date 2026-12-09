@@ -1247,11 +1247,11 @@ static int mode_selftest(void) {
     { gy_theme t = *gy_theme_get(); t.radius = 1.5f; gy_theme_set(&t); }
     hist_start();
     sel = GY_CTL_BUTTON; st_frames(2);
-    {   uint32_t rv = 0;                       /* what ticking "set" stores: the 1.5 em the button draws, not the slider's 1.0 */
+    {   uint32_t rv = 0;                       /* a 1.5 em theme radius: a prop holds at most 1 em (the library clamps it, like the slider) */
         prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 1500, 0);
-        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1500, "a radius past the slider is kept as set");
+        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1000, "a radius past 1 em is stored as 1 em (the library's limit)");
         st_frames(3);
-        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1500 && hist_n == 2, "showing it doesn't change it");
+        st_check(gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, &rv) && rv == 1000 && hist_n == 2, "showing it doesn't change it");
     }
     gy_style_ready(GY_STYLE_DARK);
     hist_start();
