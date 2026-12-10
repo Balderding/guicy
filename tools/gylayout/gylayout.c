@@ -919,6 +919,8 @@ static int mode_shot(int argc, char **argv) {     /* --shot OUT W H [file.gyl]: 
 static int st_fails;
 static void st_frames(int n) { int i; for (i = 0; i < n; i++) { gy_begin(); ui(); gy_end(); } }
 static void st_check(int ok, const char *what) { printf("%s selftest: %s\n", ok ? "PASS" : "FAIL", what); if (!ok) st_fails++; }
+static gl_doc st_doc;
+static int st_parses(const char *text) { char e[256]; return gl_parse(text, strlen(text), &st_doc, e, sizeof e); }
 static void st_key(int key, int mods) {
     if (mods & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 1);
     if (mods & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, 1);
@@ -1039,6 +1041,12 @@ static int mode_selftest(void) {
         st_check(ok && h.p && strstr(h.p, "a * / b / * c") && !strstr(h.p, "a */"), "a label's */ can't end a comment in the header");
         sb_free(&h); sb_free(&c);
     }
+    /* a column holds nothing: neither the reader nor Ctrl+Right (into the node above) puts a node in one */
+    st_check(!st_parses("gyl 1\nname a\nsize 200 200\ntable t\n  col c\n    text x\n"), "the reader refuses a node inside a column");
+    if (st_parses("gyl 1\nname a\nsize 200 200\ntable t\n  col c\ntext x\n")) {
+        st_doc.node[2].depth = 2;              /* the text under the column, as an edit might put it */
+        st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "holds nothing"), "the checks refuse a node inside a column");
+    } else st_check(0, "a table with a column parses");
     /* undo across New brings the file back */
     set_path(L"st_a.gyl");
     hist_set(hist_at);

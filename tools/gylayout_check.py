@@ -48,6 +48,7 @@ BAD = {   # name: file text; every one must be refused
     'field_clash': 'gyl 1\nname a\nsize 100 100\nbutton b\ncheck b_clicked\n',
     'whole_dip': 'gyl 1\nname a\nsize 100 100\ndock d def=10.5\n',
     'tab_of': 'gyl 1\nname a\nsize 100 100\ntile t label="A" tab_of="B"\n',
+    'col_holds': 'gyl 1\nname a\nsize 100 100\ntable t\n  col c\n    text x\n',
     'nul': 'gyl 1\nname a\nsize 100 100\nbutton b label="a\x00"\n',
 }
 

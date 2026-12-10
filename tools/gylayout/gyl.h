@@ -325,7 +325,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
             return gl_fail(err, cap, "%s: a dock goes at the root or in a tile, pane or dock (not in a scroll region, panel, tree or row)", n->id);
         if (pk == GK_ITEMS && !gl_is_cell(k)) return gl_fail(err, cap, "%s: an items row holds one widget per cell (no %s)", n->id, gl_kind_name[k]);
         if (pk == GK_ROW && (!gl_is_widget(k) || k == GK_SECTION)) return gl_fail(err, cap, "%s: a row holds widgets only (no %s)", n->id, gl_kind_name[k]);
-        if (p >= 0 && gl_is_widget(pk)) return gl_fail(err, cap, "%s: a %s holds nothing", n->id, gl_kind_name[pk]);
+        if (p >= 0 && (gl_is_widget(pk) || pk == GK_COL)) return gl_fail(err, cap, "%s: a %s holds nothing", n->id, gl_kind_name[pk]);
         if (p < 0) {
             if (k == GK_DOCK) { if (root_seen_other) return gl_fail(err, cap, "%s: at the root, docks come before everything else", n->id); }
             else { root_seen_other = 1; if (k == GK_TILE) root_tiles++; else root_plain++; }
