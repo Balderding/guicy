@@ -16,6 +16,7 @@
 #define GL_LIST   16           /* entries in a widths or items list */
 #define GL_FILE   (1 << 20)    /* the largest .gyl file */
 #define GL_LINE   2048         /* the longest line */
+#define GL_TABOF  39           /* a tile's tab_of: GUICy keeps 39 bytes of it (a tile's label may be 63) */
 
 enum { GK_ROW, GK_ITEMS, GK_SPLIT, GK_SPLITN, GK_PANE, GK_DOCK, GK_PANEL, GK_SCROLL, GK_TREE, GK_TILE,
        GK_TABLE, GK_COL, GK_TEXT, GK_WRAP, GK_SECTION, GK_BUTTON, GK_ACCENT, GK_TOGGLE, GK_SWITCH,
@@ -71,7 +72,7 @@ static const gl_prop gl_p_dock[] = { PE("side", "left\0right\0top\0bottom\0"), P
 static const gl_prop gl_p_scroll[] = { PI("h", 0, 1, 0, 16000), PEND };
 static const gl_prop gl_p_label[] = { LBL, PEND };
 static const gl_prop gl_p_tile[] = { PS("label", 0, 63), PE("side", "none\0left\0right\0top\0bottom\0"), PN("w", 0, 1, 0, GL_MAXV),
-                                     PN("h", 1, 1, 0, GL_MAXV), PS("tab_of", 1, 63), PF("move\0size\0close\0float\0tabs\0split\0"), PEND };
+                                     PN("h", 1, 1, 0, GL_MAXV), PS("tab_of", 1, GL_TABOF), PF("move\0size\0close\0float\0tabs\0split\0"), PEND };
 static const gl_prop gl_p_table[] = { PN("h", 0, 1, 0, GL_MAXV), PI("rows", 1, 0, 0, 100000), PI("frozen", 2, 0, 0, 64),
                                       PF("multi\0stripes\0lock\0noheader\0"), PEND };
 static const gl_prop gl_p_col[] = { LBL, PN("w", 0, 1, 1000, GL_MAXV), PN("min", 1, 1, 0, GL_MAXV), PF("sort\0lock\0right\0stretch\0"), PEND };
@@ -367,6 +368,8 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
     }
     for (i = 0; i < d->count; i++) {           /* tab_of names another tile; radio groups clash with nothing else */
         const gl_node *n = &d->node[i];
+        if (n->kind == GK_TILE && strlen(n->str[1]) > GL_TABOF)
+            return gl_fail(err, cap, "%s: tab_of is at most %d bytes (GUICy keeps no more of it; a tile it names needs a label that short)", n->id, GL_TABOF);
         if (n->kind == GK_TILE && n->str[1][0]) {
             for (j = 0; j < d->count; j++) if (j != i && d->node[j].kind == GK_TILE && !strcmp(d->node[j].str[0], n->str[1])) break;
             if (j == d->count) return gl_fail(err, cap, "%s: tab_of names no other tile", n->id);

@@ -1064,6 +1064,17 @@ static int mode_selftest(void) {
         st_doc.node[2].depth = 2;              /* the text under the column, as an edit might put it */
         st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "holds nothing"), "the checks refuse a node inside a column");
     } else st_check(0, "a table with a column parses");
+    /* tab_of: GUICy keeps 39 bytes of it, so a longer one is refused (it would name a different tile) */
+    {   char t2[600], l39[40], l40[41];
+        memset(l39, 'a', 39); l39[39] = 0; memset(l40, 'a', 40); l40[40] = 0;
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\" tab_of=\"%s\"\n", l39, l39);
+        st_check(st_parses(t2), "a tab_of of 39 bytes naming a tile is fine");
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\" tab_of=\"%s\"\n", l40, l40);
+        st_check(!st_parses(t2), "the reader refuses a tab_of of 40 bytes");
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\"\n", l40);
+        if (st_parses(t2)) { strcpy(st_doc.node[1].str[1], l40); st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "tab_of is at most 39"), "the checks refuse a tab_of of 40 bytes, saying why"); }
+        else st_check(0, "a tile labelled with 40 bytes parses");
+    }
     /* a layout with no fields: its frame function still uses s (no -Wunused-parameter) */
     {   gl_sb h = { 0 }, c = { 0 };
         int ok = st_parses("gyl 1\nname a\nsize 200 200\npanel p\n  text t label=\"x\"\n") && gl_gen(&st_doc, "a", &h, &c);

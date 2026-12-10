@@ -53,6 +53,7 @@ BAD = {   # name: file text; every one must be refused
     'macro_error': 'gyl 1\nname a\nsize 100 100\ncheck ERROR\n',
     'macro_gy': 'gyl 1\nname a\nsize 100 100\ncheck GY_H\n',
     'macro_group': 'gyl 1\nname a\nsize 100 100\nradio r group="FALSE"\n',
+    'tab_of_long': 'gyl 1\nname a\nsize 100 100\ntile t label="%s"\ntile u label="B" tab_of="%s"\n' % ('x' * 40, 'x' * 40),
     'col_holds': 'gyl 1\nname a\nsize 100 100\ntable t\n  col c\n    text x\n',
     'nul': 'gyl 1\nname a\nsize 100 100\nbutton b label="a\x00"\n',
 }
