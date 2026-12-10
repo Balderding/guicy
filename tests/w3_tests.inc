@@ -1720,7 +1720,7 @@ static int ti_inner(void) {
     {   unsigned rev = tb_doc.rev; int n0 = tb_doc.len;
         gy__c.ime_commit = 1; for (i = 0; i < 70; i++) gy_input_char(0x3042 + i % 40);
         w3_run();
-        CHECK(tb_doc.len == n0 + 64 * 3 && tb_doc.caret == 20 + 64 * 3 && tb_doc.rev == rev + 1, "a 70-character commit inserted %d bytes", tb_doc.len - n0);
+        CHECK(tb_doc.len == n0 + 70 * 3 && tb_doc.caret == 20 + 70 * 3 && tb_doc.rev == rev + 1, "a 70-character commit inserted %d bytes (round 2: whole, no 64 cap)", tb_doc.len - n0);
         w3_key(GY_MOD_CTRL, 'Z'); CHECK(tb_doc.len == n0, "the long commit is not one undo step"); }
     gy_unfocus(); frames(w3_run, 2);
     return 1;

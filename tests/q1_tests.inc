@@ -145,3 +145,58 @@ static int t_q2_numfmt(void) {
     CHECK(!strcmp(b, "-3"), "-2.6 as %%d: \"%s\"", b);
     return 1;
 }
+
+/* typed characters are Unicode scalar values: no surrogate half, nothing past U+10FFFF; WM_CHAR pairs
+   surrogates, drops a lone low half and a high half not followed by its low one */
+static int t_q2_chars(void) {
+    LRESULT res;
+    gy_shutdown();
+    if (!open_at(200, 60)) return 0;
+    gy__c.nchars = 0;
+    gy_input_char(0xD800); gy_input_char(0xDFFF); gy_input_char(0x110000); gy_input_char(0x1F600);
+    CHECK(gy__c.nchars == 1 && gy__c.chars[0] == 0x1F600, "gy_input_char kept %d characters (1 wanted, U+1F600)", gy__c.nchars);
+    gy__c.nchars = 0; gy__c.surrogate = 0;
+    gy__handle(NULL, WM_CHAR, 0xD83D, 0, &res); gy__handle(NULL, WM_CHAR, 'a', 0, &res);   /* a stale high half, then a */
+    gy__handle(NULL, WM_CHAR, 0xDE00, 0, &res);                                            /* a lone low half */
+    gy__handle(NULL, WM_CHAR, 0xD83D, 0, &res); gy__handle(NULL, WM_CHAR, 0xDE00, 0, &res);  /* a pair: U+1F600 */
+    CHECK(gy__c.nchars == 2 && gy__c.chars[0] == 'a' && gy__c.chars[1] == 0x1F600 && !gy__c.surrogate,
+          "WM_CHAR gave %d characters: %x %x (a, 1F600 wanted)", gy__c.nchars, gy__c.chars[0], gy__c.chars[1]);
+    gy__c.nchars = 0;
+    {   char u[8]; int n = gy__utf8_put(u, 0xD800);
+        CHECK(n == 3 && (unsigned char)u[0] == 0xEF && (unsigned char)u[1] == 0xBF && (unsigned char)u[2] == 0xBD, "a surrogate half went out as %d bytes, not U+FFFD", n);
+    }
+    return 1;
+}
+
+/* a long IME commit arrives whole (it was cut at 64 characters, and past 128 UTF-16 units read nothing) */
+static char q2_ibuf[1024];
+static void q2_ime_scene(void) { gy_begin(); gy_edit("ime", q2_ibuf, sizeof q2_ibuf); gy_end(); }
+static int t_q2_ime_long(void) {
+    static WCHAR w[200];
+    gy__os_t keep;
+    int i, ok;
+    gy_shutdown();
+    if (!open_at(300, 60)) return 0;
+    for (i = 0; i < 197; i++) w[i] = 0x65E5;   /* 197 CJK characters, then U+1F600 as a pair: 199 units, 198 characters */
+    w[197] = 0xD83D; w[198] = 0xDE00; w[199] = 0;
+    q2_ibuf[0] = 0;
+    frames(q2_ime_scene, 1);
+    gy__c.focus = gy__id("ime"); frames(q2_ime_scene, 1);
+    keep = gy__os;
+    gy__os.imm_get = ime_get; gy__os.imm_release = ime_release; gy__os.imm_str = ime_str;
+    gy__os.imm_comp_win = ime_comp_win; gy__os.imm_cand_win = ime_cand_win;
+    ime_result = w; ime_comp = NULL;
+    ok = gy__ime(NULL, WM_IME_COMPOSITION, 0x0800);
+    gy__os = keep; ime_result = NULL;
+    CHECK(ok, "the commit was not taken");
+    frames(q2_ime_scene, 1);
+    CHECK(strlen(q2_ibuf) == 197 * 3 + 4, "the commit of 198 characters gave %d bytes (%d wanted)", (int)strlen(q2_ibuf), 197 * 3 + 4);
+    CHECK(!strcmp(q2_ibuf + 197 * 3, "\xf0\x9f\x98\x80"), "the last character is not U+1F600");
+    /* the composition's caret inside a pair: before the pair, not reset to 0 */
+    {   static const WCHAR c[3] = { 'a', 0xD83D, 0xDE00 };
+        gy__ime_text(c, 3, 0, 2);
+        CHECK(gy__c.ime_cur == 1, "a caret inside a surrogate pair went to byte %d (1 wanted)", gy__c.ime_cur);
+        gy__c.ime[0] = 0;
+    }
+    return 1;
+}

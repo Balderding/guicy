@@ -1486,6 +1486,8 @@ typedef char gy__inst_is_48_bytes[sizeof(gy__inst) == 48 ? 1 : -1];
 #define GY__GLYPH_SLOTS 8192                   /* hash table size, power of two */
 #define GY__ICON_FONT 31                       /* font number used for baked icons */
 
+#define GY__NCHARS 256                         /* typed characters kept for one frame */
+
 typedef struct gy__glyph {
     uint32_t key;                              /* font << 21 | codepoint; 0 = empty slot */
     uint16_t u, v, w, h;
@@ -2279,7 +2281,7 @@ typedef struct gy__ctx {
     int keys_down[256];
     struct { int key, mods, used; } kev[64];
     int nkev;
-    uint32_t chars[64];
+    uint32_t chars[GY__NCHARS];                /* the characters typed this frame (a long IME commit whole) */
     int nchars;
     int mods;
 
@@ -3232,7 +3234,10 @@ void gy_input_key(int key, int down) {
         gy__c.kev[gy__c.nkev].key = key; gy__c.kev[gy__c.nkev].mods = gy__c.mods; gy__c.kev[gy__c.nkev].used = 0; gy__c.nkev++;
     }
 }
-void gy_input_char(uint32_t cp) { gy__c.edge = 1; gy__c.input_gen++; if (cp >= 32 && cp != 127 && gy__c.nchars < 64) gy__c.chars[gy__c.nchars++] = cp; }
+void gy_input_char(uint32_t cp) {   /* a Unicode scalar value: no control, no surrogate half, nothing past U+10FFFF */
+    gy__c.edge = 1; gy__c.input_gen++;
+    if (cp >= 32 && cp != 127 && (cp < 0xD800 || cp > 0xDFFF) && cp <= 0x10FFFF && gy__c.nchars < GY__NCHARS) gy__c.chars[gy__c.nchars++] = cp;
+}
 int gy_mods(void) { return gy__c.mods; }
 
 /* take a key event (key with exactly these modifiers) if nobody used it yet; _raw: under a modal too
@@ -4263,6 +4268,7 @@ static uint32_t gy__utf8_next(const char **ps) {  /* bad bytes become U+FFFD */
 }
 
 static int gy__utf8_put(char *o, uint32_t c) {
+    if ((c >= 0xD800 && c <= 0xDFFF) || c > 0x10FFFF) c = 0xFFFD;   /* no surrogate half, nothing past U+10FFFF */
     if (c < 0x80) { o[0] = (char)c; return 1; }
     if (c < 0x800) { o[0] = (char)(0xC0 | c >> 6); o[1] = (char)(0x80 | (c & 63)); return 2; }
     if (c < 0x10000) { o[0] = (char)(0xE0 | c >> 12); o[1] = (char)(0x80 | ((c >> 6) & 63)); o[2] = (char)(0x80 | (c & 63)); return 3; }
@@ -8008,7 +8014,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
         }
         if (!ro && gy__c.nchars) {             /* typed text: each character a step that may join the last; an IME commit one step */
             if (gy__c.ime_commit) {
-                char u[64 * 4 + 1];
+                char u[GY__NCHARS * 4 + 1];
                 int n = 0;
                 for (i = 0; i < gy__c.nchars; i++) n += gy__utf8_put(u + n, gy__c.chars[i]);
                 d->caret = d->anchor = gy__tx_replace(t, d, gy__mini(d->caret, d->anchor), gy__maxi(d->caret, d->anchor), u, n, 4);
@@ -23941,7 +23947,7 @@ GY__SMALL static void gy__ime_text(const WCHAR *w, int n, int commit, int cur) {
     gy__c.ime_cur = 0;
     for (i = 0; i < n; i++) {
         uint32_t c = w[i];
-        if (i == cur) gy__c.ime_cur = o;
+        if (i <= cur) gy__c.ime_cur = o;       /* the caret on (or inside) this character: before it */
         if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && w[i + 1] >= 0xDC00 && w[i + 1] < 0xE000) c = 0x10000u + ((c - 0xD800u) << 10) + (w[++i] - 0xDC00u);
         if (commit) gy_input_char(c);
         else if (o < 251) o += gy__utf8_put(gy__c.ime + o, c);
@@ -23964,19 +23970,25 @@ GY__SMALL static void gy__ime_place(HWND hw, void *imc) {   /* the IME's windows
 }
 GY__SMALL static int gy__ime(HWND hw, UINT msg, LPARAM lp) {
     void *imc;
-    WCHAR w[128];
+    WCHAR w[GY__NCHARS * 2];                   /* GY__NCHARS characters, each up to a surrogate pair */
     LONG n;
     if (gy__c.focus_kind_prev == 1) { gy__c.ime[0] = 0; return 1; }   /* W3: a password or read-only box: swallowed, nothing read */
     if (!gy__c.focus || !gy__ime_load() || !(imc = gy__os.imm_get(hw))) return 0;
     if (msg == WM_IME_COMPOSITION) {
         if (lp & 0x0800) {                     /* GCS_RESULTSTR: the commit, typed as one undo step */
-            n = gy__os.imm_str(imc, 0x0800, w, sizeof w);
+            LONG need = gy__os.imm_str(imc, 0x0800, NULL, 0);   /* a long commit: read whole, so no character is cut */
+            WCHAR *big = need > (LONG)sizeof w ? (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)need) : NULL;
+            LONG room = big ? need : (LONG)sizeof w;
+            n = gy__os.imm_str(imc, 0x0800, big ? big : w, (DWORD)room);
+            if (n > room) n = room;
             gy__c.ime_commit = 1; gy__c.undo_kind = 0;
-            if (n > 0) gy__ime_text(w, (int)(n / 2), 1, 0);
+            if (n > 0) gy__ime_text(big ? big : w, (int)(n / 2), 1, 0);   /* gy_input_char keeps the first GY__NCHARS */
+            if (big) HeapFree(GetProcessHeap(), 0, big);
         }
         if (lp & 0x0008) {                     /* GCS_COMPSTR: the composition so far, and its caret */
             LONG cur = (lp & 0x0080) ? gy__os.imm_str(imc, 0x0080, NULL, 0) : 1 << 20;
             n = gy__os.imm_str(imc, 0x0008, w, sizeof w);
+            if (n > (LONG)sizeof w) n = (LONG)sizeof w;
             gy__ime_text(w, n > 0 ? (int)(n / 2) : 0, 0, (int)cur);
         } else if (lp & 0x0800) gy__c.ime[0] = 0;
     } else gy__c.ime[0] = 0;                   /* start or end: nothing composed yet / any more (cancel) */
@@ -24098,9 +24110,10 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
     case WM_IME_CHAR: return gy__c.focus_kind_prev == 1;   /* W3: no WM_CHAR from it into a password or read-only box */
 #endif
     case WM_CHAR: {
-        WCHAR c = (WCHAR)wp;
+        WCHAR c = (WCHAR)wp, hi = gy__c.surrogate;
+        gy__c.surrogate = 0;                   /* a high half pairs with the very next WM_CHAR only (a stale one is dropped) */
         if (c >= 0xD800 && c < 0xDC00) { gy__c.surrogate = c; return 1; }
-        if (c >= 0xDC00 && c < 0xE000 && gy__c.surrogate) { gy_input_char(0x10000u + (((uint32_t)gy__c.surrogate - 0xD800u) << 10) + (c - 0xDC00u)); gy__c.surrogate = 0; }
+        if (c >= 0xDC00 && c < 0xE000) { if (hi) gy_input_char(0x10000u + (((uint32_t)hi - 0xD800u) << 10) + (c - 0xDC00u)); }   /* a lone low half: dropped */
         else gy_input_char(c);
         gy__ask(2); return 1;
     }
