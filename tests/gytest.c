@@ -857,6 +857,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q1_gdi", t_q1_gdi, 1 },
     { "q2_paste_utf8", t_q2_paste_utf8, 1 },            /* round 2's library fixes */
     { "q2_caret_cs", t_q2_caret_cs, 1 },
+    { "q2_numfmt", t_q2_numfmt, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

@@ -5286,7 +5286,10 @@ static int gy__fmt_kind(const char *f) {
 static void gy__numfmt(char *out, int cap, const char *fmt, double v, const char *dflt) {
     int k = gy__fmt_kind(fmt);
     if (k == 1) gy__fmt(out, cap, fmt, v);
-    else if (k == 2) gy__fmt(out, cap, fmt, (int)(v + (v >= 0 ? 0.5 : -0.5)));
+    else if (k == 2) {                         /* rounded and held in int's range (a cast past it is undefined); NaN shows 0 */
+        double r = v + (v >= 0 ? 0.5 : -0.5);
+        gy__fmt(out, cap, fmt, r >= 2147483647.0 ? 2147483647 : r <= -2147483648.0 ? (-2147483647 - 1) : r == r ? (int)r : 0);
+    }
     else gy__fmt(out, cap, dflt, v);
 }
 static int gy__slider_ex_body(const char *label, float *v, float lo, float hi, float step, const char *fmt, int flags);

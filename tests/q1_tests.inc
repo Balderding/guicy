@@ -128,3 +128,20 @@ static int t_q2_caret_cs(void) {
     CHECK(!strcmp(q2_cbuf, "ax\xc3\xa9" "b"), "typing at a caret inside a character gave \"%s\"", q2_cbuf);
     return 1;
 }
+
+/* "%d" of a value past int's range: held at INT_MAX / INT_MIN (a cast was undefined: 3e9 showed -2147483648) */
+static int t_q2_numfmt(void) {
+    char b[64];
+    volatile double z = 0;
+    gy__numfmt(b, sizeof b, "%d", 3e9, "%.2f");
+    CHECK(!strcmp(b, "2147483647"), "3e9 as %%d: \"%s\"", b);
+    gy__numfmt(b, sizeof b, "%d", -3e9, "%.2f");
+    CHECK(!strcmp(b, "-2147483648"), "-3e9 as %%d: \"%s\"", b);
+    gy__numfmt(b, sizeof b, "%d", 1e300, "%.2f");
+    CHECK(!strcmp(b, "2147483647"), "1e300 as %%d: \"%s\"", b);
+    gy__numfmt(b, sizeof b, "%d", z / z, "%.2f");
+    CHECK(!strcmp(b, "0"), "NaN as %%d: \"%s\"", b);
+    gy__numfmt(b, sizeof b, "%d", -2.6, "%.2f");
+    CHECK(!strcmp(b, "-3"), "-2.6 as %%d: \"%s\"", b);
+    return 1;
+}
