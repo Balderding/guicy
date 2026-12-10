@@ -444,3 +444,23 @@ static int t_q3_view_load(void) {
     return 1;
 }
 
+/* NULL from the app: an error, not a crash */
+static int q3_sel;
+static int t_q3_null(void) {
+    gy_shutdown();
+    if (!open_at(300, 200)) return 0;
+    gy__c.error[0] = 0;
+    CHECK(!gy_tiles_save(NULL, 100) && strstr(gy_last_error(), "NULL"), "gy_tiles_save(NULL, 100): \"%s\"", gy_last_error());
+    gy__c.error[0] = 0;
+    CHECK(!gy_view_save(NULL, 100) && strstr(gy_last_error(), "NULL"), "gy_view_save(NULL, 100): \"%s\"", gy_last_error());
+    gy_begin();
+    gy__c.error[0] = 0;
+    CHECK(!gy_combo("c", &q3_sel, NULL) && strstr(gy_last_error(), "NULL"), "gy_combo(items NULL): \"%s\"", gy_last_error());
+    gy__c.error[0] = 0;
+    CHECK(!gy_combo("c2", NULL, "a\0b\0") && strstr(gy_last_error(), "NULL"), "gy_combo(sel NULL): \"%s\"", gy_last_error());
+    gy__c.error[0] = 0;
+    gy_popup_open(NULL);
+    CHECK(strstr(gy_last_error(), "NULL") != NULL, "gy_popup_open(NULL): \"%s\"", gy_last_error());
+    gy_end();
+    return 1;
+}

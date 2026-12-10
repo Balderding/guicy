@@ -745,7 +745,8 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
    (Alt+Shift+W: the tile the user closed last). A line without them keeps their defaults. Two tile actions
    given one key: the later one in the table is turned off, with a banner. Give it 1024 bytes */
 int  gy_tile_keys_save(char *buf, int cap);
-int  gy_tile_keys_load(const char *line);
+int  gy_tile_keys_load(const char *line);      /* 1 every part read; 0 a part was not (an unknown action or key name,
+                                                  say from a newer build): the parts that were read are applied */
 void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
 
 /* developer locks. A rule places a tile when it first opens and says what the user may not do to it.
@@ -5869,7 +5870,10 @@ static int gy__more_button(uint32_t id, gy__ir r, int open) {
 }
 
 static int gy__combo_body(const char *label, int *sel, const char *items);
-int gy_combo(const char *label, int *sel, const char *items) { return gy__edited_if(gy__combo_body(label, sel, items)); }   /* item state: the change marked */
+int gy_combo(const char *label, int *sel, const char *items) {
+    if (!label || !sel || !items) { gy__set_error("gy_combo", "label, sel or items is NULL"); return 0; }
+    return gy__edited_if(gy__combo_body(label, sel, items));   /* item state: the change marked */
+}
 static int gy__combo_body(const char *label, int *sel, const char *items) {
     gy__ir r = gy__next(), list;
     uint32_t id = gy__id(label);
@@ -6000,7 +6004,10 @@ GY__SMALL static void gy__edit_menu(uint32_t id, gy__ir r, int can_undo, int can
     if (*cmd) gy__ask(1);
 }
 
-void gy_popup_open(const char *id) { gy__c.popup_id = gy__hash(id, 0x9090u); gy__c.popup_kind = GY__POP_USER; }
+void gy_popup_open(const char *id) {
+    if (!id) { gy__set_error("gy_popup_open", "the id is NULL"); return; }
+    gy__c.popup_id = gy__hash(id, 0x9090u); gy__c.popup_kind = GY__POP_USER;
+}
 void gy_popup_close(void) { gy__c.popup_id = 0; }
 static int gy__popup_begin_px(const char *id, gy__ir r) {
     if (gy__c.popup_id != gy__hash(id, 0x9090u)) return 0;
@@ -16199,6 +16206,7 @@ GY__SMALL static int gy__tline(char *b, int cap) {
    nothing (buf keeps what it held) and gy_last_error names the size needed */
 GY__SMALL int gy_tiles_save(char *buf, int cap) {
     int n;
+    if (!buf) { gy__set_error("gy_tiles_save", "buf is NULL"); return 0; }
     if (cap <= 0) return 0;
 #ifdef GUICY_TILING_FULL
     if (gy__c.vis >= 0) { gy__c.vis_bad = 1; gy__set_error("GUICy: gy_tiles_save inside a workspace visit (a bug)", NULL); return 0; }
@@ -19014,6 +19022,7 @@ static void gy__zoom_keys(void) {
 GY__SMALL int gy_view_save(char *buf, int cap) {
     char t[64];
     int n;
+    if (!buf) { gy__set_error("gy_view_save", "buf is NULL"); return 0; }
     gy__fmt(t, sizeof t, "zoom=%.2f;font=%d", (double)gy__c.zoom, gy__c.user_font ? gy__c.user_font : gy__c.theme.font_px);
     n = gy__strlen(t);
     if (n >= cap) return 0;
