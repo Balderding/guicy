@@ -423,3 +423,24 @@ static int t_q3_date_range(void) {
     return 1;
 }
 
+/* gy_view_load: whole keys only, and font digits that overflowed an int are refused */
+static int t_q3_view_load(void) {
+    char b[64];
+    gy_shutdown();
+    if (!open_at(300, 200)) return 0;
+    gy_view_load("zoom=1.00;font=4294967308");
+    gy_view_save(b, sizeof b);
+    CHECK(!gy__c.user_font, "\"font=4294967308\" set the font: %s", b);
+    gy_view_load("zoom=1.00;myfont=20");
+    gy_view_save(b, sizeof b);
+    CHECK(!gy__c.user_font, "\"myfont=20\" set the font: %s", b);
+    gy_view_load("zoom=1.00;font=0000000020");
+    CHECK(!gy__c.user_font, "\"font=0000000020\" (ten digits) set the font to %d", gy__c.user_font);
+    gy_view_load("xzoom=2.00");
+    CHECK(gy__c.zoom == 1.0f, "\"xzoom=2.00\" set the zoom to %g", (double)gy__c.zoom);
+    gy_view_load("font=20;zoom=1.50");
+    CHECK(gy__c.user_font == 20 && gy__c.zoom == 1.5f, "\"font=20;zoom=1.50\": font %d zoom %g", gy__c.user_font, (double)gy__c.zoom);
+    gy_view_load("zoom=1.00;font=15");
+    return 1;
+}
+

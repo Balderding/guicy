@@ -19023,23 +19023,25 @@ GY__SMALL int gy_view_save(char *buf, int cap) {
 
 GY__SMALL int gy_view_load(const char *line) {
     int ok;
-    const char *z, *f;
+    const char *s, *e;
     if (!gy__init() || !line) return 0;
-    for (z = line; *z && !(z[0] == 'z' && z[1] == 'o' && z[2] == 'o' && z[3] == 'm' && z[4] == '='); z++) {}
-    for (f = line; *f && !(f[0] == 'f' && f[1] == 'o' && f[2] == 'n' && f[3] == 't' && f[4] == '='); f++) {}
-    if (*z) {
-        char num[16];
-        int k = 0;
-        z += 5;
-        while (*z && *z != ';' && k < 15) num[k++] = *z++;
-        num[k] = 0;
-        { double v = gy__atof(num, &ok); if (ok) gy__c.zoom = gy__clampf((float)v, 0.75f, 3.0f); }
-    }
-    if (*f) {
-        int v = 0;
-        f += 5;
-        while (*f >= '0' && *f <= '9') v = v * 10 + (*f++ - '0');
-        if (v >= 6 && v <= 96) gy__c.user_font = v == gy__c.theme.font_px ? 0 : v;
+    for (s = line; *s; s = *e ? e + 1 : e) {   /* the parts between ';': a key only at a part's start ("myfont=" is not "font=") */
+        while (*s == ' ') s++;
+        for (e = s; *e && *e != ';'; e++) {}
+        if (s[0] == 'z' && s[1] == 'o' && s[2] == 'o' && s[3] == 'm' && s[4] == '=') {
+            char num[16];
+            int k = 0;
+            const char *z = s + 5;
+            while (z < e && k < 15) num[k++] = *z++;
+            num[k] = 0;
+            { double v = gy__atof(num, &ok); if (ok) gy__c.zoom = gy__clampf((float)v, 0.75f, 3.0f); }
+        } else if (s[0] == 'f' && s[1] == 'o' && s[2] == 'n' && s[3] == 't' && s[4] == '=') {
+            int v = 0, k = 0;
+            const char *f = s + 5;
+            while (f < e && *f >= '0' && *f <= '9' && k < 3) { v = v * 10 + (*f++ - '0'); k++; }   /* 3 digits at most: no overflow */
+            while (f < e && *f == ' ') f++;
+            if (k && f == e && v >= 6 && v <= 96) gy__c.user_font = v == gy__c.theme.font_px ? 0 : v;
+        }
     }
     gy__scale_apply();
     return 1;
