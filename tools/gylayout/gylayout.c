@@ -140,6 +140,17 @@ static int fresh_id(const gl_doc *d, const char *prefix, char *out) {
     return 0;
 }
 
+/* the smallest value (in thousandths) no other radio of node self's group holds; its own when all are taken */
+static int radio_free_value(const gl_doc *d, int self) {
+    int v, i;
+    for (v = 0; v <= 1000; v++) {
+        for (i = 0; i < d->count; i++)
+            if (i != self && d->node[i].kind == GK_RADIO && !strcmp(d->node[i].str[1], d->node[self].str[1]) && d->node[i].n[0] == v * 1000) break;
+        if (i == d->count) return v * 1000;
+    }
+    return d->node[self].n[0];
+}
+
 /* --- adding ------------------------------------------------------------------------------------- */
 static void default_label(gl_node *n, int num) {
     static const char *const word[GK_COUNT] = { 0, 0, 0, 0, 0, 0, 0, 0, "Details", "Tile", 0, "Column", "Text", 0, "Section",
@@ -174,7 +185,7 @@ static void name_new(int at, int n) {
         default_label(nd, num);
         if (nd->kind == GK_COL) strcpy(nd->str[0], k == 1 ? "Name" : k == 2 ? "Size" : "Column");
         if (nd->kind == GK_TILE) { nd->str[0][0] = 0; for (i = num; i < num + 1000; i++) { char nm[GL_STR]; snprintf(nm, sizeof nm, "Tile %d", i); if (!tile_used(&tmp, nm)) { strcpy(nd->str[0], nm); break; } } }
-        if (nd->kind == GK_RADIO) { for (i = 0, num = 0; i < tmp.count; i++) if (i != at + k && tmp.node[i].kind == GK_RADIO && !strcmp(tmp.node[i].str[1], nd->str[1])) num++; nd->n[0] = num * 1000; }
+        if (nd->kind == GK_RADIO) nd->n[0] = radio_free_value(&tmp, at + k);   /* a value its group has not got (a count repeated one after a delete) */
     }
 }
 static int can_hold(int kind) { return !gl_is_widget(kind) && kind != GK_COL; }
@@ -229,6 +240,7 @@ static void act_dup(void) {
             for (m = 2; m < 1000; m++) { snprintf(nm, sizeof nm, "%.56s (%d)", doc.node[sel + k].str[0], m); if (!tile_used(&tmp, nm)) break; }
             strcpy(nd->str[0], nm);
         }
+        if (nd->kind == GK_RADIO) { nd->n[0] = radio_free_value(&tmp, e + k); nd->n[1] = 0; }   /* its own value; the original stays the chosen one */
     }
     if (take(0, e)) say("Duplicated %s as %s", doc.node[sel].id, tmp.node[e].id);
 }
@@ -1122,6 +1134,17 @@ static int mode_selftest(void) {
         ok = ok && doc.count == dn + 1 && gl_check(&doc, err, sizeof err);
         st_check(ok, "Duplicate of a 23-byte id makes a valid unique id (twice), and of one ending in digits");
     } else st_check(0, "a layout with 23-byte ids parses");
+    /* new radios get a value their group has not got: after a delete, and on Duplicate */
+    if (st_parses("gyl 1\nname a\nsize 300 200\nradio r1 group=\"pick\" chosen=1\nradio r2 group=\"pick\" value=1\nradio r3 group=\"pick\" value=2\n")) {
+        int dk, dj, ok = 1;
+        memcpy(&doc, &st_doc, sizeof doc); hist_push();
+        sel = 1; act_delete();                 /* values 0 and 2 are left: a count gave 2 again */
+        sel = doc.count - 1; add_kind(GK_RADIO);
+        sel = 0; act_dup();                    /* the copy of the chosen radio 0 */
+        for (dk = 0; dk < doc.count; dk++) for (dj = 0; dj < dk; dj++) if (doc.node[dk].kind == GK_RADIO && doc.node[dj].kind == GK_RADIO && !strcmp(doc.node[dk].str[1], doc.node[dj].str[1]) && doc.node[dk].n[0] == doc.node[dj].n[0]) ok = 0;
+        for (dk = 1, dj = 0; dk < doc.count; dk++) dj += doc.node[dk].n[1] != 0;
+        st_check(ok && doc.count == 4 && dj == 0 && doc.node[0].n[1], "added and duplicated radios get values their group has not got; the copy is not chosen");
+    } else st_check(0, "a radio group parses");
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);
