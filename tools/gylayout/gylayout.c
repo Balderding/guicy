@@ -125,11 +125,30 @@ static int tile_used(const gl_doc *d, const char *name) {
     for (i = 0; i < d->count; i++) if (d->node[i].kind == GK_TILE && !strcmp(d->node[i].str[0], name)) return 1;
     return 0;
 }
-/* a fresh id "<prefix><n>"; returns n */
+/* a fresh id "<prefix><n>", the prefix cut so the number always fits in an id (a 23-byte prefix once lost its
+   number and came out as the id it was copied from); returns n, 0 when there is none */
 static int fresh_id(const gl_doc *d, const char *prefix, char *out) {
     int k;
-    for (k = 1; k < 100000; k++) { snprintf(out, GL_ID, "%s%d", prefix, k); if (!id_used(d, out)) return k; }
+    for (k = 1; k < 100000; k++) {
+        char num[8];
+        int nl = snprintf(num, sizeof num, "%d", k), pl = (int)strlen(prefix);
+        if (pl > GL_ID - 1 - nl) pl = GL_ID - 1 - nl;
+        snprintf(out, GL_ID, "%.*s%s", pl, prefix, num);
+        if (!gl_ident_why(out) && !id_used(d, out)) return k;
+    }
+    out[0] = 0;
     return 0;
+}
+
+/* the smallest value (in thousandths) no other radio of node self's group holds; its own when all are taken */
+static int radio_free_value(const gl_doc *d, int self) {
+    int v, i;
+    for (v = 0; v <= 1000; v++) {
+        for (i = 0; i < d->count; i++)
+            if (i != self && d->node[i].kind == GK_RADIO && !strcmp(d->node[i].str[1], d->node[self].str[1]) && d->node[i].n[0] == v * 1000) break;
+        if (i == d->count) return v * 1000;
+    }
+    return d->node[self].n[0];
 }
 
 /* --- adding ------------------------------------------------------------------------------------- */
@@ -166,7 +185,7 @@ static void name_new(int at, int n) {
         default_label(nd, num);
         if (nd->kind == GK_COL) strcpy(nd->str[0], k == 1 ? "Name" : k == 2 ? "Size" : "Column");
         if (nd->kind == GK_TILE) { nd->str[0][0] = 0; for (i = num; i < num + 1000; i++) { char nm[GL_STR]; snprintf(nm, sizeof nm, "Tile %d", i); if (!tile_used(&tmp, nm)) { strcpy(nd->str[0], nm); break; } } }
-        if (nd->kind == GK_RADIO) { for (i = 0, num = 0; i < tmp.count; i++) if (i != at + k && tmp.node[i].kind == GK_RADIO && !strcmp(tmp.node[i].str[1], nd->str[1])) num++; nd->n[0] = num * 1000; }
+        if (nd->kind == GK_RADIO) nd->n[0] = radio_free_value(&tmp, at + k);   /* a value its group has not got (a count repeated one after a delete) */
     }
 }
 static int can_hold(int kind) { return !gl_is_widget(kind) && kind != GK_COL; }
@@ -221,6 +240,7 @@ static void act_dup(void) {
             for (m = 2; m < 1000; m++) { snprintf(nm, sizeof nm, "%.56s (%d)", doc.node[sel + k].str[0], m); if (!tile_used(&tmp, nm)) break; }
             strcpy(nd->str[0], nm);
         }
+        if (nd->kind == GK_RADIO) { nd->n[0] = radio_free_value(&tmp, e + k); nd->n[1] = 0; }   /* its own value; the original stays the chosen one */
     }
     if (take(0, e)) say("Duplicated %s as %s", doc.node[sel].id, tmp.node[e].id);
 }
@@ -725,7 +745,7 @@ static void draw_props(void) {
         gy_text_wrap("The name prefixes the generated C: <name>_state, <name>_setup() and <name>_frame(), in <name>.h and <name>.c. Width and height are the app's size in DIPs: the canvas shows the layout at that size.");
     } else {
         gl_node *n = &doc.node[sel];
-        char fl[GL_FIELDS][GL_ID + 16];         /* a table makes 5 (3 rows overflowed) */
+        char fl[GL_FIELDS][GL_ID + 16];         /* a multi table makes 6 */
         int nf, k, ck = gl_cell_kind(&doc, sel);
         gy_section(gl_kind_name[n->kind]);
         prop_str(idx++, "id", n->id, (size_t)((char *)n->id - (char *)&doc), GL_ID - 1, sync);
@@ -735,7 +755,7 @@ static void draw_props(void) {
         gy_row(0, NULL);
         nf = gl_fields(n, fl);
         if (nf || n->kind == GK_RADIO) {
-            char line[200];
+            char line[GL_FIELDS * (GL_ID + 20) + 64];   /* holds them all: o never passes its size */
             int o = snprintf(line, sizeof line, "In the generated state:");
             for (k = 0; k < nf; k++) o += snprintf(line + o, sizeof line - (size_t)o, " s->%s", fl[k]);
             if (n->kind == GK_RADIO) snprintf(line + o, sizeof line - (size_t)o, " s->%s", n->str[1]);
@@ -919,6 +939,8 @@ static int mode_shot(int argc, char **argv) {     /* --shot OUT W H [file.gyl]: 
 static int st_fails;
 static void st_frames(int n) { int i; for (i = 0; i < n; i++) { gy_begin(); ui(); gy_end(); } }
 static void st_check(int ok, const char *what) { printf("%s selftest: %s\n", ok ? "PASS" : "FAIL", what); if (!ok) st_fails++; }
+static gl_doc st_doc;
+static int st_parses(const char *text) { char e[256]; return gl_parse(text, strlen(text), &st_doc, e, sizeof e); }
 static void st_key(int key, int mods) {
     if (mods & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 1);
     if (mods & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, 1);
@@ -1030,6 +1052,23 @@ static int mode_selftest(void) {
     st_check(!gl_check(&tmp, err, sizeof err), "the id constexpr is refused (C23)");
     memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "unused_");
     st_check(!gl_check(&tmp, err, sizeof err), "the id unused_ is refused (the struct's own field)");
+    {   /* macros: the C library's and windows.h's, and GUICy's GY_ names */
+        static const char *const bad[] = { "NULL", "TRUE", "FALSE", "ERROR", "DELETE", "IN", "OUT", "far", "errno", "stdin",
+                                           "GY_H", "GY_volume", "gy_volume", "noreturn", NULL };
+        int refused = 0, said = 0;
+        for (k = 0; bad[k]; k++) {
+            memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, bad[k]);
+            if (!gl_check(&tmp, err, sizeof err)) refused++;
+            if (strstr(err, "can't be a C name: ")) said++;
+        }
+        st_check(refused == k && said == k, "the ids NULL, TRUE, FALSE, ERROR, DELETE, IN, OUT, far, errno, stdin, GY_*, gy_* and noreturn are refused, saying why");
+        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "Volume2");
+        st_check(gl_check(&tmp, err, sizeof err), "a mixed-case id is still fine");
+        st_check(!st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"TRUE\"\n") && st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"pick\"\n"),
+                 "a radio group TRUE is refused, pick is not");
+        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.name, "NULL");
+        st_check(!gl_check(&tmp, err, sizeof err) && strstr(err, "capitals"), "the layout name NULL is refused, saying why");
+    }
     {   gl_sb h = { 0 }, c = { 0 };
         int ok;
         memcpy(&tmp, &doc, sizeof doc);
@@ -1039,6 +1078,43 @@ static int mode_selftest(void) {
         st_check(ok && h.p && strstr(h.p, "a * / b / * c") && !strstr(h.p, "a */"), "a label's */ can't end a comment in the header");
         sb_free(&h); sb_free(&c);
     }
+    /* a column holds nothing: neither the reader nor Ctrl+Right (into the node above) puts a node in one */
+    st_check(!st_parses("gyl 1\nname a\nsize 200 200\ntable t\n  col c\n    text x\n"), "the reader refuses a node inside a column");
+    if (st_parses("gyl 1\nname a\nsize 200 200\ntable t\n  col c\ntext x\n")) {
+        st_doc.node[2].depth = 2;              /* the text under the column, as an edit might put it */
+        st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "holds nothing"), "the checks refuse a node inside a column");
+    } else st_check(0, "a table with a column parses");
+    /* tab_of: GUICy keeps 39 bytes of it, so a longer one is refused (it would name a different tile) */
+    {   char t2[600], l39[40], l40[41];
+        memset(l39, 'a', 39); l39[39] = 0; memset(l40, 'a', 40); l40[40] = 0;
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\" tab_of=\"%s\"\n", l39, l39);
+        st_check(st_parses(t2), "a tab_of of 39 bytes naming a tile is fine");
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\" tab_of=\"%s\"\n", l40, l40);
+        st_check(!st_parses(t2), "the reader refuses a tab_of of 40 bytes");
+        snprintf(t2, sizeof t2, "gyl 1\nname a\nsize 200 200\ntile t1 label=\"%s\"\ntile t2 label=\"B\"\n", l40);
+        if (st_parses(t2)) { strcpy(st_doc.node[1].str[1], l40); st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "tab_of is at most 39"), "the checks refuse a tab_of of 40 bytes, saying why"); }
+        else st_check(0, "a tile labelled with 40 bytes parses");
+    }
+    /* a multi table gets its selection bytes: GY_TABLE_MULTI does nothing without sel */
+    if (st_parses("gyl 1\nname a\nsize 300 200\ntable t rows=7 flags=multi\n  col c label=\"C\"\n")) {
+        gl_run r = { &st_doc, NULL };
+        gl_sb h = { 0 }, c = { 0 };
+        int ok = gl_setup(&r);
+        st_check(ok && r.rt[0].t.sel && (r.rt[0].t.flags & GY_TABLE_MULTI), "the canvas gives a multi table its sel");
+        gl_run_free(&r);
+        ok = gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && h.p && c.p && strstr(h.p, "unsigned char t_sel[8];") && strstr(c.p, "s->t.sel = s->t_sel;"), "the generated C gives a multi table its sel");
+        sb_free(&h); sb_free(&c);
+    } else st_check(0, "a multi table parses");
+    /* a layout with no fields: its frame function still uses s (no -Wunused-parameter) */
+    {   gl_sb h = { 0 }, c = { 0 };
+        int ok = st_parses("gyl 1\nname a\nsize 200 200\npanel p\n  text t label=\"x\"\n") && gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && c.p && strstr(c.p, "void a_frame(a_state *s) {\n    (void)s;\n"), "a layout with no fields marks s used in its frame");
+        sb_free(&h); sb_free(&c);
+        ok = st_parses("gyl 1\nname a\nsize 200 200\nbutton b\n") && gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && c.p && !strstr(c.p, "(void)s;"), "a layout with a field does not");
+        sb_free(&h); sb_free(&c);
+    }
     /* undo across New brings the file back */
     set_path(L"st_a.gyl");
     hist_set(hist_at);
@@ -1046,6 +1122,29 @@ static int mode_selftest(void) {
     st_check(!path_w[0], "New has no file");
     act_undo(0);
     st_check(!wcscmp(path_w, L"st_a.gyl"), "undo brings the file back with the layout");
+    /* Duplicate of an id at the limit (23 bytes): a valid, unused id, every time */
+    if (st_parses("gyl 1\nname a\nsize 300 200\nbutton abcdefghijklmnopqrstuvw\ncheck abcdefghijklmnopqrstu99\n")) {
+        int dn, dk, ok = 1;
+        memcpy(&doc, &st_doc, sizeof doc); hist_push();
+        for (dk = 0; dk < 2; dk++) {
+            sel = 0; dn = doc.count; act_dup();
+            ok = ok && doc.count == dn + 1 && strlen(doc.node[1].id) <= GL_ID - 1 && !gl_ident_why(doc.node[1].id) && gl_check(&doc, err, sizeof err);
+        }
+        sel = doc.count - 1; dn = doc.count; act_dup();
+        ok = ok && doc.count == dn + 1 && gl_check(&doc, err, sizeof err);
+        st_check(ok, "Duplicate of a 23-byte id makes a valid unique id (twice), and of one ending in digits");
+    } else st_check(0, "a layout with 23-byte ids parses");
+    /* new radios get a value their group has not got: after a delete, and on Duplicate */
+    if (st_parses("gyl 1\nname a\nsize 300 200\nradio r1 group=\"pick\" chosen=1\nradio r2 group=\"pick\" value=1\nradio r3 group=\"pick\" value=2\n")) {
+        int dk, dj, ok = 1;
+        memcpy(&doc, &st_doc, sizeof doc); hist_push();
+        sel = 1; act_delete();                 /* values 0 and 2 are left: a count gave 2 again */
+        sel = doc.count - 1; add_kind(GK_RADIO);
+        sel = 0; act_dup();                    /* the copy of the chosen radio 0 */
+        for (dk = 0; dk < doc.count; dk++) for (dj = 0; dj < dk; dj++) if (doc.node[dk].kind == GK_RADIO && doc.node[dj].kind == GK_RADIO && !strcmp(doc.node[dk].str[1], doc.node[dj].str[1]) && doc.node[dk].n[0] == doc.node[dj].n[0]) ok = 0;
+        for (dk = 1, dj = 0; dk < doc.count; dk++) dj += doc.node[dk].n[1] != 0;
+        st_check(ok && doc.count == 4 && dj == 0 && doc.node[0].n[1], "added and duplicated radios get values their group has not got; the copy is not chosen");
+    } else st_check(0, "a radio group parses");
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);

@@ -8,6 +8,7 @@ Per sample in tools/gylayout/samples/*.gyl:
   2. gylayout --gen writes <name>.h and <name>.c into work/gylayout/<sample>/;
   3. clang builds tools/gylayout/gate_host.c with them (-Wall -Wextra -Werror -Wshadow -Wstrict-prototypes);
   4. gate_host --shot and gylayout --canvas, at the layout's own size, write PNGs that must be equal.
+The extra layouts in GOOD (written to work/gylayout/good/) go through the same four steps.
 Then the reader must refuse a set of bad files (all or nothing: exit 1, nothing written), gylayout
 --selftest must pass (the editing actions, keys, a canvas click, typing), and the smoke test: gylayout
 --shot of the designer's page, off screen, must write a PNG.
@@ -48,7 +49,17 @@ BAD = {   # name: file text; every one must be refused
     'field_clash': 'gyl 1\nname a\nsize 100 100\nbutton b\ncheck b_clicked\n',
     'whole_dip': 'gyl 1\nname a\nsize 100 100\ndock d def=10.5\n',
     'tab_of': 'gyl 1\nname a\nsize 100 100\ntile t label="A" tab_of="B"\n',
+    'macro_null': 'gyl 1\nname a\nsize 100 100\nbutton NULL\n',
+    'macro_error': 'gyl 1\nname a\nsize 100 100\ncheck ERROR\n',
+    'macro_gy': 'gyl 1\nname a\nsize 100 100\ncheck GY_H\n',
+    'macro_group': 'gyl 1\nname a\nsize 100 100\nradio r group="FALSE"\n',
+    'tab_of_long': 'gyl 1\nname a\nsize 100 100\ntile t label="%s"\ntile u label="B" tab_of="%s"\n' % ('x' * 40, 'x' * 40),
+    'col_holds': 'gyl 1\nname a\nsize 100 100\ntable t\n  col c\n    text x\n',
     'nul': 'gyl 1\nname a\nsize 100 100\nbutton b label="a\x00"\n',
+}
+GOOD = {  # name: canonical file text; each goes through the samples' steps (canonical, builds at -Werror, same picture)
+    'multi': 'gyl 1\nname multi\nsize 400 300\ntable t rows=30 flags=multi|stripes\n  col c1 label="Name"\n  col c2 label="Size"\n',
+    'no_fields': 'gyl 1\nname nofields\nsize 300 200\npanel p\n  text t label="Only text"\n  section sec label="No state"\n',
 }
 
 
@@ -67,7 +78,14 @@ def main():
     if len(samples) < 3:
         print('FAIL fewer than 3 samples')
         return 1
-    for s in samples:
+    good_dir = os.path.join(OUT, 'good')
+    os.makedirs(good_dir, exist_ok=True)
+    goods = []
+    for k, t in sorted(GOOD.items()):
+        goods.append(os.path.join(good_dir, 'good_' + k + '.gyl'))
+        with open(goods[-1], 'wb') as f:
+            f.write(t.encode('utf-8'))
+    for s in samples + goods:
         base = os.path.splitext(os.path.basename(s))[0]
         d = os.path.join(OUT, base)
         os.makedirs(d, exist_ok=True)
@@ -137,7 +155,7 @@ def main():
         print('FAIL smoke: gylayout --shot (%d) %s' % (p.returncode, p.stdout.decode('utf-8', 'replace'))); fails += 1
     else:
         print('PASS smoke: gylayout --shot wrote %s' % os.path.relpath(shot, ROOT))
-    print('gylayout gate: %d sample(s), %d failed' % (len(samples), fails))
+    print('gylayout gate: %d sample(s) and %d extra layout(s), %d failed' % (len(samples), len(goods), fails))
     return 1 if fails else 0
 
 

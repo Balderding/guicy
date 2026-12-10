@@ -16,6 +16,7 @@
 #define GL_LIST   16           /* entries in a widths or items list */
 #define GL_FILE   (1 << 20)    /* the largest .gyl file */
 #define GL_LINE   2048         /* the longest line */
+#define GL_TABOF  39           /* a tile's tab_of: GUICy keeps 39 bytes of it (a tile's label may be 63) */
 
 enum { GK_ROW, GK_ITEMS, GK_SPLIT, GK_SPLITN, GK_PANE, GK_DOCK, GK_PANEL, GK_SCROLL, GK_TREE, GK_TILE,
        GK_TABLE, GK_COL, GK_TEXT, GK_WRAP, GK_SECTION, GK_BUTTON, GK_ACCENT, GK_TOGGLE, GK_SWITCH,
@@ -71,7 +72,7 @@ static const gl_prop gl_p_dock[] = { PE("side", "left\0right\0top\0bottom\0"), P
 static const gl_prop gl_p_scroll[] = { PI("h", 0, 1, 0, 16000), PEND };
 static const gl_prop gl_p_label[] = { LBL, PEND };
 static const gl_prop gl_p_tile[] = { PS("label", 0, 63), PE("side", "none\0left\0right\0top\0bottom\0"), PN("w", 0, 1, 0, GL_MAXV),
-                                     PN("h", 1, 1, 0, GL_MAXV), PS("tab_of", 1, 63), PF("move\0size\0close\0float\0tabs\0split\0"), PEND };
+                                     PN("h", 1, 1, 0, GL_MAXV), PS("tab_of", 1, GL_TABOF), PF("move\0size\0close\0float\0tabs\0split\0"), PEND };
 static const gl_prop gl_p_table[] = { PN("h", 0, 1, 0, GL_MAXV), PI("rows", 1, 0, 0, 100000), PI("frozen", 2, 0, 0, 64),
                                       PF("multi\0stripes\0lock\0noheader\0"), PEND };
 static const gl_prop gl_p_col[] = { LBL, PN("w", 0, 1, 1000, GL_MAXV), PN("min", 1, 1, 0, GL_MAXV), PF("sort\0lock\0right\0stretch\0"), PEND };
@@ -202,23 +203,36 @@ static int gl_text_ok(const char *s, size_t len) {
     }
     return 1;
 }
-static int gl_ident_ok(const char *s) {
+/* why s can't be a generated C name, or NULL when it can. The names land in an app's translation unit after
+   guicy.h's implementation, which pulls windows.h in, so a macro of the C library or of windows.h would
+   replace the name (windows.h makes thousands of capital-letter macros: ERROR, TRUE, DELETE, ...) */
+static const char *gl_ident_why(const char *s) {
     static const char *const kw[] = { "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
         "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
         "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
-        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "s",
-        /* C23 and GNU words, and windows.h's object-like macros (guicy.h's implementation pulls windows.h in) */
-        "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local",
-        "near", "far", "NEAR", "FAR", "small", "hyper", "interface", "pascal", "cdecl", "IN", "OUT", "OPTIONAL", "CONST", "VOID", NULL };
+        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "noreturn", "complex", "imaginary",
+        /* C23 and GNU words */
+        "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local", NULL };
+    static const char *const mac[] = {   /* lower-case object-like macros (capital-only names are refused whole) */
+        "near", "far", "small", "hyper", "interface", "pascal", "cdecl", "errno", "stdin", "stdout", "stderr",
+        "assert", "offsetof", "unix", "linux", "i386", NULL };
     size_t i, n = strlen(s);
-    if (!n || n >= GL_ID) return 0;
+    int lower = 0;
+    if (!n) return "it is empty";
+    if (n >= GL_ID) return "it is longer than 23 bytes";
     for (i = 0; i < n; i++) {
         char c = s[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c >= '0' && c <= '9'))) return 0;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c >= '0' && c <= '9')))
+            return "a C name is letters, digits and _, not starting with a digit";
+        if (c >= 'a' && c <= 'z') lower = 1;
     }
-    if (s[0] == '_') return 0;                 /* names starting with _ belong to the compiler */
-    for (i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return 0;
-    return 1;
+    if (s[0] == '_') return "names starting with _ belong to the compiler";
+    if (!strcmp(s, "s")) return "s is the generated functions' parameter";
+    for (i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return "it is a C keyword";
+    for (i = 0; mac[i]; i++) if (!strcmp(s, mac[i])) return "it is a macro of the C library or windows.h";
+    if ((s[0] == 'g' || s[0] == 'G') && (s[1] == 'y' || s[1] == 'Y') && s[2] == '_') return "names starting with gy_ or GY_ are GUICy's";
+    if (!lower) return "a name in capitals only may be a macro (NULL, TRUE, ERROR and thousands more in windows.h); use a lower-case letter";
+    return NULL;
 }
 
 /* a list "a|b|c" (1..16 non-empty items); returns the count, 0 when bad */
@@ -269,7 +283,7 @@ static int gl_cell_kind(const gl_doc *d, int i) {
 }
 
 /* --- the generated struct's field names (also checked for clashes) ------------------------------ */
-#define GL_FIELDS 5                        /* the most fields one node makes (a table) */
+#define GL_FIELDS 6                        /* the most fields one node makes (a multi table) */
 static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     int c = 0;
     switch (n->kind) {
@@ -285,7 +299,9 @@ static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     case GK_TILE: sprintf(out[c++], "%s_shown", n->id); break;
     case GK_TREE: sprintf(out[c++], "%s_open", n->id); break;
     case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id);
-                   sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id); break;
+                   sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id);
+                   if (n->flags & 1) sprintf(out[c++], "%s_sel", n->id);   /* multi: the selection's bytes */
+                   break;
     default: break;
     }
     return c;
@@ -300,7 +316,8 @@ static int gl_fail(char *err, int cap, const char *fmt, ...) {
 static int gl_check(const gl_doc *d, char *err, int cap) {
     static char names[GL_MAXN * GL_FIELDS + 1][GL_ID + 16];
     int i, j, nn = 0, root_seen_other = 0, root_tiles = 0, root_plain = 0;
-    if (!gl_ident_ok(d->name)) return gl_fail(err, cap, "name: a C name of 1..23 letters, digits and _ (not a keyword, not starting with _)");
+    const char *why;
+    if ((why = gl_ident_why(d->name)) != NULL) return gl_fail(err, cap, "name \"%s\" can't be a C name: %s", d->name, why);
     if ((d->name[0] == 'g' || d->name[0] == 'G') && (d->name[1] == 'y' || d->name[1] == 'Y') && (!d->name[2] || d->name[2] == '_'))
         return gl_fail(err, cap, "name: gy and gy_... belong to GUICy (gy_frame would clash)");
     if (d->w < 64 || d->w > 4096 || d->h < 64 || d->h > 4096) return gl_fail(err, cap, "size: 64..4096 DIPs each way");
@@ -312,7 +329,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         if (k < 0 || k >= GK_COUNT) return gl_fail(err, cap, "node %d: unknown kind", i + 1);
         if (n->depth < 0 || n->depth >= GL_DEPTH || (i == 0 ? n->depth != 0 : n->depth > d->node[i - 1].depth + 1))
             return gl_fail(err, cap, "%s: bad nesting (at most %d levels)", n->id, GL_DEPTH);
-        if (!gl_ident_ok(n->id)) return gl_fail(err, cap, "node %d: id \"%s\" is not a C name (1..23 letters, digits, _; not a keyword)", i + 1, n->id);
+        if ((why = gl_ident_why(n->id)) != NULL) return gl_fail(err, cap, "node %d: id \"%s\" can't be a C name: %s", i + 1, n->id, why);
         for (j = 0; j < i; j++) if (!strcmp(d->node[j].id, n->id)) return gl_fail(err, cap, "%s: the id is used twice", n->id);
         for (j = 0; j < 4; j++) if (!gl_text_ok(n->str[j], strlen(n->str[j]))) return gl_fail(err, cap, "%s: a string holds a control character or bad UTF-8", n->id);
         /* where it may sit */
@@ -325,7 +342,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
             return gl_fail(err, cap, "%s: a dock goes at the root or in a tile, pane or dock (not in a scroll region, panel, tree or row)", n->id);
         if (pk == GK_ITEMS && !gl_is_cell(k)) return gl_fail(err, cap, "%s: an items row holds one widget per cell (no %s)", n->id, gl_kind_name[k]);
         if (pk == GK_ROW && (!gl_is_widget(k) || k == GK_SECTION)) return gl_fail(err, cap, "%s: a row holds widgets only (no %s)", n->id, gl_kind_name[k]);
-        if (p >= 0 && gl_is_widget(pk)) return gl_fail(err, cap, "%s: a %s holds nothing", n->id, gl_kind_name[pk]);
+        if (p >= 0 && (gl_is_widget(pk) || pk == GK_COL)) return gl_fail(err, cap, "%s: a %s holds nothing", n->id, gl_kind_name[pk]);
         if (p < 0) {
             if (k == GK_DOCK) { if (root_seen_other) return gl_fail(err, cap, "%s: at the root, docks come before everything else", n->id); }
             else { root_seen_other = 1; if (k == GK_TILE) root_tiles++; else root_plain++; }
@@ -342,7 +359,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         if (k == GK_FIELD && (int)strlen(n->str[2]) >= n->n[0] / 1000) return gl_fail(err, cap, "%s: the text is longer than cap - 1", n->id);
         if (k == GK_SLIDER && n->n[1] >= n->n[2]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
         if (k == GK_NUMBER && n->n[2] >= n->n[3]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
-        if (k == GK_RADIO && !gl_ident_ok(n->str[1])) return gl_fail(err, cap, "%s: group must be a C name (the field holding the choice)", n->id);
+        if (k == GK_RADIO && (why = gl_ident_why(n->str[1])) != NULL) return gl_fail(err, cap, "%s: group \"%s\" (the field holding the choice) can't be a C name: %s", n->id, n->str[1], why);
         if (k == GK_TILE) {
             if (!n->str[0][0] || strlen(n->str[0]) > 63) return gl_fail(err, cap, "%s: a tile needs a label (its name, 1..63 bytes)", n->id);
             for (j = 0; j < i; j++) if (d->node[j].kind == GK_TILE && !strcmp(d->node[j].str[0], n->str[0])) return gl_fail(err, cap, "%s: two tiles named \"%s\"", n->id, n->str[0]);
@@ -353,6 +370,8 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
     }
     for (i = 0; i < d->count; i++) {           /* tab_of names another tile; radio groups clash with nothing else */
         const gl_node *n = &d->node[i];
+        if (n->kind == GK_TILE && strlen(n->str[1]) > GL_TABOF)
+            return gl_fail(err, cap, "%s: tab_of is at most %d bytes (GUICy keeps no more of it; a tile it names needs a label that short)", n->id, GL_TABOF);
         if (n->kind == GK_TILE && n->str[1][0]) {
             for (j = 0; j < d->count; j++) if (j != i && d->node[j].kind == GK_TILE && !strcmp(d->node[j].str[0], n->str[1])) break;
             if (j == d->count) return gl_fail(err, cap, "%s: tab_of names no other tile", n->id);
@@ -570,6 +589,7 @@ typedef struct gl_rt {
     const char *list[GL_LIST + 64];
     gy_table t;
     gy_column *cols;
+    unsigned char *sel;        /* a multi table's selection, rows bytes */
     int flags;
     gy_rect r;                 /* where it went (DIPs) */
     int drawn;
@@ -587,7 +607,7 @@ static void gl_union(gy_rect *a, gy_rect b) {
 static void gl_run_free(gl_run *r) {
     int i;
     if (!r->rt) return;
-    for (i = 0; i < r->d->count; i++) { free(r->rt[i].buf); free(r->rt[i].cols); }
+    for (i = 0; i < r->d->count; i++) { free(r->rt[i].buf); free(r->rt[i].cols); free(r->rt[i].sel); }
     free(r->rt); r->rt = NULL;
 }
 /* a "a|b|c" list into buf "a\0b\0c\0\0" and list[] */
@@ -636,6 +656,10 @@ static int gl_setup(gl_run *r) {
             }
             gy_table_init(&rt->t, rt->cols, c, n->n[1] / 1000, n->flags);
             rt->t.frozen = n->n[2] / 1000;
+            if (n->flags & 1) {                /* multi needs sel: a byte a row */
+                if (!(rt->sel = (unsigned char *)calloc((size_t)(n->n[1] / 1000 + 1), 1))) return 0;
+                rt->t.sel = rt->sel;
+            }
             break;
         }
         case GK_TILE:
@@ -981,6 +1005,9 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
             tables++;
             sb_printf(h, "    gy_table %s; gy_column %s_cols[%d]; int %s_flags;   /* table %s and what it did this frame */\n", id, id, gl_children(d, i), id, id);
             sb_printf(h, "    const char *(*%s_text)(void *user, int row, int col); void *%s_user;   /* the cells' text (NULL: \"<column> <row>\") */\n", id, id);
+            if (n->flags & 1)
+                sb_printf(h, "    unsigned char %s_sel[%d];   /* multi: 1 = data row selected; %s.sel points here (more rows than %d: point it at your own) */\n",
+                          id, n->n[1] / 1000 + 1, id, n->n[1] / 1000);
             break;
         default: break;
         }
@@ -1020,6 +1047,7 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
             sb_printf(c, "    gy_table_init(&s->%s, s->%s_cols, %d, %d, ", id, id, k, n->n[1] / 1000);
             gl_cflags(c, n->flags, gl_c_table_flags, "0"); sb_puts(c, ");\n");
             if (n->n[2]) sb_printf(c, "    s->%s.frozen = %d;\n", id, n->n[2] / 1000);
+            if (n->flags & 1) sb_printf(c, "    s->%s.sel = s->%s_sel;   /* GY_TABLE_MULTI needs it */\n", id, id);
             break;
         }
         case GK_TILE:
@@ -1070,6 +1098,11 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
         }
     }
     if (tables) sb_puts(c, "    int r, c;\n");
+    {   /* a layout whose nodes make no field never reads s (-Wunused-parameter) */
+        char fl[GL_FIELDS][GL_ID + 16];
+        for (i = 0; i < d->count && !gl_fields(&d->node[i], fl); i++) {}
+        if (i == d->count) sb_puts(c, "    (void)s;\n");
+    }
     gl_gen_kids(d, -1, c, 1);
     sb_puts(c, "}\n");
     return !h->bad && !c->bad;
