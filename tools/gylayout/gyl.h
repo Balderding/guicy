@@ -1070,6 +1070,11 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
         }
     }
     if (tables) sb_puts(c, "    int r, c;\n");
+    {   /* a layout whose nodes make no field never reads s (-Wunused-parameter) */
+        char fl[GL_FIELDS][GL_ID + 16];
+        for (i = 0; i < d->count && !gl_fields(&d->node[i], fl); i++) {}
+        if (i == d->count) sb_puts(c, "    (void)s;\n");
+    }
     gl_gen_kids(d, -1, c, 1);
     sb_puts(c, "}\n");
     return !h->bad && !c->bad;

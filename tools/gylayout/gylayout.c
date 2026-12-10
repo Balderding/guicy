@@ -1047,6 +1047,15 @@ static int mode_selftest(void) {
         st_doc.node[2].depth = 2;              /* the text under the column, as an edit might put it */
         st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "holds nothing"), "the checks refuse a node inside a column");
     } else st_check(0, "a table with a column parses");
+    /* a layout with no fields: its frame function still uses s (no -Wunused-parameter) */
+    {   gl_sb h = { 0 }, c = { 0 };
+        int ok = st_parses("gyl 1\nname a\nsize 200 200\npanel p\n  text t label=\"x\"\n") && gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && c.p && strstr(c.p, "void a_frame(a_state *s) {\n    (void)s;\n"), "a layout with no fields marks s used in its frame");
+        sb_free(&h); sb_free(&c);
+        ok = st_parses("gyl 1\nname a\nsize 200 200\nbutton b\n") && gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && c.p && !strstr(c.p, "(void)s;"), "a layout with a field does not");
+        sb_free(&h); sb_free(&c);
+    }
     /* undo across New brings the file back */
     set_path(L"st_a.gyl");
     hist_set(hist_at);
