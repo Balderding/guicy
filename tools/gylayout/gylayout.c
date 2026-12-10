@@ -10,6 +10,8 @@
             gylayout.exe --gen file.gyl OUTDIR          write OUTDIR/<name>.h and <name>.c
             gylayout.exe --resave file.gyl OUT.gyl      read and write again (the same bytes when it is canonical)
             gylayout.exe --selftest                     the editing actions and keys, off screen (the gate runs it)
+            gylayout.exe --names < names.txt            the C names a generated name could be (the gate's macro check)
+   Paths on the command line may hold any Unicode character.
    The .gyl format: docs/gyl-format.md. */
 #define GUICY_IMPLEMENTATION
 #include "../../guicy.h"
@@ -237,7 +239,10 @@ static void act_dup(void) {
         if (nd->kind == GK_TILE) {
             char nm[GL_STR];
             int m;
-            for (m = 2; m < 1000; m++) { snprintf(nm, sizeof nm, "%.56s (%d)", doc.node[sel + k].str[0], m); if (!tile_used(&tmp, nm)) break; }
+            const char *lb = doc.node[sel + k].str[0];
+            int cut = (int)strlen(lb);
+            if (cut > 56) { cut = 56; while (cut > 0 && ((unsigned char)lb[cut] & 0xC0) == 0x80) cut--; }   /* on a character's start */
+            for (m = 2; m < 1000; m++) { snprintf(nm, sizeof nm, "%.*s (%d)", cut, lb, m); if (!tile_used(&tmp, nm)) break; }
             strcpy(nd->str[0], nm);
         }
         if (nd->kind == GK_RADIO) { nd->n[0] = radio_free_value(&tmp, e + k); nd->n[1] = 0; }   /* its own value; the original stays the chosen one */
@@ -336,10 +341,15 @@ static int load_path(const wchar_t *p) {
     say("Opened %s", path_u);
     return 1;
 }
+static const wchar_t *st_dialog;               /* the self test's answer to a dialog (never a window off screen) */
 static int file_dialog(int save) {
     OPENFILENAMEW o;
     wchar_t buf[MAX_PATH];
-    if (shot_mode) return 0;
+    if (shot_mode) {
+        if (!st_dialog) return 0;
+        if (save) set_path(st_dialog); else load_path(st_dialog);
+        return 1;
+    }
     wcscpy(buf, path_w);
     memset(&o, 0, sizeof o);
     o.lStructSize = sizeof o;
@@ -357,13 +367,17 @@ static void act_save(int as) {
     int i;
     wcscpy(was, path_w);
     if ((as || !path_w[0]) && !file_dialog(1)) return;
-    if (!(t = doc_text(&doc))) { say("Out of memory"); return; }
+    if (!(t = doc_text(&doc))) { set_path(was); say("Out of memory"); return; }
     if (write_all_w(path_w, t, strlen(t))) {
         unsaved = 0; say("Saved %s", path_u);
         /* Save As: the steps of the old file are this file's now (else an undo took the old file back, and Ctrl+S
            wrote over it) */
         for (i = 0; i < hist_n; i++) if (!wcscmp(hist[i].path, was)) wcscpy(hist[i].path, path_w);
-    } else say("Could not write %s", path_u);
+    } else {                                   /* a failed Save As keeps the old file (else the steps still named it, a
+                                                  later good Ctrl+S retargeted nothing, and undo then Ctrl+S overwrote it) */
+        say("Could not write %s", path_u);
+        set_path(was);
+    }
     free(t);
 }
 /* OUTDIR/<name>.h and .c; 1 on success */
@@ -528,7 +542,7 @@ static int load_arg(const char *a, gl_doc *d) {
     wchar_t w[MAX_PATH];
     size_t len;
     char *t, err[256];
-    MultiByteToWideChar(CP_ACP, 0, a, -1, w, MAX_PATH);
+    MultiByteToWideChar(CP_UTF8, 0, a, -1, w, MAX_PATH);
     if (!(t = read_all_w(w, &len))) { fprintf(stderr, "gylayout: could not read %s\n", a); return 0; }
     if (!gl_parse(t, len, d, err, sizeof err)) { fprintf(stderr, "gylayout: %s: %s\n", a, err); free(t); return 0; }
     free(t);
@@ -553,9 +567,27 @@ static int mode_gen(int argc, char **argv) {      /* --gen file.gyl OUTDIR */
     char m[200];
     if (argc != 4) { fprintf(stderr, "usage: gylayout --gen file.gyl OUTDIR\n"); return 2; }
     if (!load_arg(argv[2], &d)) return 1;
-    MultiByteToWideChar(CP_ACP, 0, argv[3], -1, dir, MAX_PATH);
+    MultiByteToWideChar(CP_UTF8, 0, argv[3], -1, dir, MAX_PATH);
     if (!gen_files(&d, dir, m, sizeof m)) { fprintf(stderr, "gylayout: %s\n", m); return 1; }
     printf("gylayout: %s in %s\n", m, argv[3]);
+    return 0;
+}
+/* --names: C names on stdin, one a line; prints each one a generated name could be (it starts with a lower-case
+   letter, so an id, a group, an id's field or the layout's functions can begin with it, and neither gl_ident_why
+   nor gl_macro_why refuses it). The gate feeds it every macro of the app's translation unit: it must print none. */
+static int mode_names(void) {
+    char *t, *s, *e;
+    size_t len;
+    if (!read_stdin(&t, &len)) return 3;
+    t[len] = 0;
+    for (s = t; *s; s = e) {
+        char *nl = strchr(s, '\n');
+        e = nl ? nl + 1 : s + strlen(s);
+        if (nl) *nl = 0;
+        if (nl > s && nl[-1] == '\r') nl[-1] = 0;
+        if (*s >= 'a' && *s <= 'z' && !gl_macro_why(s) && (strlen(s) >= GL_ID || !gl_ident_why(s))) printf("%s\n", s);
+    }
+    free(t);
     return 0;
 }
 static int mode_resave(int argc, char **argv) {   /* --resave in.gyl out.gyl */
@@ -566,7 +598,7 @@ static int mode_resave(int argc, char **argv) {   /* --resave in.gyl out.gyl */
     if (argc != 4) { fprintf(stderr, "usage: gylayout --resave in.gyl out.gyl\n"); return 2; }
     if (!load_arg(argv[2], &d)) return 1;
     if (!(t = doc_text(&d))) return 1;
-    MultiByteToWideChar(CP_ACP, 0, argv[3], -1, w, MAX_PATH);
+    MultiByteToWideChar(CP_UTF8, 0, argv[3], -1, w, MAX_PATH);
     ok = write_all_w(w, t, strlen(t));
     free(t);
     return ok ? 0 : 1;
@@ -920,7 +952,7 @@ static int mode_shot(int argc, char **argv) {     /* --shot OUT W H [file.gyl]: 
     shot_mode = 1;
     if (!gy_offscreen(atoi(argv[3]), atoi(argv[4]))) { fprintf(stderr, "gylayout: %s\n", gy_last_error()); return 1; }
     gy_scale_set(1);
-    if (argc == 6) { if (!load_arg(argv[5], &doc)) return 1; MultiByteToWideChar(CP_ACP, 0, argv[5], -1, path_w, MAX_PATH); set_path(path_w); }
+    if (argc == 6) { if (!load_arg(argv[5], &doc)) return 1; MultiByteToWideChar(CP_UTF8, 0, argv[5], -1, path_w, MAX_PATH); set_path(path_w); }
     else if (!gl_parse(starter, strlen(starter), &doc, err, sizeof err)) { fprintf(stderr, "gylayout: %s\n", err); return 1; }
     hist_push();
     sel = doc.count ? 0 : -1;
@@ -1062,12 +1094,12 @@ static int mode_selftest(void) {
             if (strstr(err, "can't be a C name: ")) said++;
         }
         st_check(refused == k && said == k, "the ids NULL, TRUE, FALSE, ERROR, DELETE, IN, OUT, far, errno, stdin, GY_*, gy_* and noreturn are refused, saying why");
-        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "Volume2");
-        st_check(gl_check(&tmp, err, sizeof err), "a mixed-case id is still fine");
+        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "volumeTwo");
+        st_check(gl_check(&tmp, err, sizeof err), "a mixed-case id that starts with a lower-case letter is fine");
         st_check(!st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"TRUE\"\n") && st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"pick\"\n"),
                  "a radio group TRUE is refused, pick is not");
         memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.name, "NULL");
-        st_check(!gl_check(&tmp, err, sizeof err) && strstr(err, "capitals"), "the layout name NULL is refused, saying why");
+        st_check(!gl_check(&tmp, err, sizeof err) && strstr(err, "capital"), "the layout name NULL is refused, saying why");
     }
     {   gl_sb h = { 0 }, c = { 0 };
         int ok;
@@ -1145,6 +1177,58 @@ static int mode_selftest(void) {
         for (dk = 1, dj = 0; dk < doc.count; dk++) dj += doc.node[dk].n[1] != 0;
         st_check(ok && doc.count == 4 && dj == 0 && doc.node[0].n[1], "added and duplicated radios get values their group has not got; the copy is not chosen");
     } else st_check(0, "a radio group parses");
+    /* round 3: Duplicate cuts a long tile label on a character boundary */
+    {   char lb[80], gl[256];
+        memset(lb, 'a', 55); strcpy(lb + 55, "\xC3\xA9xx");   /* an e-acute across byte 56 */
+        snprintf(gl, sizeof gl, "gyl 1\nname a\nsize 300 200\ntile t label=\"%s\"\n", lb);
+        if (st_parses(gl)) {
+            int dn;
+            memcpy(&doc, &st_doc, sizeof doc); hist_push();
+            sel = 0; dn = doc.count; act_dup();
+            st_check(doc.count == dn + 1 && gl_check(&doc, err, sizeof err) && gl_text_ok(doc.node[1].str[0], strlen(doc.node[1].str[0])),
+                     "Duplicate of a tile whose long label has a 2-byte character at the cut makes a valid copy");
+        } else st_check(0, "a tile with a 59-byte label parses");
+    }
+    /* round 3: a failed Save As keeps the old file, for the document and for every undo step */
+    {   int all_a = 1;
+        set_path(L"st_a.gyl");
+        for (i = 0; i < hist_n; i++) wcscpy(hist[i].path, L"st_a.gyl");
+        sel = 0; act_dup();                    /* an edit: a step of st_a.gyl */
+        st_dialog = L"st_no_such_folder\\st_b.gyl";
+        act_save(1);
+        st_dialog = NULL;
+        for (i = 0; i < hist_n; i++) if (wcscmp(hist[i].path, L"st_a.gyl")) all_a = 0;
+        st_check(!wcscmp(path_w, L"st_a.gyl") && all_a, "a failed Save As keeps the old file (and every step's file)");
+    }
+    /* round 3: the generated names macros would replace (cpuid.h, the C library, windows.h's mixed case) */
+    {   static const char *const bad[] = { "environ", "sys_nerr", "sys_errlist", "bit_SSE", "bit_x2APIC", "signature_INTEL_ebx",
+                                           "LCS_sRGB", "ExceptionContinueSearch", "VER_PLATFORM_WIN32s", "SAL__in", "Volume2", "toascii", NULL };
+        int refused = 0;
+        for (k = 0; bad[k]; k++) {
+            if (!st_parses("gyl 1\nname a\nsize 300 200\nbutton b\n")) break;
+            strcpy(st_doc.node[0].id, bad[k]);
+            if (!gl_check(&st_doc, err, sizeof err) && strstr(err, "can't be a C name: ")) refused++;
+        }
+        st_check(refused == k && !bad[k], "the ids environ, sys_nerr, sys_errlist, bit_*, signature_*, LCS_sRGB, ExceptionContinueSearch, VER_PLATFORM_WIN32s, SAL__in, Volume2 and toascii are refused");
+        st_check(st_parses("gyl 1\nname a\nsize 300 200\nbutton volumeUp\ncheck bitrate\n"), "volumeUp and bitrate are fine");
+    }
+    {   gl_sb h = { 0 }, c = { 0 };            /* round 3: no two ?s in a row anywhere in the generated C (trigraphs) */
+        int ok = st_parses("gyl 1\nname a\nsize 300 200\nbutton b label=\"Really?\?! Path?\?/\" tip=\"?\?=\"\ncheck c label=\"?\?(\"\n") && gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && h.p && c.p && !strstr(h.p, "?\?") && !strstr(c.p, "?\?"), "a ?? in a label is never a trigraph in the generated .h (comments) or .c (strings)");
+        sb_free(&h); sb_free(&c);
+    }
+    {   wchar_t wp[MAX_PATH + 32];             /* --shot and --canvas: a PNG under a name that is not ASCII (UTF-8 in) */
+        char up[MAX_PATH * 3 + 64];
+        static const uint32_t px[4] = { 0xFF000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF000000u };
+        FILE *f;
+        DWORD n = GetTempPathW(MAX_PATH, wp);
+        int ok = n > 0 && n < MAX_PATH;
+        if (ok) { wcscat(wp, L"gyl_t\u00EBst_\u0436.png"); DeleteFileW(wp); }
+        ok = ok && WideCharToMultiByte(CP_UTF8, 0, wp, -1, up, (int)sizeof up, NULL, NULL) && gyl_write_png(up, px, 2, 2);
+        f = ok ? _wfopen(wp, L"rb") : NULL;
+        st_check(f != NULL, "a picture path that is not ASCII gets the right file name");
+        if (f) { fclose(f); DeleteFileW(wp); }
+    }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);
@@ -1153,21 +1237,25 @@ static int mode_selftest(void) {
 
 int main(int argc, char **argv) {
     char err[256];
+    {   char **u = gyl_utf8_argv(&argc);       /* UTF-8 paths (gyl_shot.h): read and written with _wfopen */
+        if (u) argv = u;
+    }
     if (argc >= 2 && !strcmp(argv[1], "--render")) return mode_render(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--canvas")) return mode_canvas(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--gen")) return mode_gen(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--resave")) return mode_resave(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--shot")) return mode_shot(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "--selftest")) return mode_selftest();
+    if (argc == 2 && !strcmp(argv[1], "--names")) return mode_names();
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
-        fprintf(stderr, "usage: gylayout [file.gyl] | --shot OUT.png W H [file.gyl] | --canvas OUT.png W H file.gyl | --gen file.gyl OUTDIR | --resave in.gyl out.gyl\n");
+        fprintf(stderr, "usage: gylayout [file.gyl] | --shot OUT.png W H [file.gyl] | --canvas OUT.png W H file.gyl | --gen file.gyl OUTDIR | --resave in.gyl out.gyl | --names\n");
         return 2;
     }
     if (!gy_open(&(gy_desc){ .title = "gylayout", .w = 1400, .h = 860, .min_w = 900, .min_h = 560 })) return 1;
     if (!gl_parse(starter, strlen(starter), &doc, err, sizeof err)) return 1;
     hist_push();
     say("Ready: pick a kind on the left (or press its key); click the canvas to select");
-    if (argc == 2) { wchar_t w[MAX_PATH]; MultiByteToWideChar(CP_ACP, 0, argv[1], -1, w, MAX_PATH); load_path(w); }
+    if (argc == 2) { wchar_t w[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, argv[1], -1, w, MAX_PATH); load_path(w); }
     while (gy_frame()) ui();
     gy_shutdown();
     return 0;

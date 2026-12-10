@@ -203,9 +203,30 @@ static int gl_text_ok(const char *s, size_t len) {
     }
     return 1;
 }
+/* why a generated name that starts with a lower-case letter would be replaced by a macro, or NULL. The names
+   land in an app's translation unit after guicy.h's implementation (windows.h, the C library, cpuid.h). Names
+   that start with a capital or _ are refused whole (gl_ident_why), so this list holds only the object-like
+   macros there that start with a lower-case letter. The gate (tools/gylayout_check.py) proves it complete for
+   the toolchain it builds with: it lists every macro of gate_host.c's translation unit (clang -E -dM) and fails
+   if gylayout --names lets one through. Function-like macros don't matter: no generated name is followed by (. */
+static const char *gl_macro_why(const char *s) {
+    static const char *const mac[] = {
+        "near", "far", "small", "hyper", "interface", "pascal", "cdecl", "errno", "stdin", "stdout", "stderr",
+        "assert", "offsetof", "unix", "linux", "i386", "environ", "sys_nerr", "sys_errlist", "abnormal_termination",
+        "exception_code", "isascii", "iscsym", "iscsymf", "toascii", "onexit_t", "popen", "pclose", "wpopen", "wcswcs",
+        "lstrcat", "lstrcmp", "lstrcmpi", "lstrcpy", "lstrcpyn", "lstrlen", "wsprintf", "wvsprintf",
+        "wglUseFontBitmaps", "wglUseFontOutlines", NULL };
+    static const char *const pre[] = {         /* whole families: cpuid.h's bit_* and signature_*, winnls.h's ua_* */
+        "bit_", "signature_", "ua_", NULL };
+    size_t i;
+    for (i = 0; mac[i]; i++) if (!strcmp(s, mac[i])) return "it is a macro of the C library or windows.h";
+    for (i = 0; pre[i]; i++) if (!strncmp(s, pre[i], strlen(pre[i]))) return "names starting with bit_, signature_ or ua_ may be macros (cpuid.h, windows.h)";
+    return NULL;
+}
 /* why s can't be a generated C name, or NULL when it can. The names land in an app's translation unit after
    guicy.h's implementation, which pulls windows.h in, so a macro of the C library or of windows.h would
-   replace the name (windows.h makes thousands of capital-letter macros: ERROR, TRUE, DELETE, ...) */
+   replace the name. windows.h makes thousands of macros that start with a capital (ERROR, TRUE, CreateFile,
+   LCS_sRGB, ...), so a name starts with a lower-case letter; the few lower-case ones are gl_macro_why's. */
 static const char *gl_ident_why(const char *s) {
     static const char *const kw[] = { "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
         "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
@@ -213,26 +234,21 @@ static const char *gl_ident_why(const char *s) {
         "volatile", "while", "bool", "true", "false", "alignas", "alignof", "noreturn", "complex", "imaginary",
         /* C23 and GNU words */
         "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local", NULL };
-    static const char *const mac[] = {   /* lower-case object-like macros (capital-only names are refused whole) */
-        "near", "far", "small", "hyper", "interface", "pascal", "cdecl", "errno", "stdin", "stdout", "stderr",
-        "assert", "offsetof", "unix", "linux", "i386", NULL };
     size_t i, n = strlen(s);
-    int lower = 0;
     if (!n) return "it is empty";
     if (n >= GL_ID) return "it is longer than 23 bytes";
     for (i = 0; i < n; i++) {
         char c = s[i];
         if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c >= '0' && c <= '9')))
             return "a C name is letters, digits and _, not starting with a digit";
-        if (c >= 'a' && c <= 'z') lower = 1;
     }
     if (s[0] == '_') return "names starting with _ belong to the compiler";
     if (!strcmp(s, "s")) return "s is the generated functions' parameter";
     for (i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return "it is a C keyword";
-    for (i = 0; mac[i]; i++) if (!strcmp(s, mac[i])) return "it is a macro of the C library or windows.h";
     if ((s[0] == 'g' || s[0] == 'G') && (s[1] == 'y' || s[1] == 'Y') && s[2] == '_') return "names starting with gy_ or GY_ are GUICy's";
-    if (!lower) return "a name in capitals only may be a macro (NULL, TRUE, ERROR and thousands more in windows.h); use a lower-case letter";
-    return NULL;
+    if (!(s[0] >= 'a' && s[0] <= 'z'))
+        return "a name starting with a capital may be a macro (NULL, TRUE, ERROR, CreateFile, LCS_sRGB and thousands more in windows.h); start it with a lower-case letter";
+    return gl_macro_why(s);
 }
 
 /* a list "a|b|c" (1..16 non-empty items); returns the count, 0 when bad */
@@ -381,6 +397,15 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
             if (j == i) { if (nn >= GL_MAXN * GL_FIELDS) return gl_fail(err, cap, "too many fields"); strcpy(names[nn++], n->str[1]); }
         }
     }
+    for (i = 0; i < nn; i++)                   /* an id's own name passed; one with _clicked, _flags, ... must too */
+        if ((why = gl_macro_why(names[i])) != NULL) return gl_fail(err, cap, "the generated field %s can't be a C name: %s", names[i], why);
+    {   static const char *const fn[] = { "_state", "_setup", "_frame" };
+        char nm[GL_ID + 16];
+        for (i = 0; i < 3; i++) {
+            snprintf(nm, sizeof nm, "%s%s", d->name, fn[i]);
+            if ((why = gl_macro_why(nm)) != NULL) return gl_fail(err, cap, "name: the generated %s can't be a C name: %s", nm, why);
+        }
+    }
     strcpy(names[nn++], "unused_");            /* the struct's own last field */
     for (i = 0; i < nn; i++) for (j = 0; j < i; j++)
         if (!strcmp(names[i], names[j])) return gl_fail(err, cap, "two generated fields are called %s: change an id or a group", names[i]);
@@ -388,8 +413,9 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
     return 1;
 }
 
-/* a label for a generated comment: a star-slash would end the comment and a slash-star warn, so a space goes
-   between the two (two buffers: a line may hold two) */
+/* a label for a generated comment: a star-slash would end the comment, a slash-star warn, and two ?s in a row
+   start a trigraph (one ending in / joins the next line), so a space goes between the two (two buffers: a line
+   may hold two) */
 static const char *gl_cmt(const char *s) {
     static char buf[2][GL_STR * 2];
     static int k;
@@ -397,7 +423,7 @@ static const char *gl_cmt(const char *s) {
     size_t n = 0;
     for (; *s && n < sizeof buf[0] - 3; s++) {
         o[n++] = *s;
-        if ((s[0] == '*' && s[1] == '/') || (s[0] == '/' && s[1] == '*')) o[n++] = ' ';
+        if ((s[0] == '*' && s[1] == '/') || (s[0] == '/' && s[1] == '*') || (s[0] == '?' && s[1] == '?')) o[n++] = ' ';
     }
     o[n] = 0;
     return o;

@@ -61,6 +61,8 @@ python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gyicons.exe tools\gyicons.c -lgdi32 -luser32 -lshell32 || exit /b 1
 build\gyicons.exe --shot work\tmp\gyicons_smoke.png 1000 760 || exit /b 1
+rem the same under a name that is not ASCII: it must land under that very name (argv as UTF-8, _wfopen)
+python -I -c "import os, subprocess, sys; p = os.path.join('work', 'tmp', 'gyicons_t\u00ebst_\u0436.png'); os.path.exists(p) and os.remove(p); r = subprocess.run([os.path.join('build', 'gyicons.exe'), '--shot', p, '300', '300']).returncode; ok = r == 0 and os.path.exists(p); print(('PASS' if ok else 'FAIL') + ' gyicons --shot wrote a picture whose name is not ASCII under that name'); sys.exit(0 if ok else 1)" || exit /b 1
 rem its C export without a window (the whole set: it once overflowed its buffer); the table must compile
 build\gyicons.exe --export work\tmp\gyicons_export.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -Wno-unused -fsyntax-only -x c -include guicy.h work\tmp\gyicons_export.h || exit /b 1

@@ -12,8 +12,13 @@ The extra layouts in GOOD (written to work/gylayout/good/) go through the same f
 Then the reader must refuse a set of bad files (all or nothing: exit 1, nothing written), gylayout
 --selftest must pass (the editing actions, keys, a canvas click, typing), and the smoke test: gylayout
 --shot of the designer's page, off screen, must write a PNG.
+The macro check: clang -E -dM lists every object-like macro of the app's two translation units (gate_host.c
+with the generated header, and a generated .c), and gylayout --names must let none of them through as a
+generated name (docs/gyl-format.md: the names refused). A new header or toolchain that adds a lower-case macro
+fails here until gyl.h's gl_macro_why refuses it. --canvas and --shot must also write a picture whose name is
+not ASCII under that very name.
 Needs the compiler environment (build.cmd sets it). Every program runs hidden (no window)."""
-import os, subprocess, sys, glob
+import os, re, subprocess, sys, glob
 
 NO_WINDOW = 0x08000000
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +61,12 @@ BAD = {   # name: file text; every one must be refused
     'tab_of_long': 'gyl 1\nname a\nsize 100 100\ntile t label="%s"\ntile u label="B" tab_of="%s"\n' % ('x' * 40, 'x' * 40),
     'col_holds': 'gyl 1\nname a\nsize 100 100\ntable t\n  col c\n    text x\n',
     'nul': 'gyl 1\nname a\nsize 100 100\nbutton b label="a\x00"\n',
+    'macro_environ': 'gyl 1\nname a\nsize 100 100\ncheck environ\n',
+    'macro_sys_nerr': 'gyl 1\nname a\nsize 100 100\nslider sys_nerr\n',
+    'macro_cpuid': 'gyl 1\nname a\nsize 100 100\ncheck bit_SSE\n',
+    'macro_mixed': 'gyl 1\nname a\nsize 100 100\ncheck LCS_sRGB\n',
+    'macro_camel': 'gyl 1\nname a\nsize 100 100\nbutton ExceptionContinueSearch\n',
+    'macro_name': 'gyl 1\nname environ\nsize 100 100\n',
 }
 GOOD = {  # name: canonical file text; each goes through the samples' steps (canonical, builds at -Werror, same picture)
     'multi': 'gyl 1\nname multi\nsize 400 300\ntable t rows=30 flags=multi|stripes\n  col c1 label="Name"\n  col c2 label="Size"\n',
@@ -123,6 +134,18 @@ def main():
         if pa != pb:
             print('FAIL %s: the generated program\'s picture differs from the canvas (%d / %d bytes)' % (base, len(pa), len(pb))); fails += 1; continue
         print('PASS %s: canonical, the C builds at -Werror, the pictures are equal (%s x %s, %d bytes)' % (base, w, h, len(pa)))
+    # the macro check: no macro of the app's translation units can be a generated name
+    fails += macro_check(flags, samples[0])
+    # a picture under a name that is not ASCII (argv as UTF-8, written with _wfopen)
+    uni = os.path.join(OUT, 't\u00ebst_\u0436.png')
+    if os.path.exists(uni):
+        os.remove(uni)
+    p = run([EXE, '--canvas', uni, '300', '200', samples[0]])
+    if p.returncode or not os.path.exists(uni):
+        print('FAIL --canvas did not write a picture named %s (%d)' % (ascii(os.path.basename(uni)), p.returncode)); fails += 1
+    else:
+        print('PASS --canvas wrote a picture whose name is not ASCII under that name')
+        os.remove(uni)
     # the reader refuses bad input, all or nothing
     bad_dir = os.path.join(OUT, 'bad')
     os.makedirs(bad_dir, exist_ok=True)
@@ -157,6 +180,32 @@ def main():
         print('PASS smoke: gylayout --shot wrote %s' % os.path.relpath(shot, ROOT))
     print('gylayout gate: %d sample(s) and %d extra layout(s), %d failed' % (len(samples), len(goods), fails))
     return 1 if fails else 0
+
+
+def macro_check(flags, sample):
+    """every object-like macro of gate_host.c's and a generated .c's translation unit must be refused"""
+    base = os.path.splitext(os.path.basename(sample))[0]
+    d = os.path.join(OUT, base)
+    name = open(sample, 'rb').read().decode('utf-8').replace('\r\n', '\n').split('\n')[1].split(' ', 1)[1]
+    names = set()
+    for src in (os.path.join(ROOT, 'tools', 'gylayout', 'gate_host.c'), os.path.join(d, name + '.c')):
+        p = run(['clang'] + flags + W + ['-I' + d, '-I' + ROOT, '-E', '-dM', src])
+        if p.returncode:
+            print('FAIL macro check: clang -E -dM %s (%d)' % (os.path.basename(src), p.returncode)); return 1
+        for line in p.stdout.decode('latin-1').splitlines():
+            m = re.match(r'#define ([A-Za-z_][A-Za-z0-9_]*)(\(?)', line)
+            if m and not m.group(2):
+                names.add(m.group(1))
+    names -= {'gate_setup', 'gate_frame'}   # gate_layout.h's own glue (written above), not the app's
+    if len(names) < 1000:
+        print('FAIL macro check: only %d macros listed (windows.h was not there?)' % len(names)); return 1
+    p = subprocess.run([EXE, '--names'], cwd=ROOT, creationflags=NO_WINDOW, input='\n'.join(sorted(names)).encode('ascii'),
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    through = p.stdout.decode('ascii', 'replace').split()
+    if p.returncode or through:
+        print('FAIL macro check (%d): gylayout would let these macros through as generated names: %s' % (p.returncode, ' '.join(through))); return 1
+    print('PASS macro check: none of the %d object-like macros of the app\'s translation units can be a generated name' % len(names))
+    return 0
 
 
 if __name__ == '__main__':
