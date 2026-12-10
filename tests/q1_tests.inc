@@ -262,7 +262,9 @@ static int t_q2_scroll_rows(void) {
     return 1;
 }
 
-/* the tile loader: a line ending in "\x" reads nothing past its 0 (the next page is no-access here) */
+/* the tile loader: a line ending in "\x" reads nothing past its 0 (the next page is no-access here); it opens floating
+   tiles with t4_open_ex, so overlay builds only */
+#ifndef GUICY_NO_OVERLAY
 static int t_q2_tile_x(void) {
     static const char *const L[] = { "gy2:v1:[A\\x", "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{\\x" };
     char *page = (char *)VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -280,6 +282,7 @@ static int t_q2_tile_x(void) {
     VirtualFree(page, 0, MEM_RELEASE);
     return 1;
 }
+#endif
 
 /* the glyph table full: the spare slot is not stored in a font's ASCII cache; a long probe is no atlas reset */
 static void q2_glyph_scene(void) { gy_begin(); gy_text("Glyphs"); gy_end(); }

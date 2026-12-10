@@ -862,7 +862,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q2_ime_long", t_q2_ime_long, 1 },
     { "q2_numslots", t_q2_numslots, 1 },
     { "q2_scroll_rows", t_q2_scroll_rows, 1 },
-    { "q2_tile_x", t_q2_tile_x, 1 },
+#ifndef GUICY_NO_OVERLAY
+    { "q2_tile_x", t_q2_tile_x, 1 },               /* t4_open_ex (floating tiles) is an overlay part */
+#endif
     { "q2_glyphs", t_q2_glyphs, 1 },
     { "q2_combo_empty", t_q2_combo_empty, 1 },
     { "q3_scroll_wheel", t_q3_scroll_wheel, 1 },        /* round 3's library fixes */
