@@ -1518,6 +1518,8 @@ typedef struct gy__st {
     int seen;                                  /* the frame it was last used */
     float f0, f1, f2;
     int i0, i1, i2;
+    double d0, d1;                             /* a scroll region's offset and content height exact (f0 and f1 hold
+                                                  them as floats, which pass 1 px steps past 2^24) */
 } gy__st;
 
 /* --- W3: a multi-line text box's cache (line starts, x checkpoints of long lines, undo) ---------- */
@@ -2296,7 +2298,7 @@ typedef struct gy__ctx {
     uint32_t ed_done2, ed_next;                /* a second let-go of the last frame; a pending one another widget's change
                                                   displaced in this frame (reported in the next) */
     int ed_rep, focus_want;                    /* ed_pend's let-go was reported; gy_focus_next waits for a widget */
-    struct { uint32_t id; float y; } swant[8]; /* gy_scroll_set / gy_scroll_here: the region's wanted offset (px) */
+    struct { uint32_t id; double y; } swant[8]; /* gy_scroll_set / gy_scroll_here: the region's wanted offset (px) */
     int nswant;
     uint32_t kf[256], kfocus, ktabbed;         /* keyboard focus: this frame's widgets in order, the focused one,
                                                   the one a Tab just reached */
@@ -8877,6 +8879,13 @@ static void gy__scroll_sety(gy__lay *l, int64_t y) {
 }
 /* the body of gy_scroll_begin with the id and a device-px height (W4's find list: its rows are whole
    resolved sizes, so no DIP round trip) */
+/* a scroll region's offset (f0) and content height (f1) as doubles: d0 and d1 hold them, f0 and f1 their
+   float images; a float written to f0 or f1 by other code (a test, the find list) is taken as it is */
+static double gy__soff(gy__st *st) { if ((float)st->d0 != st->f0) st->d0 = (double)st->f0; return st->d0; }
+static void gy__soff_set(gy__st *st, double v) { st->d0 = v; st->f0 = (float)v; }
+static double gy__scont(gy__st *st) { if ((float)st->d1 != st->f1) st->d1 = (double)st->f1; return st->d1; }
+static void gy__scont_set(gy__st *st, double v) { st->d1 = v; st->f1 = (float)v; }
+static double gy__clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: no_frame 1, no panel box and no inset (a long menu) */
     gy__ir r = (gy__c.ir_open ? gy__items_close("gy_scroll_begin") : (void)0, gy__take_rows(hpx)), in;
     gy__st *st = gy__state(id);                /* f0 scroll y, f1 content height, f2 view height */
@@ -8891,8 +8900,8 @@ static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: n
     l = gy__lay_push(GY__L_SCROLL, in, clip);
     l->id = id;
     l->top = in.y;
-    st->f0 = gy__clampf(st->f0, 0, gy__maxf(0, st->f1 - (float)in.h));
-    gy__scroll_sety(l, (int64_t)in.y - (int64_t)st->f0);
+    gy__soff_set(st, gy__clampd(gy__soff(st), 0, gy__scont(st) > in.h ? gy__scont(st) - in.h : 0));
+    gy__scroll_sety(l, (int64_t)in.y - (int64_t)st->d0);
     l->area.y = l->cur_y; l->y0 = (int64_t)l->cur_y - l->skip;
     st->f2 = (float)in.h;
 #ifdef GUICY_TILING_FULL
@@ -8939,38 +8948,39 @@ static gy__lay *gy__scroll_lay(void) {
     }
     return NULL;
 }
-static void gy__scroll_want(uint32_t id, float y) {
+static void gy__scroll_want(uint32_t id, double y) {
     int i;
     for (i = 0; i < gy__c.nswant && gy__c.swant[i].id != id; i++) {}
     if (i == gy__c.nswant) { if (i == 8) return; gy__c.nswant++; }
-    gy__c.swant[i].id = id; gy__c.swant[i].y = gy__maxf(0, y);
+    gy__c.swant[i].id = id; gy__c.swant[i].y = y > 0 ? y : 0;
 }
 int gy_scroll_get(void) {
     gy__lay *l = gy__scroll_lay();
-    return l && gy__c.scale > 0 ? gy__rnd(gy__state(l->id)->f0 / gy__c.scale) : 0;
+    return l && gy__c.scale > 0 ? gy__rnd((float)(gy__soff(gy__state(l->id)) / gy__c.scale)) : 0;
 }
 void gy_scroll_set(int y) {
     gy__lay *l = gy__scroll_lay();
     if (!l) { gy__set_error("gy_scroll_set", "not inside a scroll region"); return; }
-    gy__scroll_want(l->id, (float)y * gy__c.scale);
+    gy__scroll_want(l->id, (double)y * gy__c.scale);
 }
 void gy_scroll_here(float where) {
     gy__lay *l = gy__scroll_lay();
     gy__st *st;
-    float top, h, view, f0;
+    double top, h, view, f0, off;
     if (!l) { gy__set_error("gy_scroll_here", "not inside a scroll region"); return; }
     st = gy__state(l->id);
-    top = st->f0 + (float)(gy__c.last.y - l->top);   /* the widget's top in the content (l->top: the view's top on screen,
+    off = gy__soff(st);
+    top = off + (double)(gy__c.last.y - l->top);   /* the widget's top in the content (l->top: the view's top on screen,
                                                   for a scroll region and a table's rows alike) */
-    h = (float)gy__c.last.h; view = st->f2;
-    if (where >= 0) f0 = top - (where > 1 ? 1 : where) * (view - h);
-    else if (top < st->f0) f0 = top;
-    else if (top + h > st->f0 + view) f0 = top + h - view;
+    h = (double)gy__c.last.h; view = (double)st->f2;
+    if (where >= 0) f0 = top - (double)(where > 1 ? 1 : where) * (view - h);
+    else if (top < off) f0 = top;
+    else if (top + h > off + view) f0 = top + h - view;
     else return;                               /* it shows whole: no move */
     gy__scroll_want(l->id, f0);
 }
 
-static void gy__scroll_close(gy__lay *l, float content, int any_wheel);
+static void gy__scroll_close(gy__lay *l, double content, int any_wheel);
 void gy_scroll_end(void) {
     gy__lay *l;
     int64_t content;
@@ -8982,44 +8992,47 @@ void gy_scroll_end(void) {
 #endif
     gy_id_pop();
     content = (int64_t)gy__lay_bottom(l) - l->skip - l->y0 + l->tail;
-    gy__scroll_close(l, (float)content, 1);
+    gy__scroll_close(l, (double)content, 1);
 }
 /* the end of a scroll region from its content height on (W1's table shares it): the lay goes, the wheel,
    the bar. l must be the top lay. any_wheel 0 (a table): the wheel is taken only when the region can
    scroll, else it stays for an outer region */
-static void gy__scroll_close(gy__lay *l, float content, int any_wheel) {
+static void gy__scroll_close(gy__lay *l, double content, int any_wheel) {
     gy__st *st;
     gy__ir view, bar, thumb;
     uint32_t id;
     int hot, held;
+    double off, range;
     if (gy__c.nlay < 2 || l != &GY__L || l->kind != GY__L_SCROLL) return;
     id = l->id;
     st = gy__state(id);
-    st->f1 = content;
+    gy__scont_set(st, content);
+    range = content > st->f2 ? content - st->f2 : 0;   /* in doubles: past 2^31 px a float step is over 128 px */
+    off = gy__soff(st);
     view = gy__c.clips[l->clip];
     gy__c.nlay--;
     {   int i;                                 /* gy_scroll_set / gy_scroll_here: the wanted offset, in this frame's content */
         for (i = 0; i < gy__c.nswant; i++) if (gy__c.swant[i].id == id) {
-            float f = gy__clampf(gy__c.swant[i].y, 0, gy__maxf(0, st->f1 - st->f2));
-            if (f != st->f0) { st->f0 = f; gy__ask(1); }
+            double f = gy__clampd(gy__c.swant[i].y, 0, range);
+            if (f != off) { gy__soff_set(st, off = f); gy__ask(1); }
             gy__c.swant[i] = gy__c.swant[--gy__c.nswant];
             break;
         }
     }
     if (gy__mouse_in(view) && gy__c.wheel != 0 && (any_wheel || st->f1 > st->f2 + 0.5f)) {   /* the innermost region under the mouse takes the wheel */
-        st->f0 -= gy__c.wheel * (float)(GY__S.row_h * 3);
+        off = gy__clampd(off - (double)gy__c.wheel * (double)(GY__S.row_h * 3), 0, range);
+        gy__soff_set(st, off);
         gy__c.wheel = 0;
-        st->f0 = gy__clampf(st->f0, 0, gy__maxf(0, st->f1 - st->f2));
         gy__ask(1);
     }
     if (st->f1 > st->f2 + 0.5f) {              /* the bar and its thumb */
         bar.x = view.x + view.w - GY__S.scroll; bar.y = view.y + 3 * GY__S.line; bar.w = GY__S.scroll - 3 * GY__S.line; bar.h = view.h - 6 * GY__S.line;
         thumb = bar;
         thumb.h = gy__maxi(2 * GY__S.scroll, (int)((float)bar.h * st->f2 / st->f1));
-        thumb.y = bar.y + (int)((float)(bar.h - thumb.h) * st->f0 / gy__maxf(1, st->f1 - st->f2));
+        thumb.y = bar.y + (int)((double)(bar.h - thumb.h) * off / (range > 1 ? range : 1));
         (void)gy__button_logic(id ^ 0xBA5u, bar, &hot, &held);
         if (held && bar.h > thumb.h) {
-            st->f0 = gy__clampf((float)(gy__myr() - bar.y - thumb.h / 2) / (float)(bar.h - thumb.h) * (st->f1 - st->f2), 0, st->f1 - st->f2);
+            gy__soff_set(st, gy__clampd((double)(gy__myr() - bar.y - thumb.h / 2) / (double)(bar.h - thumb.h) * range, 0, range));
         }
         gy__rectf(thumb, GY__SF(GY_CTL_SCROLL, held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot || held ? GY__T.accent : gy__c.mb.depth >= 0 ? GY__T.border : GY__T.divider),
                   gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));   /* W2: a menu's
@@ -24900,11 +24913,13 @@ GY__SMALL static void gy__tb_body_keys(gy__st *sb) {
         if (!multi) t->anchor = c;
         else if (md == GY_MOD_SHIFT) { t->anchor = a0; gy__tb_sel(t, GY__SEL_RANGE, a0, c); }
         else if (md == 0) { t->anchor = c; gy__tb_sel(t, GY__SEL_ONE, c, c); }
-        if (c == n - 1) sb->f0 = sb->f1 - sb->f2;   /* the exact end (2.7) */
-        else if (c == 0) sb->f0 = 0;
+        if (c == n - 1) gy__soff_set(sb, gy__scont(sb) - sb->f2);   /* the exact end (2.7) */
+        else if (c == 0) gy__soff_set(sb, 0);
         else {
-            sb->f0 = gy__minf(sb->f0, (float)((int64_t)c * b->pitch));
-            sb->f0 = gy__maxf(sb->f0, (float)((int64_t)(c + 1) * b->pitch - b->B.h));
+            double o = gy__soff(sb), t0 = (double)((int64_t)c * b->pitch), t1 = (double)((int64_t)(c + 1) * b->pitch - b->B.h);
+            if (o > t0) o = t0;
+            if (o < t1) o = t1;
+            gy__soff_set(sb, o);
         }
         b->flags |= GY_TABLE_SEL;
     }
@@ -25055,7 +25070,7 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     b->in = (gy__ir){ b->B.x, b->B.y, b->B.w - GY__S.scroll - 2 * GY__S.line, b->B.h };
     b->content = (int64_t)nrows * b->pitch;
     sb = gy__state(b->bid); st = gy__state(b->id);
-    sb->f1 = (float)b->content; sb->f2 = (float)b->in.h;
+    gy__scont_set(sb, (double)b->content); sb->f2 = (float)b->in.h;
     if (gy__c.kfocus != b->bid) st->i2 &= ~1;
     gy__tb_layout();
     /* the keys, before any gy__kfocus (3.4) */
@@ -25073,13 +25088,13 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     k = gy__clip_push(b->B);
     l = gy__lay_push(GY__L_SCROLL, b->in, k);
     l->id = b->bid; l->top = b->in.y;
-    sb->f0 = gy__clampf(sb->f0, 0, gy__maxf(0, sb->f1 - (float)b->in.h));
+    gy__soff_set(sb, gy__clampd(gy__soff(sb), 0, gy__scont(sb) > b->in.h ? gy__scont(sb) - b->in.h : 0));
     sb->f2 = (float)b->in.h;
     gy_id_push((int)b->bid);
     b->view = gy__c.clips[l->clip];
     t->first = 0; t->last = -1;
     if (b->view.w > 0 && b->view.h > 0 && nrows > 0) {
-        int64_t pos = b->content > b->B.h && sb->f0 >= sb->f1 - sb->f2 ? b->content - b->B.h : (int64_t)sb->f0, d, f, e;
+        int64_t pos = b->content > b->B.h && sb->d0 >= sb->d1 - sb->f2 ? b->content - b->B.h : (int64_t)sb->d0, d, f, e;
         b->top = b->in.y - pos;
         d = b->view.y - b->top;
         f = d / b->pitch; if (f < 0) f = 0; if (f > nrows - 1) f = nrows - 1;
@@ -25227,7 +25242,7 @@ GY__SMALL int gy_table_end(void) {
         }
     } else if (ss->f0 != 0 && !gy__mouse_in(b->view)) ss->f0 = 0;
     gy_id_pop();                               /* the body's id */
-    gy__scroll_close(&GY__L, (float)b->content, 0);
+    gy__scroll_close(&GY__L, (double)b->content, 0);
     /* a press outside the table (and outside its own open » list) ends its keyboard focus */
     if ((gy__c.pressed[0] | gy__c.pressed[1] | gy__c.pressed[2]) && !gy__mouse_in(b->T) && !(b->list_on && gy__at(b->list_r))
         && (gy__c.kfocus == b->hid || gy__c.kfocus == b->mid || gy__c.kfocus == b->bid)) { gy__c.kfocus = 0; st->i2 &= ~1; }

@@ -333,3 +333,38 @@ static int t_q2_combo_empty(void) {
     CHECK(q2_combo_h >= 0, "the empty list is %d px high", q2_combo_h);
     return 1;
 }
+
+/* q3: round 3's library fixes */
+
+/* a scroll region past 2^31 px: the wheel still moves it (the offset was a float: 256 px steps there) */
+static int q3_first, q3_last;
+#define Q3_ROWS 80000000
+static void q3_rows_scene(void) {
+    int i;
+    gy_begin();
+    gy_scroll_begin("rows", 200);
+    gy_scroll_rows(Q3_ROWS, &q3_first, &q3_last);
+    for (i = q3_first; i <= q3_last && i < q3_first + 40; i++) gy_text("row");
+    gy_scroll_end();
+    gy_end();
+}
+static int t_q3_scroll_wheel(void) {
+    int k, f0, f1;
+    gy_shutdown();
+    if (!open_at(300, 300)) return 0;
+    gy_input_mouse(50, 50);
+    frames(q3_rows_scene, 2);
+    gy__state(gy__id("rows"))->f0 = 2.3e9f;   /* deep in the rows */
+    frames(q3_rows_scene, 2);
+    f0 = q3_first;
+    for (k = 0; k < 5; k++) { gy_input_wheel(-1); q3_rows_scene(); }
+    q3_rows_scene();                           /* the rows follow a frame after the wheel */
+    f1 = q3_first;
+    CHECK(f1 > f0 + 5, "five wheel notches down at 2.3e9 px: first row %d -> %d", f0, f1);
+    for (k = 0; k < 5; k++) { gy_input_wheel(1); q3_rows_scene(); }
+    q3_rows_scene();
+    CHECK(q3_first == f0, "five notches back up: first row %d, not %d", q3_first, f0);
+    LOG("first row %d -> %d -> %d; ", f0, f1, q3_first);
+    return 1;
+}
+
