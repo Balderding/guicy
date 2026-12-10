@@ -5897,7 +5897,7 @@ static int gy__combo_body(const char *label, int *sel, const char *items) {
     gy__draw_icon(GY__I_DOWN, r.x + r.w - GY__S.check - GY__S.radius, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
     if (gy__c.popup_id == id) {                /* the open list, on the popup layer */
         int saved_row = GY__L.row_h;
-        list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = n * rowh + (n - 1) * GY__S.gap + 2 * GY__S.radius;
+        list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = (n > 0 ? n * rowh + (n - 1) * GY__S.gap : 0) + 2 * GY__S.radius;   /* no items: no -gap */
         if (list.y + list.h > gy__c.h) list.y = gy__maxi(0, r.y - list.h - 2 * GY__S.line);
         gy__popup_lay(list);
         GY__L.row_h = rowh;
@@ -7014,7 +7014,7 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
     gy__draw_icon(GY__I_DOWN, ar.x + (ar.w - GY__S.check) / 2, ar.y + (ar.h - GY__S.check) / 2, GY__S.check,
                   gy__c.disabled ? GY__T.text_off : gy__c.popup_id == aid ? GY__T.accent_text : GY__T.text_dim);
     if (gy__c.popup_id == aid) {               /* the open list, laid out as gy_combo's */
-        list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = n * rowh + (n - 1) * GY__S.gap + 2 * GY__S.radius;
+        list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = (n > 0 ? n * rowh + (n - 1) * GY__S.gap : 0) + 2 * GY__S.radius;   /* no items: no -gap */
         if (list.y + list.h > gy__c.h) list.y = gy__maxi(0, r.y - list.h - 2 * GY__S.line);
         gy__popup_lay(list);
         GY__L.row_h = rowh;

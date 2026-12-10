@@ -864,6 +864,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q2_scroll_rows", t_q2_scroll_rows, 1 },
     { "q2_tile_x", t_q2_tile_x, 1 },
     { "q2_glyphs", t_q2_glyphs, 1 },
+    { "q2_combo_empty", t_q2_combo_empty, 1 },
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

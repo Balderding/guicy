@@ -309,3 +309,27 @@ static int t_q2_glyphs(void) {
     CHECK(gy__c.fonts[0].ascii['G'] > 0, "after the reset 'G' is not cached");
     return 1;
 }
+
+/* a combo (and a split button) with no items: the open list is not of negative height */
+static int q2_combo_sel, q2_combo_h;
+static void q2_combo_scene(void) {
+    gy_begin();
+    gy_combo("empty", &q2_combo_sel, "");
+    q2_combo_h = gy__c.nblock_cur ? gy__c.block_cur[gy__c.nblock_cur - 1].h : -12345;
+    gy_end();
+}
+static int t_q2_combo_empty(void) {
+    gy_theme t;
+    gy_shutdown();
+    if (!open_at(300, 200)) return 0;
+    t = *gy_theme_get();
+    t.gap = 1.5f; t.radius = 0.1f;             /* a gap far over twice the radius */
+    gy_theme_set(&t);
+    gy_input_mouse(-100, -100);
+    frames(q2_combo_scene, 1);
+    gy__c.popup_id = gy__id("empty"); gy__c.popup_kind = GY__POP_COMBO;
+    frames(q2_combo_scene, 1);
+    CHECK(gy__c.popup_id == gy__id("empty") || q2_combo_h != -12345, "the list did not open");
+    CHECK(q2_combo_h >= 0, "the empty list is %d px high", q2_combo_h);
+    return 1;
+}
