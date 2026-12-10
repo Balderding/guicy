@@ -725,7 +725,7 @@ static void draw_props(void) {
         gy_text_wrap("The name prefixes the generated C: <name>_state, <name>_setup() and <name>_frame(), in <name>.h and <name>.c. Width and height are the app's size in DIPs: the canvas shows the layout at that size.");
     } else {
         gl_node *n = &doc.node[sel];
-        char fl[GL_FIELDS][GL_ID + 16];         /* a table makes 5 (3 rows overflowed) */
+        char fl[GL_FIELDS][GL_ID + 16];         /* a multi table makes 6 */
         int nf, k, ck = gl_cell_kind(&doc, sel);
         gy_section(gl_kind_name[n->kind]);
         prop_str(idx++, "id", n->id, (size_t)((char *)n->id - (char *)&doc), GL_ID - 1, sync);
@@ -735,7 +735,7 @@ static void draw_props(void) {
         gy_row(0, NULL);
         nf = gl_fields(n, fl);
         if (nf || n->kind == GK_RADIO) {
-            char line[200];
+            char line[GL_FIELDS * (GL_ID + 20) + 64];   /* holds them all: o never passes its size */
             int o = snprintf(line, sizeof line, "In the generated state:");
             for (k = 0; k < nf; k++) o += snprintf(line + o, sizeof line - (size_t)o, " s->%s", fl[k]);
             if (n->kind == GK_RADIO) snprintf(line + o, sizeof line - (size_t)o, " s->%s", n->str[1]);
@@ -1075,6 +1075,17 @@ static int mode_selftest(void) {
         if (st_parses(t2)) { strcpy(st_doc.node[1].str[1], l40); st_check(!gl_check(&st_doc, err, sizeof err) && strstr(err, "tab_of is at most 39"), "the checks refuse a tab_of of 40 bytes, saying why"); }
         else st_check(0, "a tile labelled with 40 bytes parses");
     }
+    /* a multi table gets its selection bytes: GY_TABLE_MULTI does nothing without sel */
+    if (st_parses("gyl 1\nname a\nsize 300 200\ntable t rows=7 flags=multi\n  col c label=\"C\"\n")) {
+        gl_run r = { &st_doc, NULL };
+        gl_sb h = { 0 }, c = { 0 };
+        int ok = gl_setup(&r);
+        st_check(ok && r.rt[0].t.sel && (r.rt[0].t.flags & GY_TABLE_MULTI), "the canvas gives a multi table its sel");
+        gl_run_free(&r);
+        ok = gl_gen(&st_doc, "a", &h, &c);
+        st_check(ok && h.p && c.p && strstr(h.p, "unsigned char t_sel[8];") && strstr(c.p, "s->t.sel = s->t_sel;"), "the generated C gives a multi table its sel");
+        sb_free(&h); sb_free(&c);
+    } else st_check(0, "a multi table parses");
     /* a layout with no fields: its frame function still uses s (no -Wunused-parameter) */
     {   gl_sb h = { 0 }, c = { 0 };
         int ok = st_parses("gyl 1\nname a\nsize 200 200\npanel p\n  text t label=\"x\"\n") && gl_gen(&st_doc, "a", &h, &c);

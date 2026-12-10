@@ -58,6 +58,7 @@ BAD = {   # name: file text; every one must be refused
     'nul': 'gyl 1\nname a\nsize 100 100\nbutton b label="a\x00"\n',
 }
 GOOD = {  # name: canonical file text; each goes through the samples' steps (canonical, builds at -Werror, same picture)
+    'multi': 'gyl 1\nname multi\nsize 400 300\ntable t rows=30 flags=multi|stripes\n  col c1 label="Name"\n  col c2 label="Size"\n',
     'no_fields': 'gyl 1\nname nofields\nsize 300 200\npanel p\n  text t label="Only text"\n  section sec label="No state"\n',
 }
 

@@ -283,7 +283,7 @@ static int gl_cell_kind(const gl_doc *d, int i) {
 }
 
 /* --- the generated struct's field names (also checked for clashes) ------------------------------ */
-#define GL_FIELDS 5                        /* the most fields one node makes (a table) */
+#define GL_FIELDS 6                        /* the most fields one node makes (a multi table) */
 static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     int c = 0;
     switch (n->kind) {
@@ -299,7 +299,9 @@ static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     case GK_TILE: sprintf(out[c++], "%s_shown", n->id); break;
     case GK_TREE: sprintf(out[c++], "%s_open", n->id); break;
     case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id);
-                   sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id); break;
+                   sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id);
+                   if (n->flags & 1) sprintf(out[c++], "%s_sel", n->id);   /* multi: the selection's bytes */
+                   break;
     default: break;
     }
     return c;
@@ -587,6 +589,7 @@ typedef struct gl_rt {
     const char *list[GL_LIST + 64];
     gy_table t;
     gy_column *cols;
+    unsigned char *sel;        /* a multi table's selection, rows bytes */
     int flags;
     gy_rect r;                 /* where it went (DIPs) */
     int drawn;
@@ -604,7 +607,7 @@ static void gl_union(gy_rect *a, gy_rect b) {
 static void gl_run_free(gl_run *r) {
     int i;
     if (!r->rt) return;
-    for (i = 0; i < r->d->count; i++) { free(r->rt[i].buf); free(r->rt[i].cols); }
+    for (i = 0; i < r->d->count; i++) { free(r->rt[i].buf); free(r->rt[i].cols); free(r->rt[i].sel); }
     free(r->rt); r->rt = NULL;
 }
 /* a "a|b|c" list into buf "a\0b\0c\0\0" and list[] */
@@ -653,6 +656,10 @@ static int gl_setup(gl_run *r) {
             }
             gy_table_init(&rt->t, rt->cols, c, n->n[1] / 1000, n->flags);
             rt->t.frozen = n->n[2] / 1000;
+            if (n->flags & 1) {                /* multi needs sel: a byte a row */
+                if (!(rt->sel = (unsigned char *)calloc((size_t)(n->n[1] / 1000 + 1), 1))) return 0;
+                rt->t.sel = rt->sel;
+            }
             break;
         }
         case GK_TILE:
@@ -998,6 +1005,9 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
             tables++;
             sb_printf(h, "    gy_table %s; gy_column %s_cols[%d]; int %s_flags;   /* table %s and what it did this frame */\n", id, id, gl_children(d, i), id, id);
             sb_printf(h, "    const char *(*%s_text)(void *user, int row, int col); void *%s_user;   /* the cells' text (NULL: \"<column> <row>\") */\n", id, id);
+            if (n->flags & 1)
+                sb_printf(h, "    unsigned char %s_sel[%d];   /* multi: 1 = data row selected; %s.sel points here (more rows than %d: point it at your own) */\n",
+                          id, n->n[1] / 1000 + 1, id, n->n[1] / 1000);
             break;
         default: break;
         }
@@ -1037,6 +1047,7 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
             sb_printf(c, "    gy_table_init(&s->%s, s->%s_cols, %d, %d, ", id, id, k, n->n[1] / 1000);
             gl_cflags(c, n->flags, gl_c_table_flags, "0"); sb_puts(c, ");\n");
             if (n->n[2]) sb_printf(c, "    s->%s.frozen = %d;\n", id, n->n[2] / 1000);
+            if (n->flags & 1) sb_printf(c, "    s->%s.sel = s->%s_sel;   /* GY_TABLE_MULTI needs it */\n", id, id);
             break;
         }
         case GK_TILE:
