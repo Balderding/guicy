@@ -261,3 +261,22 @@ static int t_q2_scroll_rows(void) {
     LOG("content %g px; at the end rows %d..%d; ", (double)st->f1, q2_first, q2_last);
     return 1;
 }
+
+/* the tile loader: a line ending in "\x" reads nothing past its 0 (the next page is no-access here) */
+static int t_q2_tile_x(void) {
+    static const char *const L[] = { "gy2:v1:[A\\x", "gy2:v1:[Picker];F10,10,300,200@H1.000:1+0{\\x" };
+    char *page = (char *)VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    DWORD old;
+    int i;
+    if (!page) { LOG("VirtualAlloc failed; "); return 0; }
+    if (!VirtualProtect(page + 4096, 4096, PAGE_NOACCESS, &old)) { VirtualFree(page, 0, MEM_RELEASE); LOG("VirtualProtect failed; "); return 0; }
+    if (!t4_open_ex(900, 600, "Picker;A;B", "gy2:v1:H0.500([Picker],[A|B])")) { VirtualFree(page, 0, MEM_RELEASE); return 0; }
+    for (i = 0; i < 2; i++) {
+        size_t n = strlen(L[i]) + 1;
+        char *s = page + 4096 - n;             /* its 0 is the page's last byte */
+        memcpy(s, L[i], n);
+        CHECK(!gy_tiles_load(s), "the line %s loaded", L[i]);
+    }
+    VirtualFree(page, 0, MEM_RELEASE);
+    return 1;
+}

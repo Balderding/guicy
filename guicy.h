@@ -16246,6 +16246,7 @@ GY__SMALL static int gy__tp_name(gy__tp *p, char *nm) {
                 int h = 0, j;
                 for (j = 1; j <= 2; j++) {
                     char x = s[j];
+                    if (!x) { h = -1; break; }         /* the line ends inside \x: nothing past its 0 is read */
                     h = h * 16 + (x >= '0' && x <= '9' ? x - '0' : x >= 'a' && x <= 'f' ? x - 'a' + 10 : x >= 'A' && x <= 'F' ? x - 'A' + 10 : -999);
                 }
                 if (h < 1 || (h > 0x1F && h != 0x7F)) return gy__tp_fail(p, "a bad \\x in a name") + 1;
@@ -16660,7 +16661,7 @@ GY__SMALL static int gy__tp_part(gy__tp *p, gy__ovl *v, char *nm) {
                     c = (unsigned char)*++s;
                     if (c == 'x') {
                         int h = 0, j;
-                        for (j = 1; j <= 2; j++) { char q = s[j]; h = h * 16 + (q >= '0' && q <= '9' ? q - '0' : q >= 'a' && q <= 'f' ? q - 'a' + 10 : q >= 'A' && q <= 'F' ? q - 'A' + 10 : -999); }
+                        for (j = 1; j <= 2; j++) { char q = s[j]; if (!q) { h = -1; break; } h = h * 16 + (q >= '0' && q <= '9' ? q - '0' : q >= 'a' && q <= 'f' ? q - 'a' + 10 : q >= 'A' && q <= 'F' ? q - 'A' + 10 : -999); }
                         if (h < 1 || (h > 0x1F && h != 0x7F)) return gy__tp_fail(p, "a bad \\x in a name");
                         c = (unsigned char)h; s += 2;
                     } else if (!c || !(c == '\\' || c == '|' || c == '[' || c == ']' || c == '(' || c == ')' || c == ',' || c == '*' || c == ';' || c == '{' || c == '}'
