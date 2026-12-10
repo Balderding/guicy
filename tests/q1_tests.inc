@@ -368,3 +368,58 @@ static int t_q3_scroll_wheel(void) {
     return 1;
 }
 
+/* the calendar at its ends: weekdays stay right at 1601-01, the cells past 9999-12-31 are blank */
+static gy_date q3_d;
+static int q3_cal_flags;
+static void q3_cal_scene(void) { gy_begin(); gy_date_pick("##q3cal", &q3_d, q3_cal_flags); gy_end(); }
+static int t_q3_cal_ends(void) {
+    const gy_test_text *t;
+    int n, i, k = -1, one = -1, mo = -1, n31 = 0;
+    gy_shutdown();
+    if (!open_at(800, 600)) return 0;
+    gy_input_mouse(-100, -100);
+    q3_d = (gy_date){ 1601, 1, 1 }; q3_cal_flags = GY_DATE_INLINE | GY_DATE_SUNDAY;
+    frames(q3_cal_scene, 3);
+    n = gy_test_texts(&t);
+    for (i = 0; i < n; i++) {
+        if (mo < 0 && !strcmp(t[i].s, "Mo")) mo = i;
+        if (mo >= 0 && one < 0 && i > mo && !strcmp(t[i].s, "1")) one = i;
+    }
+    CHECK(mo >= 0 && one >= 0, "no \"Mo\" or no \"1\" in the 1601-01 calendar");
+    CHECK(((t[one].r.x + t[one].r.w / 2) - (t[mo].r.x + t[mo].r.w / 2)) * ((t[one].r.x + t[one].r.w / 2) - (t[mo].r.x + t[mo].r.w / 2)) < 36.0f,
+          "1601-01-01 (a Monday) is drawn at x %.0f, the Mo column at %.0f", (double)(t[one].r.x + t[one].r.w / 2), (double)(t[mo].r.x + t[mo].r.w / 2));
+    gy_shutdown();
+    if (!open_at(800, 600)) return 0;
+    gy_input_mouse(-100, -100);
+    q3_d = (gy_date){ 9999, 12, 1 }; q3_cal_flags = GY_DATE_INLINE;
+    frames(q3_cal_scene, 3);
+    n = gy_test_texts(&t);
+    for (i = 0; i < n; i++) if (!strcmp(t[i].s, "31")) { n31++; k = i; }
+    CHECK(n31 == 1, "9999-12's grid shows \"31\" %d times (once wanted)", n31);
+    for (one = -1, i = 0; i < n; i++) if (!strcmp(t[i].s, "30")) one = i;   /* Dec 30, a Thursday: the cell beside the 31st */
+    CHECK(one >= 0, "no \"30\" in 9999-12");
+    {   float dx = t[k].r.x - t[one].r.x, cx = t[k].r.x + t[k].r.w / 2 + dx, cy = t[k].r.y + t[k].r.h / 2;   /* the cell after the 31st */
+        gy_input_mouse((int)(cx * gy_scale()), (int)(cy * gy_scale()));
+        q3_d = (gy_date){ 9999, 12, 1 };
+        q3_cal_scene(); gy_input_button(0, 1); q3_cal_scene(); gy_input_button(0, 0); q3_cal_scene();
+        CHECK(dx > 0 && q3_d.y == 9999 && q3_d.m == 12 && q3_d.d == 1, "a click past 9999-12-31 picked %d-%d-%d (cell %.0f)", q3_d.y, q3_d.m, q3_d.d, (double)dx);
+    }
+    return 1;
+}
+
+/* gy_date_range with a year past int's room in the old compare: no swap, nothing out of order */
+static int t_q3_date_range(void) {
+    gy_shutdown();
+    if (!open_at(300, 300)) return 0;
+    gy__c.error[0] = 0;
+    gy_date_range((gy_date){ 2000, 1, 1 }, (gy_date){ 5000000, 1, 1 });
+    CHECK(gy__c.pk.lo.y == 2000 && gy__c.pk.hi.y == 9999, "range lo %d-%d-%d hi %d-%d-%d", gy__c.pk.lo.y, gy__c.pk.lo.m, gy__c.pk.lo.d,
+          gy__c.pk.hi.y, gy__c.pk.hi.m, gy__c.pk.hi.d);
+    CHECK(!strstr(gy_last_error(), "swapped"), "a right-way-round range said \"%s\"", gy_last_error());
+    gy__c.pk.range_set = 0;
+    gy_date_range((gy_date){ 2000, 1, 1 }, (gy_date){ -5000000, 1, 1 });
+    CHECK(gy__c.pk.lo.y == 1601 && gy__c.pk.hi.y == 2000, "range lo %d hi %d", gy__c.pk.lo.y, gy__c.pk.hi.y);
+    gy__c.pk.range_set = 0;
+    return 1;
+}
+

@@ -18126,9 +18126,10 @@ static int gy__weekday(int y, int m, int d) {   /* 0 Monday .. 6 Sunday (Sakamot
     if (m < 3) y--;
     return ((y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7 + 6) % 7;
 }
-static int gy__date_cmp(gy_date a, gy_date b) {
-    int x = a.y * 512 + a.m * 32 + a.d, y = b.y * 512 + b.m * 32 + b.d;
-    return x < y ? -1 : x > y;
+static int gy__date_cmp(gy_date a, gy_date b) {   /* field by field: an app's year of any size does not overflow */
+    if (a.y != b.y) return a.y < b.y ? -1 : 1;
+    if (a.m != b.m) return a.m < b.m ? -1 : 1;
+    return a.d < b.d ? -1 : a.d > b.d;
 }
 static int gy__date_num(gy_date a) {           /* days since 1601-01-01 (proleptic Gregorian) */
     int y = a.y - (a.m <= 2), era = y / 400, yoe = y - era * 400, doy = (153 * (a.m + (a.m > 2 ? -3 : 9)) + 2) / 5 + a.d - 1;
@@ -18160,9 +18161,11 @@ GY__SMALL gy_date gy_today(void) {
 }
 GY__SMALL void gy_date_range(gy_date lo, gy_date hi) {
     if (!gy__init()) return;
+    lo = gy__date_clamp(lo, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });   /* clamped first, then compared */
+    hi = gy__date_clamp(hi, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });
     if (gy__date_cmp(lo, hi) > 0) { gy_date t = lo; lo = hi; hi = t; gy__set_error("gy_date_range", "lo was after hi: swapped"); }
-    gy__c.pk.lo = gy__date_clamp(lo, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });
-    gy__c.pk.hi = gy__date_clamp(hi, (gy_date){ 1601, 1, 1 }, (gy_date){ 9999, 12, 31 });
+    gy__c.pk.lo = lo;
+    gy__c.pk.hi = hi;
     gy__c.pk.range_set = 1;
 }
 void gy_pick_names(const char *months, const char *days) { if (gy__init()) { gy__c.pk.months = months; gy__c.pk.days = days; } }   /* app-wide */
@@ -18339,7 +18342,7 @@ static void gy__cal_lay(gy__cal_t *c, int x, int y) {
    clicked (*d written), and moves the shown month / highlight on the other clicks */
 GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, int *oy, int *om, gy_date *hl, int outline, gy_date lo, gy_date hi) {
     gy_date first = { *oy, *om, 1 }, today = gy_today(), day;
-    int off = gy__weekday(*oy, *om, 1), i, hot, held, picked = 0, sun = flags & GY_DATE_SUNDAY;
+    int off = gy__weekday(*oy, *om, 1), i, hot, held, picked = 0, sun = flags & GY_DATE_SUNDAY, n0, nmax;
     uint32_t cell0 = gy__hash("##cal_cell", id);   /* the day cells' ids (an add, not an xor: no "D3D" byte run in the code, g1check) */
     char t[48];
     if (sun) off = (off + 1) % 7;
@@ -18356,11 +18359,15 @@ GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, i
         const char *n = gy__day_name(sun ? (i + 6) % 7 : i);
         gy__draw_text_n(c->names.x + i * c->cell + (c->cell - gy__text_w(n, NULL)) / 2, gy__text_y(c->names), n, NULL, GY__T.text_dim);
     }
-    day = gy__date_add(first, -off);
-    for (i = 0; i < 42; i++, day = gy__date_add(day, 1)) {   /* 6 rows of 7, always (no jumping height) */
+    n0 = gy__date_num(first) - off;            /* the first cell's day number (before 1601-01-01 at 1601-01) */
+    nmax = gy__date_num((gy_date){ 9999, 12, 31 });
+    for (i = 0; i < 42; i++) {                 /* 6 rows of 7, always (no jumping height) */
         gy__ir cr = { c->grid.x + (i % 7) * c->cell, c->grid.y + (i / 7) * c->cell, c->cell, c->cell };
-        int inr = gy__date_cmp(day, lo) >= 0 && gy__date_cmp(day, hi) <= 0, cur = day.m == *om, sel = !gy__date_cmp(day, *d);
+        int inr, cur, sel;
         gy_color fg;
+        if (n0 + i < 0 || n0 + i > nmax) continue;   /* a day before 1601-01-01 or after 9999-12-31: a blank cell */
+        day = gy__date_of(n0 + i);
+        inr = gy__date_cmp(day, lo) >= 0 && gy__date_cmp(day, hi) <= 0; cur = day.m == *om; sel = !gy__date_cmp(day, *d);
         hot = 0;
         if (inr && gy__button_logic(cell0 + (uint32_t)i * 0x9E3779B9u, cr, &hot, &held)) {
             if (cur) { *d = day; *hl = day; picked = 1; }
