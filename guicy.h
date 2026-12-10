@@ -1606,7 +1606,9 @@ typedef struct gy__lay {
     int kind;                                  /* GY__L_* */
     uint32_t id;
     int top;                                   /* where the container started (scroll: content top) */
-    int tail;                                  /* scroll: the height of rows gy_scroll_rows skipped at the end */
+    int64_t tail;                              /* scroll: the height of rows gy_scroll_rows skipped at the end */
+    int64_t skip, y0;                          /* scroll: the content's true y is cur_y - skip (cur_y stays in int's
+                                                  range past 2^31 px of rows); y0, area.y's true y */
     int bg_inst;                               /* a background instance patched at the end (-1: none) */
     float split_pos;
     gy__ir pane_b;                            /* a split's second pane, waiting for gy_pane */
@@ -8869,6 +8871,12 @@ static gy__sticky *gy__stk_of(const gy__lay *l);
 static void gy__stk_begin(gy__lay *l, uint32_t id);
 static void gy__stk_end(gy__lay *l);
 #endif
+/* a scroll lay's row top at true y (int64: gy_scroll_rows' rows may pass 2^31 px): cur_y held within +-2^30, the
+   rest in skip */
+static void gy__scroll_sety(gy__lay *l, int64_t y) {
+    int64_t c = y < -0x40000000 ? -0x40000000 : y > 0x40000000 ? 0x40000000 : y;
+    l->cur_y = (int)c; l->skip = c - y;
+}
 /* the body of gy_scroll_begin with the id and a device-px height (W4's find list: its rows are whole
    resolved sizes, so no DIP round trip) */
 static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: no_frame 1, no panel box and no inset (a long menu) */
@@ -8886,8 +8894,8 @@ static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: n
     l->id = id;
     l->top = in.y;
     st->f0 = gy__clampf(st->f0, 0, gy__maxf(0, st->f1 - (float)in.h));
-    l->cur_y = in.y - (int)st->f0;
-    l->area.y = l->cur_y;
+    gy__scroll_sety(l, (int64_t)in.y - (int64_t)st->f0);
+    l->area.y = l->cur_y; l->y0 = (int64_t)l->cur_y - l->skip;
     st->f2 = (float)in.h;
 #ifdef GUICY_TILING_FULL
     gy__stk_begin(l, id);                      /* P1 full: the pinned heading, from last pass's list */
@@ -8902,7 +8910,8 @@ void gy_scroll_begin(const char *idl, int h) {
 void gy_scroll_rows(int n, int *first, int *last) {
     gy__lay *l;
     gy__ir view;
-    int pitch, f, e;
+    int pitch;
+    int64_t top, f, e;
     gy__items_end_check("gy_scroll_rows");
     l = &GY__L;
     *first = 0; *last = n - 1;
@@ -8914,11 +8923,12 @@ void gy_scroll_rows(int n, int *first, int *last) {
     if (l->col) gy__newline(l);
     view = gy__c.clips[l->clip];
     pitch = gy__maxi(1, gy__rowh(l) + GY__S.gap);
-    f = gy__clampi((view.y - l->cur_y) / pitch, 0, n - 1);
-    e = gy__clampi((view.y + view.h - l->cur_y) / pitch + 1, f, n - 1);
-    l->cur_y += f * pitch;                     /* the rows above the view take their space */
-    l->tail += (n - 1 - e) * pitch;            /* and the rows below it, counted at gy_scroll_end */
-    *first = f; *last = e;
+    top = (int64_t)l->cur_y - l->skip;         /* in int64 (as the table's): 80M rows of 30 px pass 2^31 */
+    f = ((int64_t)view.y - top) / pitch; if (f < 0) f = 0; if (f > n - 1) f = n - 1;
+    e = ((int64_t)view.y + view.h - top) / pitch + 1; if (e > n - 1) e = n - 1; if (e < f) e = f;
+    gy__scroll_sety(l, top + f * pitch);       /* the rows above the view take their space */
+    l->tail += (n - 1 - e) * (int64_t)pitch;   /* and the rows below it, counted at gy_scroll_end */
+    *first = (int)f; *last = (int)e;
 }
 
 /* the innermost scroll region the code is in (not past a window or a popup), or NULL */
@@ -8965,7 +8975,7 @@ void gy_scroll_here(float where) {
 static void gy__scroll_close(gy__lay *l, float content, int any_wheel);
 void gy_scroll_end(void) {
     gy__lay *l;
-    int content;
+    int64_t content;
     gy__items_end_check("gy_scroll_end");
     l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_SCROLL) return;
@@ -8973,7 +8983,7 @@ void gy_scroll_end(void) {
     if (l->stk) gy__stk_end(l);                /* P1 full: the pinned heading; the clip back */
 #endif
     gy_id_pop();
-    content = gy__lay_bottom(l) - l->area.y + l->tail;
+    content = (int64_t)gy__lay_bottom(l) - l->skip - l->y0 + l->tail;
     gy__scroll_close(l, (float)content, 1);
 }
 /* the end of a scroll region from its content height on (W1's table shares it): the lay goes, the wheel,
@@ -18673,7 +18683,7 @@ GY__SMALL static int gy__find_core(uint32_t id, const char *label, gy__ir r, int
             int view = (int)ls->f2, off = (int)ls->f0;
             first = gy__clampi(off / pitch, 0, k - 1);
             last = gy__clampi((off + view - 1) / pitch, first, k - 1);
-            l->cur_y += first * pitch; l->tail += (k - 1 - last) * pitch;
+            l->cur_y += first * pitch; l->tail += (int64_t)(k - 1 - last) * pitch;
             for (i = first; i <= last; i++) {
                 gy__ir rr = gy__next();
                 int it = gy__find_row(i), rh = 0, rd = 0, on = it == *sel;

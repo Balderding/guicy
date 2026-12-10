@@ -232,3 +232,32 @@ static int t_q2_numslots(void) {
     LOG("B's typed text became %g; ", (double)q2_nv[1]);
     return 1;
 }
+
+/* gy_scroll_rows past 2^31 px: the content height and the rows shown in int64 (int overflowed) */
+static int q2_first, q2_last;
+#define Q2_ROWS 200000000
+static void q2_rows_scene(void) {
+    int i;
+    gy_begin();
+    gy_scroll_begin("rows", 200);
+    gy_scroll_rows(Q2_ROWS, &q2_first, &q2_last);
+    for (i = q2_first; i <= q2_last && i < q2_first + 40; i++) gy_text("row");
+    gy_scroll_end();
+    gy_end();
+}
+static int t_q2_scroll_rows(void) {
+    gy__st *st;
+    gy_shutdown();
+    if (!open_at(300, 300)) return 0;
+    gy_input_mouse(-100, -100);
+    frames(q2_rows_scene, 2);
+    st = gy__state(gy__id("rows"));
+    CHECK(q2_first == 0 && st->f1 > 2.2e9f, "at the top: first row %d, content %g px", q2_first, (double)st->f1);
+    st->f0 = st->f1 - st->f2;                  /* to the end */
+    frames(q2_rows_scene, 2);
+    st = gy__state(gy__id("rows"));
+    CHECK(q2_last >= Q2_ROWS - 64 && q2_first > Q2_ROWS - 200 && q2_first <= q2_last,
+          "at the end: rows %d..%d of %d", q2_first, q2_last, Q2_ROWS);
+    LOG("content %g px; at the end rows %d..%d; ", (double)st->f1, q2_first, q2_last);
+    return 1;
+}
