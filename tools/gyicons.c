@@ -66,7 +66,7 @@ static const char *const KEYS[] = {
 
 /* --- the state ---------------------------------------------------------------------------------------- */
 static int cur = GY_PIX_FIRST;                 /* the icon being edited */
-static char search[64], path[260] = "icons.gyi", cpath[260] = "icons_gy.h", status[300];
+static char search[64], path[MAX_PATH * 3] = "icons.gyi", cpath[MAX_PATH * 3] = "icons_gy.h", status[300 + MAX_PATH * 3];   /* UTF-8: up to 3 bytes a UTF-16 unit */
 static uint16_t orig[GY_PIX_COUNT][16];        /* the built-in pictures (raygui's), to tell changed from unchanged */
 static int orig_src[GY_PIX_COUNT];
 static int list[GY_PIX_COUNT], nlist;          /* the icons the search shows */
@@ -434,10 +434,11 @@ static void chunk(FILE *f, const char *type, const unsigned char *data, uint32_t
     be32(b, n); fwrite(b, 1, 4, f); fwrite(type, 1, 4, f); if (n) fwrite(data, 1, n, f);
     be32(b, c); fwrite(b, 1, 4, f);
 }
-static int write_png(const char *p, const uint32_t *px, int w, int h) {
+static int write_png(const char *p, const uint32_t *px, int w, int h) {   /* p is UTF-8 (argv is) */
     size_t row = (size_t)w * 3 + 1, raw = row * (size_t)h, blocks = raw / 65535 + 1, at = 0, done = 0, x, y;
     unsigned char *z = (unsigned char *)malloc(raw + blocks * 5 + 6), *r = (unsigned char *)malloc(raw), hdr[13];
     uint32_t s1 = 1, s2 = 0;
+    wchar_t wp[MAX_PATH];
     FILE *f;
     int ok;
     if (!z || !r) { free(z); free(r); return 0; }
@@ -459,7 +460,7 @@ static int write_png(const char *p, const uint32_t *px, int w, int h) {
     be32(z + at, s2 << 16 | s1); at += 4;
     be32(hdr, (uint32_t)w); be32(hdr + 4, (uint32_t)h);
     hdr[8] = 8; hdr[9] = 2; hdr[10] = hdr[11] = hdr[12] = 0;
-    f = fopen(p, "wb");
+    f = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, wp, MAX_PATH) ? _wfopen(wp, L"wb") : NULL;   /* not fopen: ANSI */
     ok = f != NULL;
     if (f) {
         fwrite("\x89PNG\r\n\x1a\n", 1, 8, f);
