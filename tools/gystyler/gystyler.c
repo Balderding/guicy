@@ -123,7 +123,10 @@ static wchar_t path_w[MAX_PATH];               /* the file, "" when never saved 
 static char path_u[MAX_PATH * 3];
 static char msg_line[300];
 static char rename_buf[48];
-static char *saved_text;                       /* the style's text when it was last saved or opened */
+#define SAVED_MAX 32
+static struct { wchar_t *path; char *text; } saved[SAVED_MAX];   /* each file's text as last saved or opened ("" the
+                                                  start with no file): the "*" compares the step against its own file */
+static int nsaved;
 static int unsaved;
 #define HIST_MAX 200
 static char *hist[HIST_MAX];                   /* each step's gy_style_save_mem text */
@@ -209,12 +212,26 @@ static gy_color prop_col(int c, int p) {       /* a colour prop as drawn now: th
 static int set_count(int c) { int p, n = 0; for (p = 0; p < GY_PROP_COUNT; p++) n += gy_style_get(c, p, NULL); return n; }
 
 /* --- undo: every step is the style's text ----------------------------------------------------------- */
+static int saved_of(const wchar_t *p) { int i; for (i = 0; i < nsaved; i++) if (!wcscmp(saved[i].path, p)) return i; return -1; }
 static void update_unsaved(void) {
-    unsaved = !(saved_text && hist_at >= 0 && hist[hist_at] && !strcmp(hist[hist_at], saved_text));
+    int i = saved_of(path_w);
+    unsaved = !(i >= 0 && hist_at >= 0 && hist[hist_at] && !strcmp(hist[hist_at], saved[i].text));
 }
-static void mark_saved(void) {
-    free(saved_text);
-    saved_text = style_text();
+static void saved_clear(void) {
+    while (nsaved) { nsaved--; free(saved[nsaved].path); free(saved[nsaved].text); }
+}
+static void mark_saved(void) {                 /* the style now is what path_w holds on disk */
+    int i = saved_of(path_w);
+    char *t = style_text();
+    if (t && i < 0) {
+        if (nsaved == SAVED_MAX) {             /* the oldest file is forgotten: it shows "*" (never a wrong "saved") */
+            free(saved[0].path); free(saved[0].text);
+            memmove(saved, saved + 1, sizeof saved[0] * (SAVED_MAX - 1));
+            nsaved--;
+        }
+        if ((saved[nsaved].path = _wcsdup(path_w)) != NULL) { saved[nsaved].text = NULL; i = nsaved++; }
+    }
+    if (i >= 0) { free(saved[i].text); saved[i].text = t; } else free(t);
     update_unsaved();
 }
 static void set_path(const wchar_t *p);
@@ -334,24 +351,28 @@ static void set_path(const wchar_t *p) {
     wcsncpy(path_w, p, MAX_PATH - 1); path_w[MAX_PATH - 1] = 0;
     WideCharToMultiByte(CP_UTF8, 0, path_w, -1, path_u, (int)sizeof path_u, NULL, NULL);
 }
+static void opened(const wchar_t *p) {         /* a file was loaded: its step, and what is on disk */
+    set_path(p);
+    commit(0);
+    mark_saved();
+}
 static int load_path(const wchar_t *p) {
     char u[MAX_PATH * 3];
     const char *e;
     WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
     gy__c.error[0] = 0;                        /* a load that works leaves the last error as it was: start clean */
     if (!gy_style_load(u)) { say("Not opened: %s", gy_last_error()); return 0; }
-    set_path(p);
-    commit(0);
-    mark_saved();
+    opened(p);
     e = gy_last_error();
     if (e[0]) say("Opened %s (%s)", path_u, e); else say("Opened %s", path_u);
     return 1;
 }
 /* mode 0 open a .gys, 1 save a .gys, 2 save a .h into out */
+static const wchar_t *st_dialog;               /* the self test's answer to a dialog (never a window off screen) */
 static int file_dialog(int mode, wchar_t *out) {
     OPENFILENAMEW o;
     wchar_t buf[MAX_PATH];
-    if (shot_mode) return 0;
+    if (shot_mode) { if (!st_dialog) return 0; wcscpy(out, st_dialog); return 1; }
     wcscpy(buf, out);
     memset(&o, 0, sizeof o);
     o.lStructSize = sizeof o;
@@ -371,16 +392,19 @@ static void hist_retarget(const wchar_t *was) {
     for (i = 0; i < hist_n; i++) if (hist_path[i] && !wcscmp(hist_path[i], was)) { free(hist_path[i]); hist_path[i] = _wcsdup(path_w); }
 }
 static int act_save(int as) {
-    wchar_t was[MAX_PATH];
+    wchar_t was[MAX_PATH], p[MAX_PATH];
+    char u[MAX_PATH * 3];
     wcscpy(was, path_w);
+    wcscpy(p, path_w);
     if (as || !path_w[0]) {
-        wchar_t p[MAX_PATH];
-        wcscpy(p, path_w);
         if (!p[0]) { char n[48]; int i; cur_name(n, (int)sizeof n); for (i = 0; n[i]; i++) if (strchr("\\/:*?\"<>|", n[i])) n[i] = '_'; MultiByteToWideChar(CP_UTF8, 0, n[0] ? n : "style", -1, p, MAX_PATH - 8); wcscat(p, L".gys"); }
         if (!file_dialog(1, p)) return 0;
-        set_path(p);
     }
-    if (!gy_style_save(path_u)) { say("Not saved: %s", gy_last_error()); return 0; }
+    /* the file changes only once the save worked: a failed Save As keeps the old one (else the steps still named
+       the old file, a Ctrl+S to the new one retargeted nothing, and an undo then Ctrl+S wrote over the old one) */
+    WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
+    if (!gy_style_save(u)) { say("Not saved: %s", gy_last_error()); return 0; }
+    set_path(p);
     hist_retarget(was);
     mark_saved();
     say("Saved %s", path_u);
@@ -410,8 +434,9 @@ static char *export_text(void) {
     c_ident(name, id, (int)sizeof id);
     cap = strlen(t) * 4 + 1024;
     if (!(o = (char *)malloc(cap))) { free(t); return NULL; }
-    {   char *q;                               /* a star then a slash in the name would end the comment: a space goes between them */
-        for (q = name; *q && q[1]; q++) if ((q[0] == '*' && q[1] == '/') || (q[0] == '/' && q[1] == '*')) {
+    {   char *q;                               /* a star then a slash in the name would end the comment, and two ?s in a row
+                                                  start a trigraph (one that ends in / then a line end joins two lines): a space goes between them */
+        for (q = name; *q && q[1]; q++) if ((q[0] == '*' && q[1] == '/') || (q[0] == '/' && q[1] == '*') || (q[0] == '?' && q[1] == '?')) {
             if (strlen(name) + 2 > sizeof name) { q[1] = ' '; continue; }
             memmove(q + 2, q + 1, strlen(q + 1) + 1); q[1] = ' '; q++;
         }
@@ -423,7 +448,7 @@ static char *export_text(void) {
         at += (size_t)snprintf(o + at, cap - at, "    \"");
         for (; *s && *s != '\n'; s++) {
             unsigned char ch = (unsigned char)*s;
-            if (ch == '"' || ch == '\\') { o[at++] = '\\'; o[at++] = (char)ch; }
+            if (ch == '"' || ch == '\\' || ch == '?') { o[at++] = '\\'; o[at++] = (char)ch; }   /* \? : two ? in a row would make a trigraph */
             else if (ch < 32 || ch >= 127) at += (size_t)snprintf(o + at, cap - at, "\\%03o", ch);
             else o[at++] = (char)ch;
         }
@@ -993,6 +1018,7 @@ static void hist_start(void) {                 /* the style now is the first und
     for (i = 0; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; free(hist_path[i]); hist_path[i] = NULL; }
     hist_n = 0; hist_at = -1; last_key = 0;
     hist_push();
+    saved_clear();
     mark_saved();
 }
 static const char *shot_style;
@@ -1260,28 +1286,56 @@ static int mode_selftest(void) {
     { char *nl = a ? strchr(a, '\n') : NULL; if (nl) *nl = 0;   /* the comment's first line (the string below may hold the name as it is) */
       st_check(a && strstr(a, "\"A * / B / * C\", exported") && !strstr(a, "A */") && !strstr(a, "B /*"), "a */ or /* in the name can't end or open the export's comment"); }
     free(a);
+    /* 8. round 3: a ? can't make a trigraph in the export; a failed Save As keeps the old file; the "*" compares
+          against what is on disk for the step's own file */
+    gy_style_ready(GY_STYLE_AMBER);
+    hist_start();
+    act_rename("Really?\?! Path?\?/");
+    a = export_text();
+    st_check(a && !strstr(a, "?\?") && strstr(a, "Really\\?\\?! Path\\?\\?/\\n"), "a ? in the name is written \\? in the export (no trigraph, the font line stays)");
+    free(a);
+    gy_style_ready(GY_STYLE_DARK);
+    set_path(L"st_a.gys");
+    hist_start();
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 200, 0);
+    st_dialog = L"st_no_such_folder\\st_b.gys";
+    act_save(1);
+    st_dialog = NULL;
+    {   int all_a = 1;
+        for (i = 0; i < hist_n; i++) if (!hist_path[i] || wcscmp(hist_path[i], L"st_a.gys")) all_a = 0;
+        st_check(!wcscmp(path_w, L"st_a.gys") && all_a, "a failed Save As keeps the old file (and every step's file)"); }
+    gy_style_ready(GY_STYLE_DARK);
+    set_path(L"st_a.gys");
+    hist_start();                              /* A is open: T0 */
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 200, 0);   /* T1 */
+    a = style_text();
+    prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 300, 0);   /* T2 */
+    if (a && gy_style_load_mem(a, -1)) opened(L"st_b.gys");   /* B holds T1 */
+    act_undo(0); act_undo(0);
+    st_check(!wcscmp(path_w, L"st_a.gys") && st_same(a) && unsaved, "after opening a second file, undo to the first file's edit shows it unsaved");
+    act_undo(1); act_undo(1);
+    st_check(!wcscmp(path_w, L"st_b.gys") && st_same(a) && !unsaved, "and redo to the second file's own text shows it saved");
+    free(a);
+    {   wchar_t wp[MAX_PATH + 32];             /* --shot and --sheet: a PNG under a name that is not ASCII (UTF-8 in) */
+        char up[MAX_PATH * 3 + 64];
+        static const uint32_t px[4] = { 0xFF000000u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF000000u };
+        FILE *f;
+        DWORD n = GetTempPathW(MAX_PATH, wp);
+        int ok = n > 0 && n < MAX_PATH;
+        if (ok) { wcscat(wp, L"gys_t\u00EBst_\u0436.png"); DeleteFileW(wp); }
+        ok = ok && WideCharToMultiByte(CP_UTF8, 0, wp, -1, up, (int)sizeof up, NULL, NULL) && gyl_write_png(up, px, 2, 2);
+        f = ok ? _wfopen(wp, L"rb") : NULL;
+        st_check(f != NULL, "a picture path that is not ASCII gets the right file name");
+        if (f) { fclose(f); DeleteFileW(wp); }
+    }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gystyler selftest: %d of %d checks failed\n", st_fails, st_count);
     return st_fails ? 1 : 0;
 }
 
-/* the command line as UTF-8 (argv is in the ANSI code page, which can't hold every file name; the library's
-   file calls take UTF-8) */
-static char **utf8_argv(int *argc) {
-    static char *out[64];
-    static char buf[64][MAX_PATH * 3];
-    int n, i;
-    wchar_t **wa = CommandLineToArgvW(GetCommandLineW(), &n);
-    if (!wa) return NULL;
-    if (n > 64) n = 64;
-    for (i = 0; i < n; i++) { if (!WideCharToMultiByte(CP_UTF8, 0, wa[i], -1, buf[i], (int)sizeof buf[i], NULL, NULL)) buf[i][0] = 0; out[i] = buf[i]; }
-    LocalFree(wa);
-    *argc = n;
-    return out;
-}
 int main(int argc, char **argv) {
-    {   char **u = utf8_argv(&argc);
+    {   char **u = gyl_utf8_argv(&argc);       /* UTF-8 (gyl_shot.h): the library's file calls and gyl_write_png take it */
         if (u) argv = u;
     }
     if (argc >= 2 && !strcmp(argv[1], "--shot")) return mode_shot(argc, argv);
