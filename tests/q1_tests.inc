@@ -280,3 +280,32 @@ static int t_q2_tile_x(void) {
     VirtualFree(page, 0, MEM_RELEASE);
     return 1;
 }
+
+/* the glyph table full: the spare slot is not stored in a font's ASCII cache; a long probe is no atlas reset */
+static void q2_glyph_scene(void) { gy_begin(); gy_text("Glyphs"); gy_end(); }
+static int t_q2_glyphs(void) {
+    int i, slot;
+    uint32_t key;
+    gy__glyph *g;
+    gy_shutdown();
+    if (!open_at(200, 60)) return 0;
+    frames(q2_glyph_scene, 2);
+    /* a long probe that finds its key: no reset */
+    key = (uint32_t)(GY__ICON_FONT - 1) << 21 | 0x4E00;
+    slot = (int)((key * 2654435761u) & (GY__GLYPH_SLOTS - 1));
+    gy__atlas_reset(); gy__c.pk.atlas_reset = 0;
+    for (i = 0; i < 300; i++) gy__c.glyphs[(slot + i) & (GY__GLYPH_SLOTS - 1)].key = 0xFFFF0000u + (uint32_t)i;   /* keys nobody asks for */
+    gy__c.glyphs[(slot + 300) & (GY__GLYPH_SLOTS - 1)].key = key;
+    g = gy__slot(key);
+    CHECK(g->key == key && !gy__c.pk.atlas_reset, "a hit 300 slots along set the atlas reset");
+    /* full: the spare comes back and stays out of the ASCII cache */
+    for (i = 0; i < GY__GLYPH_SLOTS; i++) gy__c.glyphs[i].key = 0xFF000000u + (uint32_t)i;
+    gy__ascii_clear();
+    g = gy__glyph_get(0, 'Q');
+    CHECK(g < gy__c.glyphs || g >= gy__c.glyphs + GY__GLYPH_SLOTS, "a full table gave a table slot");
+    CHECK(gy__c.fonts[0].ascii['Q'] == 0, "the spare went into the ASCII cache as %d", gy__c.fonts[0].ascii['Q']);
+    CHECK(gy__c.pk.atlas_reset, "a full table did not ask for an atlas reset");
+    frames(q2_glyph_scene, 2);                 /* the reset: drawing works again */
+    CHECK(gy__c.fonts[0].ascii['G'] > 0, "after the reset 'G' is not cached");
+    return 1;
+}

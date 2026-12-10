@@ -4086,20 +4086,18 @@ static int gy__atlas_alloc(int w, int h, int *page, int *u, int *v) {
     return 1;
 }
 
+static gy__glyph gy__glyph_spare;              /* every slot taken: a glyph made for this draw only (never cached) */
 static gy__glyph *gy__slot(uint32_t key) {
-    static gy__glyph spare;                    /* every slot taken: a glyph made for this draw only */
     uint32_t i = (key * 2654435761u) & (GY__GLYPH_SLOTS - 1), n;
-    for (n = 0; n < GY__GLYPH_SLOTS; n++) {
+    for (n = 0; n < GY__GLYPH_SLOTS; n++) {    /* bounded (it once hung when full); a long probe is no reset: a hit
+                                                  far along a cluster would reset the atlas every frame */
         gy__glyph *g = &gy__c.glyphs[i];
-        if (g->key == key || g->key == 0) {
-            if (n >= 256) gy__c.pk.atlas_reset = 1;   /* a long probe: the table is nearly full (it once hung when full) */
-            return g;
-        }
+        if (g->key == key || g->key == 0) return g;
         i = (i + 1) & (GY__GLYPH_SLOTS - 1);
     }
-    gy__c.pk.atlas_reset = 1;
-    gy__memset(&spare, 0, sizeof spare);
-    return &spare;
+    gy__c.pk.atlas_reset = 1;                  /* full: the next gy_begin starts the atlas again */
+    gy__memset(&gy__glyph_spare, 0, sizeof gy__glyph_spare);
+    return &gy__glyph_spare;
 }
 
 static void gy__select(HFONT hf) { if (gy__c.dc_font != hf) { SelectObject(gy__c.dc, hf); gy__c.dc_font = hf; } }
@@ -4252,7 +4250,7 @@ static gy__glyph *gy__glyph_get(int font, uint32_t cp) {
         g->ox = (int16_t)gm.gmptGlyphOrigin.x; g->oy = (int16_t)gm.gmptGlyphOrigin.y;
         g->page = (uint8_t)page; g->ok = 1;
     }
-    if (cp < 128) gy__c.fonts[font].ascii[cp] = (int)(g - gy__c.glyphs) + 1;
+    if (cp < 128 && g != &gy__glyph_spare) gy__c.fonts[font].ascii[cp] = (int)(g - gy__c.glyphs) + 1;   /* the spare is no table slot */
     return g;
 }
 
