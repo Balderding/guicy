@@ -26,13 +26,18 @@ items buttons align=right
 1. `gyl 1`: always the first line. Another version number is refused.
 2. `name <id>`: the prefix of the generated names (`settings_state`, `settings_setup`, `settings_frame`)
    and of the generated files. A C name: 1..23 letters, digits and `_`, not starting with a digit or `_`,
-   and not a C keyword.
+   and not a C keyword. Because the generated code is compiled after `guicy.h`'s implementation (which
+   includes `windows.h`), names that a macro could replace are refused too: names in capitals only
+   (`NULL`, `TRUE`, `ERROR` and thousands more; use at least one lower-case letter), names starting with
+   `gy_` or `GY_`, `s` (the generated functions' parameter), and lower-case macros of the C library or
+   `windows.h` (`near`, `far`, `errno`, `stdin`, `stdout`, `stderr`, `assert`, `offsetof`, ...). The
+   reader and gylayout's status line say which rule a name broke.
 3. `size <w> <h>`: the app's size in whole DIPs, 64..4096 each way.
 4. Then one line per node, in the order the generated code calls them:
    `<indent><kind> <id> <key>=<value> ...`
    - The indent is two spaces per level. A node one level deeper than the line above it is inside
      that node. Nesting is at most 12 levels deep.
-   - `<id>` is a C name as above, unique in the file. It names the node's fields in the generated
+   - `<id>` is a C name as above, unique in the file. A radio's group is a C name by the same rules. It names the node's fields in the generated
      state and its GUICy id (for docks, splits, item rows, scroll regions and tables).
    - Keys are written in a fixed order, and only when their value is not the default.
 
@@ -64,7 +69,7 @@ Containers (each holds the nodes indented under it):
 | `tree` | `if (gy_tree(label)) { ... gy_tree_end(); }` | `label` |
 | `tile` | `if (gy_tile(label)) { ... }` | `label` (its name), `side` none\|left\|right\|top\|bottom, `w`, `h`, `tab_of` (another tile's label), `flags` move\|size\|close\|float\|tabs\|split (its rule's locks) |
 | `table` | `gy_table_begin` ... rows ... `gy_table_end` | `h` (0: the rest), `rows` (20), `frozen` (0), `flags` multi\|stripes\|lock\|noheader; holds 1..64 `col`s |
-| `col` | one `gy_column` | `label`, `w` (120), `min` (0), `flags` sort\|lock\|right\|stretch |
+| `col` | one `gy_column` | `label`, `w` (120), `min` (0), `flags` sort\|lock\|right\|stretch; holds nothing |
 
 Widgets (they hold nothing):
 
@@ -101,7 +106,8 @@ reason, and the layout being edited stays as it was. Besides the limits above:
   docks come before everything else; with tiles at the root, everything else at the root is a dock;
 - an `items` row holds one-cell widgets (not `section`, not `chips`); a `row` holds widgets;
 - slider and number `lo` below `hi`; `sel` names an item; a field's text is shorter than its `cap`;
-  a tile's `tab_of` names another tile, and tile labels are unique;
+  a tile's `tab_of` names another tile and is at most 39 bytes (GUICy keeps 39 bytes of it; a longer
+  one is refused, not cut), and tile labels are unique;
 - the generated field names (for example `<id>_clicked`, `<id>_changed`, `<id>_size`, a radio group)
   never clash.
 
@@ -139,7 +145,11 @@ numbers `<id>` (the value) and `<id>_changed`; a radio `<id>_changed` and its gr
 progress bar `<id>`; a field `char <id>[cap]` and `<id>_flags`; a dock `<id>_size`; a split `<id>_pos`;
 an N-way split `<id>_sizes[n]`; a tile `<id>_shown`; a tree `<id>_open`; a table `<id>` (its
 `gy_table`), `<id>_cols`, `<id>_flags`, and `<id>_text` / `<id>_user`, a callback for the cells' text
-(NULL: "<column> <row>").
+(NULL: "<column> <row>"). A table with the `multi` flag also gets `unsigned char <id>_sel[rows + 1]`
+(1 = that data row is selected), and `<name>_setup` points `<id>.sel` at it, as `GY_TABLE_MULTI`
+needs. An app that raises the table's row count above the layout's `rows` must point `<id>.sel` at a
+buffer of its own that is large enough. A layout with no fields at all still compiles warning-free (its
+frame function starts with `(void)s;`).
 
 An app uses it like this:
 

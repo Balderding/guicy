@@ -317,7 +317,10 @@ program runs. Your app's own locks are never broken.
   ![Mixed scripts](docs/img/any-script.png)
 
 - **IME:** Japanese, Chinese and Korean input. The text being composed is drawn underlined at the
-  caret, and the candidate list opens below it.
+  caret, and the candidate list opens below it. A long commit arrives whole (up to 256 characters a
+  frame), and typed text is always whole Unicode characters: surrogate pairs from WM_CHAR are joined,
+  lone halves and code points past U+10FFFF are dropped. A paste into a one-line field is cut on a
+  character boundary, never inside one.
 
   ![IME composition](docs/img/ime.png)
 
@@ -590,7 +593,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 440 tests off screen (562 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 450 tests off screen (572 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
