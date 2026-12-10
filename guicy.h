@@ -5494,6 +5494,12 @@ static int gy__edit_replace(char *buf, int cap, int a, int b, const char *ins, i
         if (filter == 2 && !((ch >= '0' && ch <= '9') || ((ch == '-' || ch == '+') && a + k == 0 && buf[b] != '-' && buf[b] != '+'))) continue;
         tmp[k++] = ch;
     }
+    if (i < n && k > 0) {                      /* tmp's 255 bytes filled first: the last character whole or not at all */
+        int j = k - 1, c0;
+        while (j > 0 && ((unsigned char)tmp[j] & 0xC0) == 0x80) j--;
+        c0 = (unsigned char)tmp[j];
+        if (j + (c0 >= 0xF0 ? 4 : c0 >= 0xE0 ? 3 : c0 >= 0xC0 ? 2 : 1) > k) k = j;
+    }
     if (len - (b - a) + k > cap - 1) {         /* cut to the room: never a character in half (tmp[k], the first byte
                                                   dropped, is one of the k0 written; without a cut it was never read) */
         int k0 = k;
@@ -5621,6 +5627,8 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
     if (hot && gy__c.hwnd) gy__cursor((LPCWSTR)IDC_IBEAM);
     focused = gy__c.focus == id;
     st->i0 = gy__clampi(st->i0, 0, len); st->i1 = gy__clampi(st->i1, 0, len);
+    while (st->i0 > 0 && ((unsigned char)buf[st->i0] & 0xC0) == 0x80) st->i0--;   /* and on a character start (as the text box's gy__tx_cs) */
+    while (st->i1 > 0 && ((unsigned char)buf[st->i1] & 0xC0) == 0x80) st->i1--;
     {   int pad = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset);
         tr = r; tr.x += pad; tr.w -= 2 * pad;
         if (search) { tr.x += GY__S.check + GY__S.radius; tr.w -= GY__S.check + GY__S.radius + r.h - pad; }

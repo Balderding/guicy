@@ -86,3 +86,45 @@ static int t_q1_gdi(void) {
     CHECK(g1 <= g0, "GDI objects went from %lu to %lu over 10 opens with 3 rescales each", (unsigned long)g0, (unsigned long)g1);
     return 1;
 }
+
+/* --- round 2: each fails on the code before its fix --------------------------------------------- */
+
+/* a paste past 255 bytes into a one-line field: cut on a character boundary (200 x U+00E9 gave 127 and a lone 0xC3) */
+static char q2_pbuf[1024];
+static void q2_paste_scene(void) { gy_begin(); gy_edit("paste", q2_pbuf, sizeof q2_pbuf); gy_end(); }
+static int t_q2_paste_utf8(void) {
+    char big[401];
+    int i, n;
+    gy_shutdown();
+    if (!open_at(300, 60)) return 0;
+    for (i = 0; i < 200; i++) { big[2 * i] = (char)0xC3; big[2 * i + 1] = (char)0xA9; }
+    big[400] = 0;
+    q2_pbuf[0] = 0;
+    gy_clipboard_set(big);
+    frames(q2_paste_scene, 1);
+    gy__c.focus = gy__id("paste"); frames(q2_paste_scene, 1);
+    key(q2_paste_scene, GY_MOD_CTRL, 'V');
+    n = (int)strlen(q2_pbuf);
+    CHECK(n > 0 && n % 2 == 0, "the paste kept %d bytes (a character cut in half)", n);
+    for (i = 0; i < n; i += 2) CHECK((unsigned char)q2_pbuf[i] == 0xC3 && (unsigned char)q2_pbuf[i + 1] == 0xA9, "byte %d is not a whole U+00E9", i);
+    LOG("%d whole characters pasted; ", n / 2);
+    return 1;
+}
+
+/* a one-line field's caret inside a character snaps back to its start (as the text box's) */
+static char q2_cbuf[64];
+static void q2_caret_scene(void) { gy_begin(); gy_edit("caret", q2_cbuf, sizeof q2_cbuf); gy_end(); }
+static int t_q2_caret_cs(void) {
+    gy__st *st;
+    gy_shutdown();
+    if (!open_at(300, 60)) return 0;
+    strcpy(q2_cbuf, "a\xc3\xa9" "b");
+    frames(q2_caret_scene, 1);
+    gy__c.focus = gy__id("caret"); frames(q2_caret_scene, 1);
+    st = gy__state(gy__id("caret"));
+    st->i0 = st->i1 = 2;                       /* between U+00E9's two bytes */
+    gy_input_char('x');
+    frames(q2_caret_scene, 1);
+    CHECK(!strcmp(q2_cbuf, "ax\xc3\xa9" "b"), "typing at a caret inside a character gave \"%s\"", q2_cbuf);
+    return 1;
+}
