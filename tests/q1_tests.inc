@@ -200,3 +200,35 @@ static int t_q2_ime_long(void) {
     }
     return 1;
 }
+
+/* number fields' typing slots: a field gone while it had the keys keeps a slot; the next field to get the
+   keys takes that stale slot, not the one of a field still holding typed text */
+static int q2_ns_mode;
+static float q2_nv[4];
+static void q2_ns_scene(void) {
+    gy_begin();
+    if (q2_ns_mode) gy_field_float("A", &q2_nv[0], 0, 1000, "%.0f");
+    gy_field_float("C", &q2_nv[2], 0, 1000, "%.0f");   /* drawn before B: it takes its slot first */
+    gy_field_float("B", &q2_nv[1], 0, 1000, "%.0f");
+    gy_field_float("X", &q2_nv[3], 0, 1000, "%.0f");
+    gy_end();
+}
+static int t_q2_numslots(void) {
+    gy_shutdown();
+    if (!open_at(300, 200)) return 0;
+    gy_input_mouse(-100, -100);
+    q2_nv[0] = q2_nv[1] = q2_nv[2] = q2_nv[3] = 7;
+    q2_ns_mode = 1;
+    frames(q2_ns_scene, 1);
+    gy__c.focus = gy__id("X"); frames(q2_ns_scene, 2);   /* X: slot 0 */
+    gy__c.focus = gy__id("A"); frames(q2_ns_scene, 2);   /* A: slot 1 (X lets 0 go later in that frame) */
+    CHECK(gy__numslot(gy__id("A")) == 1, "A is in slot %d (1 wanted: the scene is not as planned)", gy__numslot(gy__id("A")));
+    q2_ns_mode = 0; frames(q2_ns_scene, 1);             /* A gone while typing: its slot stays */
+    gy__c.focus = gy__id("B"); frames(q2_ns_scene, 1);   /* B: slot 0 */
+    gy_input_char('4'); gy_input_char('2'); frames(q2_ns_scene, 1);
+    CHECK(gy__numslot(gy__id("B")) == 0 && strstr(gy__c.numtype[0], "42"), "B typed \"%s\" in slot %d", gy__c.numtype[0], gy__numslot(gy__id("B")));
+    gy__c.focus = gy__id("C"); frames(q2_ns_scene, 2);   /* C takes A's stale slot; B's text is taken on leaving */
+    CHECK(q2_nv[1] != 7, "B lost its typed text (value still %g)", (double)q2_nv[1]);
+    LOG("B's typed text became %g; ", (double)q2_nv[1]);
+    return 1;
+}

@@ -2417,6 +2417,7 @@ typedef struct gy__ctx {
                                                   2 a text box with GY_TEXT_TABS */
     int rclick_taken;                          /* a built-in edit menu opened on this frame's right-click */
     char numtype[2][64]; uint32_t numtype_id[2];   /* the typed text of gy_spin / gy_field_float / gy_field_int */
+    int numtype_seen[2];                       /* the frame each slot's field last drew (a field gone while typing: its slot goes first) */
     struct gy__tx *tx; int ntx;                /* the text boxes' caches: ntx slots, HeapAlloc, grown */
 #ifdef GUICY_TESTS
     int tx_rewrapped;                          /* lines wrapped again by the last edit (w3_text_big) */
@@ -7286,12 +7287,14 @@ GY__SMALL static int gy__numfield(const char *label, float *v, float lo, float h
     else {
         gy__numfmt(tmp, sizeof tmp, fmt, (double)*v, dflt);
         f = gy__field_core(fid, fr, tmp, 64, fflags, NULL);
-        if (gy__c.focus == fid) {              /* it took the keys this frame: tmp goes into a free slot */
-            s = gy__c.numtype_id[0] == 0 ? 0 : gy__c.numtype_id[1] == 0 ? 1 : 0;
+        if (gy__c.focus == fid) {              /* it took the keys this frame: tmp goes into a free slot, else the one whose
+                                                  field drew longest ago (a field gone while typing; not the one losing the keys now) */
+            s = gy__c.numtype_id[0] == 0 ? 0 : gy__c.numtype_id[1] == 0 ? 1 : gy__c.numtype_seen[1] < gy__c.numtype_seen[0] ? 1 : 0;
             gy__strcpy(gy__c.numtype[s], tmp, 64); gy__c.numtype_id[s] = fid;
         }
     }
     s = gy__numslot(fid);
+    if (s >= 0) gy__c.numtype_seen[s] = gy__c.frames;
     if (f & GY__EDIT_ESC) { if (s >= 0) gy__c.numtype_id[s] = 0; }   /* Esc: the value stays, nothing parsed */
     else if (s >= 0 && ((f & GY_EDIT_ENTER) || gy__c.focus != fid)) {   /* Enter or leaving takes the text */
         int ok;
