@@ -125,10 +125,18 @@ static int tile_used(const gl_doc *d, const char *name) {
     for (i = 0; i < d->count; i++) if (d->node[i].kind == GK_TILE && !strcmp(d->node[i].str[0], name)) return 1;
     return 0;
 }
-/* a fresh id "<prefix><n>"; returns n */
+/* a fresh id "<prefix><n>", the prefix cut so the number always fits in an id (a 23-byte prefix once lost its
+   number and came out as the id it was copied from); returns n, 0 when there is none */
 static int fresh_id(const gl_doc *d, const char *prefix, char *out) {
     int k;
-    for (k = 1; k < 100000; k++) { snprintf(out, GL_ID, "%s%d", prefix, k); if (!id_used(d, out)) return k; }
+    for (k = 1; k < 100000; k++) {
+        char num[8];
+        int nl = snprintf(num, sizeof num, "%d", k), pl = (int)strlen(prefix);
+        if (pl > GL_ID - 1 - nl) pl = GL_ID - 1 - nl;
+        snprintf(out, GL_ID, "%.*s%s", pl, prefix, num);
+        if (!gl_ident_why(out) && !id_used(d, out)) return k;
+    }
+    out[0] = 0;
     return 0;
 }
 
@@ -1102,6 +1110,18 @@ static int mode_selftest(void) {
     st_check(!path_w[0], "New has no file");
     act_undo(0);
     st_check(!wcscmp(path_w, L"st_a.gyl"), "undo brings the file back with the layout");
+    /* Duplicate of an id at the limit (23 bytes): a valid, unused id, every time */
+    if (st_parses("gyl 1\nname a\nsize 300 200\nbutton abcdefghijklmnopqrstuvw\ncheck abcdefghijklmnopqrstu99\n")) {
+        int dn, dk, ok = 1;
+        memcpy(&doc, &st_doc, sizeof doc); hist_push();
+        for (dk = 0; dk < 2; dk++) {
+            sel = 0; dn = doc.count; act_dup();
+            ok = ok && doc.count == dn + 1 && strlen(doc.node[1].id) <= GL_ID - 1 && !gl_ident_why(doc.node[1].id) && gl_check(&doc, err, sizeof err);
+        }
+        sel = doc.count - 1; dn = doc.count; act_dup();
+        ok = ok && doc.count == dn + 1 && gl_check(&doc, err, sizeof err);
+        st_check(ok, "Duplicate of a 23-byte id makes a valid unique id (twice), and of one ending in digits");
+    } else st_check(0, "a layout with 23-byte ids parses");
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);
