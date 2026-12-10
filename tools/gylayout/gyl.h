@@ -202,23 +202,36 @@ static int gl_text_ok(const char *s, size_t len) {
     }
     return 1;
 }
-static int gl_ident_ok(const char *s) {
+/* why s can't be a generated C name, or NULL when it can. The names land in an app's translation unit after
+   guicy.h's implementation, which pulls windows.h in, so a macro of the C library or of windows.h would
+   replace the name (windows.h makes thousands of capital-letter macros: ERROR, TRUE, DELETE, ...) */
+static const char *gl_ident_why(const char *s) {
     static const char *const kw[] = { "auto", "break", "case", "char", "const", "continue", "default", "do", "double",
         "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
         "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
-        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "s",
-        /* C23 and GNU words, and windows.h's object-like macros (guicy.h's implementation pulls windows.h in) */
-        "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local",
-        "near", "far", "NEAR", "FAR", "small", "hyper", "interface", "pascal", "cdecl", "IN", "OUT", "OPTIONAL", "CONST", "VOID", NULL };
+        "volatile", "while", "bool", "true", "false", "alignas", "alignof", "noreturn", "complex", "imaginary",
+        /* C23 and GNU words */
+        "asm", "typeof", "typeof_unqual", "constexpr", "nullptr", "static_assert", "thread_local", NULL };
+    static const char *const mac[] = {   /* lower-case object-like macros (capital-only names are refused whole) */
+        "near", "far", "small", "hyper", "interface", "pascal", "cdecl", "errno", "stdin", "stdout", "stderr",
+        "assert", "offsetof", "unix", "linux", "i386", NULL };
     size_t i, n = strlen(s);
-    if (!n || n >= GL_ID) return 0;
+    int lower = 0;
+    if (!n) return "it is empty";
+    if (n >= GL_ID) return "it is longer than 23 bytes";
     for (i = 0; i < n; i++) {
         char c = s[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c >= '0' && c <= '9'))) return 0;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (i && c >= '0' && c <= '9')))
+            return "a C name is letters, digits and _, not starting with a digit";
+        if (c >= 'a' && c <= 'z') lower = 1;
     }
-    if (s[0] == '_') return 0;                 /* names starting with _ belong to the compiler */
-    for (i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return 0;
-    return 1;
+    if (s[0] == '_') return "names starting with _ belong to the compiler";
+    if (!strcmp(s, "s")) return "s is the generated functions' parameter";
+    for (i = 0; kw[i]; i++) if (!strcmp(s, kw[i])) return "it is a C keyword";
+    for (i = 0; mac[i]; i++) if (!strcmp(s, mac[i])) return "it is a macro of the C library or windows.h";
+    if ((s[0] == 'g' || s[0] == 'G') && (s[1] == 'y' || s[1] == 'Y') && s[2] == '_') return "names starting with gy_ or GY_ are GUICy's";
+    if (!lower) return "a name in capitals only may be a macro (NULL, TRUE, ERROR and thousands more in windows.h); use a lower-case letter";
+    return NULL;
 }
 
 /* a list "a|b|c" (1..16 non-empty items); returns the count, 0 when bad */
@@ -300,7 +313,8 @@ static int gl_fail(char *err, int cap, const char *fmt, ...) {
 static int gl_check(const gl_doc *d, char *err, int cap) {
     static char names[GL_MAXN * GL_FIELDS + 1][GL_ID + 16];
     int i, j, nn = 0, root_seen_other = 0, root_tiles = 0, root_plain = 0;
-    if (!gl_ident_ok(d->name)) return gl_fail(err, cap, "name: a C name of 1..23 letters, digits and _ (not a keyword, not starting with _)");
+    const char *why;
+    if ((why = gl_ident_why(d->name)) != NULL) return gl_fail(err, cap, "name \"%s\" can't be a C name: %s", d->name, why);
     if ((d->name[0] == 'g' || d->name[0] == 'G') && (d->name[1] == 'y' || d->name[1] == 'Y') && (!d->name[2] || d->name[2] == '_'))
         return gl_fail(err, cap, "name: gy and gy_... belong to GUICy (gy_frame would clash)");
     if (d->w < 64 || d->w > 4096 || d->h < 64 || d->h > 4096) return gl_fail(err, cap, "size: 64..4096 DIPs each way");
@@ -312,7 +326,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         if (k < 0 || k >= GK_COUNT) return gl_fail(err, cap, "node %d: unknown kind", i + 1);
         if (n->depth < 0 || n->depth >= GL_DEPTH || (i == 0 ? n->depth != 0 : n->depth > d->node[i - 1].depth + 1))
             return gl_fail(err, cap, "%s: bad nesting (at most %d levels)", n->id, GL_DEPTH);
-        if (!gl_ident_ok(n->id)) return gl_fail(err, cap, "node %d: id \"%s\" is not a C name (1..23 letters, digits, _; not a keyword)", i + 1, n->id);
+        if ((why = gl_ident_why(n->id)) != NULL) return gl_fail(err, cap, "node %d: id \"%s\" can't be a C name: %s", i + 1, n->id, why);
         for (j = 0; j < i; j++) if (!strcmp(d->node[j].id, n->id)) return gl_fail(err, cap, "%s: the id is used twice", n->id);
         for (j = 0; j < 4; j++) if (!gl_text_ok(n->str[j], strlen(n->str[j]))) return gl_fail(err, cap, "%s: a string holds a control character or bad UTF-8", n->id);
         /* where it may sit */
@@ -342,7 +356,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         if (k == GK_FIELD && (int)strlen(n->str[2]) >= n->n[0] / 1000) return gl_fail(err, cap, "%s: the text is longer than cap - 1", n->id);
         if (k == GK_SLIDER && n->n[1] >= n->n[2]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
         if (k == GK_NUMBER && n->n[2] >= n->n[3]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
-        if (k == GK_RADIO && !gl_ident_ok(n->str[1])) return gl_fail(err, cap, "%s: group must be a C name (the field holding the choice)", n->id);
+        if (k == GK_RADIO && (why = gl_ident_why(n->str[1])) != NULL) return gl_fail(err, cap, "%s: group \"%s\" (the field holding the choice) can't be a C name: %s", n->id, n->str[1], why);
         if (k == GK_TILE) {
             if (!n->str[0][0] || strlen(n->str[0]) > 63) return gl_fail(err, cap, "%s: a tile needs a label (its name, 1..63 bytes)", n->id);
             for (j = 0; j < i; j++) if (d->node[j].kind == GK_TILE && !strcmp(d->node[j].str[0], n->str[0])) return gl_fail(err, cap, "%s: two tiles named \"%s\"", n->id, n->str[0]);

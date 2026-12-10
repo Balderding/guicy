@@ -1032,6 +1032,23 @@ static int mode_selftest(void) {
     st_check(!gl_check(&tmp, err, sizeof err), "the id constexpr is refused (C23)");
     memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "unused_");
     st_check(!gl_check(&tmp, err, sizeof err), "the id unused_ is refused (the struct's own field)");
+    {   /* macros: the C library's and windows.h's, and GUICy's GY_ names */
+        static const char *const bad[] = { "NULL", "TRUE", "FALSE", "ERROR", "DELETE", "IN", "OUT", "far", "errno", "stdin",
+                                           "GY_H", "GY_volume", "gy_volume", "noreturn", NULL };
+        int refused = 0, said = 0;
+        for (k = 0; bad[k]; k++) {
+            memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, bad[k]);
+            if (!gl_check(&tmp, err, sizeof err)) refused++;
+            if (strstr(err, "can't be a C name: ")) said++;
+        }
+        st_check(refused == k && said == k, "the ids NULL, TRUE, FALSE, ERROR, DELETE, IN, OUT, far, errno, stdin, GY_*, gy_* and noreturn are refused, saying why");
+        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.node[i].id, "Volume2");
+        st_check(gl_check(&tmp, err, sizeof err), "a mixed-case id is still fine");
+        st_check(!st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"TRUE\"\n") && st_parses("gyl 1\nname a\nsize 200 200\nradio r group=\"pick\"\n"),
+                 "a radio group TRUE is refused, pick is not");
+        memcpy(&tmp, &doc, sizeof doc); strcpy(tmp.name, "NULL");
+        st_check(!gl_check(&tmp, err, sizeof err) && strstr(err, "capitals"), "the layout name NULL is refused, saying why");
+    }
     {   gl_sb h = { 0 }, c = { 0 };
         int ok;
         memcpy(&tmp, &doc, sizeof doc);
