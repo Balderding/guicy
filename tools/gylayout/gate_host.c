@@ -24,6 +24,9 @@ static void host_frame(void *u) { gate_frame((gate_state *)u); }
 
 int main(int argc, char **argv) {
     int ok;
+    {   char **u = gyl_utf8_argv(&argc);       /* the picture's path as UTF-8, as gyl_write_png takes it */
+        if (u) argv = u;
+    }
     if (argc == 5 && !strcmp(argv[1], "--shot")) {
         if (!gyl_shot_frames(atoi(argv[3]), atoi(argv[4]), 1, host_setup, host_frame, &st)) { fprintf(stderr, "gate_host: %s\n", gy_last_error()); return 1; }
         ok = gyl_write_png(argv[2], gy_pixels(), gy_width(), gy_height());

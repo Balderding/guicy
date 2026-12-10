@@ -27,11 +27,31 @@ items buttons align=right
 2. `name <id>`: the prefix of the generated names (`settings_state`, `settings_setup`, `settings_frame`)
    and of the generated files. A C name: 1..23 letters, digits and `_`, not starting with a digit or `_`,
    and not a C keyword. Because the generated code is compiled after `guicy.h`'s implementation (which
-   includes `windows.h`), names that a macro could replace are refused too: names in capitals only
-   (`NULL`, `TRUE`, `ERROR` and thousands more; use at least one lower-case letter), names starting with
-   `gy_` or `GY_`, `s` (the generated functions' parameter), and lower-case macros of the C library or
-   `windows.h` (`near`, `far`, `errno`, `stdin`, `stdout`, `stderr`, `assert`, `offsetof`, ...). The
-   reader and gylayout's status line say which rule a name broke.
+   includes `windows.h`, the C library and `cpuid.h`), names that a macro could replace are refused too:
+   - a name must start with a lower-case letter `a`..`z`. `windows.h` makes thousands of macros that
+     start with a capital (`NULL`, `TRUE`, `ERROR`, `CreateFile`, `LCS_sRGB`, `ExceptionContinueSearch`,
+     ...), so every such name is refused, whatever follows;
+   - names starting with `gy_` or `GY_` (GUICy's), and `s` (the generated functions' parameter);
+   - the object-like macros that start with a lower-case letter: `near`, `far`, `small`, `hyper`,
+     `interface`, `pascal`, `cdecl`, `errno`, `stdin`, `stdout`, `stderr`, `assert`, `offsetof`, `unix`,
+     `linux`, `i386`, `environ`, `sys_nerr`, `sys_errlist`, `abnormal_termination`, `exception_code`,
+     `isascii`, `iscsym`, `iscsymf`, `toascii`, `onexit_t`, `popen`, `pclose`, `wpopen`, `wcswcs`,
+     `lstrcat`, `lstrcmp`, `lstrcmpi`, `lstrcpy`, `lstrcpyn`, `lstrlen`, `wsprintf`, `wvsprintf`,
+     `wglUseFontBitmaps`, `wglUseFontOutlines`, and every name starting with `bit_`, `signature_`
+     (`cpuid.h`) or `ua_` (`windows.h`).
+
+   The same list is applied to every name the layout generates (an id with `_clicked`, `_changed`,
+   `_flags`, ..., a radio group, and `<name>_state`, `_setup`, `_frame`). The reader and gylayout's
+   status line say which rule a name broke.
+
+   What this covers, exactly: the gate (`tools/gylayout_check.py`) lists every object-like macro of the
+   two translation units an app has (a file that includes `guicy.h` with `GUICY_IMPLEMENTATION` and the
+   generated header, and the generated `.c`) with `clang -E -dM`, using the toolchain `build.cmd` uses
+   (clang with the MinGW-w64 headers), and fails if any of them could be a generated name. Function-like
+   macros don't matter (no generated name is followed by `(`). What an app must watch for itself: macros
+   of other headers it includes before the generated header in the same file (its own, a library's, or
+   another C library such as MSVC's), and a `-D` on its compile line. Such a macro named like a generated
+   name breaks the build (or, if it only renames, can make two fields one); change the id in the `.gyl`.
 3. `size <w> <h>`: the app's size in whole DIPs, 64..4096 each way.
 4. Then one line per node, in the order the generated code calls them:
    `<indent><kind> <id> <key>=<value> ...`
