@@ -224,6 +224,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "p1_tests.inc"
 #include "w3_tests.inc"
 #include "w1_tests.inc"
+#include "images_tests.inc"
 #include "w5_tests.inc"
 #include "w4_tests.inc"
 #include "t4_tests.inc"
@@ -855,6 +856,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q1_dash", t_q1_dash, 1 },
     { "q1_ids", t_q1_ids, 1 },
     { "q1_gdi", t_q1_gdi, 1 },
+    IMAGES_TEST_ROWS                                  /* pictures from files, the clipboard's pictures, a table's Ctrl+C */
     { "q2_paste_utf8", t_q2_paste_utf8, 1 },            /* round 2's library fixes */
     { "q2_caret_cs", t_q2_caret_cs, 1 },
     { "q2_numfmt", t_q2_numfmt, 1 },

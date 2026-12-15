@@ -561,7 +561,13 @@ int  gy_table_cell(void);
    width or zero-padding: use your own snprintf and "%s"); a hidden cell formats nothing */
 void gy_table_text(const char *fmt, ...) GY__PRINTF(1, 2);
 /* ends the table: row clicks, double-clicks, the wheels, the scroll bar. Returns GY_TABLE_SEL /
-   ACTIVATE / COLS for what happened since gy_table_begin (a click shows from the next pass) */
+   ACTIVATE / COLS for what happened since gy_table_begin (a click shows from the next pass).
+   Ctrl+C with the keys on the rows copies the selected rows (without GY_TABLE_MULTI: the cursor row) as
+   text: the columns shown now, tab-separated, one line a row, in display order; it pastes into any
+   spreadsheet. Only gy_table_text cells (and gy_list's rows) have text; a tab or a line break inside
+   one becomes a space. In that one frame first..last also spans the selected rows off screen, so the
+   app's row loop formats them (they draw nothing, and gy_table_cell is 0 there). Over 32 MB of text
+   nothing is copied and gy_last_error says so */
 int  gy_table_end(void);
 /* a list in one call: one stretch column, no header, row text from text(u, data row), called only for
    the rows on screen. t->cols NULL and ncols 0. Returns gy_table_end's flags */
@@ -982,6 +988,17 @@ enum { GY_FMT_RGBA, GY_FMT_BGRA, GY_FMT_BGRA_PM };   /* straight RGBA (stb_image
 int  gy_image_make(int w, int h, const void *px, int fmt);   /* returns an image id (> 0), 0 on failure */
 int  gy_image_update(int img, const void *px, int fmt);
 void gy_image_free(int img);
+/* a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component
+   reads on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0
+   of a file with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it
+   (a camera's rotation mark is not applied). Returns an image id as gy_image_make (free it with
+   gy_image_free), or 0, and gy_last_error says why. ole32 and windowscodecs are loaded on the first call,
+   never before. COM: when the calling thread has not started it, the first load does (apartment-threaded,
+   as a window's thread wants it) and gy_shutdown on that thread gives it back; an app that started COM
+   itself, in either mode, is left exactly as it was */
+int  gy_image_load(const char *path);
+int  gy_image_load_mem(const void *p, int n);
+int  gy_image_size(int img, int *w, int *h);  /* 1 and its size in pixels (either may be NULL); 0 and 0 x 0 for no image */
 void gy_image(int img, int w, int h);         /* an image widget, w x h DIPs, scaled nearest (pixel art stays
                                                  sharp); GY_IMG_DEVICE_PX for w and h: the image's own pixels, 1:1 */
 #define GY_IMG_DEVICE_PX (-1)
@@ -1013,6 +1030,12 @@ void gy_focus_next(void);                     /* the next widget that takes the 
 /* the system clipboard's text (UTF-8); off screen (no window) GUICy keeps its own */
 void gy_clipboard_set(const char *text);
 const char *gy_clipboard_get(void);           /* "" when it holds no text; the string lasts until the next gy_begin */
+/* pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
+   GUICy keeps its own, and a copied text replaces a copied picture as on the real one */
+int  gy_clip_image(void);                     /* paste: the clipboard's picture as a new image (gy_image_free it), 0 when
+                                                 it holds none; 0 and gy_last_error when it holds one GUICy can't read
+                                                 (RLE or JPEG / PNG inside the DIB, over 16384 a side) */
+int  gy_clip_image_set(int img);              /* copy: image img with its alpha; 1 done, 0 not (gy_last_error) */
 float gy_text_width(const char *s);           /* DIPs */
 float gy_line_height(void);                  /* DIPs */
 /* older names */
@@ -2118,6 +2141,9 @@ typedef struct gy__tb {
                                                   the » list was drawn (list_r its rect) */
     int nested, kshow, fzerr;                  /* refused tables opened inside this one; the cursor outline shows; the frozen note was set */
     gy__ir list_r;
+    int copy, vf, vl, cpon, cptab, cpns;       /* Ctrl+C (-1: given up); the rows on screen (first..last is wider in that frame);
+                                                  a copied row is open, its tabs so far; the columns shown */
+    char *cp; int cpn, cpcap;                  /* the copied text (HeapAlloc), its bytes, its block's size */
     gy_color rowtext;                          /* text and cursor outline on select / button_hot rows */
 } gy__tb;
 
@@ -2418,6 +2444,7 @@ typedef struct gy__ctx {
     int redo_n;
     char *clip_big;                            /* the off-screen clipboard beyond 1,023 bytes (HeapAlloc) */
     int clip_big_n, clip_big_cap;              /* bytes held (0: clip_text holds the clipboard); its block's size */
+    HGLOBAL clip_dib;                          /* the off-screen clipboard's picture, a CF_DIBV5 block (NULL: none) */
     int focus_kind, focus_kind_prev;           /* what has the keys: 0 a normal box, 1 IME off (password, read-only),
                                                   2 a text box with GY_TEXT_TABS */
     int rclick_taken;                          /* a built-in edit menu opened on this frame's right-click */
@@ -5455,6 +5482,7 @@ GY__SMALL static void gy__clip_set(const char *s, int n) {
         gy__os.clip_close();
         return;
     }
+    if (gy__c.clip_dib) { GlobalFree(gy__c.clip_dib); gy__c.clip_dib = NULL; }   /* a text replaces a picture */
     if (n <= (int)sizeof gy__c.clip_text - 1) {   /* off screen: the last copy always wins */
         gy__memcpy(gy__c.clip_text, s, (size_t)n); gy__c.clip_text[n] = 0; gy__c.clip_big_n = 0;
         return;
@@ -8201,6 +8229,219 @@ void gy_image(int img, int w, int h) {
     r.w = gy__mini(w, r.w); r.h = h;
     gy__imagexy(img, r, 0);                    /* nearest: pixel art stays sharp at any scale (gy_canvas_image can smooth) */
     gy__c.last = r;
+}
+
+/* --- pictures from files and memory: Windows Imaging Component -------------------------------------
+   COM from C with GUICy's own GUIDs and call slots (no wincodec.h, no uuid.lib). ole32 is loaded on the
+   first load, and it loads windowscodecs for the factory: neither is in the import table. */
+typedef struct gy__wic_os_t {                  /* ole32's three calls (a test may stand in for them) */
+    HRESULT (WINAPI *co_init)(LPVOID, DWORD);
+    void (WINAPI *co_uninit)(void);
+    HRESULT (WINAPI *co_create)(const GUID *, void *, DWORD, const GUID *, void **);
+} gy__wic_os_t;
+static gy__wic_os_t gy__wic_os;
+static DWORD gy__wic_thread;                   /* the thread GUICy started COM on (0: none), until gy_shutdown */
+static const GUID gy__wic_clsid = { 0xcacaf262, 0x9370, 0x4615, { 0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a } };   /* CLSID_WICImagingFactory */
+static const GUID gy__wic_iid = { 0xec5ec8a9, 0xc395, 0x4314, { 0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70 } };     /* IID_IWICImagingFactory */
+static const GUID gy__wic_pbgra = { 0x6fddc324, 0x4e03, 0x4bfe, { 0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10 } };   /* GUID_WICPixelFormat32bppPBGRA */
+/* slot k of a COM object's table as a function of type T (the slots are wincodec.h's, counted from IUnknown's 0) */
+#define GY__COM(o, k, T) ((T)(*(void ***)(o))[k])
+typedef ULONG (WINAPI *gy__com_release)(void *);
+typedef HRESULT (WINAPI *gy__com_out)(void *, void **);                 /* factory 10 CreateFormatConverter, 14 CreateStream */
+typedef HRESULT (WINAPI *gy__wic_from_file)(void *, LPCWSTR, const GUID *, DWORD, int, void **);   /* factory 3 */
+typedef HRESULT (WINAPI *gy__wic_from_stream)(void *, void *, const GUID *, int, void **);         /* factory 4 */
+typedef HRESULT (WINAPI *gy__wic_from_mem)(void *, BYTE *, DWORD);     /* IWICStream 16 InitializeFromMemory */
+typedef HRESULT (WINAPI *gy__wic_frame)(void *, UINT, void **);        /* decoder 13 GetFrame */
+typedef HRESULT (WINAPI *gy__wic_size)(void *, UINT *, UINT *);        /* bitmap source 3 GetSize */
+typedef HRESULT (WINAPI *gy__wic_pixels)(void *, const void *, UINT, UINT, BYTE *);   /* bitmap source 7 CopyPixels */
+typedef HRESULT (WINAPI *gy__wic_convert)(void *, void *, const GUID *, int, void *, double, int);   /* converter 8 Initialize */
+static void gy__com_free(void *o) { if (o) GY__COM(o, 2, gy__com_release)(o); }
+
+GY__SMALL static int gy__wic_load(const char *path, const void *mem, int n) {
+    static const char who[] = "gy_image_load";
+    void *fac = NULL, *stm = NULL, *dec = NULL, *frm = NULL, *cnv = NULL;
+    const char *why = NULL;
+    WCHAR *wp = NULL;
+    BYTE *px = NULL;
+    UINT w = 0, h = 0;
+    HRESULT ci, hr;
+    int img = 0;
+    if (path ? !path[0] : (!mem || n <= 0)) { gy__set_error(who, "no file name or no bytes"); return 0; }
+    if (!gy__wic_os.co_create) {
+        HMODULE o = LoadLibraryW(L"ole32.dll");
+        if (o) {
+            gy__wic_os.co_init = (HRESULT (WINAPI *)(LPVOID, DWORD))(void *)GetProcAddress(o, "CoInitializeEx");
+            gy__wic_os.co_uninit = (void (WINAPI *)(void))(void *)GetProcAddress(o, "CoUninitialize");
+            gy__wic_os.co_create = (HRESULT (WINAPI *)(const GUID *, void *, DWORD, const GUID *, void **))(void *)GetProcAddress(o, "CoCreateInstance");
+        }
+        if (!gy__wic_os.co_init || !gy__wic_os.co_uninit || !gy__wic_os.co_create) { gy__wic_os.co_create = NULL; gy__set_error(who, "no ole32.dll"); return 0; }
+    }
+    /* COM: S_OK means this thread had none, and GUICy keeps what it started until gy_shutdown (starting
+       it for every load costs 8 ms each); S_FALSE is the app's own, counted up only for this call;
+       RPC_E_CHANGED_MODE is the app's multithreaded apartment, which the decoders accept too */
+    ci = gy__wic_thread == GetCurrentThreadId() ? (HRESULT)0x80010106L : gy__wic_os.co_init(NULL, 2 /* COINIT_APARTMENTTHREADED */);
+    if (FAILED(ci) && ci != (HRESULT)0x80010106L /* RPC_E_CHANGED_MODE */) { gy__set_error(who, "COM did not start"); return 0; }
+    if (ci == S_OK && !gy__wic_thread) { gy__wic_thread = GetCurrentThreadId(); ci = (HRESULT)0x80010106L; }
+    if (FAILED(gy__wic_os.co_create(&gy__wic_clsid, NULL, 1 /* CLSCTX_INPROC_SERVER */, &gy__wic_iid, &fac)) || !fac) why = "no Windows Imaging Component";
+    else if (path) {
+        int wn = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+        wp = wn > 0 ? (WCHAR *)HeapAlloc(GetProcessHeap(), 0, (size_t)wn * sizeof(WCHAR)) : NULL;
+        if (!wp || !MultiByteToWideChar(CP_UTF8, 0, path, -1, wp, wn)) why = "bad file name";
+        else if (FAILED(hr = GY__COM(fac, 3, gy__wic_from_file)(fac, wp, NULL, GENERIC_READ, 0, &dec)) || !dec)
+            why = hr == (HRESULT)0x80070002L || hr == (HRESULT)0x80070003L ? "no such file" : "not a picture Windows can read";
+    } else if (FAILED(GY__COM(fac, 14, gy__com_out)(fac, &stm)) || !stm
+               || FAILED(GY__COM(stm, 16, gy__wic_from_mem)(stm, (BYTE *)(uintptr_t)mem, (DWORD)n))
+               || FAILED(GY__COM(fac, 4, gy__wic_from_stream)(fac, stm, NULL, 0, &dec)) || !dec) why = "not a picture Windows can read";
+    if (!why) {
+        if (FAILED(GY__COM(dec, 13, gy__wic_frame)(dec, 0, &frm)) || !frm
+            || FAILED(GY__COM(fac, 10, gy__com_out)(fac, &cnv)) || !cnv
+            || FAILED(GY__COM(cnv, 8, gy__wic_convert)(cnv, frm, &gy__wic_pbgra, 0, NULL, 0.0, 0))
+            || FAILED(GY__COM(cnv, 3, gy__wic_size)(cnv, &w, &h)) || !w || !h) why = "the picture is damaged";
+        else if (w > 16384 || h > 16384) why = "over 16384 pixels a side";
+        else if ((px = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (size_t)w * h * 4)) == NULL) why = "out of memory";
+        else if (FAILED(GY__COM(cnv, 7, gy__wic_pixels)(cnv, NULL, w * 4, w * h * 4, px))) why = "the picture is damaged";
+    }
+    gy__com_free(cnv); gy__com_free(frm); gy__com_free(dec); gy__com_free(stm); gy__com_free(fac);
+    if (SUCCEEDED(ci)) gy__wic_os.co_uninit();
+    if (why) gy__set_error(who, why);
+    else img = gy_image_make((int)w, (int)h, px, GY_FMT_BGRA_PM);   /* (its own error when the 255 are taken) */
+    gy__heap_free(wp); gy__heap_free(px);
+    return img;
+}
+GY__SMALL static void gy__wic_done(void) {      /* gy_shutdown's part */
+    if (gy__c.clip_dib) GlobalFree(gy__c.clip_dib);
+    if (gy__wic_thread && gy__wic_thread == GetCurrentThreadId()) { gy__wic_os.co_uninit(); gy__wic_thread = 0; }   /* (COM is given back on its own thread only) */
+}
+int gy_image_load(const char *path) { return gy__wic_load(path ? path : "", NULL, 0); }
+int gy_image_load_mem(const void *p, int n) { return gy__wic_load(NULL, p, n); }
+int gy_image_size(int img, int *w, int *h) {
+    int ok = img > 0 && img < GY__IMAGES && gy__c.img[img].px;
+    if (w) *w = ok ? gy__c.img[img].w : 0;
+    if (h) *h = ok ? gy__c.img[img].h : 0;
+    return ok;
+}
+
+/* --- pictures on the clipboard: CF_DIBV5 ----------------------------------------------------------- */
+/* image img as a CF_DIBV5 block: 32 bits with an alpha mask, bottom-up, straight alpha, sRGB. As the
+   documentation has it, the pixels follow the 124-byte header directly */
+GY__SMALL static HGLOBAL gy__dib_make(int img) {
+    const gy__image *im = &gy__c.img[img];
+    size_t n = (size_t)im->w * (size_t)im->h * 4;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPV5HEADER) + n);
+    BITMAPV5HEADER *b = g ? (BITMAPV5HEADER *)GlobalLock(g) : NULL;
+    uint32_t *d;
+    int x, y;
+    if (!b) { if (g) GlobalFree(g); return NULL; }
+    gy__memset(b, 0, sizeof *b);
+    b->bV5Size = sizeof *b; b->bV5Width = im->w; b->bV5Height = im->h; b->bV5Planes = 1; b->bV5BitCount = 32;
+    b->bV5Compression = BI_BITFIELDS; b->bV5SizeImage = (DWORD)n;
+    b->bV5RedMask = 0x00FF0000u; b->bV5GreenMask = 0x0000FF00u; b->bV5BlueMask = 0x000000FFu; b->bV5AlphaMask = 0xFF000000u;
+    b->bV5CSType = 0x73524742u /* LCS_sRGB */; b->bV5Intent = 4 /* LCS_GM_IMAGES */;
+    d = (uint32_t *)(b + 1);
+    for (y = im->h - 1; y >= 0; y--)
+        for (x = 0; x < im->w; x++) {
+            uint32_t p = im->px[(size_t)y * (size_t)im->w + (size_t)x], a = p >> 24, k;
+            if (a && a < 255)                  /* premultiplied to straight, rounded: making it premultiplied again gives p */
+                for (k = 0; k < 24; k += 8) { uint32_t c = ((p >> k & 255) * 255 + a / 2) / a; p = (p & ~(255u << k)) | (c > 255 ? 255 : c) << k; }
+            *d++ = a ? p : 0;
+        }
+    GlobalUnlock(g);
+    return g;
+}
+static uint32_t gy__dib_u32(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+/* the bits of v under mask m (its lowest bit sh, nb bits wide) as 0..255 */
+static uint32_t gy__dib_chan(uint32_t v, uint32_t m, int sh, int nb) {
+    v = (v & m) >> sh;
+    return nb >= 8 ? v >> (nb - 8) : nb ? v * 255 / ((1u << nb) - 1) : 0;
+}
+/* a packed DIB (any header from BITMAPINFOHEADER to V5; 1, 4, 8 bits with a colour table; 16, 24, 32 bits
+   plain or with masks; either row order) of `size` bytes as a new image; 0 and the error when it is not one */
+GY__SMALL static int gy__dib_read(const unsigned char *p, size_t size) {
+    static const char who[] = "gy_clip_image";
+    uint32_t hs, bits, comp, used, m[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0 }, *out, any = 0;
+    size_t off, stride, i, np;
+    int w, h, ah, x, y, img, sh[4] = { 0, 0, 0, 0 }, nb[4] = { 0, 0, 0, 0 };
+    if (size < 40 || (hs = gy__dib_u32(p)) < 40 || hs > size) { gy__set_error(who, "not a picture GUICy can read"); return 0; }
+    w = (int)gy__dib_u32(p + 4); h = (int)gy__dib_u32(p + 8); ah = h < 0 ? -h : h;
+    bits = (uint32_t)p[14] | (uint32_t)p[15] << 8; comp = gy__dib_u32(p + 16); used = gy__dib_u32(p + 32);
+    if ((bits != 1 && bits != 4 && bits != 8 && bits != 16 && bits != 24 && bits != 32) || (comp != BI_RGB && !(comp == BI_BITFIELDS && bits >= 16 && bits != 24))) {
+        gy__set_error(who, "not a picture GUICy can read"); return 0;
+    }
+    if (w <= 0 || ah <= 0 || w > 16384 || ah > 16384) { gy__set_error(who, "over 16384 pixels a side"); return 0; }
+    if (bits <= 8) { if (!used || used > 1u << bits) used = 1u << bits; } else if (used > 256) used = 0;
+    if (bits == 16) { m[0] = 0x7C00; m[1] = 0x03E0; m[2] = 0x001F; }
+    off = hs;
+    if (comp == BI_BITFIELDS) {                /* the masks: in a V2 header and later, else the 12 bytes after it */
+        if (hs < 52) { if (size < 52) { gy__set_error(who, "not a picture GUICy can read"); return 0; } off += 12; }
+        for (i = 0; i < 3; i++) m[i] = gy__dib_u32(p + 40 + 4 * i);
+    }
+    if (hs >= 56 && bits == 32) m[3] = gy__dib_u32(p + 52);
+    off += (size_t)used * 4;
+    stride = (((size_t)w * bits + 31) / 32) * 4;
+    /* the block Windows makes from a CF_DIB with masks repeats them after the V5 header: 12 more bytes
+       before the pixels. The block's size tells the two layouts apart */
+    if (comp == BI_BITFIELDS && hs >= 52 && size >= off + 12 + stride * (size_t)ah) off += 12;
+    if (size < off + stride * (size_t)ah) { gy__set_error(who, "not a picture GUICy can read"); return 0; }
+    for (i = 0; i < 4; i++)
+        if (m[i]) {
+            while (!(m[i] >> sh[i] & 1)) sh[i]++;
+            while (sh[i] + nb[i] < 32 && (m[i] >> (sh[i] + nb[i]) & 1)) nb[i]++;
+        }
+    np = (size_t)w * (size_t)ah;
+    out = (uint32_t *)HeapAlloc(GetProcessHeap(), 0, np * 4);
+    if (!out) { gy__set_error(who, "out of memory"); return 0; }
+    for (y = 0; y < ah; y++) {
+        const unsigned char *s = p + off + stride * (size_t)(h < 0 ? y : ah - 1 - y);
+        uint32_t *d = out + (size_t)y * (size_t)w;
+        for (x = 0; x < w; x++) {
+            uint32_t v, a = 255;
+            if (bits <= 8) {
+                v = (uint32_t)(s[(size_t)x * bits / 8] >> (8 - bits - (uint32_t)x * bits % 8)) & ((1u << bits) - 1);
+                v = v < used ? gy__dib_u32(p + hs + 4 * (size_t)v) & 0x00FFFFFFu : 0;
+            } else {
+                const unsigned char *q = s + (size_t)x * (bits / 8);
+                v = (uint32_t)q[0] | (uint32_t)q[1] << 8 | (bits >= 24 ? (uint32_t)q[2] << 16 : 0) | (bits == 32 ? (uint32_t)q[3] << 24 : 0);
+                if (m[3]) { a = gy__dib_chan(v, m[3], sh[3], nb[3]); any |= a; }
+                v = gy__dib_chan(v, m[0], sh[0], nb[0]) << 16 | gy__dib_chan(v, m[1], sh[1], nb[1]) << 8 | gy__dib_chan(v, m[2], sh[2], nb[2]);
+            }
+            d[x] = v | a << 24;
+        }
+    }
+    if (m[3] && !any) for (i = 0; i < np; i++) out[i] |= 0xFF000000u;   /* an alpha channel of all 0 (a screen shot's): opaque */
+    img = gy_image_make(w, ah, out, GY_FMT_BGRA);
+    HeapFree(GetProcessHeap(), 0, out);
+    return img;
+}
+GY__SMALL int gy_clip_image(void) {
+    HANDLE g = gy__c.clip_dib;
+    int img = 0, own = 1;
+    if (gy__c.hwnd && gy__os.clip_open(gy__c.hwnd)) { g = gy__os.clip_get(CF_DIBV5); own = 0; }
+    if (g) {
+        const unsigned char *p = (const unsigned char *)(own ? GlobalLock(g) : gy__os.glock(g));
+        if (p) {
+            img = gy__dib_read(p, own ? GlobalSize(g) : gy__os.gsize(g));
+            if (own) GlobalUnlock(g); else gy__os.gunlock(g);
+        }
+    }
+    if (!own) gy__os.clip_close();
+    return img;
+}
+GY__SMALL int gy_clip_image_set(int img) {
+    HGLOBAL g;
+    if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px) { gy__set_error("gy_clip_image_set", "no such image"); return 0; }
+    g = gy__dib_make(img);
+    if (!g) { gy__set_error("gy_clip_image_set", "out of memory"); return 0; }
+    if (gy__c.hwnd && gy__os.clip_open(gy__c.hwnd)) {
+        int ok;
+        gy__os.clip_empty();
+        ok = gy__os.clip_set(CF_DIBV5, g) != NULL;
+        if (!ok) { GlobalFree(g); gy__set_error("gy_clip_image_set", "the clipboard did not take it"); }
+        gy__os.clip_close();
+        return ok;
+    }
+    if (gy__c.clip_dib) GlobalFree(gy__c.clip_dib);   /* off screen: GUICy's own, and it replaces a text */
+    gy__c.clip_dib = g; gy__c.clip_text[0] = 0; gy__c.clip_big_n = 0;
+    return 1;
 }
 
 /* ================================================================================================
@@ -24416,6 +24657,7 @@ GY__SMALL void gy_shutdown(void) {
     if (gy__c.pk.match) HeapFree(GetProcessHeap(), 0, gy__c.pk.match);   /* W4: the find list's matches */
     for (i = 1; i < GY__IMAGES; i++) if (gy__c.img[i].px) HeapFree(GetProcessHeap(), 0, gy__c.img[i].px);
     gy__tx_free_all();                         /* W3: the text boxes' caches, the big clipboard */
+    gy__wic_done();                            /* the off-screen clipboard's picture; COM, when gy_image_load started it */
     if (gy__c.off_px) HeapFree(GetProcessHeap(), 0, gy__c.off_px);
 #ifdef GY__XRAY
     if (gy__c.xr.timer && gy__c.hwnd) KillTimer(gy__c.hwnd, GY__XR_TIMER);   /* (an attached window lives on) */
@@ -24943,6 +25185,7 @@ GY__SMALL static void gy__tb_body_keys(gy__st *sb) {
     }
     if (multi && t->cursor >= 0 && gy__tb_key(GY_KEY_SPACE, 0)) { t->anchor = t->cursor; gy__tb_sel(t, GY__SEL_ONE, t->cursor, t->cursor); b->flags |= GY_TABLE_SEL; mv = 1; }
     if (multi && t->cursor >= 0 && gy__tb_key(GY_KEY_SPACE, GY_MOD_CTRL)) { t->anchor = t->cursor; gy__tb_sel(t, GY__SEL_TOGGLE, t->cursor, t->cursor); b->flags |= GY_TABLE_SEL; mv = 1; }
+    if (n > 0 && gy__tb_key('C', GY_MOD_CTRL)) b->copy = 1;   /* the selected rows as text (gy__tb_copy_span) */
     if (multi && n > 0 && gy__tb_key('A', GY_MOD_CTRL)) { gy__tb_sel(t, GY__SEL_ALL, 0, 0); b->flags |= GY_TABLE_SEL; mv = 1; }
     if (t->cursor >= 0 && gy__tb_key(GY_KEY_ENTER, 0)) { b->bflags |= GY_TABLE_ACTIVATE; mv = 1; }
     if (gy__tb_key(GY_KEY_LEFT, 0)) { gy__tb_page(-1); mv = 1; }
@@ -25052,6 +25295,60 @@ GY__SMALL static int gy__tb_check(gy_table *t) {
     return 1;
 }
 
+/* --- Ctrl+C: the selected rows as tab-separated text. The app's own row loop formats them: in that
+   frame first..last also spans the selected rows off screen, which draw nothing --------------------- */
+#define GY__TB_COPY_MAX (32 << 20)
+GY__SMALL static void gy__tb_copy_put(const char *s, int n, int raw) {
+    gy__tb *b = &GY__TB;
+    int i;
+    if (b->copy < 0) return;
+    if (n > GY__TB_COPY_MAX - b->cpn) { b->copy = -1; return; }
+    if (b->cpn + n > b->cpcap) {
+        int cap = b->cpcap ? b->cpcap : 4096;
+        char *q;
+        while (cap < b->cpn + n) cap *= 2;
+        q = b->cp ? (char *)HeapReAlloc(GetProcessHeap(), 0, b->cp, (size_t)cap) : (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)cap);
+        if (!q) { b->copy = -1; return; }
+        b->cp = q; b->cpcap = cap;
+    }
+    for (i = 0; i < n; i++) b->cp[b->cpn++] = (unsigned char)s[i] < 32 && !raw ? ' ' : s[i];   /* a tab or a line break in a cell */
+}
+GY__SMALL static void gy__tb_copy_tabs(int upto) {
+    gy__tb *b = &GY__TB;
+    for (; b->cptab < upto; b->cptab++) gy__tb_copy_put("\t", 1, 1);
+}
+/* the text of the cell gy_table_cell just counted (column cell - 1), when that column shows */
+GY__SMALL static void gy__tb_copy_cell(const char *s) {
+    gy__tb *b = &GY__TB;
+    int k = b->cell - 1, i, at = 0;
+    if (k < 0 || k >= b->nc || !b->w[k]) return;
+    for (i = 0; i < k; i++) at += b->w[i] != 0;
+    gy__tb_copy_tabs(at);
+    gy__tb_copy_put(s, gy__strlen(s), 0);
+}
+GY__SMALL static void gy__tb_copy_eol(void) {      /* the open row's last fields (empty) and its line end */
+    gy__tb *b = &GY__TB;
+    if (!b->cpon) return;
+    gy__tb_copy_tabs(b->cpns - 1);
+    gy__tb_copy_put("\n", 1, 1);
+    b->cpon = 0;
+}
+/* Ctrl+C was taken: first..last grows to hold every selected display row (none: no copy) */
+GY__SMALL static void gy__tb_copy_span(void) {
+    gy__tb *b = &GY__TB;
+    gy_table *t = b->t;
+    int lo = t->cursor, hi = t->cursor, k, d;
+    if (gy__tb_multi(t)) {
+        for (lo = 0; lo < t->nrows && !((d = gy__tb_data(t, lo)) >= 0 && t->sel[d]); lo++) { }
+        for (hi = t->nrows - 1; hi > lo && !((d = gy__tb_data(t, hi)) >= 0 && t->sel[d]); hi--) { }
+        if (lo >= t->nrows) lo = -1;
+    }
+    if (lo < 0) { b->copy = 0; return; }
+    for (k = 0; k < b->nc; k++) b->cpns += b->w[k] != 0;
+    if (t->last < t->first) { t->first = lo; t->last = hi; }
+    else { t->first = gy__mini(t->first, lo); t->last = gy__maxi(t->last, hi); }
+}
+
 GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     gy__tb *b = &GY__TB;
     gy__lay *l;
@@ -25059,6 +25356,7 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     int hpx, room, hmin, k, nrows;
     if (gy__c.ir_open) gy__items_close("gy_table_begin");
     if (!gy__tb_check(t)) { if (b->t) b->nested++; return 0; }
+    gy__heap_free(b->cp);                      /* (a copy whose table was never ended) */
     gy__memset(b, 0, sizeof *b);
     b->t = t; b->nlay0 = gy__c.nlay; b->id0 = gy__c.id_depth;
     b->one.flags = GY_COLUMN_STRETCH;
@@ -25124,6 +25422,8 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
                 if (gy__at((gy__ir){ b->in.x, (int)(b->top + (int64_t)i * b->pitch), b->in.w, b->pitch })) b->hover = i;
         }
     }
+    b->vf = t->first; b->vl = t->last;
+    if (b->copy) gy__tb_copy_span();
     for (k = 0; k < b->nc; k++) b->clip[k] = b->w[k] ? gy__clip_push((gy__ir){ b->x[k], b->view.y, b->w[k], b->view.h }) : l->clip;
     b->cell_lay = gy__c.nlay;
     (void)gy__lay_push(GY__L_TCELL, b->in, l->clip);
@@ -25152,11 +25452,13 @@ int gy_table_row(int i) {
     if (!t) { gy__set_error("gy_table_row", "without gy_table_begin"); return 0; }
     gy__tb_unwind();
     if (b->rowid) { gy_id_pop(); b->rowid = 0; }
-    b->row = -1;
+    b->row = -1; b->cell = 0;
+    if (b->copy) gy__tb_copy_eol();
     if (i < 0 || i >= t->nrows) return 0;
     d = gy__tb_data(t, i);
     sel = gy__tb_multi(t) ? d >= 0 && t->sel[d] : i == t->cursor;
-    if (i < t->first || i > t->last) return sel;
+    if (b->copy > 0 && sel) { b->cpon = 1; b->cptab = 0; }
+    if (i < b->vf || i > b->vl) return sel;
     gy_id_push(d >= 0 ? d : i); b->rowid = 1;
     b->row = i; b->cell = 0; b->row_sel = sel; b->row_hot = !sel && b->hover == i;
     b->row_y = (int)(b->top + (int64_t)i * b->pitch);
@@ -25175,7 +25477,8 @@ int gy_table_cell(void) {
     gy__tb *b = &GY__TB;
     gy__lay *l;
     int k;
-    if (!b->t || b->row < 0) return 0;
+    if (!b->t) return 0;
+    if (b->row < 0) { b->cell++; return 0; }   /* (counted for a copied row off screen) */
     gy__tb_unwind();
     k = b->cell++;
     if (k >= b->nc || !b->w[k]) return 0;
@@ -25201,11 +25504,13 @@ static void gy__tb_text(const char *s, int n) {
 void gy_table_text(const char *fmt, ...) {
     char buf[1024];
     va_list ap;
-    if (!gy_table_cell()) return;
+    int on = gy_table_cell();
+    if (!on && !(GY__TB.cpon && GY__TB.row < 0)) return;   /* hidden: nothing is formatted (but a copied row off screen) */
     va_start(ap, fmt);
     gy__vfmt(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    gy__tb_text(buf, gy__strlen(buf));
+    if (GY__TB.cpon) gy__tb_copy_cell(buf);
+    if (on) gy__tb_text(buf, gy__strlen(buf));
 }
 
 GY__SMALL int gy_table_end(void) {
@@ -25218,6 +25523,13 @@ GY__SMALL int gy_table_end(void) {
     gy__tb_unwind();
     if (b->rowid) { gy_id_pop(); b->rowid = 0; }
     gy__c.nlay = b->cell_lay;                  /* the cell lay goes: the scroll lay is on top */
+    if (b->copy) {                             /* Ctrl+C: the rows gathered since gy_table_begin */
+        gy__tb_copy_eol();
+        if (b->copy < 0) gy__set_error("gy_table", "the copy is over 32 MB or out of memory");
+        else if (b->cpn) gy__clip_set(b->cp, b->cpn);
+        gy__heap_free(b->cp); b->cp = NULL;
+        t->first = b->vf; t->last = b->vl;     /* the rows on screen again, for the app after the table */
+    }
     st = gy__state(b->id); ss = gy__state(b->sid);
     if (b->fitk >= 0) {                        /* the fit: the widest text seen in the column this frame */
         int k = b->fitk;
@@ -25280,7 +25592,14 @@ int gy_list(const char *idl, gy_table *t, float h, const char *(*text)(void *u, 
     if (!GY__TB.t) return 0;
     for (i = t->first; i <= t->last; i++) {
         gy_table_row(i);
-        if (gy_table_cell()) { const char *s = text(u, t->order ? t->order[i] : i); s = s ? s : ""; gy__tb_text(s, gy__strlen(s)); }
+        {   int on = gy_table_cell();
+            if (on || GY__TB.cpon) {
+                const char *s = text(u, t->order ? t->order[i] : i);
+                s = s ? s : "";
+                if (GY__TB.cpon) gy__tb_copy_cell(s);
+                if (on) gy__tb_text(s, gy__strlen(s));
+            }
+        }
     }
     return f | gy_table_end();
 }
