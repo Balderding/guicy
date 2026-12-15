@@ -430,6 +430,24 @@ Every action is one click or one key away. The keys work outside the text fields
 | Ctrl+E | export the C table |
 | F1 | about: the keys and raygui's credit |
 
+## Accessibility basics
+
+No UI Automation yet, but three things Windows' own edit controls do are in, on by default:
+
+- **Text size.** Settings > Accessibility > Text size (100 to 225 %) multiplies the font ratio of GUICy's
+  scale, so the whole UI grows with it, as with `gy_font_size`. It is read again when Windows says a setting
+  changed. `gy_text_size()` returns the percent in effect.
+- **A hidden system caret** sits at the caret of the field or text box that has the keys, so Windows
+  Magnifier, the text cursor indicator and IMEs follow it. It is moved only when the caret's place changes and
+  goes when the box or the window loses the focus. A window only; off screen no caret call is made.
+- **The caret's look.** It blinks at Windows' caret blink time (not at all when blinking is switched off
+  there) and is as many lines wide as Windows' caret is pixels (1 by default).
+
+`gy_a11y(flags)` switches each part: `GY_A11Y_TEXT_SIZE`, `GY_A11Y_SYSTEM_CARET`, `GY_A11Y_CARET_LOOK`
+(`GY_A11Y_ALL` is the default, `0` is none). At Windows' defaults (Text size 100 %, a 530 ms blink, a 1 pixel
+caret) every picture is what it was. The registry call comes from advapi32, loaded at run time; the import
+table stays kernel32, user32, gdi32.
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)
