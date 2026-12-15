@@ -1148,6 +1148,18 @@ float gy_zoom(void);
 int   gy_view_save(char *buf, int cap);      /* the zoom and font size as one ini line: "zoom=1.10;font=15" */
 int   gy_view_load(const char *line);
 
+/* --- accessibility basics (no UI Automation): on by default, each part can be switched off --------
+   GY_A11Y_TEXT_SIZE    Windows' Settings > Accessibility > Text size (100..225 %) multiplies the font
+                        ratio of the scale, so the whole UI grows with it; read again when Windows says a
+                        setting changed
+   GY_A11Y_SYSTEM_CARET a hidden system caret sits at the caret of the edit box that has the keys, so
+                        Magnifier, the text cursor indicator and IMEs follow it (a window only)
+   GY_A11Y_CARET_LOOK   the caret blinks at Windows' rate (not at all when blinking is off there) and is
+                        as many lines wide as Windows' caret is pixels */
+enum { GY_A11Y_TEXT_SIZE = 1, GY_A11Y_SYSTEM_CARET = 2, GY_A11Y_CARET_LOOK = 4, GY_A11Y_ALL = 7 };
+void  gy_a11y(int flags);                    /* which parts are on (the default: GY_A11Y_ALL; 0: none) */
+int   gy_text_size(void);                    /* Windows' Text size in effect, percent: 100 .. 225 (100 when off) */
+
 /* --- fonts, theme, kernels, stats, errors ------------------------------------------------------ */
 int  gy_font_add(const char *face, int px, int bold);   /* returns its index; 0 is the theme's font */
 void gy_font(int i);                                  /* text from here on uses font i */
@@ -1978,6 +1990,12 @@ typedef struct gy__os_t {
     void (WINAPI *local_time)(LPSYSTEMTIME);   /* W4: GetLocalTime (gy_today) */
     LPVOID (WINAPI *glock)(HGLOBAL); BOOL (WINAPI *gunlock)(HGLOBAL);   /* the clipboard's block: GlobalLock, GlobalUnlock, */
     SIZE_T (WINAPI *gsize)(HGLOBAL);                                     /* GlobalSize (a test gives a block before a guard page) */
+    /* accessibility basics: Windows' Text size (the registry, advapi32 loaded at run time), GetCaretBlinkTime,
+       the hidden system caret (CreateCaret, SetCaretPos, DestroyCaret) and GetFocus for it */
+    UINT (*text_scale)(void);
+    UINT (WINAPI *caret_blink)(void);
+    BOOL (WINAPI *caret_create)(HWND, HBITMAP, int, int); BOOL (WINAPI *caret_pos)(int, int); BOOL (WINAPI *caret_destroy)(void);
+    HWND (WINAPI *get_focus)(void);
 #ifdef GUICY_GPU
     int (*remote)(void);                       /* G1: a remote desktop session (tests flip it) */
     HRESULT (*adapter_desc)(IDXGIAdapter1 *, DXGI_ADAPTER_DESC1 *);   /* G1: the adapter's name and ids */
@@ -1985,6 +2003,7 @@ typedef struct gy__os_t {
 } gy__os_t;
 static UINT gy__dpi_of_monitor(HMONITOR m);
 static DWORD WINAPI gy__ticks_fine(void);
+static UINT gy__text_scale_reg(void);
 #ifdef GUICY_GPU
 static int gy__remote_session(void) { return GetSystemMetrics(SM_REMOTESESSION) != 0; }
 static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { return a->lpVtbl->GetDesc1(a, d); }
@@ -1992,7 +2011,8 @@ static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { retu
 static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, gy__ticks_fine, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
                           OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData, GetSysColor,
                           EnumFontFamiliesExW, GetLocalTime,  /* W4 (W6 appends after these) */
-                          GlobalLock, GlobalUnlock, GlobalSize
+                          GlobalLock, GlobalUnlock, GlobalSize,
+                          gy__text_scale_reg, GetCaretBlinkTime, CreateCaret, SetCaretPos, DestroyCaret, GetFocus
 #ifdef GUICY_GPU
     , gy__remote_session, gy__adapter_desc1
 #endif
@@ -2310,6 +2330,10 @@ typedef struct gy__ctx {
     float scale;                               /* device pixels per DIP: monitor x zoom x font ratio */
     float mon_factor, scale_fixed, zoom;       /* the three terms (mon_factor: the window's monitor) */
     int scale_mode, user_font;
+    int a11y, text_pct, blink_ms, caret_w;     /* gy_a11y's flags; Windows' Text size (100..225), caret blink (ms; 0: none) and width */
+    int car_seen, car_x, car_y, car_w, car_h;  /* this frame's edit caret (client px), from the box that has the keys */
+    int sc_on, sc_x, sc_y, sc_w, sc_h;         /* the hidden system caret: made, and where and how big */
+    HBITMAP sc_bmp;                            /* its blank bitmap */
     char error[512];
     char banner[256];
 
@@ -3097,6 +3121,7 @@ const char *gy_isa_name(void) {
 static int gy__font_make(const char *face, int px, int bold);
 static void gy__scale_apply(void);
 static int gy__contrast_check(void);
+static int gy__a11y_read(void);
 static void gy__tile_keys_default(void);
 static void gy__zoom_keys_default(void);
 
@@ -3168,9 +3193,11 @@ GY__SMALL static int gy__init(void) {
     gy__zoom_keys_default();
     gy__c.ready = 1;
     gy__c.scale = 1; gy__c.mon_factor = 1; gy__c.scale_fixed = 1; gy__c.zoom = 1;
+    gy__c.a11y = GY_A11Y_ALL; gy__c.text_pct = 100; gy__c.blink_ms = 530; gy__c.caret_w = 1;
     gy__resolve();
     gy__contrast_check();
     if (gy__font_make("Segoe UI", gy__c.theme.font_px, 0) < 0) return 0;
+    gy__a11y_read();                           /* Windows' Text size, caret blink and width */
     return 1;
 }
 
@@ -3504,6 +3531,7 @@ GY__SMALL static void gy__glyph_drop_font(int font) {
 static float gy__scale_at(float fz) {
     float mon = gy__c.scale_mode == GY_SCALE_FIXED ? gy__c.scale_fixed : gy__c.mon_factor;
     float fr = gy__c.user_font > 0 ? (float)gy__c.user_font / (float)gy__c.theme.font_px : 1.0f;
+    if (gy__c.text_pct != 100) fr *= (float)gy__c.text_pct / 100.0f;   /* Windows' Text size */
     return (mon > 0 ? mon : 1.0f) * (gy__c.zoom > 0 ? gy__c.zoom : 1.0f) * fr * (fz > 0 ? fz : 1.0f);
 }
 /* a new scale: the theme's sizes, every font and the glyph atlas are made again; the next frame is
@@ -3584,6 +3612,86 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
     gy__c.want_full = 1;
     return 1;
 }
+
+/* --- accessibility basics: Windows' Text size, the caret's blink and width, the hidden system caret --- */
+#ifdef GUICY_TESTS
+static int gy__test_a11y_sys;                  /* 0: Windows is not asked (Text size 100, blink 530 ms, width 1), so every
+                                                  picture is the same on every PC; the a11y tests set it, with stubs */
+#define GY__A11Y_SYS gy__test_a11y_sys
+#else
+#define GY__A11Y_SYS 1
+#endif
+/* HKCU\Software\Microsoft\Accessibility\TextScaleFactor, 100 when it is not there. advapi32 is loaded at run
+   time (the import table stays kernel32, user32, gdi32) */
+GY__SMALL static UINT gy__text_scale_reg(void) {
+    typedef LONG (WINAPI *get_t)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+    static get_t get;
+    static int tried;
+    DWORD v = 100, n = sizeof v;
+    if (!tried) {
+        HMODULE h = LoadLibraryExW(L"advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        get = h ? (get_t)(void *)GetProcAddress(h, "RegGetValueW") : NULL; tried = 1;
+    }
+    if (!get || get(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor", 0x10 /* RRF_RT_REG_DWORD */, NULL, &v, &n)) return 100;
+    return (UINT)v;
+}
+/* the three settings as Windows has them now (each only while its flag is on); 1: one changed. A new Text
+   size is a new scale */
+GY__SMALL static int gy__a11y_read(void) {
+    int pct = 100, blink = 530, cw = 1, ch;
+    if (GY__A11Y_SYS && (gy__c.a11y & GY_A11Y_TEXT_SIZE)) {
+        pct = (int)gy__os.text_scale();
+        if (pct < 100 || pct > 225) pct = 100; /* not a value Windows writes */
+    }
+    if (GY__A11Y_SYS && (gy__c.a11y & GY_A11Y_CARET_LOOK)) {
+        UINT b = gy__os.caret_blink();
+        DWORD w = 1;
+        if (b == INFINITE) blink = 0;          /* blinking is off */
+        else if (b) blink = (int)(b < 100 ? 100 : b > 5000 ? 5000 : b);
+        if (gy__os.spi(SPI_GETCARETWIDTH, 0, &w, 0) && w >= 1) cw = (int)(w > 20 ? 20 : w);
+    }
+    ch = pct != gy__c.text_pct || blink != gy__c.blink_ms || cw != gy__c.caret_w;
+    gy__c.blink_ms = blink; gy__c.caret_w = cw;
+    if (pct != gy__c.text_pct) { gy__c.text_pct = pct; gy__scale_apply(); }
+    return ch;
+}
+GY__SMALL static void gy__caret_drop(void) {   /* the system caret goes (the window lost the focus, or no box has the keys) */
+    if (!gy__c.sc_on) return;
+    gy__os.caret_destroy();
+    if (gy__c.sc_bmp) DeleteObject(gy__c.sc_bmp);
+    gy__c.sc_bmp = NULL; gy__c.sc_on = 0;
+}
+/* the hidden system caret follows the last frame's edit caret: made when a box has the keys and the window the
+   focus, moved only when the place changed, gone otherwise. It is never shown, and its bitmap is blank */
+GY__SMALL static void gy__caret_sync(void) {
+    static unsigned char blank[4 * 512];       /* 1 bit a pixel, rows of whole words: up to 32 x 512, all 0 */
+    gy__ctx *const c = &gy__c;
+    int w = gy__clampi(c->car_w, 1, 32), h = gy__clampi(c->car_h, 1, 512);
+    if (!c->car_seen || !(c->a11y & GY_A11Y_SYSTEM_CARET) || !c->hwnd || gy__os.get_focus() != c->hwnd) { gy__caret_drop(); return; }
+    if (c->sc_on && (c->sc_w != w || c->sc_h != h)) gy__caret_drop();   /* another size: a new caret */
+    if (!c->sc_on) {
+        HBITMAP bm = CreateBitmap(w, h, 1, 1, blank);
+        if (!gy__os.caret_create(c->hwnd, bm, w, h)) { if (bm) DeleteObject(bm); return; }
+        c->sc_bmp = bm; c->sc_on = 1; c->sc_w = w; c->sc_h = h; c->sc_x = c->car_x - 1;
+    }
+    if (c->sc_x != c->car_x || c->sc_y != c->car_y) { c->sc_x = c->car_x; c->sc_y = c->car_y; gy__os.caret_pos(c->sc_x, c->sc_y); }
+}
+/* the caret of the box that has the keys, at x, y (device px), h high; t: ms since it last moved. It blinks at
+   Windows' rate (530 ms on, 530 ms off by default), and the frame of its next blink is asked for */
+static void gy__caret(int x, int y, int h, gy_color col, unsigned t) {
+    unsigned b = (unsigned)gy__c.blink_ms;
+    int w = GY__S.line * gy__c.caret_w;
+    gy__c.car_seen = 1; gy__c.car_x = x; gy__c.car_y = y; gy__c.car_w = w; gy__c.car_h = h;
+    if (!b || (t / b) % 2 == 0) gy__rectf((gy__ir){ x, y, w, h }, col, 0);
+    if (b) gy_animate((int)(b - t % b));
+}
+void gy_a11y(int flags) {
+    if (!gy__init()) return;
+    gy__c.a11y = flags & GY_A11Y_ALL;
+    if (gy__a11y_read()) gy__ask(1);
+    if (!(flags & GY_A11Y_SYSTEM_CARET)) gy__caret_drop();
+}
+int gy_text_size(void) { return gy__init() ? gy__c.text_pct : 100; }
 
 void gy_scale_mode(int mode) { if (gy__init()) { gy__c.scale_mode = mode; gy__monitor_update(); gy__scale_apply(); } }
 void gy_scale_set(float f) { if (gy__init() && f > 0) { gy__c.scale_fixed = f; gy__c.scale_mode = GY_SCALE_FIXED; gy__scale_apply(); } }
@@ -5771,11 +5879,7 @@ static int gy__field_core(uint32_t id, gy__ir r, char *buf, int cap, int flags, 
             if (focused) {                     /* where the IME puts its windows */
                 gy__c.ime_x = x0 + cx; gy__c.ime_y = ty; gy__c.ime_h = gy__lineh();
             }
-            if (focused && !ro) {              /* the caret blinks: on 530 ms, off 530 ms */
-                unsigned t = gy__c.now - (unsigned)st->i2;
-                if ((t / 530) % 2 == 0) gy__rectf((gy__ir){ x0 + cx, ty, GY__S.line, gy__lineh() }, tc, 0);
-                gy_animate((int)(530 - t % 530));
-            }
+            if (focused && !ro) gy__caret(x0 + cx, ty, gy__lineh(), tc, gy__c.now - (unsigned)st->i2);   /* the caret, blinking */
             GY__L.clip = saved;
         }
         if (menu) gy__edit_menu(id, r, gy__c.undo_owner == id && gy__c.undo_n > 0, gy__c.undo_owner == id && gy__c.redo_n > 0, a != b, (ro ? 1 : 0) | (pw ? 2 : 0), &cmd);
@@ -8127,11 +8231,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
             if (focused) {                     /* where the IME puts its windows; the caret, blinking */
                 int imx = ime ? gy__text_w(gy__c.ime, gy__c.ime + gy__c.ime_cur) : 0;
                 gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - sy; gy__c.ime_h = lh;
-                if (!ro) {
-                    unsigned tt = gy__c.now - (unsigned)st->i2;
-                    if ((tt / 530) % 2 == 0) gy__rectf((gy__ir){ ta.x - sx + cx + imx, ta.y + cy - sy, GY__S.line, lh }, GY__STX(GY_CTL_FIELD, sst, GY__T.text), 0);
-                    gy_animate((int)(530 - tt % 530));
-                }
+                if (!ro) gy__caret(ta.x - sx + cx + imx, ta.y + cy - sy, lh, GY__STX(GY_CTL_FIELD, sst, GY__T.text), gy__c.now - (unsigned)st->i2);
             }
             GY__L.clip = saved;
         }
@@ -19864,6 +19964,7 @@ void gy_begin(void) {
     gy__x->nkf = 0;
     gy__item_frame();                           /* item state: last frame's let-go; no scroll wanted yet */
     gy__x->focus_kind = 0;                      /* W3: set again by the box that has the keys */
+    gy__x->car_seen = 0;                        /* and so is the caret the system caret follows */
 #ifdef GUICY_TESTS
     gy__x->w3_nrect = 0; gy__x->tx_walked = 0; gy__x->tx_rewrapped = 0;
 #endif
@@ -20520,6 +20621,7 @@ void gy_end(void) {
 #endif
         gy__x->focus_kind_prev = gy__x->focus_kind;
     }
+    if (gy__x->hwnd || gy__x->sc_on) gy__caret_sync();   /* the hidden system caret, at this frame's edit caret */
     /* tiles loaded from the ini that the app never asked for again are dropped */
     if (gy__x->tloaded && gy__x->ntl) {
         for (i = 0; i < gy__x->ntl; i++) {
@@ -24216,6 +24318,8 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update();
         gy__c.mb.alt_clean = 0;                /* W2: the window losing or getting the focus closes the menus, at once */
         if (gy__c.mb.mode || gy__c.mb.ctx) { gy__menu_close_all(); gy__ask(1); }
+        if (msg == WM_SETFOCUS) gy__caret_sync();   /* the system caret again, where the last frame's caret was (no frame) */
+        else gy__caret_drop();                 /* and it goes with the focus, as Windows asks */
         if (msg == WM_KILLFOCUS) {
             gy__drop_cancel();                 /* T1: the window losing focus ends a drag and the move mode */
 #ifndef GUICY_NO_OVERLAY
@@ -24265,7 +24369,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         return 1;
     }
     case WM_SETTINGCHANGE:                     /* sent to every window for any setting or environment change: a frame only for ours */
-        if (gy__contrast_check()) gy__ask(1);
+        if (gy__contrast_check() | gy__a11y_read()) gy__ask(1);   /* high contrast; Text size, the caret's blink and width */
         return 0;
     case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   /* a same-DPI monitor with another size: only when the move ends */
         float old = gy__c.scale;
@@ -24491,6 +24595,7 @@ GY__SMALL int gy_shot(const char *path) {
 
 GY__SMALL void gy_shutdown(void) {
     int i;
+    gy__caret_drop();                          /* the hidden system caret and its bitmap */
     gy__wake_set(NULL);                        /* R1: before the window goes; a gy_wake from now on does nothing */
     if (gy__pace.timer) CloseHandle(gy__pace.timer);   /* the frame wait's timer; the next wait with a deadline makes one again */
     gy__pace.timer = NULL; gy__pace.tried = 0;
