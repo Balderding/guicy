@@ -238,6 +238,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "s1c_tests.inc"
 #include "a5_tests.inc"
 #include "q1_tests.inc"
+#include "sizes_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -942,6 +943,17 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w_t3_idle", t_w_t3_idle, 1 },          /* T3: a posted Alt+2, then 5 s at rest (--half2) */
 #endif
     { "w_w2_real_keys", t_w_w2_real_keys, 1 },   /* W2: real Alt, Alt+F, F10, Shift+F10 and Apps messages: no Windows menu */
+    { "z1_size_px", t_z1_size_px, 1 },                /* gy_push_size / gy_pop_size, icon glyphs (sizes_tests.inc) */
+    { "z1_size_stack", t_z1_size_stack, 1 },
+    { "z1_sizes", t_z1_sizes, 0 },
+    { "z1_size_neutral", t_z1_size_neutral, 1 },
+    { "z1_size_radius_cache", t_z1_size_radius_cache, 1 },
+    { "z1_cmap_pua", t_z1_cmap_pua, 1 },
+    { "z1_icon_glyph", t_z1_icon_glyph, 0 },
+    { "z1_icon_second", t_z1_icon_second, 1 },
+    { "z1_icon_none", t_z1_icon_none, 1 },
+    { "z1_icon_own", t_z1_icon_own, 1 },
+    { "z1_icon_installed", t_z1_icon_installed, 1 },
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
