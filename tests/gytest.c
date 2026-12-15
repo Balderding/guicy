@@ -238,6 +238,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "s1c_tests.inc"
 #include "a5_tests.inc"
 #include "q1_tests.inc"
+#include "pacing_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -872,6 +873,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q3_date_range", t_q3_date_range, 1 },
     { "q3_view_load", t_q3_view_load, 1 },
     { "q3_null", t_q3_null, 1 },
+    PACING_TEST_ROWS                                    /* pacing_tests.inc: the frame wait's timer, gy_anim */
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
     { "g1_selftest", t_g1_selftest, 1 },

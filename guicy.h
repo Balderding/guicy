@@ -136,7 +136,16 @@ void gy_on_log(void (*fn)(const char *line, void *user), void *user);   /* where
 int  gy_open(const gy_desc *d);               /* make the window; 1 on success */
 int  gy_frame(void);                          /* draw the last frame, sleep until something happens,
                                                  start the next; 0 when the window was closed */
-void gy_animate(int ms);                      /* ask for a frame in ms even with no input */
+void gy_animate(int ms);                      /* ask for a frame in ms even with no input. gy_frame's wait is
+                                                 exact to the millisecond (a high-resolution timer, Windows 10
+                                                 1803 and later; before that the 15.6 ms tick as ever), so
+                                                 gy_animate(16) each frame runs 62.5 frames a second */
+float gy_anim(const char *id, float target, int ms);   /* a value that follows target: the first call for an id
+                                                 gives target; when target changes, the value eases to it over ms
+                                                 (fast first, then slower) and asks for frames only while it moves.
+                                                 It reads GUICy's own clock (gy_input_time in tests), and jumps
+                                                 when Windows' "animation effects" setting is off or ms <= 0.
+                                                 The id follows gy_push_id like a label, and may equal a widget's */
 void gy_wake(void);                           /* from any thread: run a frame soon. It posts a message of
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
@@ -182,7 +191,8 @@ void gy_input_wheel_x(float notches);         /* a sideways wheel or touchpad sw
                                                  tables read it; Windows' WM_MOUSEHWHEEL calls it) */
 void gy_input_key(int key, int down);         /* GY_KEY_* or 'A'..'Z', '0'..'9' (Windows key codes) */
 void gy_input_char(uint32_t codepoint);       /* typed text */
-void gy_input_time(unsigned ms);              /* the clock, for tests; a window uses GetTickCount */
+void gy_input_time(unsigned ms);              /* the clock, for tests; a window uses GetTickCount's
+                                                 milliseconds, read finer (the performance counter) */
 int  gy_key_pressed(int key);                 /* the app's own keys: 1 if pressed this frame and GUICy
                                                  didn't use it (an edit box has focus, or a tile key); while a
                                                  modal is open, 0 unless asked inside the top modal's body */
@@ -1974,11 +1984,12 @@ typedef struct gy__os_t {
 #endif
 } gy__os_t;
 static UINT gy__dpi_of_monitor(HMONITOR m);
+static DWORD WINAPI gy__ticks_fine(void);
 #ifdef GUICY_GPU
 static int gy__remote_session(void) { return GetSystemMetrics(SM_REMOTESESSION) != 0; }
 static HRESULT gy__adapter_desc1(IDXGIAdapter1 *a, DXGI_ADAPTER_DESC1 *d) { return a->lpVtbl->GetDesc1(a, d); }
 #endif
-static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, GetTickCount, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
+static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, gy__ticks_fine, GetMonitorInfoW, SystemParametersInfoW, gy__dpi_of_monitor, GetFontData, 0, 0, 0, 0, 0, 0,
                           OpenClipboard, CloseClipboard, EmptyClipboard, GetClipboardData, SetClipboardData, GetSysColor,
                           EnumFontFamiliesExW, GetLocalTime,  /* W4 (W6 appends after these) */
                           GlobalLock, GlobalUnlock, GlobalSize
@@ -1986,6 +1997,43 @@ static gy__os_t gy__os = { GetGlyphOutlineW, GetTextMetricsW, GetTickCount, GetM
     , gy__remote_session, gy__adapter_desc1
 #endif
 };
+
+/* --- pacing: the fine clock and the frame wait's timer (a test may stand in for each) -------------
+   GetTickCount steps 15.6 ms at a time, and a wait's millisecond timeout ends on that step, so
+   gy_animate(16) used to land on a 15.6 / 31.2 ms grid. The clock is now the performance counter in
+   GetTickCount's own milliseconds, and gy_frame's wait ends on a high-resolution waitable timer
+   (kernel32, Windows 10 1803 and later; where it can't be made, the timeout as before). */
+typedef struct gy__pace_t {
+    uint64_t (*clock)(void);                   /* now in 100 ns units; / 10000 is GetTickCount's milliseconds */
+    HANDLE (WINAPI *create)(LPSECURITY_ATTRIBUTES, LPCWSTR, DWORD, DWORD);                 /* CreateWaitableTimerExW */
+    BOOL (WINAPI *set)(HANDLE, const LARGE_INTEGER *, LONG, PTIMERAPCROUTINE, LPVOID, BOOL);   /* SetWaitableTimer */
+    DWORD (WINAPI *wait)(DWORD, const HANDLE *, DWORD, DWORD, DWORD);                      /* MsgWaitForMultipleObjectsEx */
+    HANDLE timer;                              /* made by the first wait that has a deadline; NULL: none (tried says so) */
+    int tried;
+    int64_t freq;                              /* the performance counter's ticks per second */
+    uint64_t off, last;                        /* what brings the counter to GetTickCount's start; the last answer */
+} gy__pace_t;
+static uint64_t gy__clock_os(void);
+static gy__pace_t gy__pace = { gy__clock_os, CreateWaitableTimerExW, SetWaitableTimer, MsgWaitForMultipleObjectsEx, NULL, 0, 0, 0, 0 };
+/* the performance counter, kept inside GetTickCount's current step (so a time an app compares with
+   GetTickCount, like gy_stats.next_wake_ms, still means the same), and never going back */
+GY__SMALL static uint64_t gy__clock_os(void) {
+    gy__pace_t *p = &gy__pace;
+    LARGE_INTEGER q;
+    DWORD t = GetTickCount();
+    uint64_t v;
+    int d;
+    if (!p->freq) { QueryPerformanceFrequency(&q); p->freq = q.QuadPart > 0 ? q.QuadPart : 1; }
+    QueryPerformanceCounter(&q);
+    v = (uint64_t)(q.QuadPart / p->freq) * 10000000u + (uint64_t)(q.QuadPart % p->freq) * 10000000u / (uint64_t)p->freq;
+    d = (int)((DWORD)((v + p->off) / 10000u) - t);
+    if (d < 0 || d > 48) p->off = (uint64_t)t * 10000u - v;   /* behind the tick, or far past it (a sleep, drift): onto it */
+    v += p->off;
+    if (v < p->last && p->last - v < 10000000u) v = p->last;
+    p->last = v;
+    return v;
+}
+static DWORD WINAPI gy__ticks_fine(void) { return (DWORD)(gy__pace.clock() / 10000u); }
 
 /* the monitor's DPI through shcore's GetDpiForMonitor when Windows has it (8.1 and later) */
 static UINT gy__dpi_of_monitor(HMONITOR m) {
@@ -24337,6 +24385,29 @@ void gy_animate(int ms) {
     if (!gy__c.anim_on || (int)(at - gy__c.anim_at) < 0) { gy__c.anim_at = at; gy__c.anim_on = 1; }
 }
 
+/* a value that eases to its target. st: f0 from, f1 to, f2 now, i0 the start time, i1 known, i2 moving */
+GY__SMALL GY__NOFMA float gy_anim(const char *id, float target, int ms) {
+    uint32_t h = gy__id(id) ^ 0x616E696Du;     /* its own state, also beside a widget with the same label */
+    gy__st *st = gy__state(h ? h : 1);
+    unsigned el;
+    float t;
+    if (st->i1 && target != st->f1 && ms > 0) {
+        BOOL on = TRUE;                        /* Windows' "animation effects" (SPI_GETCLIENTAREAANIMATION); on when it can't say */
+        if (!gy__os.spi(0x1042, 0, &on, 0)) on = TRUE;
+        if (on) { st->f0 = st->f2; st->f1 = target; st->i0 = (int)gy__c.now; st->i2 = 1; }
+    }
+    el = gy__c.now - (unsigned)st->i0;
+    if (!st->i2 || target != st->f1 || ms <= 0 || el >= (unsigned)ms) {   /* at rest, or there: nothing asks for a frame */
+        st->i1 = 1; st->i2 = 0;
+        st->f0 = st->f1 = st->f2 = target;
+        return target;
+    }
+    t = 1.0f - (float)el / (float)ms;
+    st->f2 = st->f1 + (st->f0 - st->f1) * (t * t * t);   /* ease out, cubic */
+    gy_animate(16);
+    return st->f2;
+}
+
 void gy_wake(void) {
     HWND h = __atomic_load_n(&gy__wake_hwnd, __ATOMIC_ACQUIRE);
     UINT m;
@@ -24345,21 +24416,39 @@ void gy_wake(void) {
     if (m) PostMessageW(h, m, 0, 0);
 }
 
-int gy_frame(void) {
+/* sleep until there is something to do; 0: the window was closed. With nothing animating the wait has
+   no end and no timer, so a GUICy at rest runs no frame; with a deadline it ends on the timer, armed to
+   the deadline in 100 ns steps (the timeout is then only a net under it) */
+static int gy__frame_sleep(void) {
     MSG m;
-    if (!gy__c.hwnd) return 0;
-    if (gy__c.in_frame) gy_end();
-    for (;;) {                                 /* sleep until there is something to do */
+    for (;;) {
+        DWORD ms = INFINITE, n = 0;
+        HANDLE h = NULL;
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
             if (m.message == WM_QUIT) gy__c.closed = 1;
             TranslateMessage(&m); DispatchMessageW(&m);
         }
         if (gy__c.closed) return 0;
         if (gy__c.anim_on && (int)(gy__os.ticks() - gy__c.anim_at) >= 0) { gy__c.anim_on = 0; gy__ask(1); }
-        if (gy__c.passes > 0) break;
-        MsgWaitForMultipleObjectsEx(0, NULL, gy__c.anim_on ? (DWORD)gy__maxi(0, (int)(gy__c.anim_at - gy__os.ticks())) : INFINITE,
-                                    QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        if (gy__c.passes > 0) return 1;
+        if (gy__c.anim_on) {
+            uint64_t c = gy__os.ticks == gy__ticks_fine ? gy__pace.clock() : (uint64_t)gy__os.ticks() * 10000u;
+            LARGE_INTEGER due;
+            ms = (DWORD)gy__maxi(0, (int)(gy__c.anim_at - (DWORD)(c / 10000u)));
+            due.QuadPart = (int64_t)(c % 10000u) - (int64_t)ms * 10000;   /* below 0: that long from now */
+            if (due.QuadPart > 0) due.QuadPart = 0;
+            if (!gy__pace.tried) { gy__pace.tried = 1; gy__pace.timer = gy__pace.create(NULL, NULL, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_MODIFY_STATE | SYNCHRONIZE); }
+            h = gy__pace.timer;
+            if (h && gy__pace.set(h, &due, 0, NULL, NULL, FALSE)) { n = 1; ms += 100; }
+        }
+        gy__pace.wait(n, &h, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
+}
+
+int gy_frame(void) {
+    if (!gy__c.hwnd) return 0;
+    if (gy__c.in_frame) gy_end();
+    if (!gy__frame_sleep()) return 0;
     gy__c.passes--;                            /* an input event gets two passes: the second settles */
     gy_begin();
     return 1;
@@ -24403,6 +24492,8 @@ GY__SMALL int gy_shot(const char *path) {
 GY__SMALL void gy_shutdown(void) {
     int i;
     gy__wake_set(NULL);                        /* R1: before the window goes; a gy_wake from now on does nothing */
+    if (gy__pace.timer) CloseHandle(gy__pace.timer);   /* the frame wait's timer; the next wait with a deadline makes one again */
+    gy__pace.timer = NULL; gy__pace.tried = 0;
 #ifdef GUICY_GPU
     gy__g1_shutdown();
 #endif

@@ -471,6 +471,27 @@ off). Two things do change for apps:
 An app that feeds its own input through `gy_input_mouse` (not through `gy_event` or `gy_open`'s
 window) bypasses the move filter, as before: it decides itself when to run frames.
 
+### Even frames and `gy_anim`
+
+`gy_frame`'s wait now ends on a high-resolution timer (Windows 10 1803 and later), and GUICy's clock
+is GetTickCount's milliseconds read from the performance counter. So `gy_animate(16)` each frame runs
+62.5 frames a second, every frame 16 ms after the last; it used to land on Windows' 15.6 ms tick
+(frames 15.6 or 31.2 ms apart). The timer is armed only while something asked for a frame: at rest the wait has
+no end and GUICy runs 0 frames, as before. Where Windows can't make the timer, the old wait is used.
+An app with its own loop (`gy_attach`) waits itself; `gy_stats.next_wake_ms` is still in GetTickCount's
+milliseconds.
+
+`gy_anim(id, target, ms)` gives a value that follows `target`:
+
+```c
+float w = gy_anim("side", open ? 240.0f : 0.0f, 150);   /* eases over 150 ms when open flips */
+```
+
+The first call for an id gives the target. When the target changes, the value eases to it from where
+it is (fast first, then slower), and frames are asked for only while it moves. It reads GUICy's own
+clock, so a test that sets `gy_input_time` gets exact values. It jumps to the target when Windows'
+"Animation effects" setting is off, or when `ms` is 0. GUICy itself still animates nothing.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
