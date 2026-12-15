@@ -221,3 +221,4 @@ s1b_amber_tiles 04820fd59b72b856
 s1b_paper_widgets 980e13eea647a0b3
 s1b_paper_sheet 79668b215f7a7251
 s1b_paper_tiles 67ef9fb5768db543
+light_table 61ce80d6866a759a

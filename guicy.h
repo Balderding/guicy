@@ -1143,7 +1143,25 @@ int  gy_font_add(const char *face, int px, int bold);   /* returns its index; 0 
 void gy_font(int i);                                  /* text from here on uses font i */
 const gy_theme *gy_theme_get(void);
 void gy_theme_set(const gy_theme *t);
-void gy_theme_default(void);                  /* the theme back to the built-in one; style overrides are left alone */
+void gy_theme_default(void);                  /* the theme back to the built-in one (the light one in the light mode);
+                                                 style overrides are left alone */
+/* The built-in colours, dark or light. DARK is the default. LIGHT puts the light palette (the Light ready
+   style's colours: green accent, gold headings and warnings, violet for problems, every text at 4.5:1 or
+   better on what is under it). SYSTEM follows Windows' "app mode" (Settings > Personalisation > Colours),
+   and changes live when the user flips it (WM_SETTINGCHANGE "ImmersiveColorSet"; with gy_attach, pass that
+   message to gy_event). Only the 24 colours change: the sizes, the font and the style overrides stay.
+   A call changes the colours only when dark becomes light or light dark, so it may be made every frame;
+   colours set with gy_theme_set stay until then (gy_theme_default brings the mode's own back). While
+   Windows' high contrast is on, the system's colours win, and the mode's show when it goes off. A style
+   load (gy_style_load*, gy_style_ready) is a whole look of its own: it sets the mode back to DARK.
+   In the light mode a hidden tab's text is text_dim (text under the mouse), as in the Light style:
+   text_off would not be readable on the light card.
+   Where Windows has no app mode to read (before Windows 10 1809), SYSTEM is dark.
+   The title bar of gy_open's window is dark while theme.bg is a dark colour, whatever set it (Windows 11
+   and later; on Windows 10 the title bar stays as Windows draws it). A gy_attach window is left alone. */
+enum { GY_THEME_DARK, GY_THEME_LIGHT, GY_THEME_SYSTEM };
+int  gy_theme_mode(int mode);                 /* 1 when the light colours are in use now, 0 when the dark ones */
+int  gy_theme_light(void);                    /* the same answer, nothing changed */
 int  gy_font_face(const char *face);          /* font 0's face (UTF-8, 31 bytes at most; NULL or "": Segoe UI). 1 when
                                                  it is installed; else Segoe UI is used, gy_last_error says so, and 0.
                                                  A face with , or # is refused (0, nothing changed): a .gys could not
@@ -2252,6 +2270,8 @@ typedef struct gy__ctx {
     gy__sizes rs;                              /* the theme's sizes, resolved (GY__S) */
     gy_theme app_theme;                        /* the app's colours while high contrast is on */
     int high_contrast;
+    int th_mode, th_light;                     /* gy_theme_mode: the mode asked for; the light colours are in use */
+    int title_dark;                            /* the window's title bar was last set dark (DWM) */
 #ifndef GUICY_NO_STYLES
     gy__style sty;                             /* the style overrides (gy_style_set) */
     int sty_live;                              /* an override is set and high contrast is off: gy__sc looks */
@@ -2710,6 +2730,19 @@ static const gy_theme gy__theme_dark = {
     15,
 };
 
+/* the light colours (gy_theme_mode), in gy_theme's order: the Light ready style's, colour for colour (a test
+   holds the two together). No red, no teal; every text at 4.5:1 or better on its ground */
+static const gy_color gy__light_cols[GY_COL_COUNT] = {
+    /* bg       panel        card         border       text         text_dim     text_off     heading (dark gold) */
+    0xFFE6E8ECu, 0xFFF7F8FAu, 0xFFE2E6ECu, 0xFF737B89u, 0xFF161A22u, 0xFF4A5060u, 0xFF9A9EA8u, 0xFF7A5600u,
+    /* button   button_hot   button_down  accent       accent_hot   accent_text (white on green: 6.2 : 1) */
+    0xFFE4E8EEu, 0xFFD0D6E0u, 0xFFBCC4D0u, 0xFF1E6E32u, 0xFF24803Cu, 0xFFFFFFFFu,
+    /* field    field_hot    select       good         warn         bad (violet) */
+    0xFFFFFFFFu, 0xFFF9FAFCu, 0xFFC4D4F0u, 0xFF1A6E2Eu, 0xFF7A5600u, 0xFF5A3CAAu,
+    /* divider  divider_hot  tip          shadow (black, 20 % alpha, premultiplied) */
+    0xFFC8CDD6u, 0xFF1E6E32u, 0xFFFFFFFFu, 0x33000000u,
+};
+
 #ifdef GUICY_TESTS
 #define GY__FLAT_TEST || gy__test_flat_select
 #else
@@ -2718,6 +2751,7 @@ static const gy_theme gy__theme_dark = {
 #ifdef GUICY_TESTS
 static const gy_theme *gy__test_theme;          /* gytest --old-theme: each context starts with this theme */
 static int gy__test_flat_select;                /* and with choices drawn flat, as before 2026-11-23 */
+static int gy__test_light;                      /* light_tests.inc: each context starts in gy_theme_mode(GY_THEME_LIGHT) */
 static int gy__test_speed_off;                  /* gytest --speed-off: each context starts with gy_speed(0) */
 #ifdef GUICY_GPU
 static int gy__test_render = -1;                /* gytest_gpu: each context starts with this renderer (-1: the default) */
@@ -3067,6 +3101,7 @@ GY__SMALL static int gy__init(void) {
     gy__c.theme = gy__theme_dark;
 #ifdef GUICY_TESTS
     if (gy__test_theme) gy__c.theme = *gy__test_theme;
+    if (gy__test_light) { gy__c.th_mode = GY_THEME_LIGHT; gy__c.th_light = 1; gy__memcpy(&gy__c.theme, gy__light_cols, sizeof gy__light_cols); }
 #endif
     gy__c.glyphs = (gy__glyph *)gy__arena_push(&gy__c.perm, sizeof(gy__glyph) * GY__GLYPH_SLOTS);
     gy__c.scratch = (unsigned char *)gy__arena_push(&gy__c.perm, 1 << 20);
@@ -3458,6 +3493,51 @@ static float gy__scale_at(float fz) {
     float fr = gy__c.user_font > 0 ? (float)gy__c.user_font / (float)gy__c.theme.font_px : 1.0f;
     return (mon > 0 ? mon : 1.0f) * (gy__c.zoom > 0 ? gy__c.zoom : 1.0f) * fr * (fz > 0 ? fz : 1.0f);
 }
+/* gy_theme_mode's two OS questions, where a test may want a stand-in. advapi32 (the registry) and dwmapi are
+   loaded at run time on the first use: an app that stays dark on Windows 10 loads neither */
+GY__SMALL static int gy__sys_light_reg(void) {   /* Windows' app mode is light (AppsUseLightTheme); 0 when it can't be read */
+    typedef LONG (WINAPI *get_t)(HKEY, LPCWSTR, LPCWSTR, DWORD, LPDWORD, PVOID, LPDWORD);
+    static get_t get;
+    static int tried;
+    DWORD v = 0, cb = sizeof v;
+    if (!tried) {
+        HMODULE h = LoadLibraryExW(L"advapi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        get = h ? (get_t)(void *)GetProcAddress(h, "RegGetValueW") : NULL;
+        tried = 1;
+    }
+    return get && get(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
+                      0x10 /* RRF_RT_REG_DWORD */, NULL, &v, &cb) == 0 && v != 0;
+}
+/* the title bar dark or light: DWMWA_USE_IMMERSIVE_DARK_MODE (20), documented from Windows 11 build 22000.
+   Older builds are left alone (19 there is undocumented). 1 when DWM took it */
+GY__SMALL static int gy__title_dwm(HWND hw, int dark) {
+    typedef LONG (WINAPI *ver_t)(OSVERSIONINFOW *);
+    typedef HRESULT (WINAPI *set_t)(HWND, DWORD, const void *, DWORD);
+    static set_t set;
+    static int tried;
+    BOOL on = dark;
+    if (!tried) {
+        OSVERSIONINFOW v;
+        ver_t ver = (ver_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");   /* GetVersionExW needs a manifest */
+        tried = 1;
+        gy__memset(&v, 0, sizeof v); v.dwOSVersionInfoSize = sizeof v;
+        if (ver && ver(&v) == 0 && v.dwBuildNumber >= 22000) {
+            HMODULE h = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+            set = h ? (set_t)(void *)GetProcAddress(h, "DwmSetWindowAttribute") : NULL;
+        }
+    }
+    return set && SUCCEEDED(set(hw, 20, &on, sizeof on));
+}
+static struct { int (*sys_light)(void); int (*title)(HWND, int); } gy__os_th = { gy__sys_light_reg, gy__title_dwm };
+/* the title bar of gy_open's window follows the theme's ground: dark while black on theme.bg would read worse
+   than white. Asked of DWM only when that changes (a window starts light, as Windows makes it) */
+GY__SMALL static void gy__title_sync(void) {
+    int dark = gy__lum16(gy__c.theme.bg) < 11738u;   /* L < 0.179: white has the better contrast on it */
+    if (!gy__c.hwnd || gy__c.attached || dark == gy__c.title_dark) return;
+    gy__c.title_dark = dark;
+    gy__os_th.title(gy__c.hwnd, dark);
+}
+
 /* a new scale: the theme's sizes, every font and the glyph atlas are made again; the next frame is
    a full redraw. Pages of the atlas are kept and reused. */
 GY__SMALL __attribute__((noinline)) static void gy__scale_apply(void) {   /* out of line: its callers stay as they were */
@@ -3466,6 +3546,7 @@ GY__SMALL __attribute__((noinline)) static void gy__scale_apply(void) {   /* out
     if (ns == gy__c.scale && gy__c.scale > 0) return;
     gy__c.scale = ns;
     gy__resolve();
+    gy__title_sync();                          /* every theme change comes through here */
     gy__atlas_reset();                         /* W4: the atlas lines, moved into one function */
     for (i = 0; i < gy__c.nfonts; i++) gy__font_build(&gy__c.fonts[i]);
     if (gy__c.pk.pmade) gy__font_build(&gy__c.fonts[GY__PFONT]);   /* W4: the preview slot follows the scale too */
@@ -3533,6 +3614,7 @@ GY__SMALL static int gy__contrast_check(void) {   /* 1: high contrast went on or
     gy__sty_relive();                          /* S1: the overrides rest while high contrast is on */
 #endif
     gy__att_ring_set();                        /* T5: the colours changed with no resolve */
+    gy__title_sync();
     gy__c.want_full = 1;
     return 1;
 }
@@ -3558,6 +3640,29 @@ static const gy_theme *gy__theme_builtin(void) {
 #endif
     return &gy__theme_dark;
 }
+/* gy_theme_mode: the mode's 24 colours in, when dark became light or light dark. While high contrast is on
+   they wait in app_theme (the system's stay). 1: they changed */
+GY__SMALL static int gy__theme_mode_put(void) {
+    int light = gy__c.th_mode == GY_THEME_LIGHT || (gy__c.th_mode == GY_THEME_SYSTEM && gy__os_th.sys_light());
+    if (light == gy__c.th_light) return 0;
+    gy__c.th_light = light;
+    gy__memcpy(gy__c.high_contrast ? &gy__c.app_theme : &gy__c.theme, light ? gy__light_cols : &gy__theme_builtin()->bg,
+               sizeof(gy_color) * GY_COL_COUNT);   /* the colours come first in gy_theme */
+    gy__att_ring_set();                        /* T5: the colours changed with no resolve */
+    gy__title_sync();
+    gy__c.want_full = 1;
+    return 1;
+}
+GY__SMALL int gy_theme_mode(int mode) {
+    if (!gy__init()) return 0;
+    if (mode < GY_THEME_DARK || mode > GY_THEME_SYSTEM) gy__set_error("gy_theme_mode", "no such mode");
+    else if (mode != gy__c.th_mode) {
+        gy__c.th_mode = mode;
+        if (gy__theme_mode_put()) gy__ask(1);
+    }
+    return gy__c.th_light;
+}
+int gy_theme_light(void) { return gy__c.th_light; }
 /* a whole theme in: while high contrast is on, its colours wait in app_theme (the system's stay) */
 GY__SMALL static void gy__theme_put(const gy_theme *t) {
     if (gy__c.high_contrast) {
@@ -3569,7 +3674,13 @@ GY__SMALL static void gy__theme_put(const gy_theme *t) {
     gy__c.scale = -1;                          /* sizes and fonts are made again even at the same scale */
     gy__scale_apply();
 }
-void gy_theme_default(void) { if (gy__init()) gy__theme_put(gy__theme_builtin()); }
+void gy_theme_default(void) {
+    gy_theme t;
+    if (!gy__init()) return;
+    t = *gy__theme_builtin();
+    if (gy__c.th_light) gy__memcpy(&t, gy__light_cols, sizeof gy__light_cols);   /* the light mode's own colours */
+    gy__theme_put(&t);
+}
 
 /* font 0 with face (UTF-8; "" is Segoe UI): 1 when Windows has it, else Segoe UI and 0. The caller remakes
    the sizes and the atlas (gy__scale_apply after scale = -1) */
@@ -3899,6 +4010,7 @@ GY__SMALL int gy_style_load_mem(const char *text, int len) {
     else {
         if (!gy__streq(g->face, gy__c.face0)) face_ok = gy__font0_face(g->face);
         gy__c.sty = g->sty;
+        gy__c.th_mode = GY_THEME_DARK; gy__c.th_light = 0;   /* a style is a whole look: gy_theme_mode starts again */
         gy__theme_put(&g->theme);              /* the sizes and the fonts again (and gy__resolve the style's sizes) */
         gy__sty_changed();
         if (!face_ok) gy__set_error("gy_style_load: the font is not installed, Segoe UI is used", g->face);
@@ -4042,6 +4154,7 @@ GY__SMALL int gy_style_ready(int which) {
 int gy_style_save_mem(char *buf, int cap) { if (buf && cap > 0) buf[0] = 0; gy__set_error("gy_style_save", "styles are compiled out (GUICY_NO_STYLES)"); return -1; }
 int gy_style_ready(int which) {               /* Dark is the built-in theme: that much works without styles */
     if (which != GY_STYLE_DARK || !gy__init()) { gy__set_error("gy_style_ready", "styles are compiled out (GUICY_NO_STYLES)"); return 0; }
+    gy__c.th_mode = GY_THEME_DARK; gy__c.th_light = 0;   /* as a style load does */
     gy_theme_default();
     gy_font_face(NULL);
     return 1;
@@ -12372,7 +12485,8 @@ static int gy__strip(gy__strip_t *s) {
         uint32_t id = s->tid(s->u, i);
         if (gy__button_logic(id, tab, &th, &tdn)) ret = i;
         col = i == a ? GY__STX(GY_CTL_TABS, GY_STATE_DOWN, s->focused ? GY__T.text : GY__T.text_dim)   /* S1: the active tab is down */
-                     : GY__STX(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, GY__T.text_off);
+                     : GY__STX(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL,   /* light mode: as the Light style, 4.5:1 on card */
+                               !gy__c.th_light || gy__c.high_contrast ? GY__T.text_off : th ? GY__T.text : GY__T.text_dim);
         if (tdn && gy__c.pressed[0]) s->drag = i;
 #ifdef GUICY_TILING_FULL
         if (gy__c.released[1] && gy__mouse_in(tab)) { s->rtab = i; s->rtab_r = tab; }   /* the title menu opens on it */
@@ -24218,6 +24332,13 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
     }
     case WM_SETTINGCHANGE:                     /* sent to every window for any setting or environment change: a frame only for ours */
         if (gy__contrast_check()) gy__ask(1);
+        if (gy__c.th_mode == GY_THEME_SYSTEM && lp) {   /* Windows' app mode went dark or light: its area name says so */
+            static const WCHAR area[] = L"ImmersiveColorSet";
+            const WCHAR *a = (const WCHAR *)lp;
+            int i = 0;
+            while (area[i] && a[i] == area[i]) i++;
+            if (!area[i] && !a[i] && gy__theme_mode_put()) gy__ask(1);
+        }
         return 0;
     case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   /* a same-DPI monitor with another size: only when the move ends */
         float old = gy__c.scale;
@@ -24322,6 +24443,7 @@ GY__SMALL int gy_open(const gy_desc *d) {
                                  r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!gy__c.hwnd) { gy__set_error("GUICy could not make its window", "CreateWindowExW failed"); return 0; }
     gy__wake_set(gy__c.hwnd);
+    gy__title_sync();                          /* a dark title bar over a dark theme, before the window shows */
     gy__monitor_update();                      /* the monitor it really opened on */
     ShowWindow(gy__c.hwnd, SW_SHOWDEFAULT);
     gy__ask(2);
