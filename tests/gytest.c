@@ -237,6 +237,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "s1_tests.inc"
 #include "s1b_tests.inc"
 #include "s1c_tests.inc"
+#include "light_tests.inc"
 #include "a5_tests.inc"
 #include "q1_tests.inc"
 #include "pacing_tests.inc"
@@ -847,6 +848,15 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "s1c_raygui", t_s1c_raygui, 1 },
     { "s1c_gyi", t_s1c_gyi, 1 },
     { "s1c_w081", t_s1c_w081, 1 },
+    { "light_mode", t_light_mode, 1 },                  /* gy_theme_mode: light colours, Windows' app mode, the title bar */
+    { "light_system", t_light_system, 1 },
+    { "light_hc", t_light_hc, 1 },
+    { "light_title", t_light_title, 1 },
+    { "light_contrast", t_light_contrast, 1 },
+#ifndef GUICY_NO_STYLES
+    { "light_style", t_light_style, 1 },
+#endif
+    { "light_table", t_light_table, 0 },
     { "a5_scroll_100", t_a5_scroll_100, 1 },
     { "a5_scroll_150", t_a5_scroll_150, 1 },
     { "a5_item", t_a5_item, 1 },

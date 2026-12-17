@@ -223,3 +223,4 @@ s1b_paper_sheet 79668b215f7a7251
 s1b_paper_tiles 67ef9fb5768db543
 z1_sizes ede743fca459daa3
 z1_icon_glyph d12601c8d85c52ce
+light_table 61ce80d6866a759a

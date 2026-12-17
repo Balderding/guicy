@@ -407,6 +407,33 @@ pushed size is as sharp as the theme's at every scale. A new row height ends the
 it. Pushes nest 32 deep; a pop with nothing pushed does nothing, and a size still pushed at `gy_end` goes back
 to the theme's.
 
+## Light and dark
+
+GUICy is dark unless the app says otherwise. `gy_theme_mode(GY_THEME_LIGHT)` puts the built-in light
+colours, and `gy_theme_mode(GY_THEME_SYSTEM)` follows Windows' own setting (Settings > Personalisation >
+Colours > "Choose your default app mode") and changes live when the user flips it.
+
+```c
+gy_theme_mode(GY_THEME_SYSTEM);   /* once after gy_open, or every frame: it costs nothing when nothing changed */
+```
+
+- **Only the colours change.** The sizes, the font and the style overrides stay. The light colours are
+  the Light ready style's: a green accent, dark gold for headings and warnings, violet for problems, no
+  red and no teal. Every text is at 4.5:1 or better on what is under it; a test checks the palette's
+  pairs and the texts drawn in seven scenes.
+- **Your own colours** set with `gy_theme_set` stay until dark and light swap; `gy_theme_default()`
+  brings the mode's own colours back. `gy_theme_light()` says which is in use. Loading a style
+  (`gy_style_load`, `gy_style_ready`) is a whole look of its own and sets the mode back to dark.
+- **Windows' high contrast** wins over both; the mode's colours show when it goes off.
+- **The title bar** of `gy_open`'s window is dark while the theme's background is dark, whatever set
+  it (the mode, `gy_theme_set` or a style). This needs Windows 11; on Windows 10 the title bar stays as
+  Windows draws it. A window given to `gy_attach` is left alone.
+- **With `gy_attach`,** pass `WM_SETTINGCHANGE` to `gy_event` so that `GY_THEME_SYSTEM` can follow.
+- Before Windows 10 1809 there is no app mode to read, and `GY_THEME_SYSTEM` is dark.
+
+The registry and DWM calls come from advapi32 and dwmapi, loaded at run time on first use; the import
+table is still kernel32, user32 and gdi32.
+
 ## Icons (new in 0.8)
 
 Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
@@ -679,7 +706,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 455 tests off screen (577 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 462 tests off screen (584 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
