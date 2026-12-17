@@ -95,6 +95,16 @@ program runs. Your app's own locks are never broken.
 
   ![Docks and a toolbar folded into its » menu](docs/img/layout.png)
 
+- **Pictures from files, and the clipboard beyond text:** `gy_image_load(path)` and
+  `gy_image_load_mem(bytes, n)` read PNG, JPEG, BMP, GIF, ICO and TIFF through Windows Imaging Component
+  into an image id (frame 0, with its alpha); `gy_image_size` gives its pixels. ole32 and windowscodecs are
+  loaded on the first load only, so the import table stays kernel32, user32, gdi32, and COM is started
+  only when your thread has not done it (`gy_shutdown` gives it back). On failure they return 0 and
+  `gy_last_error` says why. `gy_clip_image_set(img)` copies an image to the clipboard with its alpha and
+  `gy_clip_image()` pastes the clipboard's picture as a new image (`CF_DIBV5`, so screen shots and pictures
+  from other programs work). Ctrl+C on a table or list copies the selected rows as tab-separated text, the
+  columns shown, ready for a spreadsheet.
+
 - **Menus (new in 0.7):** `gy_menubar_begin` / `gy_menubar_end` at the root, before any tile, is the
   window's top strip and the tiles start under it (anywhere else it is one row of the layout);
   `gy_menu_begin` / `gy_menu_end` are a top menu in the bar and a submenu row inside a menu (6 levels);
