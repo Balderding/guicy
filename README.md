@@ -387,6 +387,26 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
+## Sizes for a few widgets
+
+`gy_push_size` changes one of the theme's sizes for the widgets until `gy_pop_size`, the way `gy_push_col`
+changes a colour: the pad inside a panel, the gap between widgets, the row height, the corner radius.
+
+```c
+gy_push_size(GY_SIZE_RADIUS, 0.8f);            /* em of the theme font, like gy_theme's sizes */
+gy_button("Round");
+gy_pop_size();
+gy_push_size(GY_SIZE_ROW_H, 2.8f);             /* a tall row; push before the row starts */
+gy_button("Tall");
+gy_pop_size();
+```
+
+The em value becomes whole pixels at the push by the theme's own rule, floor(em x font_px x scale + 0.5), so a
+pushed size is as sharp as the theme's at every scale. A new row height ends the row already started, as
+`gy_row_h` does; a new gap is used by the next `gy_row`. A control whose style sets its own radius or pad keeps
+it. Pushes nest 32 deep; a pop with nothing pushed does nothing, and a size still pushed at `gy_end` goes back
+to the theme's.
+
 ## Icons (new in 0.8)
 
 Besides its nine line icons (`GY_ICON_*`), GUICy draws **pixel icons** (`GY_PIX_*`): one-bit 16 x 16
@@ -457,6 +477,23 @@ No UI Automation yet, but three things Windows' own edit controls do are in, on 
 (`GY_A11Y_ALL` is the default, `0` is none). At Windows' defaults (Text size 100 %, a 530 ms blink, a 1 pixel
 caret) every picture is what it was. The registry call comes from advapi32, loaded at run time; the import
 table stays kernel32, user32, gdi32.
+
+### Icon glyphs from Windows' icon fonts
+
+Windows 11 has Segoe Fluent Icons and Windows 10 has Segoe MDL2 Assets, with mostly the same code points
+(Microsoft's "Segoe Fluent Icons font" page lists them). A private-use character (U+E000 to U+F8FF) in any text
+comes from the first of the two that is installed, through the same reader that finds fallback fonts:
+
+```c
+gy_button("\xEE\x9C\xA1 Search");              /* U+E721 as UTF-8, then the word */
+if (!gy_icon_glyph(0xE713)) gy_icon(GY_PIX_GEAR);   /* the glyph alone; 0: no installed font has it */
+char g[5]; gy_icon_glyph_utf8(0xE74E, g);      /* a code point as UTF-8, to build a label */
+```
+
+The glyph is as tall as the font (`gy_font` picks a bigger one) and centred on its line. GUICy only uses the
+fonts Windows has: an app must not ship them. Where neither is installed `gy_icon_glyph` draws nothing, returns 0
+and keeps its box, and `gy_icon_glyph_has(cp)` says so before a label uses the character; a font of the app's
+own that has the character (`gy_font_add`) always wins.
 
 ## Speed and size
 

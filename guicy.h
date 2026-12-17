@@ -373,6 +373,21 @@ void gy_id_push(int i);                       /* labels repeat in loops: push th
 void gy_id_pop(void);
 void gy_push_col(int which, gy_color c);      /* change one theme colour (GY_COL_*) until gy_pop_col */
 void gy_pop_col(void);
+/* one theme size for the widgets until gy_pop_size, the size counterpart of gy_push_col. em is in em of the
+   theme font, as gy_theme's sizes are, and becomes whole pixels at the push by the same rule:
+   floor(em x font_px x scale + 0.5) (a row at least 1 px). A NaN or negative em is 0, more than 64 is 64. A
+   control whose style (gy_style_set) sets its own radius or pad keeps that. A new GY_SIZE_ROW_H ends the row
+   already started at its own height, as gy_row_h does (gy_row_h, in DIPs, wins in its area); a new GY_SIZE_GAP
+   is used by the next gy_row. Like the colours: 32 deep at most (a push past that or with a bad `which` does
+   nothing) and a pop with nothing pushed does nothing; what is still pushed at gy_end goes back to the theme's
+   size */
+enum { GY_SIZE_PAD,                            /* theme.pad: the space inside a frame or panel edge */
+       GY_SIZE_GAP,                            /* theme.gap: the space between widgets */
+       GY_SIZE_ROW_H,                          /* theme.row_h: the height of one row of widgets */
+       GY_SIZE_RADIUS,                         /* theme.radius: the corner radius of buttons and fields */
+       GY_SIZE_COUNT };
+void gy_push_size(int which, float em);
+void gy_pop_size(void);
 void gy_error(const char *text);              /* a banner at the bottom of the window ("" clears it) */
 
 /* --- containers ----------------------------------------------------------------------------------- */
@@ -1127,6 +1142,20 @@ enum { GY_PIX_SRC_NONE,                        /* no picture */
        GY_PIX_SRC_CHANGED,                     /* raygui's picture, changed ("raygui-changed" in a .gyi) */
        GY_PIX_SRC_OWN };                       /* drawn for this app or for GUICy */
 void gy_icon(int pix);                        /* a pixel icon (GY_PIX_*) in a 16-DIP box, in the text colour */
+/* Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+   current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+   other fallback fonts, in any text: gy_button("\xEE\x9C\xA1 Search") shows U+E721 and the word. Only the
+   installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code
+   points are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as
+   the font and centred on its line. A font of the app's own (gy_font_add, gy_font) that has the character
+   wins, as for every character */
+int  gy_icon_glyph(uint32_t cp);              /* the glyph alone, in a box as wide and tall as the current font, in
+                                                 the text colour; 1 when a font has it. 0: no installed font has it
+                                                 (an older Windows): nothing is drawn, the box keeps its size, no
+                                                 error is set, and the app can draw a GY_PIX_* icon instead */
+int  gy_icon_glyph_has(uint32_t cp);          /* 1 when gy_icon_glyph(cp) would draw (ask before a label uses it) */
+int  gy_icon_glyph_utf8(uint32_t cp, char *out);   /* cp as UTF-8 and a zero into out (5 bytes at least), for
+                                                 building a label; returns the bytes before the zero (NULL out: 0) */
 void gy_label_icon(int pix, const char *text);   /* a pixel icon, then the text (shown whole, not a label: no
                                                  "##" part) */
 int  gy_button_pix(const char *label, int pix);  /* a button with the icon, then the label's text before "##"
@@ -1546,11 +1575,12 @@ typedef struct gy__glyph {
    -1 = none (no table, or the face is not installed), 4 or 12 = the subtable at t, n bytes */
 typedef struct gy__cmap { const unsigned char *t; uint32_t n; int fmt; } gy__cmap;
 #define GY__FB_N 14                            /* Windows' own fonts asked for a missing character */
+#define GY__FB_ALL (GY__FB_N + 2)              /* and after them the two icon fonts, asked for private-use characters */
 
 typedef struct gy__font {
     HFONT hf;
     gy__cmap cmap;                             /* the font's own table: does it have a character */
-    HFONT fbh[GY__FB_N];                       /* the fallback fonts at this font's size, made when first asked */
+    HFONT fbh[GY__FB_ALL];                     /* the fallback fonts at this font's size, made when first asked */
     WCHAR face[64];
     int dip, bold;                             /* as asked for: the size in DIPs (0: the theme font, which follows the font size) */
     int px, ascent, descent, height;
@@ -2409,6 +2439,8 @@ typedef struct gy__ctx {
     gy__st states[GY__STATES];
     struct { int which; gy_color old; } colstack[32];
     int ncolstack;
+    struct { int which; float em; } szstack[32];   /* gy_push_size: the pushed sizes, in em (px again at a resolve) */
+    int nszstack;
 
     /* layers: open popups and the rects that block the window under them */
     uint32_t popup_id, popup_owner;
@@ -2492,8 +2524,9 @@ typedef struct gy__ctx {
     /* text */
     HDC dc;
     HFONT dc_font;                             /* the font selected into dc now */
-    gy__cmap fbc[2][GY__FB_N];                 /* the fallback faces' tables, regular and bold */
+    gy__cmap fbc[2][GY__FB_ALL];               /* the fallback faces' tables, regular and bold (the icon faces: [0]) */
     unsigned char fb_order[GY__FB_N], fb_ready;
+    unsigned char fb_miss, fb_quiet;           /* gy__fallback: no font had the character; and it says so with no error (gy_icon_glyph) */
     gy__font fonts[GY__MAX_FONTS + 1];         /* W4: + the font picker's preview slot (GY__PFONT), outside nfonts */
     int nfonts, font;
     gy__glyph *glyphs;
@@ -2894,6 +2927,24 @@ GY__SMALL static void gy__att_ring_set(void) {
     for (i = 0; i < 6; i++) if (!gy__contrast_ge3(t->warn, bgs[i])) need = 1;
     gy__c.rs.att_ring = !need ? 0 : gy__contrast_ge3(t->text, t->warn) ? t->text : gy__contrast_ge3(t->bg, t->warn) ? t->bg : t->text;
 }
+/* gy_push_size: the size `which` (GY_SIZE_*) as it stands now: the last pushed em for it, else the theme's, in
+   whole px by gy__px's rule and gy__resolve's floors */
+GY__SMALL static void gy__size_apply(int which) {
+    const gy_theme *t = &gy__c.theme;
+    gy__sizes *z = &gy__c.rs;
+    float em = which == GY_SIZE_PAD ? t->pad : which == GY_SIZE_GAP ? t->gap : which == GY_SIZE_ROW_H ? t->row_h : t->radius;
+    int i, v;
+    for (i = gy__c.nszstack; i-- > 0;) if (gy__c.szstack[i].which == which) { em = gy__c.szstack[i].em; break; }
+    v = gy__px(em);
+    if (which == GY_SIZE_ROW_H && v < 1) v = 1;
+    if (which == GY_SIZE_GAP && v < 0) v = 0;
+    *(which == GY_SIZE_PAD ? &z->pad : which == GY_SIZE_GAP ? &z->gap : which == GY_SIZE_ROW_H ? &z->row_h : &z->radius) = v;
+}
+GY__SMALL static void gy__size_unwind(void) {  /* what is still pushed goes: the theme's four sizes again */
+    int i;
+    gy__c.nszstack = 0;
+    for (i = 0; i < GY_SIZE_COUNT; i++) gy__size_apply(i);
+}
 GY__SMALL static void gy__resolve(void) {
     const gy_theme *t = &gy__c.theme;
     gy__sizes *z = &gy__c.rs;
@@ -2921,6 +2972,9 @@ GY__SMALL static void gy__resolve(void) {
         }
     }
 #endif
+    {   int i;                                 /* sizes pushed now (gy_push_size) stay pushed, at the new scale */
+        for (i = 0; i < gy__c.nszstack; i++) gy__size_apply(gy__c.szstack[i].which);
+    }
     gy__att_ring_set();
     gy__c.tgen++;                              /* T5 (2.6): every px size, the split, the tile minimums: room may change */
     GY__TEST_INC(gy__test_resolves);
@@ -3492,7 +3546,7 @@ GY__SMALL static int gy__font_build(gy__font *f) {
         SelectObject(gy__c.dc, f->hf);
         gy__c.dc_font = f->hf;
         if (old) DeleteObject(old);
-        for (k = 0; k < GY__FB_N; k++) if (f->fbh[k]) { DeleteObject(f->fbh[k]); f->fbh[k] = NULL; }   /* the fallback
+        for (k = 0; k < GY__FB_ALL; k++) if (f->fbh[k]) { DeleteObject(f->fbh[k]); f->fbh[k] = NULL; }   /* the fallback
                                                   fonts are made again at the new size when asked */
     }
     gy__os.text_metrics(gy__c.dc, &tm);
@@ -3512,7 +3566,7 @@ GY__SMALL static int gy__font_fill(gy__font *f, const char *face, const WCHAR *w
     f->dip = dip; f->bold = bold;
     if (!gy__font_build(f)) { *f = keep; return 0; }
     if (keep.hf) DeleteObject(keep.hf);        /* after the build: the new hf is the dc's now */
-    for (k = 0; k < GY__FB_N; k++) if (keep.fbh[k]) DeleteObject(keep.fbh[k]);
+    for (k = 0; k < GY__FB_ALL; k++) if (keep.fbh[k]) DeleteObject(keep.fbh[k]);
     return 1;
 }
 GY__SMALL static int gy__font_make(const char *face, int dip, int bold) {
@@ -4295,6 +4349,9 @@ static void gy__select(HFONT hf) { if (gy__c.dc_font != hf) { SelectObject(gy__c
 static const WCHAR *const gy__fb_faces[GY__FB_N] = { L"Segoe UI Symbol", L"Segoe UI Emoji", L"Yu Gothic UI",
     L"Microsoft YaHei UI", L"Microsoft JhengHei UI", L"Malgun Gothic", L"Nirmala UI", L"Leelawadee UI",
     L"Segoe UI Historic", L"Ebrima", L"Gadugi", L"Myanmar Text", L"Sylfaen", L"Cambria Math" };
+/* the icon fonts, the newer first: asked first, and only, for a private-use character (U+E000..U+F8FF). They
+   are fallback faces GY__FB_N and GY__FB_N + 1, always at the regular weight. (Not const: the tests name others) */
+static const WCHAR *gy__icon_faces[GY__FB_ALL - GY__FB_N] = { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" };
 
 static uint32_t gy__be16(const unsigned char *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static uint32_t gy__be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -4376,24 +4433,29 @@ GY__SMALL static void gy__fallback(gy__font *f, uint32_t cp, UINT *code, UINT *h
         if (cp > 0xFFFF && f->cmap.fmt > 0) { *code = gid; *how |= GGO_GLYPH_INDEX; }
         return;
     }
-    for (i = 0; i < GY__FB_N; i++) {
-        gy__cmap *m = &gy__c.fbc[f->bold != 0][k = gy__c.fb_order[i]];
+    for (i = cp - 0xE000u < 0x1900u ? -(GY__FB_ALL - GY__FB_N) : 0; i < GY__FB_N; i++) {   /* a private-use character: the icon fonts first */
+        const WCHAR *face = i < 0 ? gy__icon_faces[i + GY__FB_ALL - GY__FB_N] : gy__fb_faces[gy__c.fb_order[i]];
+        gy__cmap *m;
+        k = i < 0 ? i + GY__FB_ALL : gy__c.fb_order[i];
+        m = &gy__c.fbc[i >= 0 && f->bold][k];
         if (m->fmt < 0) continue;
         if (!f->fbh[k]) {
-            f->fbh[k] = CreateFontW(-f->px, 0, 0, 0, f->bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                                    CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, gy__fb_faces[k]);
+            f->fbh[k] = CreateFontW(-f->px, 0, 0, 0, i >= 0 && f->bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                                    CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
             if (!f->fbh[k]) continue;
         }
         if (!m->fmt) {                         /* first ask: is the face really there (Windows substitutes) */
             WCHAR got[64];
             gy__select(f->fbh[k]);
-            if (!GetTextFaceW(gy__c.dc, 64, got) || lstrcmpiW(got, gy__fb_faces[k])) { m->fmt = -1; continue; }
+            if (!GetTextFaceW(gy__c.dc, 64, got) || lstrcmpiW(got, face)) { m->fmt = -1; continue; }
             gy__cmap_load(m, f->fbh[k]);
         }
         if (m->fmt > 0 && (gid = gy__cmap_gid(m, cp)) != 0) { gy__select(f->fbh[k]); *code = gid; *how |= GGO_GLYPH_INDEX; return; }
     }
     gy__select(f->hf);                         /* no font has it: the font's own missing-glyph box, */
-    {   char m[32];                            /* said once per character (the glyph cache keeps the box) */
+    gy__c.fb_miss = 1;
+    if (!gy__c.fb_quiet) {                     /* said once per character (the glyph cache keeps the box) */
+        char m[32];
         gy__fmt(m, sizeof m, "U+%x", (unsigned)cp);
         gy__set_error("GUICy: no installed font has this character", m);
         gy__c.no_font++;
@@ -4408,7 +4470,7 @@ static gy__glyph *gy__glyph_get(int font, uint32_t cp) {
     GLYPHMETRICS gm;
     DWORD need;
     UINT code, how = GGO_GRAY8_BITMAP;
-    int page = 0, u = 0, v = 0, x, y, pitch;
+    int page = 0, u = 0, v = 0, x, y, pitch, drop = 0;
     if (cp < 128 && gy__c.fonts[font].ascii[cp]) return &gy__c.glyphs[gy__c.fonts[font].ascii[cp] - 1];
     g = gy__slot(key);
     if (g->key == key) return g;
@@ -4416,7 +4478,14 @@ static gy__glyph *gy__glyph_get(int font, uint32_t cp) {
     g->key = key;
     code = cp > 0xFFFF ? 0xFFFD : cp;
 #ifndef GUICY_NO_FALLBACK
-    if (cp >= 128) gy__fallback(&gy__c.fonts[font], cp, &code, &how); else
+    if (cp >= 128) {
+        const gy__font *f = &gy__c.fonts[font];
+        gy__c.fb_miss = 0;
+        gy__fallback(&gy__c.fonts[font], cp, &code, &how);
+        /* an icon font's glyph fills its em square, which stands on the baseline: moved down to the middle of
+           this font's line (Segoe UI at 15 px: 1 px) */
+        if (gy__c.dc_font != f->hf && (gy__c.dc_font == f->fbh[GY__FB_N] || gy__c.dc_font == f->fbh[GY__FB_N + 1])) drop = (f->height + f->px) / 2 - f->ascent;
+    } else
 #endif
     gy__select(gy__c.fonts[font].hf);
     /* two calls: the size, then the bitmap. (One call with a 1 MB buffer was tried in F1: GDI then
@@ -4433,9 +4502,12 @@ static gy__glyph *gy__glyph_get(int font, uint32_t cp) {
                 gy__c.pages[page][(v + y) * GY__ATLAS + u + x] = (unsigned char)((k * 255 + 32) / 64);
             }
         g->u = (uint16_t)u; g->v = (uint16_t)v; g->w = (uint16_t)gm.gmBlackBoxX; g->h = (uint16_t)gm.gmBlackBoxY;
-        g->ox = (int16_t)gm.gmptGlyphOrigin.x; g->oy = (int16_t)gm.gmptGlyphOrigin.y;
+        g->ox = (int16_t)gm.gmptGlyphOrigin.x; g->oy = (int16_t)(gm.gmptGlyphOrigin.y - drop);
         g->page = (uint8_t)page; g->ok = 1;
     }
+#ifndef GUICY_NO_FALLBACK
+    if (cp >= 128 && gy__c.fb_miss) g->ok |= 2;   /* no font has it (this is the font's own mark): gy_icon_glyph asks */
+#endif
     if (cp < 128 && g != &gy__glyph_spare) gy__c.fonts[font].ascii[cp] = (int)(g - gy__c.glyphs) + 1;   /* the spare is no table slot */
     return g;
 }
@@ -4899,6 +4971,23 @@ void gy_row_h(int h) {                         /* the rows from here on; a row a
     l = &GY__L;
     if (l->col) gy__newline(l);
     l->row_h = h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : 0;
+}
+
+/* gy_push_size / gy_pop_size: `which` is worked out again. A row height: the row already started ends at its
+   own height first, as in gy_row_h (else the next row would start inside a taller one) */
+GY__SMALL static void gy__size_set(int which) {
+    if (which == GY_SIZE_ROW_H && gy__c.in_frame && gy__c.nlay && !gy__c.ir_open && GY__L.col) gy__newline(&GY__L);
+    gy__size_apply(which);
+}
+GY__SMALL void gy_push_size(int which, float em) {
+    if (which < 0 || which >= GY_SIZE_COUNT || gy__c.nszstack >= 32 || !gy__init()) return;
+    gy__c.szstack[gy__c.nszstack].which = which; gy__c.szstack[gy__c.nszstack].em = em == em ? gy__clampf(em, 0, 64.0f) : 0;
+    gy__c.nszstack++;
+    gy__size_set(which);
+}
+GY__SMALL void gy_pop_size(void) {
+    if (!gy__c.nszstack) return;
+    gy__size_set(gy__c.szstack[--gy__c.nszstack].which);
 }
 
 void gy_grid(int cell_w) {
@@ -8989,6 +9078,31 @@ void gy_icon(int pix) {
     GY__NAT(b, b);
     gy__pix_box(pix, r.x, r.y + (r.h - b) / 2, b, gy__c.disabled ? GY__T.text_off : GY__T.text);
     gy__c.last.x = r.x; gy__c.last.y = r.y + (r.h - b) / 2; gy__c.last.w = b; gy__c.last.h = b;   /* the box, data or not */
+}
+
+/* the glyph of cp for the current font with no error said when no font has it (gy__glyph's ok is 1: a font's
+   own picture; with bit 2: the missing mark). A label that draws the same character later says nothing either */
+GY__SMALL static int gy__icon_glyph_ok(uint32_t cp) {
+    int ok;
+    if (!gy__init()) return 0;
+    gy__c.fb_quiet = 1;
+    ok = gy__glyph_get(gy__c.font, cp > 0x10FFFF ? 0xFFFD : cp)->ok == 1;
+    gy__c.fb_quiet = 0;
+    return ok;
+}
+int gy_icon_glyph_has(uint32_t cp) { return gy__icon_glyph_ok(cp); }
+int gy_icon_glyph_utf8(uint32_t cp, char *out) { int n; if (!out) return 0; n = gy__utf8_put(out, cp); out[n] = 0; return n; }
+GY__SMALL int gy_icon_glyph(uint32_t cp) {
+    gy__ir r = gy__next();
+    int b = gy__c.fonts[gy__c.font].px, ok = gy__icon_glyph_ok(cp);
+    char s[5];
+    GY__NAT(b, b);
+    if (ok) {
+        gy_icon_glyph_utf8(cp, s);
+        gy__draw_text_n(r.x + (b - gy__text_w(s, NULL)) / 2, gy__text_y(r), s, NULL, gy__c.disabled ? GY__T.text_off : GY__T.text);
+    }
+    gy__c.last.x = r.x; gy__c.last.y = r.y + (r.h - b) / 2; gy__c.last.w = b; gy__c.last.h = b;   /* the box, drawn or not */
+    return ok;
 }
 
 void gy_label_icon(int pix, const char *text) {
@@ -20136,6 +20250,7 @@ void gy_begin(void) {
     gy__ctx *const gy__x = &gy__c;          /* W6: the context once per call */
     gy__lay *l;
     if (!gy__init()) return;
+    if (gy__x->nszstack) gy__size_unwind();    /* gy_push_size outside a frame, or a frame that never ended */
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
 #ifdef GY__XRAY
     if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
@@ -20775,6 +20890,7 @@ void gy_end(void) {
 #if defined(GUICY_GPU) && defined(GUICY_TESTS)
     gy__g1_ev('E');
 #endif
+    if (gy__x->nszstack) gy__size_unwind();    /* a gy_push_size left open: GUICy's own parts are drawn at the theme's sizes */
     if (gy__x->tb.t) {                          /* W1: a table left open: its lays and ids go */
         gy__set_error("gy_table", "gy_table_end missing");
         gy__x->nlay = gy__x->tb.nlay0; gy__x->id_depth = gy__x->tb.id0; gy__x->tb.t = NULL;
@@ -24848,7 +24964,7 @@ GY__SMALL void gy_shutdown(void) {
         int k;
         if (i >= gy__c.nfonts && !(i == GY__PFONT && gy__c.pk.pmade)) continue;
         if (gy__c.fonts[i].hf) DeleteObject(gy__c.fonts[i].hf);
-        for (k = 0; k < GY__FB_N; k++) if (gy__c.fonts[i].fbh[k]) DeleteObject(gy__c.fonts[i].fbh[k]);
+        for (k = 0; k < GY__FB_ALL; k++) if (gy__c.fonts[i].fbh[k]) DeleteObject(gy__c.fonts[i].fbh[k]);
     }
     if (gy__c.pk.match) HeapFree(GetProcessHeap(), 0, gy__c.pk.match);   /* W4: the find list's matches */
     for (i = 1; i < GY__IMAGES; i++) if (gy__c.img[i].px) HeapFree(GetProcessHeap(), 0, gy__c.img[i].px);

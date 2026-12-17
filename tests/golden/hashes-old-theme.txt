@@ -204,3 +204,5 @@ s1c_pix_100 64d6a9a7a7457025
 s1c_pix_125 712b8d52a57ba380
 s1c_pix_150 731b7282198eb434
 s1c_pix_200 f91d41e64d0d0cea
+z1_sizes 3b310f55ecc104c5
+z1_icon_glyph 3157bb3f73a3fcf4
