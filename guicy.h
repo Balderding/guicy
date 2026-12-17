@@ -174,6 +174,32 @@ const uint32_t *gy_pixels(void);              /* the frame, w*h, rows top to bot
 int  gy_shot(const char *path);               /* write the frame as a 32-bit BMP; 1 on success */
 void gy_shutdown(void);
 
+/* --- file dialogs and dropped files (F1) --------------------------------------------------------
+   Windows' own Open, Save and folder dialogs. Each call blocks until the dialog closes and returns
+   1 with the picked path in buf (UTF-8, at most cap bytes with the 0), 0 when the user cancelled, -1 on
+   an error (gy_last_error says which; a path that does not fit in cap is one: it is never cut short).
+   buf is "" unless 1 came back. The dialog belongs to GUICy's window, which takes no input while it is
+   open. Call them anywhere, also in the middle of a frame (if (gy_button("Open...")) gy_file_open(...)):
+   the frame goes on afterwards with no key or mouse button held. While a dialog is open GUICy runs no
+   frame: gy_begin and gy_end do nothing and gy_frame returns 0 (a timer callback of the app's must
+   not draw then), and a second dialog is refused.
+   filter: "Name|pattern|Name|pattern", as in "Pictures|*.png;*.jpg|All files|*.*"; a pattern alone
+   ("*.png;*.jpg") is its own name; NULL or "" shows every file; at most 16 pairs. gy_file_save adds the
+   first pattern's extension to a name typed without one, and asks before it replaces a file.
+   ole32.dll is loaded when the first dialog opens, never before. COM is started on the calling thread
+   for the call (and left as it was); a thread the app made multithreaded (COINIT_MULTITHREADED) gets -1. */
+int  gy_file_open(const char *filter, char *buf, int cap);
+int  gy_file_save(const char *filter, char *buf, int cap);
+int  gy_file_folder(char *buf, int cap);
+/* The files dropped on the window from Explorer. gy_dropped_files returns how many arrived for this
+   frame (0 in every other frame); gy_dropped_file(i) is the i-th path (UTF-8, "" outside the list),
+   good until the next gy_begin. The mouse position is the drop point in that frame. The first call
+   turns dropping on for the window (shell32.dll is loaded then, never before); an app that never calls
+   it takes no drops, and a WM_DROPFILES of an attached window stays the app's. Windows brings no drop
+   from Explorer to a program that runs as administrator. */
+int  gy_dropped_files(void);
+const char *gy_dropped_file(int i);
+
 /* --- input (a window feeds these itself; tests and scripts call them) ------------------------- */
 void gy_input_mouse(int x, int y);
 void gy_input_button(int button, int down);   /* 0 left, 1 right, 2 middle */
@@ -1997,6 +2023,22 @@ static UINT gy__dpi_of_monitor(HMONITOR m) {
     if (fn && m && SUCCEEDED(fn(m, 0, &x, &y))) return x;   /* MDT_EFFECTIVE_DPI */
     return 96;
 }
+
+/* --- F1: file dialogs and dropped files: the state (the code is above gy__handle) -------------- */
+typedef struct gy__files_t {
+    int hot;                                   /* gy_begin has something to do here (a dialog open, a settle, a drop list) */
+    int busy;                                  /* a dialog is open: its message loop runs inside this call */
+    int left;                                  /* the mouse left the window while it was open */
+    int replay, replayed;                      /* messages put off until it closed: 1 the display, 2 a setting, 4 the GPU's; the last set */
+    int settle;                                /* the next gy_begin ends what the dialog interrupted (a drag, a menu) */
+    int want;                                  /* the app asked for dropped files */
+    HWND accept;                               /* the window DragAcceptFiles was called for */
+    char *cur, *next;                          /* this frame's dropped paths and the next one's: 0-ended UTF-8, one after another (HeapAlloc) */
+    int *cur_at, *next_at;                     /* where each path starts in cur/next (HeapAlloc) */
+    int ncur, nnext;
+} gy__files_t;
+static gy__files_t gy__fl;
+static int gy__files_begin(void);
 
 #ifndef GUICY_NO_STYLES
 /* the style overrides: raw is what the app set (straight colours, sizes as given), val what the drawing
@@ -19747,6 +19789,7 @@ void gy_begin(void) {
     gy__ctx *const gy__x = &gy__c;          /* W6: the context once per call */
     gy__lay *l;
     if (!gy__init()) return;
+    if (gy__fl.hot && gy__files_begin()) return;   /* F1: no frame inside a file dialog; the dropped files turn over */
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
 #ifdef GY__XRAY
     if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
@@ -20381,7 +20424,7 @@ void gy_again(void) { gy__c.again = 1; }
 void gy_end(void) {
     gy__ctx *const gy__x = &gy__c;          /* W6: the context once per call */
     int i;
-    if (!gy__x->ready || !gy__x->px) return;
+    if (!gy__x->ready || !gy__x->px || gy__fl.busy) return;   /* F1: not inside a file dialog */
 #if defined(GUICY_GPU) && defined(GUICY_TESTS)
     gy__g1_ev('E');
 #endif
@@ -24042,6 +24085,343 @@ GY__SMALL static int gy__ime(HWND hw, UINT msg, LPARAM lp) {
 }
 #endif
 
+/* ================================================================================================
+   F1: file dialogs and dropped files
+   The dialog is Windows' common item dialog (IFileDialog), called from C through its vtable, with the
+   class and interface ids as GUICy's own data (no uuid.lib). ole32 (the dialog) and shell32 (the drops)
+   are loaded at run time on the first use, so the import table stays kernel32, user32, gdi32.
+   The dialog runs its own message loop inside the call, often in the middle of a frame, and Windows
+   calls GUICy's window procedure from it. While it is open (gy__fl.busy) the frame code must not run:
+   gy__files_msg puts every message off that would change what a frame reads (input, the focus, a drag's
+   end, the display, a setting), and gy_begin, gy_end and gy_frame do nothing. When it closes,
+   gy__file_settle lets every key and button go (their ups went to the dialog) and the next gy_begin ends
+   what was interrupted.
+   A test never shows a dialog: gy__fos.show is the one place that does, and a test puts its own there
+   (and its own shell32 calls, so a drop comes from its list).
+   ================================================================================================ */
+#define GY__FILE_SPECS 16                      /* filter pairs */
+#define GY__FILE_TEXT 1024                     /* the filter's WCHARs with the 0 */
+typedef struct gy__fspec { const WCHAR *name, *spec; } gy__fspec;   /* COMDLG_FILTERSPEC */
+typedef struct gy__fdlg {                      /* one dialog: what is asked, what came back */
+    int kind;                                  /* 0 open, 1 save, 2 folder */
+    HWND owner;
+    int nspec;
+    gy__fspec spec[GY__FILE_SPECS];            /* (they point into text) */
+    WCHAR ext[32];                             /* save: the extension a bare name gets ("": none) */
+    const WCHAR *path;                         /* out: the picked path; whoever showed the dialog keeps it alive */
+    WCHAR *com_path;                           /* that path when COM allocated it (CoTaskMemFree) */
+    int com;                                   /* CoInitializeEx was called: CoUninitialize balances it */
+    WCHAR text[GY__FILE_TEXT];
+} gy__fdlg;
+
+typedef struct gy__ifd gy__ifd;                /* IFileDialog (IFileOpenDialog and IFileSaveDialog begin with it) */
+typedef struct gy__ish gy__ish;                /* IShellItem */
+typedef struct gy__ifd_vt {
+    HRESULT (WINAPI *QueryInterface)(gy__ifd *, const GUID *, void **);
+    ULONG (WINAPI *AddRef)(gy__ifd *);
+    ULONG (WINAPI *Release)(gy__ifd *);
+    HRESULT (WINAPI *Show)(gy__ifd *, HWND);
+    HRESULT (WINAPI *SetFileTypes)(gy__ifd *, UINT, const gy__fspec *);
+    void *s5[4];                               /* SetFileTypeIndex, GetFileTypeIndex, Advise, Unadvise */
+    HRESULT (WINAPI *SetOptions)(gy__ifd *, DWORD);
+    HRESULT (WINAPI *GetOptions)(gy__ifd *, DWORD *);
+    void *s11[9];                              /* SetDefaultFolder, SetFolder, GetFolder, GetCurrentSelection, SetFileName,
+                                                  GetFileName, SetTitle, SetOkButtonLabel, SetFileNameLabel */
+    HRESULT (WINAPI *GetResult)(gy__ifd *, gy__ish **);
+    void *s21;                                 /* AddPlace */
+    HRESULT (WINAPI *SetDefaultExtension)(gy__ifd *, const WCHAR *);
+} gy__ifd_vt;
+struct gy__ifd { const gy__ifd_vt *lpVtbl; };
+typedef struct gy__ish_vt {
+    void *s0[2];                               /* QueryInterface, AddRef */
+    ULONG (WINAPI *Release)(gy__ish *);
+    void *s3[2];                               /* BindToHandler, GetParent */
+    HRESULT (WINAPI *GetDisplayName)(gy__ish *, int, WCHAR **);
+} gy__ish_vt;
+struct gy__ish { const gy__ish_vt *lpVtbl; };
+static const GUID gy__clsid_fopen = { 0xdc1c5a9c, 0xe88a, 0x4dde, { 0xa5, 0xa1, 0x60, 0xf8, 0x2a, 0x20, 0xae, 0xf7 } };   /* CLSID_FileOpenDialog */
+static const GUID gy__clsid_fsave = { 0xc0b4e2f3, 0xba21, 0x4773, { 0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b } };   /* CLSID_FileSaveDialog */
+static const GUID gy__iid_fdlg = { 0x42f85136, 0xdb7e, 0x439c, { 0x85, 0xf1, 0xe4, 0x07, 0x5d, 0x13, 0x5f, 0xc8 } };      /* IID_IFileDialog */
+
+static int gy__file_show(gy__fdlg *d);
+/* what a test stands in for: the dialog itself, and shell32's drop calls (loaded on the first use) */
+typedef struct gy__fos_t {
+    int (*show)(gy__fdlg *);                   /* 1 picked (d->path), 0 cancelled, -1 failed (the error is set) */
+    void (WINAPI *drag_accept)(HWND, BOOL);
+    UINT (WINAPI *drag_query)(HANDLE, UINT, LPWSTR, UINT);
+    BOOL (WINAPI *drag_point)(HANDLE, POINT *);
+    void (WINAPI *drag_finish)(HANDLE);
+} gy__fos_t;
+static gy__fos_t gy__fos = { gy__file_show, 0, 0, 0, 0 };
+static struct {                                /* ole32, loaded when the first dialog opens */
+    HRESULT (WINAPI *init)(void *, DWORD);
+    void (WINAPI *uninit)(void);
+    HRESULT (WINAPI *create)(const GUID *, void *, DWORD, const GUID *, void **);
+    void (WINAPI *task_free)(void *);
+} gy__ole;
+
+GY__SMALL static int gy__ole_load(void) {
+    static int tried;
+    if (!tried) {
+        HMODULE h = LoadLibraryW(L"ole32.dll");
+        tried = 1;
+        if (h) {
+            gy__ole.init = (HRESULT (WINAPI *)(void *, DWORD))(void *)GetProcAddress(h, "CoInitializeEx");
+            gy__ole.uninit = (void (WINAPI *)(void))(void *)GetProcAddress(h, "CoUninitialize");
+            gy__ole.create = (HRESULT (WINAPI *)(const GUID *, void *, DWORD, const GUID *, void **))(void *)GetProcAddress(h, "CoCreateInstance");
+            gy__ole.task_free = (void (WINAPI *)(void *))(void *)GetProcAddress(h, "CoTaskMemFree");
+        }
+    }
+    return gy__ole.init && gy__ole.uninit && gy__ole.create && gy__ole.task_free;
+}
+GY__SMALL static int gy__shell_load(void) {
+    static int tried;
+    if (!gy__fos.drag_query && !tried) {
+        HMODULE h = LoadLibraryW(L"shell32.dll");
+        tried = 1;
+        if (h) {
+            gy__fos.drag_accept = (void (WINAPI *)(HWND, BOOL))(void *)GetProcAddress(h, "DragAcceptFiles");
+            gy__fos.drag_query = (UINT (WINAPI *)(HANDLE, UINT, LPWSTR, UINT))(void *)GetProcAddress(h, "DragQueryFileW");
+            gy__fos.drag_point = (BOOL (WINAPI *)(HANDLE, POINT *))(void *)GetProcAddress(h, "DragQueryPoint");
+            gy__fos.drag_finish = (void (WINAPI *)(HANDLE))(void *)GetProcAddress(h, "DragFinish");
+        }
+    }
+    return gy__fos.drag_accept && gy__fos.drag_query && gy__fos.drag_point && gy__fos.drag_finish;
+}
+
+GY__SMALL static void gy__file_fail(const char *what, HRESULT hr) {
+    char t[] = "HRESULT 0x00000000";
+    int i;
+    for (i = 0; i < 8; i++) t[17 - i] = "0123456789ABCDEF"[((unsigned)hr >> (4 * i)) & 15];
+    gy__set_error(what, t);
+}
+
+/* the part at p ends at its '|' (made a 0); the next part, or NULL after the last */
+static WCHAR *gy__file_cut(WCHAR *p) {
+    while (*p && *p != '|') p++;
+    if (!*p) return NULL;
+    *p = 0;
+    return p + 1;
+}
+/* "Name|pattern|Name|pattern" into d->spec; a pattern alone is its own name, a pair without a pattern
+   is left out, pairs past the 16th are dropped. 0: the filter is longer than GY__FILE_TEXT */
+GY__SMALL static int gy__file_filter(gy__fdlg *d, const char *filter) {
+    WCHAR *p = d->text;
+    d->nspec = 0; d->ext[0] = 0;
+    if (!filter || !filter[0]) return 1;
+    if (MultiByteToWideChar(CP_UTF8, 0, filter, -1, d->text, GY__FILE_TEXT) <= 0) return 0;
+    while (p && d->nspec < GY__FILE_SPECS) {
+        WCHAR *name = p, *spec;
+        p = gy__file_cut(p);
+        spec = p ? p : name;
+        if (p) p = gy__file_cut(p);
+        if (!spec[0]) continue;
+        d->spec[d->nspec].name = name[0] ? name : spec; d->spec[d->nspec].spec = spec; d->nspec++;
+    }
+    if (d->nspec && d->spec[0].spec[0] == '*' && d->spec[0].spec[1] == '.') {   /* "*.png;*.jpg": png. "*.*": none */
+        const WCHAR *s = d->spec[0].spec + 2;
+        int i = 0;
+        for (; *s && *s != ';' && *s != '*' && *s != '?' && i < 31; s++) d->ext[i++] = *s;
+        if (*s && *s != ';') i = 0;
+        d->ext[i] = 0;
+    }
+    return 1;
+}
+
+/* COM up on this thread and the dialog object made and set, not shown; 1, or 0 with the error set */
+GY__SMALL static int gy__file_make(gy__fdlg *d, gy__ifd **out) {
+    gy__ifd *f = NULL;
+    DWORD opt = 0;
+    HRESULT hr;
+    *out = NULL;
+    if (!gy__ole_load()) { gy__set_error("GUICy file dialog", "ole32.dll could not be loaded"); return 0; }
+    hr = gy__ole.init(NULL, 0x2 | 0x4);        /* COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE; S_FALSE: the app
+                                                  already did, and this one is counted and given back like the first */
+    if (FAILED(hr)) {                          /* 0x80010106 RPC_E_CHANGED_MODE: the thread is multithreaded */
+        if (hr == (HRESULT)0x80010106) gy__set_error("GUICy file dialog", "this thread's COM is multithreaded; the dialog needs COINIT_APARTMENTTHREADED");
+        else gy__file_fail("GUICy file dialog: CoInitializeEx failed", hr);
+        return 0;
+    }
+    d->com = 1;
+    hr = gy__ole.create(d->kind == 1 ? &gy__clsid_fsave : &gy__clsid_fopen, NULL, 1 /* CLSCTX_INPROC_SERVER */, &gy__iid_fdlg, (void **)&f);
+    if (FAILED(hr) || !f) { gy__file_fail("GUICy file dialog: CoCreateInstance failed", hr); return 0; }
+    if (SUCCEEDED(f->lpVtbl->GetOptions(f, &opt)))   /* FOS_FORCEFILESYSTEM (a path always), FOS_NOCHANGEDIR, FOS_PICKFOLDERS */
+        f->lpVtbl->SetOptions(f, opt | 0x40 | 0x8 | (d->kind == 2 ? 0x20u : 0u));
+    if (d->nspec && d->kind != 2) f->lpVtbl->SetFileTypes(f, (UINT)d->nspec, d->spec);
+    if (d->kind == 1 && d->ext[0]) f->lpVtbl->SetDefaultExtension(f, d->ext);
+    *out = f;
+    return 1;
+}
+/* the real dialog: blocks in Windows' modal loop until it closes */
+GY__SMALL static int gy__file_show(gy__fdlg *d) {
+    gy__ifd *f;
+    gy__ish *it = NULL;
+    HRESULT hr;
+    int r = -1;
+    if (!gy__file_make(d, &f)) return -1;
+#ifdef GUICY_TESTS
+    /* a test build never shows the real dialog (it would take the user's focus): everything up to Show ran */
+    f->lpVtbl->Release(f);
+    gy__set_error("GUICy test build", "the real file dialog is never shown");
+    return -1;
+#endif
+    hr = f->lpVtbl->Show(f, d->owner);
+    if (hr == (HRESULT)0x800704C7) r = 0;      /* ERROR_CANCELLED: the user closed it */
+    else if (SUCCEEDED(hr) && SUCCEEDED(hr = f->lpVtbl->GetResult(f, &it)) && it) {
+        hr = it->lpVtbl->GetDisplayName(it, (int)0x80058000u, &d->com_path);   /* SIGDN_FILESYSPATH */
+        if (SUCCEEDED(hr) && d->com_path) { d->path = d->com_path; r = 1; }
+        it->lpVtbl->Release(it);
+    }
+    if (r < 0) gy__file_fail("GUICy file dialog failed", hr);
+    f->lpVtbl->Release(f);
+    return r;
+}
+
+/* a message for GUICy's window while a dialog is open. 1: it must not reach the frame code now (the
+   window procedure's default handling gets it); the display's and a setting's come again afterwards */
+GY__SMALL static int gy__files_msg(UINT msg) {
+    gy__files_t *f = &gy__fl;
+    if (msg >= 0xC000) {
+#ifdef GUICY_GPU
+        if (msg == gy__g1_msg()) { f->replay |= 4; return 1; }   /* the device is ready: taken between frames */
+#endif
+        return 0;                              /* gy_wake only asks for a frame */
+    }
+    if ((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || (msg >= WM_KEYFIRST && msg <= WM_KEYLAST)
+        || (msg >= WM_IME_STARTCOMPOSITION && msg <= WM_IME_KEYLAST) || msg == WM_MOUSEHWHEEL) return 1;   /* (the window is disabled: none should come) */
+    switch (msg) {
+    case WM_MOUSELEAVE: gy__c.tracking = 0; f->left = 1; return 1;
+    case 0x02E0: case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: f->replay |= 1; return 1;
+    case WM_SETTINGCHANGE: f->replay |= 2; return 1;
+    case WM_TIMER: case WM_IME_CHAR: case WM_CAPTURECHANGED: case WM_SETFOCUS: case WM_KILLFOCUS:
+    case WM_ENTERMENULOOP: case WM_EXITMENULOOP: return 1;   /* gy__file_settle and the next gy_begin do what these would */
+    }
+    return 0;                                  /* WM_PAINT (the last frame), WM_SIZE (noted), the rest */
+}
+/* the dialog closed: nothing is held (the ups went to the dialog), and what was put off comes */
+GY__SMALL static void gy__file_settle(void) {
+    gy__files_t *f = &gy__fl;
+    HWND hw = gy__c.hwnd;
+    f->busy = 0;
+    gy__memset(gy__c.keys_down, 0, sizeof gy__c.keys_down); gy__mods_update();
+    gy__memset(gy__c.down, 0, sizeof gy__c.down);
+    gy__c.mb.alt_clean = 0; gy__c.surrogate = 0;
+    if (f->left) {                             /* in a frame: at its end, as a leave during a click */
+        if (gy__c.in_frame) gy__c.leave_pending = 1; else gy_input_mouse(-32768, -32768);
+    }
+    if (hw) {
+        if (f->replay & 1) PostMessageW(hw, WM_DISPLAYCHANGE, 0, 0);
+        if (f->replay & 2) PostMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+#ifdef GUICY_GPU
+        if (f->replay & 4) PostMessageW(hw, gy__g1_msg(), 0, 0);
+#endif
+    }
+    f->replayed = f->replay; f->replay = f->left = 0;
+    f->settle = f->hot = 1;
+    gy__ask(2);
+}
+/* gy_begin while gy__fl.hot. 1: a dialog is open, no frame */
+GY__SMALL static int gy__files_begin(void) {
+    gy__files_t *f = &gy__fl;
+    if (f->busy) { gy__set_error("gy_begin", "a file dialog is open: no frame inside it"); return 1; }
+    if (f->settle) {                           /* as the window losing the focus: a drag ends where it began, the menus close */
+        f->settle = 0;
+        gy__c.active = 0;
+        if (gy__c.mb.mode || gy__c.mb.ctx) gy__menu_close_all();
+        gy__drop_cancel();
+#ifndef GUICY_NO_OVERLAY
+        gy__ovl_cancel();
+#endif
+    }
+    if (f->cur) HeapFree(GetProcessHeap(), 0, f->cur);
+    if (f->cur_at) HeapFree(GetProcessHeap(), 0, f->cur_at);
+    f->cur = f->next; f->cur_at = f->next_at; f->ncur = f->nnext;
+    f->next = NULL; f->next_at = NULL; f->nnext = 0;
+    f->hot = f->cur != NULL;
+    return 0;
+}
+GY__SMALL static void gy__files_free(void) {
+    if (gy__fl.cur) HeapFree(GetProcessHeap(), 0, gy__fl.cur);
+    if (gy__fl.cur_at) HeapFree(GetProcessHeap(), 0, gy__fl.cur_at);
+    if (gy__fl.next) HeapFree(GetProcessHeap(), 0, gy__fl.next);
+    if (gy__fl.next_at) HeapFree(GetProcessHeap(), 0, gy__fl.next_at);
+    gy__memset(&gy__fl, 0, sizeof gy__fl);
+}
+
+GY__SMALL static int gy__file_run(int kind, const char *filter, char *buf, int cap) {
+    gy__fdlg d;
+    int r;
+    if (!buf || cap < 1) { gy__set_error("GUICy file dialog", "no buffer for the path"); return -1; }
+    buf[0] = 0;
+    if (gy__fl.busy) { gy__set_error("GUICy file dialog", "a file dialog is already open"); return -1; }
+    gy__memset(&d, 0, sizeof d);
+    d.kind = kind;
+    d.owner = gy__c.hwnd ? GetAncestor(gy__c.hwnd, GA_ROOT) : NULL;   /* an attached child: its top-level window */
+    if (!gy__file_filter(&d, kind == 2 ? NULL : filter)) { gy__set_error("GUICy file dialog", "the filter is too long"); return -1; }
+    gy__fl.busy = gy__fl.hot = 1; gy__fl.left = gy__fl.replay = 0;
+    r = gy__fos.show(&d);
+    if (r > 0 && (!d.path || WideCharToMultiByte(CP_UTF8, 0, d.path, -1, buf, cap, NULL, NULL) <= 0)) {
+        gy__set_error("GUICy file dialog", d.path && GetLastError() == ERROR_INSUFFICIENT_BUFFER ? "the path is longer than the buffer" : "no path came back");
+        r = -1;
+    }
+    if (r <= 0) buf[0] = 0;
+    if (d.com_path) gy__ole.task_free(d.com_path);
+    if (d.com) gy__ole.uninit();
+    gy__file_settle();
+    return r < 0 ? -1 : r > 0;
+}
+int gy_file_open(const char *filter, char *buf, int cap) { return gy__file_run(0, filter, buf, cap); }
+int gy_file_save(const char *filter, char *buf, int cap) { return gy__file_run(1, filter, buf, cap); }
+int gy_file_folder(char *buf, int cap) { return gy__file_run(2, NULL, buf, cap); }
+
+/* WM_DROPFILES: the paths as UTF-8 for the next frame (a second drop before it replaces the first); 1: taken */
+GY__SMALL static int gy__files_drop(HANDLE h) {
+    gy__files_t *f = &gy__fl;
+    UINT n, i, maxw = 0;
+    int total = 0, at = 0, cnt = 0, nout = 0, pass;
+    WCHAR *w = NULL;
+    char *out = NULL;
+    int *off = NULL;
+    POINT pt;
+    if (!gy__shell_load()) return 0;
+    if (f->busy) { gy__fos.drag_finish(h); return 1; }
+    n = gy__fos.drag_query(h, 0xFFFFFFFFu, NULL, 0);
+    for (i = 0; i < n; i++) { UINT len = gy__fos.drag_query(h, i, NULL, 0); if (len > maxw) maxw = len; }
+    if (maxw && maxw < (1u << 20)) w = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, ((size_t)maxw + 1) * sizeof(WCHAR));
+    for (pass = 0; w && pass < 2; pass++) {    /* the size and count, then the text and offsets */
+        if (pass && !(out = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)total + 1))) break;
+        if (pass && nout && !(off = (int *)HeapAlloc(GetProcessHeap(), 0, (size_t)nout * sizeof(int)))) {
+            HeapFree(GetProcessHeap(), 0, out); out = NULL; break;
+        }
+        for (i = 0; i < n; i++) {
+            UINT len = gy__fos.drag_query(h, i, w, maxw + 1);
+            int b = len && len <= maxw ? WideCharToMultiByte(CP_UTF8, 0, w, (int)len, pass ? out + at : NULL, pass ? total - at : 0, NULL, NULL) : 0;
+            if (b <= 0) continue;
+            if (pass) { off[cnt++] = at; at += b; out[at++] = 0; }
+            else { nout++; if (total < (1 << 28)) total += b + 1; }
+        }
+    }
+    if (w) HeapFree(GetProcessHeap(), 0, w);
+    if (out && gy__fos.drag_point(h, &pt)) gy_input_mouse(pt.x, pt.y);   /* a drag sends no mouse moves: the drop point */
+    gy__fos.drag_finish(h);
+    if (f->next) HeapFree(GetProcessHeap(), 0, f->next);
+    if (f->next_at) HeapFree(GetProcessHeap(), 0, f->next_at);
+    f->next = out; f->next_at = off; f->nnext = cnt;
+    f->hot = 1;
+    gy__ask(2);
+    return 1;
+}
+int gy_dropped_files(void) {
+    gy__files_t *f = &gy__fl;
+    f->want = 1;
+    if (gy__c.hwnd && f->accept != gy__c.hwnd && gy__shell_load()) { gy__fos.drag_accept(gy__c.hwnd, TRUE); f->accept = gy__c.hwnd; }
+    return f->ncur;
+}
+const char *gy_dropped_file(int i) {
+    if (i < 0 || i >= gy__fl.ncur || !gy__fl.cur || !gy__fl.cur_at) return "";
+    return gy__fl.cur + gy__fl.cur_at[i];
+}
+
 /* gy_wake's message: registered with Windows, so it can never be one of the app's own */
 static UINT gy__wake_msg(void) {   /* R1: an atomic cache (gy_wake runs on any thread); every thread registers the same id */
     static volatile UINT m;
@@ -24088,7 +24468,7 @@ static void gy__ask(int n) { if (gy__c.passes < n) gy__c.passes = n; gy__c.only_
 /* WM_MOUSEMOVE, outside gy__handle (which is built for size): the hot path */
 static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
     (void)wp;
-    if (msg != WM_MOUSEMOVE) return 0;
+    if (msg != WM_MOUSEMOVE || gy__fl.busy) return 0;   /* F1: a file dialog is open */
     if (!gy__c.tracking) {
         TRACKMOUSEEVENT te;
         te.cbSize = sizeof te; te.dwFlags = TME_LEAVE; te.hwndTrack = hw; te.dwHoverTime = 0;
@@ -24100,6 +24480,7 @@ static int gy__move_msg(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
 
 GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT *res) {
     *res = 0;
+    if (gy__fl.busy && gy__files_msg(msg)) return 0;   /* F1: put off until the dialog closes */
     if (msg >= 0xC000 && msg == gy__wake_msg()) { gy__ask(1); return 1; }   /* gy_wake */
 #ifdef GY__XRAY
     if (msg == WM_TIMER && wp == GY__XR_TIMER) { gy__xr_step(); return 1; }   /* X-ray: a fade step, no frame */
@@ -24191,6 +24572,7 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
         mm->ptMinTrackSize.x = r.right - r.left; mm->ptMinTrackSize.y = r.bottom - r.top;
         return 1;
     }
+    case 0x0233: return gy__fl.want ? gy__files_drop((HANDLE)wp) : 0;   /* F1: WM_DROPFILES, only when the app asked (gy_dropped_files) */
     case WM_ERASEBKGND: *res = 1; return 1;    /* the frame covers everything */
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -24347,7 +24729,7 @@ void gy_wake(void) {
 
 int gy_frame(void) {
     MSG m;
-    if (!gy__c.hwnd) return 0;
+    if (!gy__c.hwnd || gy__fl.busy) return 0;   /* F1: no frame inside a file dialog */
     if (gy__c.in_frame) gy_end();
     for (;;) {                                 /* sleep until there is something to do */
         while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
@@ -24428,6 +24810,7 @@ GY__SMALL void gy_shutdown(void) {
     if (gy__c.perm.base) VirtualFree(gy__c.perm.base, 0, MEM_RELEASE);
     if (gy__c.frame.base) VirtualFree(gy__c.frame.base, 0, MEM_RELEASE);
     if (gy__c.frame_prev.base) VirtualFree(gy__c.frame_prev.base, 0, MEM_RELEASE);
+    gy__files_free();                          /* F1: the dropped lists */
     gy__memset(&gy__c, 0, sizeof gy__c);
 }
 

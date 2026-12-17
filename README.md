@@ -430,6 +430,32 @@ Every action is one click or one key away. The keys work outside the text fields
 | Ctrl+E | export the C table |
 | F1 | about: the keys and raygui's credit |
 
+## File dialogs and dropped files
+
+```c
+char path[1024];
+if (gy_button("Open...") && gy_file_open("Pictures|*.png;*.jpg|All files|*.*", path, sizeof path) == 1) load(path);
+if (gy_button("Save as...") && gy_file_save("Text|*.txt", path, sizeof path) == 1) save(path);   /* "notes" becomes notes.txt */
+if (gy_button("Folder...") && gy_file_folder(path, sizeof path) == 1) scan(path);
+for (int i = 0; i < gy_dropped_files(); i++) load(gy_dropped_file(i));   /* files dropped from Explorer, for one frame */
+```
+
+- `gy_file_open`, `gy_file_save` and `gy_file_folder` show Windows' own dialogs and block until they close:
+  1 with the path in the buffer (UTF-8, long paths too), 0 when the user cancelled, -1 on an error
+  (`gy_last_error` names it). A path that does not fit in the buffer is an error, never a cut path.
+- The filter is `"Name|pattern|Name|pattern"`; a pattern alone (`"*.png;*.jpg"`) is its own name; `NULL`
+  shows every file.
+- They can be called in the middle of a frame. The window takes no input while the dialog is open, GUICy
+  runs no frame inside it, and afterwards no key or mouse button is left held and a drag that was going
+  on has ended.
+- `gy_dropped_files()` returns how many files were dropped for this frame and `gy_dropped_file(i)` their
+  paths; in that frame the mouse position is the drop point. The first call turns dropping on for the
+  window; an app that never calls it takes no drops.
+- `ole32.dll` and `shell32.dll` are loaded at run time on the first dialog and the first
+  `gy_dropped_files()` call. The import table stays `kernel32`, `user32`, `gdi32`.
+- The dialogs need an apartment-threaded thread (the usual UI thread); on a thread the app made
+  multithreaded they return -1. One file per dialog; no start folder or suggested name yet.
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)

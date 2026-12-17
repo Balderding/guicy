@@ -237,6 +237,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "s1b_tests.inc"
 #include "s1c_tests.inc"
 #include "a5_tests.inc"
+#include "files_tests.inc"
 #include "q1_tests.inc"
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
@@ -855,6 +856,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q1_dash", t_q1_dash, 1 },
     { "q1_ids", t_q1_ids, 1 },
     { "q1_gdi", t_q1_gdi, 1 },
+    FILES_TEST_ROWS                                    /* F1: file dialogs and dropped files (files_tests.inc) */
     { "q2_paste_utf8", t_q2_paste_utf8, 1 },            /* round 2's library fixes */
     { "q2_caret_cs", t_q2_caret_cs, 1 },
     { "q2_numfmt", t_q2_numfmt, 1 },
