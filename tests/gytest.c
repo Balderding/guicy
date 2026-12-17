@@ -239,6 +239,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "s1c_tests.inc"
 #include "light_tests.inc"
 #include "a5_tests.inc"
+#include "files_tests.inc"
 #include "q1_tests.inc"
 #include "pacing_tests.inc"
 #include "a11y_tests.inc"
@@ -870,6 +871,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q1_ids", t_q1_ids, 1 },
     { "q1_gdi", t_q1_gdi, 1 },
     IMAGES_TEST_ROWS                                  /* pictures from files, the clipboard's pictures, a table's Ctrl+C */
+    FILES_TEST_ROWS                                    /* F1: file dialogs and dropped files (files_tests.inc) */
     { "q2_paste_utf8", t_q2_paste_utf8, 1 },            /* round 2's library fixes */
     { "q2_caret_cs", t_q2_caret_cs, 1 },
     { "q2_numfmt", t_q2_numfmt, 1 },
