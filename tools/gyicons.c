@@ -418,10 +418,9 @@ static void act_sheet(void) { say(write_sheet(spath) ? "Wrote the picture sheet 
    from the ground's (the corners'), so dark-on-light and light-on-dark both work. A pixel is set when its ink
    reaches the threshold. */
 static struct { int img, w, h, live; float threshold; int invert; char from[64]; } imp = { 0, 0, 0, 0, 0.5f, 0, "" };
-static uint32_t img_at(int img, int x, int y) {   /* reads the library's own copy: see the report on gy_image_pixels */
-    const gy__image *m = &gy__c.img[img];
-    return m->px[(size_t)y * (size_t)m->w + (size_t)x];
-}
+static const uint32_t *pic_px;                 /* the picture's pixels (premultiplied 0xAARRGGBB, from gy_image_pixels) while picture_rows runs */
+static int pic_w;
+static uint32_t img_at(int img, int x, int y) { (void)img; return pic_px[(size_t)y * (size_t)pic_w + (size_t)x]; }
 static float lum_over_white(uint32_t c) {      /* c premultiplied 0xAARRGGBB, laid over white; 0 black .. 1 white */
     float a = (float)(c >> 24), r = (float)(c >> 16 & 255) + 255 - a, g = (float)(c >> 8 & 255) + 255 - a, b = (float)(c & 255) + 255 - a;
     return (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f;
@@ -429,7 +428,11 @@ static float lum_over_white(uint32_t c) {      /* c premultiplied 0xAARRGGBB, la
 static int picture_rows(int img, float threshold, int invert, uint16_t *out) {
     int w, h, x, y, sx, sy, see_through = 0, k;
     float fit, ox, oy, ground = 0;
+    uint32_t *all;
     if (!gy_image_size(img, &w, &h) || w <= 0 || h <= 0) return 0;
+    all = (uint32_t *)malloc((size_t)w * (size_t)h * 4);
+    if (!all || !gy_image_pixels(img, all, GY_FMT_BGRA_PM)) { free(all); return 0; }
+    pic_px = all; pic_w = w;
     {   const int cx[4] = { 0, w - 1, 0, w - 1 }, cy[4] = { 0, 0, h - 1, h - 1 };
         for (k = 0; k < 4; k++) { uint32_t c = img_at(img, cx[k], cy[k]); if ((c >> 24) < 128) see_through = 1; ground += lum_over_white(c) / 4; }
     }
@@ -453,6 +456,7 @@ static int picture_rows(int img, float threshold, int invert, uint16_t *out) {
                 }
             if ((ink / (float)n >= threshold) != !!invert) out[y] |= (uint16_t)(0x8000 >> x);
         }
+    free(all); pic_px = NULL;
     return 1;
 }
 static void import_apply(void) {               /* the live import: one undo step however often it is tuned */
@@ -524,7 +528,7 @@ static void act_copy(void) {
 }
 static void act_paste(void) {                  /* a picture first (it is the newer kind); then 16 hex rows */
     uint16_t r[16];
-    int img = gy_clip_image();
+    int img = gy_clipboard_image_get();
     if (img) { import_take(img, "the clipboard's picture"); return; }
     if (text_rows(gy_clipboard_get(), r)) { change(cur, r, 0, 0); say("Pasted rows into %s", gy_icon_name(cur)); return; }
     say("The clipboard holds no picture and no 16 rows");
@@ -1079,7 +1083,7 @@ static int selftest(void) {
 
         /* the clipboard: GUICy's own off screen, never the system's */
         cur = GY_PIX_FILE_ADD;
-        check(gy_clip_image_set(img), "the picture goes on the (off-screen) clipboard");
+        check(gy_clipboard_image_set(img), "the picture goes on the (off-screen) clipboard");
         imp.threshold = 0.5f;                  /* the threshold stays from one picture to the next */
         act_paste(); gy_icon_get(cur, b);
         check(!memcmp(a, b, 32), "Ctrl+V of a picture makes the same icon");

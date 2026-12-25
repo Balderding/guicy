@@ -1159,7 +1159,17 @@ static void st_new_features(void) {
     if (ok) {
         set_path(wq);                          /* the layout's folder holds the picture */
         render_canvas();
-        st_check(canvas_n == 2 && canvas_r[1].drawn && canvas_r[1].h == 50 && canvas_r[0].h != 50, "a picture beside the layout is drawn at its size on the canvas, a missing one is not");
+        {   /* since 0.9 a missing picture keeps its box (gy_image with no image), so look at the pixels in each box */
+            uint32_t *cp = canvas_img ? (uint32_t *)malloc((size_t)canvas_w * (size_t)canvas_h * 4) : NULL;
+            int ok2 = cp && gy_image_pixels(canvas_img, cp, GY_FMT_BGRA_PM) && canvas_n == 2 && canvas_r[1].drawn && canvas_r[1].h == 50;
+            if (ok2) {
+                uint32_t there = cp[(size_t)(canvas_r[1].y + canvas_r[1].h / 2) * (size_t)canvas_w + (size_t)(canvas_r[1].x + canvas_r[1].w / 2)];
+                uint32_t gone = cp[(size_t)(canvas_r[0].y + canvas_r[0].h / 2) * (size_t)canvas_w + (size_t)(canvas_r[0].x + canvas_r[0].w / 2)];
+                ok2 = there == 0xFF3462C4u && gone != 0xFF3462C4u;
+            }
+            free(cp);
+            st_check(ok2, "a picture beside the layout is drawn at its size on the canvas, a missing one is not");
+        }
         path_w[0] = 0; path_u[0] = 0;
     } else st_check(0, "the picture for the image test was written");
     /* the clipboard: copy and paste a widget, cut and paste puts the same ids back, a container keeps what it holds */

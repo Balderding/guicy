@@ -1420,13 +1420,9 @@ static void toolbar(void) {
     gy_row(0, NULL);
 }
 static void ui(void) {
-    static float menu_h, top_h, status_h, left_w, right_w, contrast_h;
+    static float top_h, status_h, left_w, right_w, contrast_h;
     follow_system();
-    /* the menu bar and the tool bar share the top dock: a root menu bar first takes the root's first rows, which
-       next/0.9 counts as root widgets before the docks (gy_dock_begin then refuses every root dock) */
-    gy_dock_begin("menu", GY_SIDE_TOP | GY_DOCK_FIXED, &menu_h, 0);
-    draw_menu();
-    gy_dock_end();
+    draw_menu();                               /* the root menu bar, then the root docks under it */
     gy_dock_begin("tools", GY_SIDE_TOP | GY_DOCK_FIXED, &top_h, 0);
     toolbar();
     gy_dock_end();
