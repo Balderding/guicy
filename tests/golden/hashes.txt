@@ -47,9 +47,9 @@ d1_zoom 31b524577bda7c53
 d1_monitors 652a8612e4f01563
 w_dpi 48ec9fe3619ef4bf
 d1_contrast 4fdcae9e84055d28
-d1_sheet_100 73b5d5da941ceca2
-d1_sheet_125 a1e58896bfdce975
-d1_sheet_125_portrait 3dd47bce1713af88
+d1_sheet_100 74a37d1cce1f0426
+d1_sheet_125 06024f78922714ca
+d1_sheet_125_portrait 1a5b936f608d160b
 x1_fallback_100 f918ce47cbb05c99
 x1_fallback_125 8098b099080fd1ba
 x1_focus_walk f493b89957ead726
