@@ -283,6 +283,10 @@ impl<'g> Ui<'g> {
     pub fn animate(&mut self, ms: i32) {
         unsafe { sys::gy_animate(ms) }
     }
+    /// tile motion on (the default) or off: the drag card, the drop and swap slides (`gy_motion`)
+    pub fn motion(&mut self, on: bool) {
+        unsafe { sys::gy_motion(on as i32) }
+    }
     /// run this frame's UI once more before sleeping
     pub fn again(&mut self) {
         unsafe { sys::gy_again() }
