@@ -313,7 +313,6 @@ static int t_w3_radio(void) {
 static int bt_tog, bt_link, bt_icon;
 static int bt_i[4][2];
 static gy__ir bt_r[4];
-static float bt_f = 1;
 static void bt_ui(void) {
     static const float four[4] = { 40, 60, 80, -1 };
     gy_row(4, four);
@@ -689,7 +688,7 @@ static int t_w3_knob_100(void) { return kn_open(1); }
 
 /* --- w3_spin --------------------------------------------------------------------------------------- */
 static float spa, spb;
-static int spr, spra, sprb, sp_two, sp_bits;
+static int spra, sprb, sp_two, sp_bits;
 static gy__ir spr_a, spr_b;
 static void spn_ui(void) {
     int r;
@@ -1807,7 +1806,7 @@ static int t_w3_focus_walk(void) {
         uint32_t want = names[i] ? gy__id(names[i]) : i == 2 ? w3_item_id("Medium", 1) : i == 11 ? gy__id("Range") ^ 0x2A01u : gy__id("Range") ^ 0x2A02u;
         CHECK(gy__c.kf[i] == want, "stop %d is not %s", i, names[i] ? names[i] : "the radio group / a range knob");
     }
-    CHECK(w3_count_col(GY__K_BOX, 0) >= 0, "");
+    CHECK(w3_count_col(GY__K_BOX, 0) >= 0, "%s", "");
     {   int outline_before = 0, k;
         for (k = 0; k < gy__c.ninst; k++) if (gy__c.inst[k].kind == GY__K_BOX && gy__c.inst[k].col0 == 0 && gy__c.inst[k].col1 == gy_theme_get()->accent && gy__c.inst[k].border > 0) outline_before++;
         w3_tab(1);
