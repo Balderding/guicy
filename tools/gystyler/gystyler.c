@@ -112,6 +112,8 @@ static const char *const KEYS[] = {
     "F2                 rename the style",
     "F5                 show every state's colours on the live page (on / off)",
     "F6                 a 2x magnifier of the live page",
+    "F9                 show and edit: the dark style, its light variant, or what Windows uses",
+    "Drop a .gys        on the window to open it (NAME.light.gys opens with its style)",
 };
 
 /* --- the state ------------------------------------------------------------------------------------- */
@@ -128,9 +130,17 @@ static struct { wchar_t *path; char *text; } saved[SAVED_MAX];   /* each file's 
 static int nsaved;
 static int unsaved;
 #define HIST_MAX 200
-static char *hist[HIST_MAX];                   /* each step's gy_style_save_mem text */
+static char *hist[HIST_MAX];                   /* each step's document text (doc_text: both variants) */
 static wchar_t *hist_path[HIST_MAX];           /* and its file ("" never saved): undo brings both back */
+static unsigned char hist_act[HIST_MAX];       /* and the variant that was being edited */
 static int hist_n, hist_at = -1, last_key;
+/* the document: a style and, when it has one, its light variant (saved beside it as NAME.light.gys). The variant
+   being edited is in the library; the other one is kept as text */
+static int act;                                /* 0 the dark (main) style, 1 the light variant */
+static int has_light;
+static char *other;                            /* the variant not being edited (NULL: none) */
+static int view_mode = GY_THEME_DARK;          /* what the page shows: GY_THEME_DARK, _LIGHT or _SYSTEM */
+#define DOC_SEP '\x1e'                         /* between the two variants in a document text (never in a .gys) */
 static gy_rect live_r;                         /* the live page's area this frame (DIPs) */
 
 static void say(const char *fmt, ...) {
@@ -174,6 +184,43 @@ static void text_value(const char *t, const char *key, char *out, int cap) {
     }
 }
 static void cur_name(char *out, int cap) { char *t = style_text(); if (t) text_value(t, "name", out, cap); else out[0] = 0; free(t); }
+static char *dup_n(const char *s, size_t n) { char *d = (char *)malloc(n + 1); if (d) { memcpy(d, s, n); d[n] = 0; } return d; }
+/* the document as text (malloc'ed): the dark style, DOC_SEP, the light variant ("" when there is none) */
+static char *doc_text(void) {
+    char *cur = style_text(), *o;
+    const char *d, *l;
+    size_t nd, nl;
+    if (!cur) return NULL;
+    d = act && other ? other : cur;
+    l = act ? cur : has_light && other ? other : "";
+    nd = strlen(d); nl = strlen(l);
+    if ((o = (char *)malloc(nd + nl + 2)) != NULL) { memcpy(o, d, nd); o[nd] = DOC_SEP; memcpy(o + nd + 1, l, nl + 1); }
+    free(cur);
+    return o;
+}
+/* one variant's text out of a document text (malloc'ed; "" for a light variant that is not there) */
+static char *doc_part(const char *t, int light) {
+    const char *s = strchr(t, DOC_SEP);
+    if (!s) return light ? dup_n("", 0) : dup_n(t, strlen(t));
+    return light ? dup_n(s + 1, strlen(s + 1)) : dup_n(t, (size_t)(s - t));
+}
+/* a document text into the editor, editing variant a (the dark one when there is no light variant) */
+static int doc_load(const char *t, int a) {
+    char *d = doc_part(t, 0), *l = doc_part(t, 1);
+    int ok;
+    if (!d || !l) { free(d); free(l); return 0; }
+    has_light = l[0] != 0;
+    a = a && has_light;
+    ok = gy_style_load_mem(a ? l : d, -1);
+    if (!ok) { free(d); free(l); return 0; }
+    free(other);
+    if (a) { other = d; free(l); }             /* the library holds the light one: keep the dark */
+    else if (has_light) { other = l; free(d); }
+    else { other = NULL; free(d); free(l); }
+    act = a;
+    return 1;
+}
+static void name_of(const char *t, char *out, int cap) { text_value(t, "name", out, cap); }
 static void cur_face(char *out, int cap) {     /* the face of font 0 ("Segoe UI" when the style names none) */
     char *t = style_text(), v[96];
     char *comma;
@@ -210,7 +257,7 @@ static gy_color prop_col(int c, int p) {       /* a colour prop as drawn now: th
 }
 static int set_count(int c) { int p, n = 0; for (p = 0; p < GY_PROP_COUNT; p++) n += gy_style_get(c, p, NULL); return n; }
 
-/* --- undo: every step is the style's text ----------------------------------------------------------- */
+/* --- undo: every step is the document's text (both variants) ----------------------------------------------------------- */
 static int saved_of(const wchar_t *p) { int i; for (i = 0; i < nsaved; i++) if (!wcscmp(saved[i].path, p)) return i; return -1; }
 static void update_unsaved(void) {
     int i = saved_of(path_w);
@@ -221,7 +268,7 @@ static void saved_clear(void) {
 }
 static void mark_saved(void) {                 /* the style now is what path_w holds on disk */
     int i = saved_of(path_w);
-    char *t = style_text();
+    char *t = doc_text();
     if (t && i < 0) {
         if (nsaved == SAVED_MAX) {             /* the oldest file is forgotten: it shows "*" (never a wrong "saved") */
             free(saved[0].path); free(saved[0].text);
@@ -236,10 +283,11 @@ static void mark_saved(void) {                 /* the style now is what path_w h
 static void set_path(const wchar_t *p);
 static void hist_set_path(int at) { free(hist_path[at]); hist_path[at] = _wcsdup(path_w); }
 static void hist_set(int at) {
-    char *t = style_text();
+    char *t = doc_text();
     if (!t) return;
     free(hist[at]);
     hist[at] = t;
+    hist_act[at] = (unsigned char)act;
     hist_set_path(at);
 }
 static void hist_push(void) {
@@ -249,6 +297,7 @@ static void hist_push(void) {
     if (hist_n == HIST_MAX) {
         free(hist[0]); memmove(hist, hist + 1, sizeof(char *) * (HIST_MAX - 1)); hist[HIST_MAX - 1] = NULL;
         free(hist_path[0]); memmove(hist_path, hist_path + 1, sizeof(wchar_t *) * (HIST_MAX - 1)); hist_path[HIST_MAX - 1] = NULL;
+        memmove(hist_act, hist_act + 1, HIST_MAX - 1);
         hist_n--;
     }
     hist_at = hist_n++;
@@ -258,17 +307,17 @@ static void hist_push(void) {
 static void commit(int key) {
     if (key && key == last_key && hist_at >= 0) hist_set(hist_at);
     else {
-        char *t = style_text();
+        char *t = doc_text();
         int same = t && hist_at >= 0 && hist[hist_at] && !strcmp(t, hist[hist_at]);
         free(t);
-        if (same) { hist_set_path(hist_at); last_key = key; return; }   /* the same style: no step (the file may be new) */
+        if (same) { hist_set_path(hist_at); hist_act[hist_at] = (unsigned char)act; last_key = key; return; }   /* the same style: no step (the file may be new) */
         hist_push();
     }
     last_key = key;
     update_unsaved();
 }
 static void hist_load(int at) {
-    if (!hist[at] || !gy_style_load_mem(hist[at], -1)) { say("Undo: %s", gy_last_error()); return; }
+    if (!hist[at] || !doc_load(hist[at], hist_act[at])) { say("Undo: %s", gy_last_error()); return; }
     hist_at = at;
     if (hist_path[at]) set_path(hist_path[at]);
     last_key = 0;
@@ -277,7 +326,67 @@ static void hist_load(int at) {
 static void act_undo(int redo) {
     if (redo ? hist_at + 1 >= hist_n : hist_at <= 0) { say(redo ? "Nothing to redo" : "Nothing to undo"); return; }
     hist_load(hist_at + (redo ? 1 : -1));
+    if (view_mode != GY_THEME_SYSTEM) view_mode = act ? GY_THEME_LIGHT : GY_THEME_DARK;   /* the page shows the step's variant */
     say(redo ? "Redone (%d of %d)" : "Undone (%d of %d)", hist_at + 1, hist_n);
+}
+
+/* --- the light variant and the preview mode ---------------------------------------------------------- */
+static int st_sys = -1;                        /* the self test's stand-in for Windows' app mode (-1: ask Windows) */
+static int sys_light(void) {                   /* Windows' "app mode" is light (Settings > Personalisation > Colours) */
+    DWORD v = 0, n = sizeof v;
+    if (st_sys >= 0) return st_sys;
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &v, &n) == ERROR_SUCCESS && v;
+}
+static void act_rename(const char *name);
+/* edit (and show) variant v. A light variant that is not there yet starts from the Light ready style, named after
+   the dark one: one undo step. Moving between the two is no step (the document is the same) */
+static void variant_edit(int v) {
+    char *cur;
+    if (v == act) return;
+    if (!(cur = style_text())) { say("Out of memory"); return; }
+    if (v && !has_light) {
+        char n[48], ln[64];
+        cur_name(n, (int)sizeof n);
+        if (!gy_style_ready(GY_STYLE_LIGHT)) { free(cur); say("No light variant: %s", gy_last_error()); return; }
+        free(other); other = cur; has_light = 1; act = 1;
+        snprintf(ln, sizeof ln, "%s light", n[0] ? n : "Style");
+        act_rename(ln);                        /* the step */
+        say("A light variant, from Light: it is saved beside the style as NAME.light.gys (Ctrl+Z takes it away)");
+        return;
+    }
+    if (!gy_style_load_mem(other, -1)) { gy_style_load_mem(cur, -1); free(cur); say("Not switched: %s", gy_last_error()); return; }
+    free(other); other = cur; act = v;
+    commit(0);
+    say(v ? "Editing the light variant" : "Editing the dark style");
+}
+static const char *const view_name[3] = { "Dark", "Light", "System" };
+/* what the page shows: Dark, Light (made when missing) or System (Windows' app mode; without a light variant the
+   dark style stands for both) */
+static void act_view(int mode) {
+    view_mode = mode;
+    if (mode == GY_THEME_SYSTEM) {
+        int l = sys_light();
+        variant_edit(l && has_light);
+        say("System: Windows is %s now, so the page shows the %s%s", l ? "light" : "dark", act ? "light variant" : "dark style",
+            l && !has_light ? " (there is no light variant: Light makes one)" : "");
+    } else variant_edit(mode == GY_THEME_LIGHT);
+}
+static void follow_system(void) {              /* each frame in System: Windows' mode flipped, the page follows */
+    if (view_mode == GY_THEME_SYSTEM && (sys_light() && has_light) != act) variant_edit(!act);
+}
+static void act_drop_light(void) {
+    if (!has_light) { say("There is no light variant"); return; }
+    if (act) { variant_edit(0); }
+    if (act) return;                           /* not switched (the message says why) */
+    has_light = 0; free(other); other = NULL;
+    if (view_mode == GY_THEME_LIGHT) view_mode = GY_THEME_DARK;
+    commit(0);
+    say("The light variant is gone (Ctrl+Z brings it back); a NAME.light.gys on disk stays until you delete it");
+}
+static void doc_single(void) {                 /* a document of one style: the one in the library */
+    has_light = 0; act = 0; free(other); other = NULL;
+    if (view_mode == GY_THEME_LIGHT) view_mode = GY_THEME_DARK;
 }
 
 /* --- the edits (the page, the keys and the self test all go through these) ------------------------- */
@@ -304,6 +413,7 @@ static void act_ready(int s) {
 }
 static void act_new(void) {
     gy_style_ready(GY_STYLE_DARK);
+    doc_single();
     path_w[0] = 0; path_u[0] = 0;
     commit(0);
     say("A new style from Dark (Ctrl+Z brings the last one back)");
@@ -355,16 +465,63 @@ static void opened(const wchar_t *p) {         /* a file was loaded: its step, a
     commit(0);
     mark_saved();
 }
-static int load_path(const wchar_t *p) {
-    char u[MAX_PATH * 3];
-    const char *e;
-    WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
-    gy__c.error[0] = 0;                        /* a load that works leaves the last error as it was: start clean */
-    if (!gy_style_load(u)) { say("Not opened: %s", gy_last_error()); return 0; }
-    opened(p);
-    e = gy_last_error();
-    if (e[0]) say("Opened %s (%s)", path_u, e); else say("Opened %s", path_u);
+static int ends_with_i(const wchar_t *s, const wchar_t *tail) {
+    size_t a = wcslen(s), b = wcslen(tail);
+    return a >= b && !_wcsicmp(s + a - b, tail);
+}
+static int file_there(const wchar_t *p) { DWORD a = GetFileAttributesW(p); return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); }
+/* the light variant's file beside a style: NAME.gys -> NAME.light.gys (0: the name would not fit) */
+static int light_path(const wchar_t *p, wchar_t *out) {
+    size_t n = wcslen(p);
+    if (ends_with_i(p, L".gys")) n -= 4;
+    if (n + 11 >= MAX_PATH) return 0;
+    memcpy(out, p, n * sizeof(wchar_t)); wcscpy(out + n, L".light.gys");
     return 1;
+}
+/* the style a light variant belongs to: NAME.light.gys -> NAME.gys (0: p is not a light variant's name) */
+static int dark_path(const wchar_t *p, wchar_t *out) {
+    size_t n = wcslen(p);
+    if (!ends_with_i(p, L".light.gys") || n - 10 + 5 >= MAX_PATH) return 0;
+    memcpy(out, p, (n - 10) * sizeof(wchar_t)); wcscpy(out + n - 10, L".gys");
+    return 1;
+}
+static char *file_style(const wchar_t *p) {    /* a .gys read through the library, as canonical text (NULL: not read) */
+    char u[MAX_PATH * 3];
+    WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
+    return gy_style_load(u) ? style_text() : NULL;
+}
+/* open a style and its light variant when there is one beside it (opening NAME.light.gys opens the pair, showing
+   the light one). A file that does not load changes nothing */
+static int load_path(const wchar_t *p) {
+    wchar_t dk[MAX_PATH], lt[MAX_PATH];
+    char *was = doc_text(), *d = NULL, *l = NULL, *doc = NULL, err[200];
+    int show_light = dark_path(p, dk) && file_there(dk), was_act = act, ok = 0;
+    if (!show_light) wcscpy(dk, p);
+    gy__c.error[0] = 0;                        /* a load that works leaves the last error as it was: start clean */
+    err[0] = 0; lt[0] = 0;
+    if ((d = file_style(dk)) != NULL) {
+        snprintf(err, sizeof err, "%s", gy_last_error());
+        if (light_path(dk, lt) && wcscmp(lt, dk) && file_there(lt)) ok = (l = file_style(lt)) != NULL;
+        else ok = 1;
+    }
+    if (ok) {
+        size_t nd = strlen(d), nl = l ? strlen(l) : 0;
+        if ((doc = (char *)malloc(nd + nl + 2)) != NULL) { memcpy(doc, d, nd); doc[nd] = DOC_SEP; memcpy(doc + nd + 1, l ? l : "", nl + 1); }
+        ok = doc && doc_load(doc, show_light);
+    }
+    if (!ok) {
+        char u[MAX_PATH * 3];
+        WideCharToMultiByte(CP_UTF8, 0, d ? lt : dk, -1, u, (int)sizeof u, NULL, NULL);
+        say("Not opened: %s: %s", u, gy_last_error());
+        if (was) doc_load(was, was_act);      /* the style as it was */
+    } else {
+        if (view_mode != GY_THEME_SYSTEM) view_mode = act ? GY_THEME_LIGHT : GY_THEME_DARK;
+        opened(dk);
+        if (err[0]) say("Opened %s%s (%s)", path_u, has_light ? " and its light variant" : "", err);
+        else say("Opened %s%s", path_u, has_light ? " and its light variant" : "");
+    }
+    free(was); free(d); free(l); free(doc);
+    return ok;
 }
 /* mode 0 open a .gys, 1 save a .gys, 2 save a .h into out */
 static const wchar_t *st_dialog;               /* the self test's answer to a dialog (never a window off screen) */
@@ -380,10 +537,6 @@ static int file_dialog(int mode, wchar_t *out) {
     if (r != 1 || !MultiByteToWideChar(CP_UTF8, 0, u, -1, out, MAX_PATH)) return 0;
     return 1;
 }
-static int ends_with_i(const wchar_t *s, const wchar_t *tail) {
-    size_t a = wcslen(s), b = wcslen(tail);
-    return a >= b && !_wcsicmp(s + a - b, tail);
-}
 static void act_open(void) { wchar_t p[MAX_PATH]; wcscpy(p, path_w); if (file_dialog(0, p)) load_path(p); }
 /* a file dropped on the window: a .gys opens (the first one of a drop; the rest are named in the status line) */
 static int on_drop(const char *u) {
@@ -396,6 +549,7 @@ static void take_drops(void) {
     int i, n = gy_dropped_files(), done = 0;
     for (i = 0; i < n && !done; i++) done = on_drop(gy_dropped_file(i));
 }
+static int write_text_w(const wchar_t *p, const char *t);
 /* Save As: the steps of the old file are this file's now (else an undo took the old file back, and Ctrl+S wrote
    over it) */
 static void hist_retarget(const wchar_t *was) {
@@ -413,12 +567,23 @@ static int act_save(int as) {
     }
     /* the file changes only once the save worked: a failed Save As keeps the old one (else the steps still named
        the old file, a Ctrl+S to the new one retargeted nothing, and an undo then Ctrl+S wrote over the old one) */
-    WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
-    if (!gy_style_save(u)) { say("Not saved: %s", gy_last_error()); return 0; }
-    set_path(p);
-    hist_retarget(was);
-    mark_saved();
-    say("Saved %s", path_u);
+    /* a pair: the light variant first (into NAME.light.gys), then the style; a failed write leaves the style's file
+       as it was. Every write is all or nothing (write_text_w), and each text is gy_style_save_mem's own */
+    {   char *doc = doc_text(), *d = doc ? doc_part(doc, 0) : NULL, *l = doc ? doc_part(doc, 1) : NULL;
+        wchar_t lt[MAX_PATH];
+        int ok = d && l, lt_ok = light_path(p, lt);
+        if (ok && has_light) ok = lt_ok && write_text_w(lt, l);
+        if (ok) ok = write_text_w(p, d);
+        if (!ok) WideCharToMultiByte(CP_UTF8, 0, p, -1, u, (int)sizeof u, NULL, NULL);
+        free(doc); free(d); free(l);
+        if (!ok) { say("Not saved: could not write %s", u); return 0; }
+        set_path(p);
+        hist_retarget(was);
+        mark_saved();
+        if (has_light) say("Saved %s and its light variant beside it", path_u);
+        else if (lt_ok && file_there(lt)) say("Saved %s (the NAME.light.gys beside it is an older light variant: it opens with this style)", path_u);
+        else say("Saved %s", path_u);
+    }
     return 1;
 }
 /* the name as a C identifier: lower case letters, digits and single underscores ("style" when empty) */
@@ -435,16 +600,14 @@ static void c_ident(const char *name, char *out, int cap) {
     if (!n) snprintf(out, (size_t)cap, "style");
     else if (out[0] >= '0' && out[0] <= '9') { memmove(out + 2, out, (size_t)n + 1); out[0] = 's'; out[1] = '_'; }
 }
-/* the C header text (malloc'ed): static const char gy_style_<id>[] = "...";  */
-static char *export_text(void) {
-    char *t = style_text(), *o, id[48], name[48];
-    size_t at = 0, cap;
+/* one style as C (malloc'ed): static const char gy_style_<id>[] = "..."; with a comment on how to load it (of: the
+   id of the style a light variant belongs to, NULL for a style of its own) */
+static char *export_one(const char *t, const char *id, const char *of) {
+    char *o, name[48];
+    size_t at = 0, cap = strlen(t) * 4 + 1024;
     const char *s;
-    if (!t) return NULL;
-    cur_name(name, (int)sizeof name);
-    c_ident(name, id, (int)sizeof id);
-    cap = strlen(t) * 4 + 1024;
-    if (!(o = (char *)malloc(cap))) { free(t); return NULL; }
+    name_of(t, name, (int)sizeof name);
+    if (!(o = (char *)malloc(cap))) return NULL;
     {   char *q;                               /* a star then a slash in the name would end the comment, and two ?s in a row
                                                   start a trigraph (one that ends in / then a line end joins two lines): a space goes between them */
         for (q = name; *q && q[1]; q++) if ((q[0] == '*' && q[1] == '/') || (q[0] == '/' && q[1] == '*') || (q[0] == '?' && q[1] == '?')) {
@@ -452,9 +615,12 @@ static char *export_text(void) {
             memmove(q + 2, q + 1, strlen(q + 1) + 1); q[1] = ' '; q++;
         }
     }
-    at += (size_t)snprintf(o + at, cap - at, "/* GUICy style \"%s\", exported by gystyler. Load it with\n"
-                           "   gy_style_load_mem(gy_style_%s, -1) after the window is open. */\n"
-                           "static const char gy_style_%s[] =\n", name[0] ? name : id, id, id);
+    if (of) at += (size_t)snprintf(o + at, cap - at, "/* its light variant \"%s\": load the one Windows asks for, as in\n"
+                                   "   gy_style_load_mem(gy_theme_mode(GY_THEME_SYSTEM) ? gy_style_%s : gy_style_%s, -1); */\n"
+                                   "static const char gy_style_%s[] =\n", name[0] ? name : id, id, of, id);
+    else at += (size_t)snprintf(o + at, cap - at, "/* GUICy style \"%s\", exported by gystyler. Load it with\n"
+                                "   gy_style_load_mem(gy_style_%s, -1) after the window is open. */\n"
+                                "static const char gy_style_%s[] =\n", name[0] ? name : id, id, id);
     for (s = t; *s; ) {
         at += (size_t)snprintf(o + at, cap - at, "    \"");
         for (; *s && *s != '\n'; s++) {
@@ -467,7 +633,26 @@ static char *export_text(void) {
         at += (size_t)snprintf(o + at, cap - at, "\"%s\n", *s ? "" : ";");
     }
     o[at] = 0;
-    free(t);
+    return o;
+}
+static void doc_id(char *id, int cap) {        /* the export's name: the (dark) style's name as a C identifier */
+    char *doc = doc_text(), *d = doc ? doc_part(doc, 0) : NULL, name[48];
+    name[0] = 0;
+    if (d) name_of(d, name, (int)sizeof name);
+    c_ident(name, id, cap);
+    free(doc); free(d);
+}
+/* the C header text (malloc'ed): the style, then its light variant (gy_style_<id>_light) when it has one */
+static char *export_text(void) {
+    char *doc = doc_text(), *d = doc ? doc_part(doc, 0) : NULL, *l = doc ? doc_part(doc, 1) : NULL, *a = NULL, *b = NULL, *o = NULL;
+    char id[48], lid[56];
+    doc_id(id, (int)sizeof id);
+    snprintf(lid, sizeof lid, "%s_light", id);
+    if (d && l && (a = export_one(d, id, NULL)) != NULL && (!l[0] || (b = export_one(l, lid, id)) != NULL)) {
+        size_t na = strlen(a), nb = b ? strlen(b) : 0;
+        if ((o = (char *)malloc(na + nb + 2)) != NULL) { memcpy(o, a, na); if (b) { o[na] = '\n'; memcpy(o + na + 1, b, nb + 1); } else o[na] = 0; }
+    }
+    free(doc); free(d); free(l); free(a); free(b);
     return o;
 }
 /* all or nothing: P.tmp, then it replaces P (a failed write never leaves half a file) */
@@ -487,10 +672,9 @@ static int write_text_w(const wchar_t *p, const char *t) {
 }
 static void act_export(void) {
     wchar_t p[MAX_PATH], *slash;
-    char id[48], name[48], *t;
+    char id[48], *t;
     int ok;
-    cur_name(name, (int)sizeof name);
-    c_ident(name, id, (int)sizeof id);
+    doc_id(id, (int)sizeof id);
     wcscpy(p, path_w);                         /* beside the .gys, named after the style */
     slash = wcsrchr(p, L'\\'); if (!slash) slash = wcsrchr(p, L'/');
     if (slash) slash[1] = 0; else p[0] = 0;
@@ -878,6 +1062,14 @@ static void draw_menu(void) {
             if (gy_menu_item(lab)) act_ready(s);
         }
         gy_menu_divider();
+        lm = view_mode;
+        gy_menu_radio("Show and edit the &dark style", &lm, GY_THEME_DARK);
+        gy_menu_radio("Show and edit the &light variant", &lm, GY_THEME_LIGHT);
+        gy_menu_radio("Follow &Windows (system)", &lm, GY_THEME_SYSTEM);
+        if (lm != view_mode) act_view(lm);
+        if (gy_menu_item("Cycle dark, light, system\tF9")) act_view((view_mode + 1) % 3);
+        if (gy_menu_item("Drop the light variant")) act_drop_light();
+        gy_menu_divider();
         gy_menu_check("Show every &state\tF5", &show_all);
         gy_menu_check("&Magnifier, 2x\tF6", &mag_on);
         gy_menu_divider();
@@ -973,6 +1165,7 @@ static void keys(void) {
     if (gy_key_pressed(GY_KEY_F2)) open_rename();
     if (gy_key_pressed(GY_KEY_F5)) show_all = !show_all;
     if (gy_key_pressed(GY_KEY_F6)) mag_on = !mag_on;
+    if (gy_key_pressed(GY_KEY_F9)) act_view((view_mode + 1) % 3);
 }
 static void update_title(void) {
     static char last[400];
@@ -980,7 +1173,8 @@ static void update_title(void) {
     wchar_t w[400];
     if (!gy__c.hwnd) return;                   /* off screen: no window */
     cur_name(n, (int)sizeof n);
-    snprintf(t, sizeof t, "%sgystyler - %s - %s", unsaved ? "* " : "", n[0] ? n : "(no name)", path_u[0] ? path_u : "(not saved)");
+    snprintf(t, sizeof t, "%sgystyler - %s%s [%s] - %s", unsaved ? "* " : "", n[0] ? n : "(no name)", has_light ? " + light" : "",
+             view_name[view_mode], path_u[0] ? path_u : "(not saved)");
     if (!strcmp(t, last)) return;
     strcpy(last, t);
     MultiByteToWideChar(CP_UTF8, 0, t, -1, w, 400);
@@ -988,6 +1182,7 @@ static void update_title(void) {
 }
 static void ui(void) {
     static float status_h, left_w, right_w, contrast_h;
+    follow_system();
     draw_menu();
     gy_dock_begin("status", GY_SIDE_BOTTOM | GY_DOCK_FIXED, &status_h, 0);
     draw_status();
@@ -1025,6 +1220,19 @@ static int load_style_arg(const char *a) {
         if (!_stricmp(a, ready_key[s]) || !_stricmp(a, gy_style_ready_name(s)) || (a[0] == '0' + s && !a[1])) return gy_style_ready(s);
     return gy_style_load(a);
 }
+/* the same as a document: a .gys file brings its light variant along (NAME.light.gys beside it) */
+static int load_doc_arg(const char *a) {
+    wchar_t w[MAX_PATH];
+    int s;
+    for (s = 0; s < GY_STYLE_COUNT; s++)
+        if (!_stricmp(a, ready_key[s]) || !_stricmp(a, gy_style_ready_name(s)) || (a[0] == '0' + s && !a[1])) {
+            if (!gy_style_ready(s)) return 0;
+            doc_single();
+            return 1;
+        }
+    if (!MultiByteToWideChar(CP_UTF8, 0, a, -1, w, MAX_PATH)) return 0;
+    return load_path(w);
+}
 static void hist_start(void) {                 /* the style now is the first undo step and counts as saved */
     int i;
     for (i = 0; i < hist_n; i++) { free(hist[i]); hist[i] = NULL; free(hist_path[i]); hist_path[i] = NULL; }
@@ -1033,12 +1241,30 @@ static void hist_start(void) {                 /* the style now is the first und
     saved_clear();
     mark_saved();
 }
-static const char *shot_style;
+static const char *shot_style, *shot_light;
 static int shot_ok = 1;
+/* the document of a dark style a and a light variant b (both ready names or files), editing the light one */
+static int doc_pair_args(const char *a, const char *b) {
+    char *d, *l, *doc;
+    int ok = 0;
+    if (!load_style_arg(a) || !(d = style_text())) return 0;
+    if (load_style_arg(b) && (l = style_text()) != NULL) {
+        size_t nd = strlen(d), nl = strlen(l);
+        if ((doc = (char *)malloc(nd + nl + 2)) != NULL) {
+            memcpy(doc, d, nd); doc[nd] = DOC_SEP; memcpy(doc + nd + 1, l, nl + 1);
+            ok = doc_load(doc, 1);
+            free(doc);
+        }
+        free(l);
+    }
+    free(d);
+    if (ok) view_mode = GY_THEME_LIGHT;
+    return ok;
+}
 static void shot_setup(void *u) {
     (void)u;
     shot_mode = 1;
-    if (shot_style && !load_style_arg(shot_style)) shot_ok = 0;
+    if (shot_style && !(shot_light ? doc_pair_args(shot_style, shot_light) : load_doc_arg(shot_style))) shot_ok = 0;
     hist_start();
     sel = GY_CTL_BUTTON;
     say("Ready");
@@ -1059,13 +1285,14 @@ static void sheet_frame(void *u) {
     if (miss) gy_text_col(t->warn, "! %d pair(s) under the limit (text %.1f:1, edges and marks 3:1); the weakest: %s", miss, lim, worst >= 0 ? gyc_rows[worst].name : "-");
     else gy_text_col(t->good, "Every pair passes (text %.1f:1, edges and marks 3:1)", lim);
 }
-static int mode_shot(int argc, char **argv) {  /* --shot OUT W H [style] */
+static int mode_shot(int argc, char **argv) {  /* --shot OUT W H [style [light]] */
     int w, h, ok;
-    if (argc != 5 && argc != 6) { fprintf(stderr, "usage: gystyler --shot OUT.png W H [style]\n"); return 2; }
+    if (argc < 5 || argc > 7) { fprintf(stderr, "usage: gystyler --shot OUT.png W H [style [light variant]]\n"); return 2; }
     w = atoi(argv[3]); h = atoi(argv[4]);
     if (w < 200 || h < 200 || w > 8000 || h > 8000) { fprintf(stderr, "gystyler: W and H must be 200..8000\n"); return 2; }
     shot_mode = 1;
-    shot_style = argc == 6 ? argv[5] : NULL;
+    shot_style = argc >= 6 ? argv[5] : NULL;
+    shot_light = argc == 7 ? argv[6] : NULL;
     if (!gyl_shot_frames(w, h, 1, shot_setup, shot_frame, NULL)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
     if (!shot_ok) { fprintf(stderr, "gystyler: the style %s did not load\n", shot_style); gy_shutdown(); return 1; }
     ok = gyl_write_png(argv[2], gy_pixels(), gy_width(), gy_height());
@@ -1099,7 +1326,8 @@ static int mode_header(int argc, char **argv) {   /* --header in.gys|ready out.h
     int ok;
     if (argc != 4 || !warg(3, out, MAX_PATH)) { fprintf(stderr, "usage: gystyler --header in.gys out.h\n"); return 2; }
     if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
-    if (!load_style_arg(argv[2])) { fprintf(stderr, "gystyler: %s: %s\n", argv[2], gy_last_error()); gy_shutdown(); return 1; }
+    shot_mode = 1;
+    if (!load_doc_arg(argv[2])) { fprintf(stderr, "gystyler: %s: %s\n", argv[2], gy_last_error()); gy_shutdown(); return 1; }
     t = export_text();
     ok = t && write_text_w(out, t);
     free(t);
@@ -1111,15 +1339,20 @@ static int mode_check(int argc, char **argv) {    /* --check style...: the contr
     int i, s, bad = 0;
     if (argc < 3) { fprintf(stderr, "usage: gystyler --check in.gys|ready ...\n"); return 2; }
     if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    shot_mode = 1;
     for (i = 2; i < argc; i++) {
-        double lim;
-        int worst, miss;
-        if (!load_style_arg(argv[i])) { printf("%s: not loaded: %s\n", argv[i], gy_last_error()); bad++; continue; }
-        lim = text_limit();
-        miss = gyc_check_all(lim, &worst);
-        printf("%s: %d miss(es) at %.1f:1 for text, 3:1 for edges and marks\n", argv[i], miss, lim);
-        for (s = 0; s < GYC_NROWS; s++) { gyc_result r = gyc_check(s, lim); if (r.limit > 0 && !r.pass) printf("    miss: %s %.2f:1 (needs %.1f)\n", gyc_rows[s].name, r.ratio, r.limit); }
-        if (miss) bad++;
+        int v;
+        if (!load_doc_arg(argv[i])) { printf("%s: not loaded: %s\n", argv[i], gy_last_error()); bad++; continue; }
+        for (v = 0; v <= has_light; v++) {     /* the style, then its light variant when it has one */
+            double lim;
+            int worst, miss;
+            variant_edit(v);
+            lim = text_limit();
+            miss = gyc_check_all(lim, &worst);
+            printf("%s%s: %d miss(es) at %.1f:1 for text, 3:1 for edges and marks\n", argv[i], v ? " (light variant)" : "", miss, lim);
+            for (s = 0; s < GYC_NROWS; s++) { gyc_result r = gyc_check(s, lim); if (r.limit > 0 && !r.pass) printf("    miss: %s %.2f:1 (needs %.1f)\n", gyc_rows[s].name, r.ratio, r.limit); }
+            if (miss) bad++;
+        }
     }
     gy_shutdown();
     return bad ? 1 : 0;
@@ -1362,6 +1595,61 @@ static int mode_selftest(void) {
         st_check(st_same(a) && !wcscmp(path_w, wp), "a cancelled Open changes nothing");
         free(a);
         DeleteFileW(wp);
+    }
+    /* 10. the light variant: made from Light in one step, edited on its own, saved beside the style, opened with it
+           (from either file), exported as a second string, and System follows Windows' mode */
+    {   wchar_t wp[MAX_PATH], lp[MAX_PATH];
+        char up[MAX_PATH * 3], n[64], *dark0, *light1, *h;
+        FILE *f;
+        st_tmp(L"gys_pair.gys", wp, up);
+        light_path(wp, lp);
+        DeleteFileW(wp); DeleteFileW(lp);
+        gy_style_ready(GY_STYLE_PAPER);
+        doc_single();
+        path_w[0] = 0; path_u[0] = 0;
+        hist_start();
+        dark0 = style_text();
+        n0 = hist_n;
+        act_view(GY_THEME_LIGHT);
+        cur_name(n, (int)sizeof n);
+        st_check(has_light && act == 1 && hist_n == n0 + 1 && !strcmp(n, "Paper light"), "Light makes a light variant from Light, named after the style: one step");
+        st_check(gy_theme_get()->bg != 0 && gyc_check_all(4.5, NULL) == 0, "the new light variant passes the contrast gate");
+        prop_set(GY_CTL_BUTTON, GY_PROP_RADIUS, 150, 0);
+        light1 = style_text();
+        act_view(GY_THEME_DARK);
+        st_check(act == 0 && st_same(dark0) && !gy_style_get(GY_CTL_BUTTON, GY_PROP_RADIUS, NULL), "an edit of the light variant leaves the dark style alone");
+        n0 = hist_n;
+        act_view(GY_THEME_LIGHT); act_view(GY_THEME_DARK);
+        st_check(hist_n == n0, "moving between the variants is no undo step");
+        st_dialog = wp; act_save(1); st_dialog = NULL;
+        st_check(file_there(wp) && file_there(lp) && !unsaved, "Save As writes the style and NAME.light.gys beside it");
+        f = _wfopen(lp, L"rb");
+        {   char buf[65536]; size_t got = f ? fread(buf, 1, sizeof buf - 1, f) : 0; buf[got] = 0; if (f) fclose(f);
+            st_check(light1 && !strcmp(buf, light1), "the light file holds the light variant's text, byte for byte"); }
+        gy_style_ready(GY_STYLE_DARK); doc_single(); hist_start();
+        st_check(load_path(wp) && has_light && act == 0 && st_same(dark0), "opening the style brings its light variant along");
+        st_check(load_path(lp) && has_light && act == 1 && st_same(light1) && !wcscmp(path_w, wp) && !unsaved,
+                 "opening NAME.light.gys opens the pair, showing the light one, under the style's file");
+        hist_start();                          /* the pair is the first step (as main does for a file on the command line) */
+        h = export_text();
+        st_check(h && strstr(h, "static const char gy_style_paper[] =") && strstr(h, "static const char gy_style_paper_light[] =")
+                 && strstr(h, "gy_theme_mode(GY_THEME_SYSTEM) ? gy_style_paper_light : gy_style_paper"), "the export holds both, and says how to pick");
+        free(h);
+        st_sys = 0; act_view(GY_THEME_SYSTEM);
+        st_check(act == 0, "System with Windows dark shows the dark style");
+        st_sys = 1; st_frames(1);
+        st_check(act == 1 && st_same(light1), "and Windows going light switches the page to the light variant");
+        st_sys = -1; view_mode = GY_THEME_DARK;
+        act_drop_light();
+        st_check(!has_light && act == 0 && st_same(dark0) && unsaved, "dropping the light variant is one step (shown unsaved)");
+        act_undo(0);
+        st_check(has_light && !unsaved, "and undo brings it back");
+        for (i = 0; i < 300 && hist_at > 0; i++) act_undo(0);
+        st_check(has_light, "undo never loses the variant of the file's first step");
+        act_new();
+        st_check(!has_light && act == 0, "a new style has no light variant");
+        free(dark0); free(light1);
+        DeleteFileW(wp); DeleteFileW(lp);
     }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
