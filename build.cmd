@@ -66,6 +66,11 @@ python -I -c "import os, subprocess, sys; p = os.path.join('work', 'tmp', 'gyico
 rem its C export without a window (the whole set: it once overflowed its buffer); the table must compile
 build\gyicons.exe --export work\tmp\gyicons_export.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -Wno-unused -fsyntax-only -x c -include guicy.h work\tmp\gyicons_export.h || exit /b 1
+rem its self test off screen (the tools, undo, a picture made into an icon by memory, file and GUICy's own
+rem off-screen clipboard, the glyph browser, the export and the sheet; no window, no system clipboard)
+build\gyicons.exe --selftest > work\tmp\gyicons_selftest.txt || (type work\tmp\gyicons_selftest.txt & exit /b 1)
+findstr /b /c:"PASS gyicons self test" work\tmp\gyicons_selftest.txt || exit /b 1
+build\gyicons.exe --sheet work\tmp\gyicons_sheet.png || exit /b 1
 rem the style editor (README "gystyler") and its hidden smoke test, the main page drawn off screen into a PNG
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 -lshell32 || exit /b 1
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
