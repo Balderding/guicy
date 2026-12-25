@@ -95,13 +95,13 @@ program runs. Your app's own locks are never broken.
 
   ![Docks and a toolbar folded into its » menu](docs/img/layout.png)
 
-- **Pictures from files, and the clipboard beyond text:** `gy_image_load(path)` and
+- **Pictures from files, and the clipboard beyond text (new in 0.9):** `gy_image_load(path)` and
   `gy_image_load_mem(bytes, n)` read PNG, JPEG, BMP, GIF, ICO and TIFF through Windows Imaging Component
-  into an image id (frame 0, with its alpha); `gy_image_size` gives its pixels. ole32 and windowscodecs are
+  into an image id (frame 0, with its alpha); `gy_image_size` gives its size and `gy_image_pixels` copies its pixels out (RGBA, BGRA or premultiplied BGRA). ole32 and windowscodecs are
   loaded on the first load only, so the import table stays kernel32, user32, gdi32, and COM is started
   only when your thread has not done it (`gy_shutdown` gives it back). On failure they return 0 and
-  `gy_last_error` says why. `gy_clip_image_set(img)` copies an image to the clipboard with its alpha and
-  `gy_clip_image()` pastes the clipboard's picture as a new image (`CF_DIBV5`, so screen shots and pictures
+  `gy_last_error` says why. `gy_clipboard_image_set(img)` copies an image to the clipboard with its alpha and
+  `gy_clipboard_image_get()` pastes the clipboard's picture as a new image (`CF_DIBV5`, so screen shots and pictures
   from other programs work). Ctrl+C on a table or list copies the selected rows as tab-separated text, the
   columns shown, ready for a spreadsheet.
 
@@ -387,7 +387,7 @@ field.text.off = #6a5a3a
 
 `#define GUICY_NO_STYLES` leaves the overrides and the file code out; the calls stay and change nothing.
 
-## Sizes for a few widgets
+## Sizes for a few widgets (new in 0.9)
 
 `gy_push_size` changes one of the theme's sizes for the widgets until `gy_pop_size`, the way `gy_push_col`
 changes a colour: the pad inside a panel, the gap between widgets, the row height, the corner radius.
@@ -407,7 +407,7 @@ pushed size is as sharp as the theme's at every scale. A new row height ends the
 it. Pushes nest 32 deep; a pop with nothing pushed does nothing, and a size still pushed at `gy_end` goes back
 to the theme's.
 
-## Light and dark
+## Light and dark (new in 0.9)
 
 GUICy is dark unless the app says otherwise. `gy_theme_mode(GY_THEME_LIGHT)` puts the built-in light
 colours, and `gy_theme_mode(GY_THEME_SYSTEM)` follows Windows' own setting (Settings > Personalisation >
@@ -467,6 +467,23 @@ writes the C table (the built-in set, then IN), so a build can make the table fr
 
 ![gyicons, the pixel icon editor](docs/img/gyicons.png)
 
+### Icon glyphs from Windows' icon fonts (new in 0.9)
+
+Windows 11 has Segoe Fluent Icons and Windows 10 has Segoe MDL2 Assets, with mostly the same code points
+(Microsoft's "Segoe Fluent Icons font" page lists them). A private-use character (U+E000 to U+F8FF) in any text
+comes from the first of the two that is installed, through the same reader that finds fallback fonts:
+
+```c
+gy_button("\xEE\x9C\xA1 Search");              /* U+E721 as UTF-8, then the word */
+if (!gy_icon_glyph(0xE713)) gy_icon(GY_PIX_GEAR);   /* the glyph alone; 0: no installed font has it */
+char g[5]; gy_icon_glyph_utf8(0xE74E, g);      /* a code point as UTF-8, to build a label */
+```
+
+The glyph is as tall as the font (`gy_font` picks a bigger one) and centred on its line. GUICy only uses the
+fonts Windows has: an app must not ship them. Where neither is installed `gy_icon_glyph` draws nothing, returns 0
+and keeps its box, and `gy_icon_glyph_has(cp)` says so before a label uses the character; a font of the app's
+own that has the character (`gy_font_add`) always wins.
+
 ### gyicons keys
 
 Every action is one click or one key away. The keys work outside the text fields:
@@ -487,7 +504,7 @@ Every action is one click or one key away. The keys work outside the text fields
 | Ctrl+E | export the C table |
 | F1 | about: the keys and raygui's credit |
 
-## Accessibility basics
+## Accessibility basics (new in 0.9)
 
 No UI Automation yet, but three things Windows' own edit controls do are in, on by default:
 
@@ -505,24 +522,7 @@ No UI Automation yet, but three things Windows' own edit controls do are in, on 
 caret) every picture is what it was. The registry call comes from advapi32, loaded at run time; the import
 table stays kernel32, user32, gdi32.
 
-### Icon glyphs from Windows' icon fonts
-
-Windows 11 has Segoe Fluent Icons and Windows 10 has Segoe MDL2 Assets, with mostly the same code points
-(Microsoft's "Segoe Fluent Icons font" page lists them). A private-use character (U+E000 to U+F8FF) in any text
-comes from the first of the two that is installed, through the same reader that finds fallback fonts:
-
-```c
-gy_button("\xEE\x9C\xA1 Search");              /* U+E721 as UTF-8, then the word */
-if (!gy_icon_glyph(0xE713)) gy_icon(GY_PIX_GEAR);   /* the glyph alone; 0: no installed font has it */
-char g[5]; gy_icon_glyph_utf8(0xE74E, g);      /* a code point as UTF-8, to build a label */
-```
-
-The glyph is as tall as the font (`gy_font` picks a bigger one) and centred on its line. GUICy only uses the
-fonts Windows has: an app must not ship them. Where neither is installed `gy_icon_glyph` draws nothing, returns 0
-and keeps its box, and `gy_icon_glyph_has(cp)` says so before a label uses the character; a font of the app's
-own that has the character (`gy_font_add`) always wins.
-
-## File dialogs and dropped files
+## File dialogs and dropped files (new in 0.9)
 
 ```c
 char path[1024];
@@ -546,7 +546,7 @@ for (int i = 0; i < gy_dropped_files(); i++) load(gy_dropped_file(i));   /* file
 - `ole32.dll` and `shell32.dll` are loaded at run time on the first dialog and the first
   `gy_dropped_files()` call. The import table stays `kernel32`, `user32`, `gdi32`.
 - The dialogs need an apartment-threaded thread (the usual UI thread); on a thread the app made
-multithreaded they return -1. One file per dialog; no start folder or suggested name yet.
+  multithreaded they return -1. One file per dialog; `gy_file_save` offers the text already in the buffer as the file name; no start folder yet.
 
 ## Speed and size
 
@@ -589,7 +589,7 @@ off). Two things do change for apps:
 An app that feeds its own input through `gy_input_mouse` (not through `gy_event` or `gy_open`'s
 window) bypasses the move filter, as before: it decides itself when to run frames.
 
-### Even frames and `gy_anim`
+### Even frames and `gy_anim` (new in 0.9)
 
 `gy_frame`'s wait now ends on a high-resolution timer (Windows 10 1803 and later), and GUICy's clock
 is GetTickCount's milliseconds read from the performance counter. So `gy_animate(16)` each frame runs
@@ -732,7 +732,7 @@ A new node goes into the selection when it can hold it, else after it; a change 
   `-Wa,-muse-unaligned-vector-move`, or set `GUICY_ISA=sse2` in the environment. Details are in BENCH.md.
 - `build.cmd` builds the tests, the demo, the bench scene, the benchmarks and gylayout into `build\`. It expects an LLVM setup
   script; see the top of the file.
-- `build\gytest.exe` runs 493 tests off screen (615 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
+- `build\gytest.exe` runs 499 tests off screen (621 in a `GUICY_TILING_FULL` build). Each draws its picture with all three pixel kernels,
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.

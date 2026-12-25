@@ -7,7 +7,7 @@
 
 static int f1_ret, f1_calls, f1_kind, f1_n;
 static const WCHAR *f1_path;
-static char f1_names[GY__FILE_SPECS][80], f1_specs[GY__FILE_SPECS][80], f1_ext[80];
+static char f1_names[GY__FILE_SPECS][80], f1_specs[GY__FILE_SPECS][80], f1_ext[80], f1_name[300];
 static void (*f1_inside)(void);
 static int f1_show(gy__fdlg *d) {
     int i;
@@ -17,6 +17,7 @@ static int f1_show(gy__fdlg *d) {
         WideCharToMultiByte(CP_UTF8, 0, d->spec[i].spec, -1, f1_specs[i], sizeof f1_specs[i], NULL, NULL);
     }
     WideCharToMultiByte(CP_UTF8, 0, d->ext, -1, f1_ext, sizeof f1_ext, NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, d->name, -1, f1_name, sizeof f1_name, NULL, NULL);
     if (f1_inside) f1_inside();
     if (f1_ret < 0) gy__set_error("the stand-in dialog", "failed as asked");
     d->path = f1_ret > 0 ? f1_path : NULL;
@@ -340,6 +341,62 @@ static int t_fl_com(void) {
     return 1;
 }
 
+/* Windows' app mode flips while a dialog is open: the message is put off, and its replay after the dialog still
+   names the area, so gy_theme_mode(GY_THEME_SYSTEM) follows the flip (it once replayed with no name: lost) */
+static UINT f1_pmsg[4];
+static WPARAM f1_pwp[4];
+static LPARAM f1_plp[4];
+static int f1_npost;
+static BOOL WINAPI f1_post(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    (void)h;
+    if (f1_npost < 4) { f1_pmsg[f1_npost] = m; f1_pwp[f1_npost] = wp; f1_plp[f1_npost] = lp; f1_npost++; }
+    return TRUE;
+}
+static void f1_flip_inside(void) { LRESULT res; lt_sys = 1; gy__handle(gy__c.hwnd, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", &res); }
+LT(t_fl_light_replay) {
+    BOOL (WINAPI *post)(HWND, UINT, WPARAM, LPARAM) = gy__fos.post;
+    char buf[64];
+    int i, r, light_inside;
+    f1_reset();
+    if (!v_open()) return 0;
+    frames(v_scene, 2);
+    CHECK(gy_theme_mode(GY_THEME_SYSTEM) == 0 && lt_is_dark(), "SYSTEM on a dark Windows is not dark");
+    gy__c.hwnd = (HWND)(INT_PTR)0x5152; lt_fake_hwnd = 1;   /* the replay is posted to a window: here to the stand-in */
+    gy__fos.post = f1_post; f1_npost = 0;
+    f1_inside = f1_flip_inside;
+    r = gy_file_open(NULL, buf, sizeof buf);
+    light_inside = gy_theme_light();
+    f1_inside = NULL; gy__fos.post = post;
+    CHECK(r == 1 && !light_inside && lt_is_dark(), "the flip was taken inside the dialog (%d, light %d)", r, light_inside);
+    CHECK(gy__fl.replayed == 2 && f1_npost == 1 && f1_pmsg[0] == WM_SETTINGCHANGE, "the setting was not replayed: %d posted", f1_npost);
+    for (i = 0; i < f1_npost; i++) gy_event(gy__c.hwnd, f1_pmsg[i], f1_pwp[i], f1_plp[i]);
+    CHECK(gy_theme_light() && lt_is_light(), "the flip to light during the dialog was lost");
+    gy_theme_mode(GY_THEME_DARK);
+    return 1;
+}
+
+/* gy_file_save offers the buffer's text as the name; open and folder offer none; bad UTF-8 or no 0 in cap: none */
+static int t_fl_save_name(void) {
+    char buf[64];
+    f1_reset();
+    strcpy(buf, "notes \xC3\xA9t\xC3\xA9.txt");
+    CHECK(gy_file_save("Text|*.txt", buf, sizeof buf) == 1 && !strcmp(f1_name, "notes \xC3\xA9t\xC3\xA9.txt"), "the name offered: \"%s\"", f1_name);
+    strcpy(buf, "x.txt");
+    gy_file_open(NULL, buf, sizeof buf);
+    CHECK(!f1_name[0], "the open dialog was offered \"%s\"", f1_name);
+    strcpy(buf, "bad \xC3");
+    gy_file_save(NULL, buf, sizeof buf);
+    CHECK(!f1_name[0], "a name of bad UTF-8 was offered: \"%s\"", f1_name);
+    memcpy(buf, "abcd", 4);
+    gy_file_save(NULL, buf, 4);
+    CHECK(!f1_name[0], "a buffer with no 0 in cap offered \"%s\"", f1_name);
+    buf[0] = 0;
+    gy_file_save(NULL, buf, sizeof buf);
+    CHECK(!f1_name[0], "an empty buffer offered \"%s\"", f1_name);
+    LOG("save offers the buffer's text (UTF-8); open, bad UTF-8, no 0, empty: none; ");
+    return 1;
+}
+
 #define FILES_TEST_ROWS \
     { "files_filter", t_fl_filter, 1 }, { "files_result", t_fl_result, 1 }, { "files_reentry", t_fl_reentry, 1 }, \
-    { "files_drop", t_fl_drop, 1 }, { "files_com", t_fl_com, 1 },
+    { "files_drop", t_fl_drop, 1 }, { "files_com", t_fl_com, 1 }, { "files_light_replay", t_fl_light_replay, 1 }, { "files_save_name", t_fl_save_name, 1 },

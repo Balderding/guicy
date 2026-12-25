@@ -788,6 +788,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w2_measure_blocks", t_w2_measure_blocks, 1 },   /* uses an inner window: overlay builds only */
     { "w2_open_press", t_w2_open_press, 1 },   /* W2a review: the opening key and a press under the drop-down in one frame */
 #endif
+    { "w2_bar_dock", t_w2_bar_dock, 1 },       /* a root dock under the root menu bar */
     { "r1_key_down", t_r1_key_down, 1 },       /* R1.0 (plans/r1.md 8): gy_key_down, gy_drag_area, gy_wake's window */
     { "r1_drag_left", t_r1_drag_left, 1 },
     { "r1_drag_right", t_r1_drag_right, 1 },
@@ -964,6 +965,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "a11y_text_size", t_a11y_text_size, 1 },
     { "a11y_caret_look", t_a11y_caret_look, 1 },
     { "a11y_system_caret", t_a11y_system_caret, 1 },
+    { "a11y_caret_dialog", t_a11y_caret_dialog, 1 },
     { "z1_size_px", t_z1_size_px, 1 },                /* gy_push_size / gy_pop_size, icon glyphs (sizes_tests.inc) */
     { "z1_size_stack", t_z1_size_stack, 1 },
     { "z1_sizes", t_z1_sizes, 0 },

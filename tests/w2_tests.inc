@@ -1629,3 +1629,23 @@ static void oe_w2_keys(void) {
     oe_click(W2CX(gy__c.mb.top_r[1]), W2CY(gy__c.mb.top_r[1])); oe_move(W2CX(gy__c.mb.top_r[2]), W2CY(gy__c.mb.top_r[2]));
     oe_click(W2CX(gy__c.mb.top_r[2]), W2CY(gy__c.mb.top_r[2])); oe_move(-100, -100);
 }
+
+/* a root dock under the root menu bar: the bar moves the root's top down, and the dock is still first (it was
+   refused: "a root dock must come before root widgets and gy_tile") */
+static int t_w2_bar_dock(void) {
+    float side = 120;
+    gy_rect r;
+    gy_shutdown();
+    if (!open_at(400, 300)) return 0;
+    gy_begin();
+    if (gy_menubar_begin()) { if (gy_menu_begin("&File")) gy_menu_end(); gy_menubar_end(); }
+    gy_dock_begin("Side##w2bd", GY_SIDE_LEFT, &side, 120);
+    gy_button("In the dock");
+    r = gy_last_rect();
+    gy_dock_end();
+    gy_end();
+    CHECK(!strstr(gy_last_error(), "root dock"), "the dock under the menu bar was refused: \"%s\"", gy_last_error());
+    CHECK(gy__c.dock_cut && r.y >= (float)gy__c.mb.bar.h, "the dock's button at y %g, the bar %d high", r.y, gy__c.mb.bar.h);
+    LOG("a root dock after the root menu bar is taken, below the bar; ");
+    return 1;
+}

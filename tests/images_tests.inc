@@ -239,8 +239,8 @@ static int t_im_clip(void) {
     if (!open_at(64, 64)) return 0;
     gy_clipboard_set("");
     gy__c.error[0] = 0;
-    CHECK(!gy_clip_image() && !gy_last_error()[0], "an empty clipboard gave a picture or an error (%s)", gy_last_error());
-    CHECK(!gy_clip_image_set(0) && !gy_clip_image_set(77) && !gy_clip_image_set(GY__IMAGES) && !strcmp(gy_last_error(), "gy_clip_image_set: no such image"), "a bad id: \"%s\"", gy_last_error());
+    CHECK(!gy_clipboard_image_get() && !gy_last_error()[0], "an empty clipboard gave a picture or an error (%s)", gy_last_error());
+    CHECK(!gy_clipboard_image_set(0) && !gy_clipboard_image_set(77) && !gy_clipboard_image_set(GY__IMAGES) && !strcmp(gy_last_error(), "gy_clipboard_image_set: no such image"), "a bad id: \"%s\"", gy_last_error());
     /* every premultiplied pair: alpha x, colour y (kept under the alpha), and two more channels under the same alpha */
     for (y = 0; y < 256; y++)
         for (x = 0; x < 256; x++) {
@@ -248,20 +248,20 @@ static int t_im_clip(void) {
             im_big[y * 256 + x] = (uint32_t)x << 24 | c << 16 | d << 8 | (uint32_t)(x * y % (x + 1));
         }
     a = gy_image_make(256, 256, im_big, GY_FMT_BGRA_PM);
-    CHECK(a > 0 && gy_clip_image_set(a), "the copy: %s", gy_last_error());
+    CHECK(a > 0 && gy_clipboard_image_set(a), "the copy: %s", gy_last_error());
     CHECK(!gy_clipboard_get()[0], "the text clipboard is not empty after a picture was copied");
-    b = gy_clip_image();
+    b = gy_clipboard_image_get();
     CHECK(b > 0 && b != a && im_same(a, b), "the picture pasted back differs from the one copied (%s)", gy_last_error());
     gy_image_free(b);
     gy_image_free(a);                          /* the clipboard holds its own copy */
-    b = gy_clip_image();
+    b = gy_clipboard_image_get();
     CHECK(b > 0 && gy__c.img[b].w == 256 && !memcmp(gy__c.img[b].px, im_big, sizeof im_big), "the picture is gone with the image it was copied from");
     gy_image_free(b);
     a = gy_image_make(3, 2, im_png_rgba, GY_FMT_RGBA);   /* a second copy replaces the first; 3 x 2 is not square */
-    CHECK(gy_clip_image_set(a) && (b = gy_clip_image()) > 0 && im_same(a, b), "the 3 x 2 picture");
+    CHECK(gy_clipboard_image_set(a) && (b = gy_clipboard_image_get()) > 0 && im_same(a, b), "the 3 x 2 picture");
     gy_image_free(a); gy_image_free(b);
     gy_clipboard_set("text now");
-    CHECK(!gy_clip_image() && !strcmp(gy_clipboard_get(), "text now"), "a copied text did not replace the picture");
+    CHECK(!gy_clipboard_image_get() && !strcmp(gy_clipboard_get(), "text now"), "a copied text did not replace the picture");
     gy_begin(); gy_end();
     LOG("off screen: none, a bad id, 65,536 alpha and colour pairs out and in bit for bit, a copy of its own, text and picture replace each other; ");
     return 1;
@@ -284,7 +284,7 @@ static int imc_paste(const void *p, size_t n) {
     imc_give = GlobalAlloc(GMEM_MOVEABLE, n);
     q = GlobalLock(imc_give); memcpy(q, p, n); GlobalUnlock(imc_give);
     gy__c.hwnd = (HWND)(INT_PTR)1;
-    img = gy_clip_image();
+    img = gy_clipboard_image_get();
     gy__c.hwnd = hk;
     GlobalFree(imc_give); imc_give = NULL;
     return img;
@@ -320,7 +320,7 @@ static int t_im_clip_win(void) {
     /* the copy: open, empty, set CF_DIBV5, close; a 124-byte V5 header, 32 bits with masks, bottom-up, straight alpha */
     a = gy_image_make(3, 2, im_png_rgba, GY_FMT_RGBA);
     gy__c.hwnd = (HWND)(INT_PTR)1;
-    b = gy_clip_image_set(a);
+    b = gy_clipboard_image_set(a);
     gy__c.hwnd = hk;
     CHECK_G(b && !strcmp(imc_log, "oesc") && imc_fmt_set == CF_DIBV5 && imc_set, "the copy's calls were \"%s\" with format %u, want open, empty, set, close with CF_DIBV5", imc_log, imc_fmt_set);
     CHECK_G(!gy__c.clip_dib, "the window path also kept an off-screen copy");
@@ -338,14 +338,14 @@ static int t_im_clip_win(void) {
     /* the paste of that block: open, get CF_DIBV5, close; the same image */
     imc_give = imc_set; imc_log[0] = 0;
     gy__c.hwnd = (HWND)(INT_PTR)1;
-    b = gy_clip_image();
+    b = gy_clipboard_image_get();
     gy__c.hwnd = hk;
     imc_give = NULL;
     CHECK_G(!strcmp(imc_log, "ogc") && imc_fmt_get == CF_DIBV5 && im_same(a, b), "the paste's calls were \"%s\", image %d (%s)", imc_log, b, gy_last_error());
     gy_image_free(a); gy_image_free(b);
     gy__c.error[0] = 0; imc_log[0] = 0;
     gy__c.hwnd = (HWND)(INT_PTR)1;
-    b = gy_clip_image();                       /* no picture there: 0, closed again, no error */
+    b = gy_clipboard_image_get();                       /* no picture there: 0, closed again, no error */
     gy__c.hwnd = hk;
     CHECK_G(!b && !strcmp(imc_log, "ogc") && !gy_last_error()[0], "a clipboard without a picture: %d, \"%s\", \"%s\"", b, imc_log, gy_last_error());
     /* other programs' blocks. 1: a BITMAPINFOHEADER, 24 bits, bottom-up, rows padded to 4 bytes */
@@ -409,7 +409,7 @@ static int t_im_clip_win(void) {
             imc_head(d, R[i].hs, R[i].w, R[i].h, R[i].bits, R[i].comp, 0);
             gy__c.error[0] = 0;
             a = imc_paste(d, (size_t)R[i].size);
-            CHECK_G(!a && !strncmp(gy_last_error(), "gy_clip_image: ", 15), "%s was not refused (%d, \"%s\")", R[i].what, a, gy_last_error());
+            CHECK_G(!a && !strncmp(gy_last_error(), "gy_clipboard_image_get: ", 15), "%s was not refused (%d, \"%s\")", R[i].what, a, gy_last_error());
         }
         gy__c.error[0] = 0;
         a = imc_paste(d, 20);
@@ -533,7 +533,50 @@ static int t_im_table_copy(void) {
     LOG("Ctrl+C: nothing selected, 3 rows (one off screen) of the %d shown columns, the picture unchanged, a reversed order, a check-box column, all 1000, a list, the cursor row, tabs in cells; ", nshown);
     return 1;
 }
+/* gy_image_pixels: the pixels out in each format; straight alpha that gives the same image back; the errors */
+static int t_im_pixels(void) {
+    static const unsigned char rgba[4 * 4] = { 255, 0, 0, 255,  10, 200, 30, 128,  0, 0, 255, 0,  77, 66, 55, 1 };
+    unsigned char out[4 * 4], again[4 * 4], pm[4 * 4];
+    int img, img2;
+    gy_shutdown();
+    img = gy_image_make(2, 2, rgba, GY_FMT_RGBA);
+    CHECK(img > 0, "gy_image_make: %s", gy_last_error());
+    CHECK(gy_image_pixels(img, out, GY_FMT_RGBA) == 1, "RGBA out: %s", gy_last_error());
+    CHECK(!memcmp(out, rgba, 4) && out[7] == 128, "the opaque pixel came out as %u,%u,%u,%u, the half one's alpha %u", out[0], out[1], out[2], out[3], out[7]);
+    CHECK(!out[8] && !out[9] && !out[10] && !out[11] && out[15] == 1, "the 0-alpha pixel is not 0, or alpha 1 changed");
+    img2 = gy_image_make(2, 2, out, GY_FMT_RGBA);
+    CHECK(img2 > 0 && gy_image_pixels(img2, again, GY_FMT_BGRA_PM) && gy_image_pixels(img, pm, GY_FMT_BGRA_PM) && !memcmp(again, pm, sizeof pm), "RGBA out and in again is another image");
+    CHECK(gy_image_pixels(img, out, GY_FMT_BGRA) == 1, "BGRA out");
+    CHECK(out[0] == 0 && out[2] == 255 && out[3] == 255, "BGRA: the red pixel came out as %u,%u,%u,%u", out[0], out[1], out[2], out[3]);
+    CHECK(!gy_image_pixels(img, NULL, GY_FMT_RGBA) && !gy_image_pixels(99, out, GY_FMT_RGBA) && !gy_image_pixels(img, out, 7), "a bad call gave 1");
+    CHECK(strstr(gy_last_error(), "gy_image_pixels") != NULL, "no error said: \"%s\"", gy_last_error());
+    gy_image_free(img); gy_image_free(img2);
+    LOG("RGBA, BGRA, BGRA_PM out; out and in again is the same image; bad calls 0 with an error; ");
+    return 1;
+}
+
+/* gy_image of no image (a load that failed): gy_last_rect is its own box, not the widget before it */
+static int t_im_missing_rect(void) {
+    gy_rect b, m, d;
+    gy_shutdown();
+    if (!open_at(300, 200)) return 0;
+    gy_begin();
+    gy_button("Before");
+    b = gy_last_rect();
+    gy_image(0, 40, 30);
+    m = gy_last_rect();
+    gy_image(0, GY_IMG_DEVICE_PX, GY_IMG_DEVICE_PX);
+    d = gy_last_rect();
+    gy_end();
+    CHECK(m.y > b.y && m.w == 40 && m.h == 30, "no image, 40 x 30: last rect %g,%g %gx%g (the button's %g,%g)", m.x, m.y, m.w, m.h, b.x, b.y);
+    CHECK(d.y > m.y && d.w == 0 && d.h == 0, "no image, its own pixels: last rect %g,%g %gx%g", d.x, d.y, d.w, d.h);
+    LOG("a missing image's box is the last rect (40 x 30, and 0 x 0 at its own pixels); ");
+    return 1;
+}
+
 #define IMAGES_TEST_ROWS \
+    { "im_missing_rect", t_im_missing_rect, 1 }, \
+    { "im_pixels", t_im_pixels, 1 }, \
     { "im_load_mem", t_im_load_mem, 1 }, \
     { "im_load_file", t_im_load_file, 1 }, \
     { "im_com", t_im_com, 1 }, \

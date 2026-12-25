@@ -194,7 +194,8 @@ void gy_shutdown(void);
    not draw then), and a second dialog is refused.
    filter: "Name|pattern|Name|pattern", as in "Pictures|*.png;*.jpg|All files|*.*"; a pattern alone
    ("*.png;*.jpg") is its own name; NULL or "" shows every file; at most 16 pairs. gy_file_save adds the
-   first pattern's extension to a name typed without one, and asks before it replaces a file.
+   first pattern's extension to a name typed without one, and asks before it replaces a file; the text in
+   buf going in is the name it offers ("" for none: set buf[0] = 0 first).
    ole32.dll is loaded when the first dialog opens, never before. COM is started on the calling thread
    for the call (and left as it was); a thread the app made multithreaded (COINIT_MULTITHREADED) gets -1. */
 int  gy_file_open(const char *filter, char *buf, int cap);
@@ -1050,6 +1051,9 @@ void gy_image_free(int img);
 int  gy_image_load(const char *path);
 int  gy_image_load_mem(const void *p, int n);
 int  gy_image_size(int img, int *w, int *h);  /* 1 and its size in pixels (either may be NULL); 0 and 0 x 0 for no image */
+int  gy_image_pixels(int img, void *out, int fmt);   /* the image's pixels into out (w*h*4 bytes, rows top to bottom) as
+                                                 GY_FMT_RGBA, BGRA (straight alpha, rounded so gy_image_update gives the
+                                                 same image back) or BGRA_PM (as kept); 1, or 0 and gy_last_error */
 void gy_image(int img, int w, int h);         /* an image widget, w x h DIPs, scaled nearest (pixel art stays
                                                  sharp); GY_IMG_DEVICE_PX for w and h: the image's own pixels, 1:1 */
 #define GY_IMG_DEVICE_PX (-1)
@@ -1083,10 +1087,10 @@ void gy_clipboard_set(const char *text);
 const char *gy_clipboard_get(void);           /* "" when it holds no text; the string lasts until the next gy_begin */
 /* pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
    GUICy keeps its own, and a copied text replaces a copied picture as on the real one */
-int  gy_clip_image(void);                     /* paste: the clipboard's picture as a new image (gy_image_free it), 0 when
+int  gy_clipboard_image_set(int img);         /* copy: image img with its alpha; 1 done, 0 not (gy_last_error) */
+int  gy_clipboard_image_get(void);            /* paste: the clipboard's picture as a new image (gy_image_free it), 0 when
                                                  it holds none; 0 and gy_last_error when it holds one GUICy can't read
                                                  (RLE or JPEG / PNG inside the DIB, over 16384 a side) */
-int  gy_clip_image_set(int img);              /* copy: image img with its alpha; 1 done, 0 not (gy_last_error) */
 float gy_text_width(const char *s);           /* DIPs */
 float gy_line_height(void);                  /* DIPs */
 /* older names */
@@ -3919,6 +3923,9 @@ static const gy_theme *gy__theme_builtin(void) {
 #endif
     return &gy__theme_dark;
 }
+/* WM_SETTINGCHANGE's area name when Windows' app mode flips (a file dialog's replay names it too: a flip while
+   the dialog was open is not lost) */
+static const WCHAR gy__area_colours[] = L"ImmersiveColorSet";
 /* gy_theme_mode: the mode's 24 colours in, when dark became light or light dark. While high contrast is on
    they wait in app_theme (the system's stay). 1: they changed */
 GY__SMALL static int gy__theme_mode_put(void) {
@@ -4052,6 +4059,21 @@ static int gy__path_w(const char *path, WCHAR *w) {
     return path && MultiByteToWideChar(CP_UTF8, 0, path, -1, w, GY__WPATH) > 0;
 }
 
+/* the straight colour whose premultiplied form is c: the smallest such channel (every c <= alpha has one) */
+static uint32_t gy__unpremul(gy_color c) {
+    uint32_t a = c >> 24, out = a << 24;
+    int sh;
+    if (a == 255 || a == 0) return a == 255 ? c : 0;
+    for (sh = 0; sh < 24; sh += 8) {
+        uint32_t v = (c >> sh) & 255, s;
+        if (v > a) v = a;
+        s = v * 255 / a;
+        while (s > 0 && gy__div255((s - 1) * a) >= v) s--;
+        while (s < 255 && gy__div255(s * a) < v) s++;
+        out |= s << sh;
+    }
+    return out;
+}
 #ifndef GUICY_NO_STYLES
 static const char *const gy__ctl_name[GY_CTL_COUNT] = { "default", "button", "accent", "toggle", "check", "slider", "progress",
     "combo", "field", "list", "tabs", "scroll", "menu", "tip", "tile", "status" };
@@ -4321,21 +4343,6 @@ GY__SMALL int gy_style_load(const char *path) {
     else ok = gy_style_load_mem(buf, (int)got);
     HeapFree(GetProcessHeap(), 0, buf);
     return ok;
-}
-/* the straight colour whose premultiplied form is c: the smallest such channel (every c <= alpha has one) */
-static uint32_t gy__unpremul(gy_color c) {
-    uint32_t a = c >> 24, out = a << 24;
-    int sh;
-    if (a == 255 || a == 0) return a == 255 ? c : 0;
-    for (sh = 0; sh < 24; sh += 8) {
-        uint32_t v = (c >> sh) & 255, s;
-        if (v > a) v = a;
-        s = v * 255 / a;
-        while (s > 0 && gy__div255((s - 1) * a) >= v) s--;
-        while (s < 255 && gy__div255(s * a) < v) s++;
-        out |= s << sh;
-    }
-    return out;
 }
 static int gy__gys_colour(char *o, int cap, const char *key, uint32_t argb) {
     char hex[12];
@@ -8591,6 +8598,32 @@ int gy_image_update(int img, const void *px, int fmt) {
     return 1;
 }
 
+/* a premultiplied BGRA pixel as straight BGRA, rounded to the nearest (premultiplying it again gives p; alpha 0: 0) */
+static uint32_t gy__straight(uint32_t p) {
+    uint32_t a = p >> 24, k, c;
+    if (!a) return 0;
+    if (a < 255)
+        for (k = 0; k < 24; k += 8) { c = ((p >> k & 255) * 255 + a / 2) / a; p = (p & ~(255u << k)) | (c > 255 ? 255 : c) << k; }
+    return p;
+}
+int gy_image_pixels(int img, void *out, int fmt) {
+    const gy__image *im;
+    unsigned char *d = (unsigned char *)out;
+    size_t i, n;
+    if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px || !out || fmt < GY_FMT_RGBA || fmt > GY_FMT_BGRA_PM) {
+        gy__set_error("gy_image_pixels", "no such image, no buffer or no such format"); return 0;
+    }
+    im = &gy__c.img[img];
+    n = (size_t)im->w * (size_t)im->h;
+    if (fmt == GY_FMT_BGRA_PM) { gy__memcpy(d, im->px, n * 4); return 1; }
+    for (i = 0; i < n; i++, d += 4) {
+        uint32_t p = gy__straight(im->px[i]);
+        d[0] = (unsigned char)(fmt == GY_FMT_RGBA ? p >> 16 : p); d[1] = (unsigned char)(p >> 8);
+        d[2] = (unsigned char)(fmt == GY_FMT_RGBA ? p : p >> 16); d[3] = (unsigned char)(p >> 24);
+    }
+    return 1;
+}
+
 void gy_image_free(int img) {
     if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px) return;
     HeapFree(GetProcessHeap(), 0, gy__c.img[img].px);
@@ -8612,15 +8645,15 @@ static void gy__imagexy(int img, gy__ir r, int smooth) {
 void gy_image(int img, int w, int h) {
     gy__lay *l = &GY__L;
     gy__ir r;
-    if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px) { gy__next(); return; }
-    if (w == GY_IMG_DEVICE_PX || h == GY_IMG_DEVICE_PX) { w = gy__c.img[img].w; h = gy__c.img[img].h; }   /* 1:1 */
+    int ok = img > 0 && img < GY__IMAGES && gy__c.img[img].px;   /* no image (a load that failed): its box, empty */
+    if (w == GY_IMG_DEVICE_PX || h == GY_IMG_DEVICE_PX) { w = ok ? gy__c.img[img].w : 0; h = ok ? gy__c.img[img].h : 0; }   /* 1:1 */
     else { w = gy__dip((float)w); h = gy__dip((float)h); }   /* DIPs */
     r = gy__next();
     GY__NAT(w, 0);
     if (h > gy__rowh(l)) l->row_extra = gy__maxi(l->row_extra, h - gy__rowh(l));   /* the row grows to the picture */
     r.w = gy__mini(w, r.w); r.h = h;
-    gy__imagexy(img, r, 0);                    /* nearest: pixel art stays sharp at any scale (gy_canvas_image can smooth) */
-    gy__c.last = r;
+    if (ok) gy__imagexy(img, r, 0);            /* nearest: pixel art stays sharp at any scale (gy_canvas_image can smooth) */
+    gy__c.last = r;                            /* gy_last_rect: the box, drawn or not */
 }
 
 /* --- pictures from files and memory: Windows Imaging Component -------------------------------------
@@ -8731,12 +8764,7 @@ GY__SMALL static HGLOBAL gy__dib_make(int img) {
     b->bV5CSType = 0x73524742u /* LCS_sRGB */; b->bV5Intent = 4 /* LCS_GM_IMAGES */;
     d = (uint32_t *)(b + 1);
     for (y = im->h - 1; y >= 0; y--)
-        for (x = 0; x < im->w; x++) {
-            uint32_t p = im->px[(size_t)y * (size_t)im->w + (size_t)x], a = p >> 24, k;
-            if (a && a < 255)                  /* premultiplied to straight, rounded: making it premultiplied again gives p */
-                for (k = 0; k < 24; k += 8) { uint32_t c = ((p >> k & 255) * 255 + a / 2) / a; p = (p & ~(255u << k)) | (c > 255 ? 255 : c) << k; }
-            *d++ = a ? p : 0;
-        }
+        for (x = 0; x < im->w; x++) *d++ = gy__straight(im->px[(size_t)y * (size_t)im->w + (size_t)x]);
     GlobalUnlock(g);
     return g;
 }
@@ -8749,7 +8777,7 @@ static uint32_t gy__dib_chan(uint32_t v, uint32_t m, int sh, int nb) {
 /* a packed DIB (any header from BITMAPINFOHEADER to V5; 1, 4, 8 bits with a colour table; 16, 24, 32 bits
    plain or with masks; either row order) of `size` bytes as a new image; 0 and the error when it is not one */
 GY__SMALL static int gy__dib_read(const unsigned char *p, size_t size) {
-    static const char who[] = "gy_clip_image";
+    static const char who[] = "gy_clipboard_image_get";
     uint32_t hs, bits, comp, used, m[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0 }, *out, any = 0;
     size_t off, stride, i, np;
     int w, h, ah, x, y, img, sh[4] = { 0, 0, 0, 0 }, nb[4] = { 0, 0, 0, 0 };
@@ -8804,7 +8832,7 @@ GY__SMALL static int gy__dib_read(const unsigned char *p, size_t size) {
     HeapFree(GetProcessHeap(), 0, out);
     return img;
 }
-GY__SMALL int gy_clip_image(void) {
+GY__SMALL int gy_clipboard_image_get(void) {
     HANDLE g = gy__c.clip_dib;
     int img = 0, own = 1;
     if (gy__c.hwnd && gy__os.clip_open(gy__c.hwnd)) { g = gy__os.clip_get(CF_DIBV5); own = 0; }
@@ -8818,16 +8846,16 @@ GY__SMALL int gy_clip_image(void) {
     if (!own) gy__os.clip_close();
     return img;
 }
-GY__SMALL int gy_clip_image_set(int img) {
+GY__SMALL int gy_clipboard_image_set(int img) {
     HGLOBAL g;
-    if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px) { gy__set_error("gy_clip_image_set", "no such image"); return 0; }
+    if (img <= 0 || img >= GY__IMAGES || !gy__c.img[img].px) { gy__set_error("gy_clipboard_image_set", "no such image"); return 0; }
     g = gy__dib_make(img);
-    if (!g) { gy__set_error("gy_clip_image_set", "out of memory"); return 0; }
+    if (!g) { gy__set_error("gy_clipboard_image_set", "out of memory"); return 0; }
     if (gy__c.hwnd && gy__os.clip_open(gy__c.hwnd)) {
         int ok;
         gy__os.clip_empty();
         ok = gy__os.clip_set(CF_DIBV5, g) != NULL;
-        if (!ok) { GlobalFree(g); gy__set_error("gy_clip_image_set", "the clipboard did not take it"); }
+        if (!ok) { GlobalFree(g); gy__set_error("gy_clipboard_image_set", "the clipboard did not take it"); }
         gy__os.clip_close();
         return ok;
     }
@@ -10277,7 +10305,7 @@ GY__SMALL void gy_dock_begin(const char *idl, int side, float *size, float def) 
     }
     root = gy__c.nlay == 1;
     if (root) {                                /* root docks come first: before any root widget and the first gy_tile */
-        int top = gy__c.dock_cut ? gy__c.dock_area.y + GY__S.pad / 2 : GY__S.pad;
+        int top = gy__c.dock_cut ? gy__c.dock_area.y + GY__S.pad / 2 : GY__S.pad + gy__c.mb.cut;   /* (under the root menu bar) */
         gy__c.root_used |= p->cur_y != top || p->col != 0;
         if (gy__c.root_used) {
             gy__fmt(msg, sizeof msg, "%s: a root dock must come before root widgets and gy_tile", idl);
@@ -24729,6 +24757,7 @@ typedef struct gy__fdlg {                      /* one dialog: what is asked, wha
     int nspec;
     gy__fspec spec[GY__FILE_SPECS];            /* (they point into text) */
     WCHAR ext[32];                             /* save: the extension a bare name gets ("": none) */
+    WCHAR name[260];                           /* save: the name offered (the buffer's text going in; "": none) */
     const WCHAR *path;                         /* out: the picked path; whoever showed the dialog keeps it alive */
     WCHAR *com_path;                           /* that path when COM allocated it (CoTaskMemFree) */
     int com;                                   /* CoInitializeEx was called: CoUninitialize balances it */
@@ -24746,8 +24775,9 @@ typedef struct gy__ifd_vt {
     void *s5[4];                               /* SetFileTypeIndex, GetFileTypeIndex, Advise, Unadvise */
     HRESULT (WINAPI *SetOptions)(gy__ifd *, DWORD);
     HRESULT (WINAPI *GetOptions)(gy__ifd *, DWORD *);
-    void *s11[9];                              /* SetDefaultFolder, SetFolder, GetFolder, GetCurrentSelection, SetFileName,
-                                                  GetFileName, SetTitle, SetOkButtonLabel, SetFileNameLabel */
+    void *s11[4];                              /* SetDefaultFolder, SetFolder, GetFolder, GetCurrentSelection */
+    HRESULT (WINAPI *SetFileName)(gy__ifd *, const WCHAR *);
+    void *s16[4];                              /* GetFileName, SetTitle, SetOkButtonLabel, SetFileNameLabel */
     HRESULT (WINAPI *GetResult)(gy__ifd *, gy__ish **);
     void *s21;                                 /* AddPlace */
     HRESULT (WINAPI *SetDefaultExtension)(gy__ifd *, const WCHAR *);
@@ -24765,15 +24795,17 @@ static const GUID gy__clsid_fsave = { 0xc0b4e2f3, 0xba21, 0x4773, { 0x8d, 0xba, 
 static const GUID gy__iid_fdlg = { 0x42f85136, 0xdb7e, 0x439c, { 0x85, 0xf1, 0xe4, 0x07, 0x5d, 0x13, 0x5f, 0xc8 } };      /* IID_IFileDialog */
 
 static int gy__file_show(gy__fdlg *d);
-/* what a test stands in for: the dialog itself, and shell32's drop calls (loaded on the first use) */
+/* what a test stands in for: the dialog itself, the replay of what it put off, and shell32's drop calls
+   (loaded on the first use) */
 typedef struct gy__fos_t {
     int (*show)(gy__fdlg *);                   /* 1 picked (d->path), 0 cancelled, -1 failed (the error is set) */
+    BOOL (WINAPI *post)(HWND, UINT, WPARAM, LPARAM);   /* PostMessageW */
     void (WINAPI *drag_accept)(HWND, BOOL);
     UINT (WINAPI *drag_query)(HANDLE, UINT, LPWSTR, UINT);
     BOOL (WINAPI *drag_point)(HANDLE, POINT *);
     void (WINAPI *drag_finish)(HANDLE);
 } gy__fos_t;
-static gy__fos_t gy__fos = { gy__file_show, 0, 0, 0, 0 };
+static gy__fos_t gy__fos = { gy__file_show, PostMessageW, 0, 0, 0, 0 };
 static struct {                                /* ole32, loaded when the first dialog opens */
     HRESULT (WINAPI *init)(void *, DWORD);
     void (WINAPI *uninit)(void);
@@ -24870,6 +24902,7 @@ GY__SMALL static int gy__file_make(gy__fdlg *d, gy__ifd **out) {
         f->lpVtbl->SetOptions(f, opt | 0x40 | 0x8 | (d->kind == 2 ? 0x20u : 0u));
     if (d->nspec && d->kind != 2) f->lpVtbl->SetFileTypes(f, (UINT)d->nspec, d->spec);
     if (d->kind == 1 && d->ext[0]) f->lpVtbl->SetDefaultExtension(f, d->ext);
+    if (d->kind == 1 && d->name[0]) f->lpVtbl->SetFileName(f, d->name);
     *out = f;
     return 1;
 }
@@ -24931,10 +24964,10 @@ GY__SMALL static void gy__file_settle(void) {
         if (gy__c.in_frame) gy__c.leave_pending = 1; else gy_input_mouse(-32768, -32768);
     }
     if (hw) {
-        if (f->replay & 1) PostMessageW(hw, WM_DISPLAYCHANGE, 0, 0);
-        if (f->replay & 2) PostMessageW(hw, WM_SETTINGCHANGE, 0, 0);
+        if (f->replay & 1) gy__fos.post(hw, WM_DISPLAYCHANGE, 0, 0);
+        if (f->replay & 2) gy__fos.post(hw, WM_SETTINGCHANGE, 0, (LPARAM)gy__area_colours);   /* the app mode too: it may have flipped */
 #ifdef GUICY_GPU
-        if (f->replay & 4) PostMessageW(hw, gy__g1_msg(), 0, 0);
+        if (f->replay & 4) gy__fos.post(hw, gy__g1_msg(), 0, 0);
 #endif
     }
     f->replayed = f->replay; f->replay = f->left = 0;
@@ -24971,15 +25004,21 @@ GY__SMALL static void gy__files_free(void) {
 
 GY__SMALL static int gy__file_run(int kind, const char *filter, char *buf, int cap) {
     gy__fdlg d;
-    int r;
+    int r, n = 0;
     if (!buf || cap < 1) { gy__set_error("GUICy file dialog", "no buffer for the path"); return -1; }
+    gy__memset(&d, 0, sizeof d);
+    if (kind == 1) {                           /* save: the buffer's text is the name offered (a bad or too long one: none) */
+        while (n < cap && buf[n]) n++;
+        if (n < cap && n && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, buf, n + 1, d.name, 260) <= 0) d.name[0] = 0;
+    }
     buf[0] = 0;
     if (gy__fl.busy) { gy__set_error("GUICy file dialog", "a file dialog is already open"); return -1; }
-    gy__memset(&d, 0, sizeof d);
     d.kind = kind;
     d.owner = gy__c.hwnd ? GetAncestor(gy__c.hwnd, GA_ROOT) : NULL;   /* an attached child: its top-level window */
     if (!gy__file_filter(&d, kind == 2 ? NULL : filter)) { gy__set_error("GUICy file dialog", "the filter is too long"); return -1; }
     gy__fl.busy = gy__fl.hot = 1; gy__fl.left = gy__fl.replay = 0;
+    gy__caret_drop();                          /* a thread has one caret: the dialog's edit boxes take it (and the focus
+                                                  messages that would drop it are put off); the next gy_end makes it again */
     r = gy__fos.show(&d);
     if (r > 0 && (!d.path || WideCharToMultiByte(CP_UTF8, 0, d.path, -1, buf, cap, NULL, NULL) <= 0)) {
         gy__set_error("GUICy file dialog", d.path && GetLastError() == ERROR_INSUFFICIENT_BUFFER ? "the path is longer than the buffer" : "no path came back");
@@ -25224,11 +25263,10 @@ GY__SMALL static int gy__handle(HWND hw, UINT msg, WPARAM wp, LPARAM lp, LRESULT
     case WM_SETTINGCHANGE:                     /* sent to every window for any setting or environment change: a frame only for ours */
         if (gy__contrast_check() | gy__a11y_read()) gy__ask(1);   /* high contrast; Text size, the caret's blink and width */
         if (gy__c.th_mode == GY_THEME_SYSTEM && lp) {   /* Windows' app mode went dark or light: its area name says so */
-            static const WCHAR area[] = L"ImmersiveColorSet";
             const WCHAR *a = (const WCHAR *)lp;
             int i = 0;
-            while (area[i] && a[i] == area[i]) i++;
-            if (!area[i] && !a[i] && gy__theme_mode_put()) gy__ask(1);
+            while (gy__area_colours[i] && a[i] == gy__area_colours[i]) i++;
+            if (!gy__area_colours[i] && !a[i] && gy__theme_mode_put()) gy__ask(1);
         }
         return 0;
     case WM_EXITSIZEMOVE: case WM_DISPLAYCHANGE: {   /* a same-DPI monitor with another size: only when the move ends */

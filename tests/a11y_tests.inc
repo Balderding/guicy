@@ -356,3 +356,30 @@ static int t_a11y_system_caret(void) {
     if (ok) { LOG("field and text box: made on focus (blank 1-bit bitmap, line x line height), at the IME's place; 12 frames at rest 0 calls; a typed char 1 call; "); LOG("gone on WM_KILLFOCUS, back on WM_SETFOCUS with no frame; a new size a new caret; flag off; a failed CreateCaret retried; "); LOG("gone on blur and at shutdown; made == destroyed; none for a read-only field; "); }
     AY_END(ok);
 }
+
+/* a file dialog opens while a box has the keys: a thread has one caret, and the dialog's edit boxes take it (the
+   focus messages that would drop GUICy's are put off while it is open). GUICy gives its own up first, and the
+   frame after the dialog makes it again (it once kept thinking it had one: Magnifier lost the caret) */
+static void ay_dialog_caret(void) { ay_live = 0; }   /* the dialog's own CreateCaret ends GUICy's */
+static int t_a11y_caret_dialog(void) {
+    gy__os_t keep = gy__os;
+    HWND fake = (HWND)(INT_PTR)0x5153;
+    char buf[64];
+    int made, gone, r;
+    gy_shutdown();
+    ay_stubs();
+    if (!ay_open(0)) AY_END(0);
+    gy__c.test_norender = 1; ay_fake = fake; ay_focus_hw = fake;
+    ay_focus();
+    AY_CHECK(gy__c.sc_on && ay_live == 1, "the box took the keys, and no system caret");
+    made = ay_n_make; gone = ay_n_gone;
+    gy__fos.show = f1_show; f1_ret = 1; f1_path = L"C:\\a.txt";
+    f1_inside = ay_dialog_caret;
+    r = gy_file_open(NULL, buf, sizeof buf);
+    f1_inside = NULL;
+    AY_CHECK(r == 1 && ay_n_gone == gone + 1 && !gy__c.sc_on && !gy__c.sc_bmp, "the dialog: %d, %d destroyed, caret kept %d", r, ay_n_gone - gone, gy__c.sc_on);
+    frames(ay_scene, 2);
+    AY_CHECK(ay_n_make == made + 1 && gy__c.sc_on && ay_cx == gy__c.car_x && ay_cy == gy__c.car_y, "after the dialog: %d made, at %d,%d (want %d,%d)", ay_n_make - made, ay_cx, ay_cy, gy__c.car_x, gy__c.car_y);
+    LOG("the caret goes before the dialog and comes back with the next frame; ");
+    AY_END(1);
+}
