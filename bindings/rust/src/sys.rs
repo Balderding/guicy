@@ -767,318 +767,1456 @@ impl Default for gy_count_rule {
 }
 
 extern "C" {
+    /// choose the renderer now; returns the one really in use (`GY_RENDER_CPU` without `GUICY_GPU`, with no usable
+    /// GPU, or after two device losses). `GUICY_RENDER` still wins
     pub fn gy_render_set(render: c_int) -> c_int;
+    /// one plain line about what draws; never NULL
     pub fn gy_renderer_name() -> *const c_char;
+    /// where GUICy's log lines go (the renderer's pick and why); default OutputDebugStringA
     pub fn gy_on_log(fn_: Option<unsafe extern "C" fn(*const c_char, *mut c_void)>, user: *mut c_void);
+    /// make the window; 1 on success
     pub fn gy_open(d: *const gy_desc) -> c_int;
+    /// draw the last frame, sleep until something happens, start the next; 0 when the window was closed
     pub fn gy_frame() -> c_int;
+    /// ask for a frame in ms even with no input. `gy_frame`'s wait is exact to the millisecond (a high-resolution
+    /// timer, Windows 10 1803 and later; before that the 15.6 ms tick as ever), so `gy_animate`(16) each frame runs
+    /// 62\.5 frames a second
     pub fn gy_animate(ms: c_int);
+    /// a value that follows target: the first call for an id gives target; when target changes, the value eases to
+    /// it over ms (fast first, then slower) and asks for frames only while it moves. It reads GUICy's own clock
+    /// (`gy_input_time` in tests), and jumps when Windows' "animation effects" setting is off or ms \<= 0. The id
+    /// follows `gy_push_id` like a label, and may equal a widget's
     pub fn gy_anim(id: *const c_char, target: f32, ms: c_int) -> f32;
+    /// from any thread: run a frame soon. It posts a message of its own (RegisterWindowMessageW "GUICy.wake"), so
+    /// WM_APP and WM_USER and up stay all the app's: GUICy never takes them
     pub fn gy_wake();
+    /// 0: redraw every pixel every frame (to test the tiles)
     pub fn gy_tiles(on: c_int);
+    /// which shortcuts are on; 0 gives two full passes per input, as in 0.5.0
     pub fn gy_speed(flags: c_int);
     pub fn gy_speed_get() -> c_int;
+    /// call during a frame: run this frame's UI once more before sleeping. For an app that changes its own state
+    /// during a frame in a way that a widget drawn earlier in the same frame shows (GUICy can't see that)
     pub fn gy_again();
+    /// draw into the app's window (an HWND); 1 on success
+    ///
+    /// an app's own window and loop
     pub fn gy_attach(hwnd: *mut c_void) -> c_int;
+    /// from the window procedure: 1 = GUICy took it (return 0 from the procedure). For WM_SETCURSOR that skips
+    /// DefWindowProc, so the cursor GUICy set stays. Alt+F4 and Alt+Space (WM_SYSKEYDOWN VK_SPACE, WM_SYSCHAR ' ')
+    /// are never taken: DefWindowProc closes the window or opens its window menu
+    ///
+    /// an app's own window and loop
     pub fn gy_event(hwnd: *mut c_void, msg: c_uint, wp: usize, lp: isize) -> c_int;
+    /// 1: run `gy_begin` ... `gy_end` now (input, a timer, `gy_wake`)
+    ///
+    /// an app's own window and loop
     pub fn gy_wants_frame() -> c_int;
+    /// draw into memory; 1 on success
+    ///
+    /// the frame without a window (tests, pictures)
     pub fn gy_offscreen(w: c_int, h: c_int) -> c_int;
+    /// start a frame
+    ///
+    /// the frame without a window (tests, pictures)
     pub fn gy_begin();
+    /// lay out and draw the frame
+    ///
+    /// the frame without a window (tests, pictures)
     pub fn gy_end();
+    /// the frame without a window (tests, pictures)
     pub fn gy_clear();
+    /// the frame without a window (tests, pictures)
     pub fn gy_width() -> c_int;
+    /// the frame without a window (tests, pictures)
     pub fn gy_height() -> c_int;
+    /// the frame, w\*h, rows top to bottom
+    ///
+    /// the frame without a window (tests, pictures)
     pub fn gy_pixels() -> *const u32;
+    /// write the frame as a 32-bit BMP; 1 on success
+    ///
+    /// the frame without a window (tests, pictures)
     pub fn gy_shot(path: *const c_char) -> c_int;
+    /// the frame without a window (tests, pictures)
     pub fn gy_shutdown();
+    /// file dialogs and dropped files (F1) Windows' own Open, Save and folder dialogs. Each call blocks until the
+    /// dialog closes and returns 1 with the picked path in buf (UTF-8, at most cap bytes with the 0), 0 when the
+    /// user cancelled, -1 on an error (`gy_last_error` says which; a path that does not fit in cap is one: it is
+    /// never cut short). buf is "" unless 1 came back. The dialog belongs to GUICy's window, which takes no input
+    /// while it is open. Call them anywhere, also in the middle of a frame (if (`gy_button`("Open..."))
+    /// `gy_file_open`(...)): the frame goes on afterwards with no key or mouse button held. While a dialog is open
+    /// GUICy runs no frame: `gy_begin` and `gy_end` do nothing and `gy_frame` returns 0 (a timer callback of the
+    /// app's must not draw then), and a second dialog is refused. filter: "Name|pattern|Name|pattern", as in
+    /// "Pictures|\*.png;\*.jpg|All files|\*.\*"; a pattern alone ("\*.png;\*.jpg") is its own name; NULL or ""
+    /// shows every file; at most 16 pairs. `gy_file_save` adds the first pattern's extension to a name typed
+    /// without one, and asks before it replaces a file; the text in buf going in is the name it offers ("" for
+    /// none: set buf\[0\] = 0 first). ole32.dll is loaded when the first dialog opens, never before. COM is started
+    /// on the calling thread for the call (and left as it was); a thread the app made multithreaded
+    /// (COINIT_MULTITHREADED) gets -1.
     pub fn gy_file_open(filter: *const c_char, buf: *mut c_char, cap: c_int) -> c_int;
+    /// file dialogs and dropped files (F1) Windows' own Open, Save and folder dialogs. Each call blocks until the
+    /// dialog closes and returns 1 with the picked path in buf (UTF-8, at most cap bytes with the 0), 0 when the
+    /// user cancelled, -1 on an error (`gy_last_error` says which; a path that does not fit in cap is one: it is
+    /// never cut short). buf is "" unless 1 came back. The dialog belongs to GUICy's window, which takes no input
+    /// while it is open. Call them anywhere, also in the middle of a frame (if (`gy_button`("Open..."))
+    /// `gy_file_open`(...)): the frame goes on afterwards with no key or mouse button held. While a dialog is open
+    /// GUICy runs no frame: `gy_begin` and `gy_end` do nothing and `gy_frame` returns 0 (a timer callback of the
+    /// app's must not draw then), and a second dialog is refused. filter: "Name|pattern|Name|pattern", as in
+    /// "Pictures|\*.png;\*.jpg|All files|\*.\*"; a pattern alone ("\*.png;\*.jpg") is its own name; NULL or ""
+    /// shows every file; at most 16 pairs. `gy_file_save` adds the first pattern's extension to a name typed
+    /// without one, and asks before it replaces a file; the text in buf going in is the name it offers ("" for
+    /// none: set buf\[0\] = 0 first). ole32.dll is loaded when the first dialog opens, never before. COM is started
+    /// on the calling thread for the call (and left as it was); a thread the app made multithreaded
+    /// (COINIT_MULTITHREADED) gets -1.
     pub fn gy_file_save(filter: *const c_char, buf: *mut c_char, cap: c_int) -> c_int;
+    /// file dialogs and dropped files (F1) Windows' own Open, Save and folder dialogs. Each call blocks until the
+    /// dialog closes and returns 1 with the picked path in buf (UTF-8, at most cap bytes with the 0), 0 when the
+    /// user cancelled, -1 on an error (`gy_last_error` says which; a path that does not fit in cap is one: it is
+    /// never cut short). buf is "" unless 1 came back. The dialog belongs to GUICy's window, which takes no input
+    /// while it is open. Call them anywhere, also in the middle of a frame (if (`gy_button`("Open..."))
+    /// `gy_file_open`(...)): the frame goes on afterwards with no key or mouse button held. While a dialog is open
+    /// GUICy runs no frame: `gy_begin` and `gy_end` do nothing and `gy_frame` returns 0 (a timer callback of the
+    /// app's must not draw then), and a second dialog is refused. filter: "Name|pattern|Name|pattern", as in
+    /// "Pictures|\*.png;\*.jpg|All files|\*.\*"; a pattern alone ("\*.png;\*.jpg") is its own name; NULL or ""
+    /// shows every file; at most 16 pairs. `gy_file_save` adds the first pattern's extension to a name typed
+    /// without one, and asks before it replaces a file; the text in buf going in is the name it offers ("" for
+    /// none: set buf\[0\] = 0 first). ole32.dll is loaded when the first dialog opens, never before. COM is started
+    /// on the calling thread for the call (and left as it was); a thread the app made multithreaded
+    /// (COINIT_MULTITHREADED) gets -1.
     pub fn gy_file_folder(buf: *mut c_char, cap: c_int) -> c_int;
+    /// The files dropped on the window from Explorer. `gy_dropped_files` returns how many arrived for this frame (0
+    /// in every other frame); `gy_dropped_file`(i) is the i-th path (UTF-8, "" outside the list), good until the
+    /// next `gy_begin`. The mouse position is the drop point in that frame. The first call turns dropping on for
+    /// the window (shell32.dll is loaded then, never before); an app that never calls it takes no drops, and a
+    /// WM_DROPFILES of an attached window stays the app's. Windows brings no drop from Explorer to a program that
+    /// runs as administrator.
     pub fn gy_dropped_files() -> c_int;
+    /// The files dropped on the window from Explorer. `gy_dropped_files` returns how many arrived for this frame (0
+    /// in every other frame); `gy_dropped_file`(i) is the i-th path (UTF-8, "" outside the list), good until the
+    /// next `gy_begin`. The mouse position is the drop point in that frame. The first call turns dropping on for
+    /// the window (shell32.dll is loaded then, never before); an app that never calls it takes no drops, and a
+    /// WM_DROPFILES of an attached window stays the app's. Windows brings no drop from Explorer to a program that
+    /// runs as administrator.
     pub fn gy_dropped_file(i: c_int) -> *const c_char;
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_mouse(x: c_int, y: c_int);
+    /// 0 left, 1 right, 2 middle
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_button(button: c_int, down: c_int);
+    /// \+ is away from the user (scroll up)
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_wheel(notches: f32);
+    /// a sideways wheel or touchpad swipe, + to the right (W1: only tables read it; Windows' WM_MOUSEHWHEEL calls
+    /// it)
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_wheel_x(notches: f32);
+    /// `GY_KEY_*` or 'A'..'Z', '0'..'9' (Windows key codes)
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_key(key: c_int, down: c_int);
+    /// typed text
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_char(codepoint: u32);
+    /// the clock, for tests; a window uses GetTickCount's milliseconds, read finer (the performance counter)
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_time(ms: c_uint);
+    /// the app's own keys: 1 if pressed this frame and GUICy didn't use it (an edit box has focus, or a tile key);
+    /// while a modal is open, 0 unless asked inside the top modal's body
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_key_pressed(key: c_int) -> c_int;
+    /// `GY_MOD_*` held now
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_mods() -> c_int;
+    /// R1: 1 while the key is held (`GY_KEY_*` or 'A'..'Z', '0'..'9'), whoever uses it (an edit box, a tile key); 0
+    /// outside 0..255
+    ///
+    /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_key_down(key: c_int) -> c_int;
+    /// a cell w x h DIPs (\<= 0: the rest of the cell's width / the area's height); draws nothing (draw into
+    /// `gy_last_rect()`). The area owns the wheel over it (a scroll region around it doesn't scroll). 1 when any
+    /// field but x, y and hover is non-zero this frame
     pub fn gy_drag_area(id: *const c_char, w: f32, h: f32, out: *mut gy_drag) -> c_int;
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_row(n: c_int, widths: *const f32);
+    /// the height of the rows from here (0: the theme's)
+    ///
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_row_h(h: c_int);
+    /// as many columns of about cell_w as the width holds
+    ///
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_grid(cell_w: c_int);
+    /// skip one cell
+    ///
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_spacer();
+    /// where the last widget went
+    ///
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_last_rect() -> gy_rect;
+    /// what is left of the area below the current row
+    ///
+    /// The next widgets go into n columns. A width \> 1 is pixels, 0 \< w \<= 1 a share of the row, w \<= 0 an
+    /// equal part of what is left. `gy_row`(0, NULL) or no call at all: one full-width column.
     pub fn gy_avail() -> gy_rect;
+    /// see `GY__PRINTF` above for the formats
     pub fn gy_text(fmt: *const c_char, ...);
     pub fn gy_text_col(c: u32, fmt: *const c_char, ...);
+    /// wrapped to the cell's width; the row grows to fit
     pub fn gy_text_wrap(text: *const c_char);
+    /// a heading row
     pub fn gy_section(title: *const c_char);
+    /// 1 on the frame it was clicked
     pub fn gy_button(label: *const c_char) -> c_int;
+    /// also when key is pressed (outside edit boxes)
     pub fn gy_button_key(label: *const c_char, key: c_int) -> c_int;
+    /// the primary-action look
     pub fn gy_button_accent(label: *const c_char) -> c_int;
+    /// 1 when it changed \*on
     pub fn gy_check(label: *const c_char, on: *mut c_int) -> c_int;
+    /// drawn chosen when on; 1 when clicked
     pub fn gy_select(label: *const c_char, on: c_int) -> c_int;
+    /// one choice of n, in the current columns
     pub fn gy_chips(items: *const *const c_char, n: c_int, sel: *mut c_int) -> c_int;
+    /// a sliding switch, then the label; 1 when it changed \*on
     pub fn gy_switch(label: *const c_char, on: *mut c_int) -> c_int;
+    /// `GY_CHECK_*`: a click on MIXED or OFF gives ON, on ON gives OFF. Only the app sets MIXED (a "some of them"
+    /// parent)
     pub fn gy_check3(label: *const c_char, state: *mut c_int) -> c_int;
+    /// a round button, chosen when \*sel == value; a click sets \*sel = value; 1 when it changed \*sel
     pub fn gy_radio(label: *const c_char, sel: *mut c_int, value: c_int) -> c_int;
+    /// n radios in the current columns (as `gy_chips`). One Tab stop: the chosen one (or the first); arrow keys
+    /// move the choice, wrapping. 1 when changed
     pub fn gy_radios(items: *const *const c_char, n: c_int, sel: *mut c_int) -> c_int;
+    /// a button that stays down while \*on; 1 when changed
     pub fn gy_button_toggle(label: *const c_char, on: *mut c_int) -> c_int;
+    /// a square icon button (`GY_ICON_*`). The label is not drawn: its text before "##" is the tooltip. 1 when
+    /// clicked
     pub fn gy_button_icon(label: *const c_char, icon: c_int) -> c_int;
+    /// an image (`gy_image_make`) w x h DIPs on a button, nearest-scaled; the label is the tooltip
     pub fn gy_button_image(label: *const c_char, img: c_int, w: f32, h: f32) -> c_int;
+    /// items "a\\0b\\0c\\0": the main part shows items\[\*choice\] and runs it; the arrow part opens the list. 1
+    /// when the main part is pressed or an item is picked (a pick also sets \*choice). A label before "##" is drawn
+    /// at the left
     pub fn gy_button_split(label: *const c_char, choice: *mut c_int, items: *const c_char) -> c_int;
+    /// fires while held: the number of fires this frame (0..10): 1 on the press, then after Windows' keyboard
+    /// delay, at its repeat rate
     pub fn gy_button_repeat(label: *const c_char) -> c_int;
+    /// accent text, underlined under the mouse or the focus; 1 when clicked
     pub fn gy_link(label: *const c_char) -> c_int;
+    /// drag, wheel; 1 when changed
     pub fn gy_slider(label: *const c_char, v: *mut f32, lo: f32, hi: f32) -> c_int;
     pub fn gy_slider_i(label: *const c_char, v: *mut c_int, lo: c_int, hi: c_int) -> c_int;
+    /// drag, wheel, -/+, double-click to type
     pub fn gy_number(label: *const c_char, v: *mut f32, step: f32, lo: f32, hi: f32) -> c_int;
     pub fn gy_number_i(label: *const c_char, v: *mut c_int, lo: c_int, hi: c_int) -> c_int;
     pub fn gy_slider_ex(label: *const c_char, v: *mut f32, lo: f32, hi: f32, step: f32, fmt: *const c_char, flags: c_int) -> c_int;
+    /// vertical: the label above, the value below, a track h DIPs tall (0: 6 em); the top is hi
+    ///
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_vslider(label: *const c_char, v: *mut f32, lo: f32, hi: f32, step: f32, h: f32) -> c_int;
+    /// two knobs, lo \<= \*a \<= \*b \<= hi always; two Tab stops. 1 when changed
+    ///
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_range(label: *const c_char, a: *mut f32, b: *mut f32, lo: f32, hi: f32, step: f32) -> c_int;
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_range_i(label: *const c_char, a: *mut c_int, b: *mut c_int, lo: c_int, hi: c_int) -> c_int;
+    /// a rotary knob over 270 degrees: drag up/down (8 em = the whole range, Shift: 10 times finer), wheel, keys; a
+    /// double-click puts def back
+    ///
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_knob(label: *const c_char, v: *mut f32, lo: f32, hi: f32, def: f32, fmt: *const c_char) -> c_int;
+    /// a typed number with up/down arrows (they repeat while held); Up/Down step, PgUp/PgDn 10 steps; Enter or
+    /// leaving takes the text, Esc puts it back. 1 when \*v changed. While the field has the keys, `gy_key_pressed`
+    /// is 0
+    ///
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_spin(label: *const c_char, v: *mut f32, step: f32, lo: f32, hi: f32, fmt: *const c_char) -> c_int;
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_spin_i(label: *const c_char, v: *mut c_int, step: c_int, lo: c_int, hi: c_int) -> c_int;
+    /// items "a\\0b\\0c\\0"; 1 when changed
+    ///
+    /// step \> 0 snaps the value to lo + k \* step. fmt: literal text ("%%" for a percent sign) and exactly one of
+    /// %f, %.Nf, %d, %i; anything else or NULL: "%.2f". Keys after a Tab: Left/Right one step (step 0: 1/20),
+    /// PgUp/PgDn 1/10 of the range, Home lo, End hi. `gy_slider`(l, v, lo, hi) draws exactly what `gy_slider_ex`(l,
+    /// v, lo, hi, 0, NULL, 0) draws, keys Left/Right only
     pub fn gy_combo(label: *const c_char, sel: *mut c_int, items: *const c_char) -> c_int;
+    /// one line; returns `GY_EDIT_*` flags
     pub fn gy_edit(label: *const c_char, buf: *mut c_char, cap: c_int) -> c_int;
+    /// no edit box has the keys any more
     pub fn gy_unfocus();
+    /// a one-line field; hint (or NULL): grey text shown while buf is empty. Returns `GY_EDIT_*` (ESC too).
+    /// `gy_edit`(l, b, c) is `gy_field`(l, b, c, 0, NULL) & 3. Limits: one paste or IME commit adds at most 255
+    /// bytes; undo keeps copies only while the text is at most 255 bytes; an IME commit is at most 64 code points.
+    /// For long text use `gy_textbox`
     pub fn gy_field(label: *const c_char, buf: *mut c_char, cap: c_int, flags: c_int, hint: *const c_char) -> c_int;
+    /// a number typed in a field: shown with fmt (NULL: "%.3f"); Enter or leaving takes it (clamped), Esc or text
+    /// that is not a number keeps the old value
     pub fn gy_field_float(label: *const c_char, v: *mut f32, lo: f32, hi: f32, fmt: *const c_char) -> c_int;
     pub fn gy_field_int(label: *const c_char, v: *mut c_int, lo: c_int, hi: c_int) -> c_int;
+    /// a box h DIPs tall (\<= 0: the rest of the area). Enter types a new line, Ctrl+Enter returns `GY_EDIT_ENTER`.
+    /// Returns `GY_EDIT_*`. One IME commit adds at most 64 code points; undo keeps up to 4 MB a box (a change
+    /// bigger than that can't be undone)
     pub fn gy_textbox(id: *const c_char, d: *mut gy_textdoc, h: f32, flags: c_int) -> c_int;
+    /// copy text in (cut at cap, never inside a character), len, rev + 1, caret and anchor 0, scroll 0
     pub fn gy_textdoc_set(d: *mut gy_textdoc, text: *const c_char);
+    /// 0\..1
     pub fn gy_progress(done: f32);
+    /// a tooltip for the last widget, after 500 ms
     pub fn gy_tip(text: *const c_char);
+    /// the widgets until _end are greyed and ignore input
     pub fn gy_disable_begin();
     pub fn gy_disable_end();
+    /// labels repeat in loops: push the index
     pub fn gy_id_push(i: c_int);
     pub fn gy_id_pop();
+    /// change one theme colour (`GY_COL_*`) until `gy_pop_col`
     pub fn gy_push_col(which: c_int, c: u32);
     pub fn gy_pop_col();
     pub fn gy_push_size(which: c_int, em: f32);
     pub fn gy_pop_size();
+    /// a banner at the bottom of the window ("" clears it)
     pub fn gy_error(text: *const c_char);
+    /// a scrolled region h px high (h \<= 0: the rest)
+    ///
+    /// containers
     pub fn gy_scroll_begin(id: *const c_char, h: c_int);
+    /// containers
     pub fn gy_scroll_end();
+    /// in a scroll region: of n one-line rows, only first..last are on screen; draw those, the rest take their
+    /// space
+    ///
+    /// containers
     pub fn gy_scroll_rows(n: c_int, first: *mut c_int, last: *mut c_int);
+    /// the region's offset from its top, DIPs (0 outside a region)
+    ///
+    /// scrolling from code, inside `gy_scroll_begin` .. `gy_scroll_end` (or a table's rows): the innermost region.
+    /// A new offset shows from the next frame (GUICy asks for it), kept inside the content measured this frame
     pub fn gy_scroll_get() -> c_int;
+    /// scroll to y DIPs from the top
+    ///
+    /// scrolling from code, inside `gy_scroll_begin` .. `gy_scroll_end` (or a table's rows): the innermost region.
+    /// A new offset shows from the next frame (GUICy asks for it), kept inside the content measured this frame
     pub fn gy_scroll_set(y: c_int);
+    /// bring the last widget into view: 0 its top at the view's top, 0.5 centred, 1 its bottom at the bottom; below
+    /// 0 (`GY_SCROLL_SHOW`): only as far as needed to show it whole, no move when it shows
+    ///
+    /// scrolling from code, inside `gy_scroll_begin` .. `gy_scroll_end` (or a table's rows): the innermost region.
+    /// A new offset shows from the next frame (GUICy asks for it), kept inside the content measured this frame
     pub fn gy_scroll_here(where_: f32);
+    /// a fold-out row; 1 when open (then call `gy_tree_end`)
     pub fn gy_tree(label: *const c_char) -> c_int;
     pub fn gy_tree_end();
+    /// a card around the widgets until _end
     pub fn gy_panel_begin();
     pub fn gy_panel_end();
+    /// two panes; \*pos = the first one's px
     pub fn gy_split(id: *const c_char, dir: c_int, pos: *mut f32, def: f32);
+    /// now the second pane
     pub fn gy_pane();
     pub fn gy_split_end();
+    /// Cuts a strip of \*size DIPs off that side of what is left of the current area, and puts the widgets until
+    /// `gy_dock_end` into it. Docks cut in call order: call TOP first for a full-width toolbar, LEFT first for a
+    /// full-height side list. Inside a tile, pane or dock, rows already laid out stay where they are and the dock
+    /// and the rest share the space below them. In the window's root, docks must come before any root widget and
+    /// before the first `gy_tile` (refused otherwise, `gy_last_error` says so). \*size \<= 0 takes def; def \<= 0
+    /// takes one theme row plus the strip's padding on both sides (TOP/BOTTOM: row_h + 2 \* pad) or a quarter of
+    /// the area (LEFT/RIGHT). The widgets sit inside the strip inset by the theme pad on every side. The user drags
+    /// the inner edge, or Tabs to it and uses the arrow keys (8 DIPs a press, 1 with Shift, the way the edge moves;
+    /// Home: back to def). \*size only changes by the user's hand, never because the area is small: a dock that
+    /// can't fit shows smaller and comes back to \*size when the area grows. A `GY_DOCK_LOCK` dock in the root is a
+    /// locked size: a window too small for it zooms to 75 % first, then it gives way with the locked tiles. Not
+    /// inside a scroll region, a panel, a tree or a popup (refused, `gy_last_error` names the place); in an open
+    /// items row it closes the row first, as every container does.
     pub fn gy_dock_begin(id: *const c_char, side: c_int, size: *mut f32, def: f32);
+    /// Cuts a strip of \*size DIPs off that side of what is left of the current area, and puts the widgets until
+    /// `gy_dock_end` into it. Docks cut in call order: call TOP first for a full-width toolbar, LEFT first for a
+    /// full-height side list. Inside a tile, pane or dock, rows already laid out stay where they are and the dock
+    /// and the rest share the space below them. In the window's root, docks must come before any root widget and
+    /// before the first `gy_tile` (refused otherwise, `gy_last_error` says so). \*size \<= 0 takes def; def \<= 0
+    /// takes one theme row plus the strip's padding on both sides (TOP/BOTTOM: row_h + 2 \* pad) or a quarter of
+    /// the area (LEFT/RIGHT). The widgets sit inside the strip inset by the theme pad on every side. The user drags
+    /// the inner edge, or Tabs to it and uses the arrow keys (8 DIPs a press, 1 with Shift, the way the edge moves;
+    /// Home: back to def). \*size only changes by the user's hand, never because the area is small: a dock that
+    /// can't fit shows smaller and comes back to \*size when the area grows. A `GY_DOCK_LOCK` dock in the root is a
+    /// locked size: a window too small for it zooms to 75 % first, then it gives way with the locked tiles. Not
+    /// inside a scroll region, a panel, a tree or a popup (refused, `gy_last_error` names the place); in an open
+    /// items row it closes the row first, as every container does.
     pub fn gy_dock_end();
+    /// The next n widgets go into one row of n cells; one widget per cell (no containers, refused). Close with
+    /// `gy_items_end`; after it the area is one full-width column again (as `gy_row`(0, NULL)). id names the row
+    /// (its measured widths and its » menu live between frames). n is 1..32. A widget past the n-th closes the row
+    /// (as `gy_items_end`) and lays out as outside a row; `gy_last_error` says so. Cells no widget was called for
+    /// still take their space (an AUTO one 8 em), are never listed in the » menu, and `gy_last_error` says so once.
+    /// Container ends (`gy_panel_end`, `gy_scroll_end`, `gy_scroll_rows`, `gy_tree_end`, `gy_pane`, `gy_pane_next`,
+    /// `gy_split_end`, `gy_dock_end`, `gy_context_end`, `gy_popup_end`) close an open row first when the row was
+    /// opened inside the container they end; a row opened outside a context menu or popup stays open through that
+    /// menu's end. `GY_AUTO` widths and text floors are measured on the frame before; a new or changed text costs
+    /// one more pass, inside the two passes every input already gets, then the row is still. Containers (`gy_row`,
+    /// `gy_grid`, `gy_tile`, `gy_split`, `gy_splitn`, `gy_dock_begin`, `gy_scroll_begin`, `gy_tree`,
+    /// `gy_panel_begin`, and `gy_section`, which starts its own row) inside an open row close the row first and set
+    /// `gy_last_error`. `gy_chips` takes one cell per chip (it is n `gy_select` calls). `gy_text_wrap` is allowed
+    /// in a cell: it wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one
+    /// never folds (whatever its fold number; `gy_last_error` says so); shown in the » menu it is one line. Up to
+    /// 128 rows per frame are measured; rows past that still lay out (`GY_AUTO` cells 8 em wide, no text floors)
+    /// and `gy_last_error` says so once. A folded widget is still called every frame; while the » menu is closed it
+    /// draws nothing, is not in the Tab walk, takes no arrow keys, typed characters or mouse drags (a drag or
+    /// typing in progress when its cell folds ends there; a number being typed into takes the typed value, as on a
+    /// click elsewhere), but a `gy_button_key` shortcut still fires (on purpose: a shortcut works whether its
+    /// button shows or not). A `gy_combo` or context menu in a cell with fold \> 0 never opens its list
+    /// (`gy_last_error` says so); in a cell with fold 0 it works as anywhere (its `gy_context_end` or
+    /// `gy_popup_end` leaves the row open, and the row's next widgets get their cells).
     pub fn gy_items_begin(id: *const c_char, n: c_int, items: *const gy_item, flags: c_int);
+    /// The next n widgets go into one row of n cells; one widget per cell (no containers, refused). Close with
+    /// `gy_items_end`; after it the area is one full-width column again (as `gy_row`(0, NULL)). id names the row
+    /// (its measured widths and its » menu live between frames). n is 1..32. A widget past the n-th closes the row
+    /// (as `gy_items_end`) and lays out as outside a row; `gy_last_error` says so. Cells no widget was called for
+    /// still take their space (an AUTO one 8 em), are never listed in the » menu, and `gy_last_error` says so once.
+    /// Container ends (`gy_panel_end`, `gy_scroll_end`, `gy_scroll_rows`, `gy_tree_end`, `gy_pane`, `gy_pane_next`,
+    /// `gy_split_end`, `gy_dock_end`, `gy_context_end`, `gy_popup_end`) close an open row first when the row was
+    /// opened inside the container they end; a row opened outside a context menu or popup stays open through that
+    /// menu's end. `GY_AUTO` widths and text floors are measured on the frame before; a new or changed text costs
+    /// one more pass, inside the two passes every input already gets, then the row is still. Containers (`gy_row`,
+    /// `gy_grid`, `gy_tile`, `gy_split`, `gy_splitn`, `gy_dock_begin`, `gy_scroll_begin`, `gy_tree`,
+    /// `gy_panel_begin`, and `gy_section`, which starts its own row) inside an open row close the row first and set
+    /// `gy_last_error`. `gy_chips` takes one cell per chip (it is n `gy_select` calls). `gy_text_wrap` is allowed
+    /// in a cell: it wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one
+    /// never folds (whatever its fold number; `gy_last_error` says so); shown in the » menu it is one line. Up to
+    /// 128 rows per frame are measured; rows past that still lay out (`GY_AUTO` cells 8 em wide, no text floors)
+    /// and `gy_last_error` says so once. A folded widget is still called every frame; while the » menu is closed it
+    /// draws nothing, is not in the Tab walk, takes no arrow keys, typed characters or mouse drags (a drag or
+    /// typing in progress when its cell folds ends there; a number being typed into takes the typed value, as on a
+    /// click elsewhere), but a `gy_button_key` shortcut still fires (on purpose: a shortcut works whether its
+    /// button shows or not). A `gy_combo` or context menu in a cell with fold \> 0 never opens its list
+    /// (`gy_last_error` says so); in a cell with fold 0 it works as anywhere (its `gy_context_end` or
+    /// `gy_popup_end` leaves the row open, and the row's next widgets get their cells).
     pub fn gy_items_end();
+    /// 1 when the last widget's cell is folded (in the » menu or hidden)
+    ///
+    /// The next n widgets go into one row of n cells; one widget per cell (no containers, refused). Close with
+    /// `gy_items_end`; after it the area is one full-width column again (as `gy_row`(0, NULL)). id names the row
+    /// (its measured widths and its » menu live between frames). n is 1..32. A widget past the n-th closes the row
+    /// (as `gy_items_end`) and lays out as outside a row; `gy_last_error` says so. Cells no widget was called for
+    /// still take their space (an AUTO one 8 em), are never listed in the » menu, and `gy_last_error` says so once.
+    /// Container ends (`gy_panel_end`, `gy_scroll_end`, `gy_scroll_rows`, `gy_tree_end`, `gy_pane`, `gy_pane_next`,
+    /// `gy_split_end`, `gy_dock_end`, `gy_context_end`, `gy_popup_end`) close an open row first when the row was
+    /// opened inside the container they end; a row opened outside a context menu or popup stays open through that
+    /// menu's end. `GY_AUTO` widths and text floors are measured on the frame before; a new or changed text costs
+    /// one more pass, inside the two passes every input already gets, then the row is still. Containers (`gy_row`,
+    /// `gy_grid`, `gy_tile`, `gy_split`, `gy_splitn`, `gy_dock_begin`, `gy_scroll_begin`, `gy_tree`,
+    /// `gy_panel_begin`, and `gy_section`, which starts its own row) inside an open row close the row first and set
+    /// `gy_last_error`. `gy_chips` takes one cell per chip (it is n `gy_select` calls). `gy_text_wrap` is allowed
+    /// in a cell: it wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one
+    /// never folds (whatever its fold number; `gy_last_error` says so); shown in the » menu it is one line. Up to
+    /// 128 rows per frame are measured; rows past that still lay out (`GY_AUTO` cells 8 em wide, no text floors)
+    /// and `gy_last_error` says so once. A folded widget is still called every frame; while the » menu is closed it
+    /// draws nothing, is not in the Tab walk, takes no arrow keys, typed characters or mouse drags (a drag or
+    /// typing in progress when its cell folds ends there; a number being typed into takes the typed value, as on a
+    /// click elsewhere), but a `gy_button_key` shortcut still fires (on purpose: a shortcut works whether its
+    /// button shows or not). A `gy_combo` or context menu in a cell with fold \> 0 never opens its list
+    /// (`gy_last_error` says so); in a cell with fold 0 it works as anywhere (its `gy_context_end` or
+    /// `gy_popup_end` leaves the row open, and the row's next widgets get their cells).
     pub fn gy_item_folded() -> c_int;
+    /// after `gy_items_end`: DIPs the last row was too narrow by when nothing was left to fold (0: it fitted)
+    ///
+    /// The next n widgets go into one row of n cells; one widget per cell (no containers, refused). Close with
+    /// `gy_items_end`; after it the area is one full-width column again (as `gy_row`(0, NULL)). id names the row
+    /// (its measured widths and its » menu live between frames). n is 1..32. A widget past the n-th closes the row
+    /// (as `gy_items_end`) and lays out as outside a row; `gy_last_error` says so. Cells no widget was called for
+    /// still take their space (an AUTO one 8 em), are never listed in the » menu, and `gy_last_error` says so once.
+    /// Container ends (`gy_panel_end`, `gy_scroll_end`, `gy_scroll_rows`, `gy_tree_end`, `gy_pane`, `gy_pane_next`,
+    /// `gy_split_end`, `gy_dock_end`, `gy_context_end`, `gy_popup_end`) close an open row first when the row was
+    /// opened inside the container they end; a row opened outside a context menu or popup stays open through that
+    /// menu's end. `GY_AUTO` widths and text floors are measured on the frame before; a new or changed text costs
+    /// one more pass, inside the two passes every input already gets, then the row is still. Containers (`gy_row`,
+    /// `gy_grid`, `gy_tile`, `gy_split`, `gy_splitn`, `gy_dock_begin`, `gy_scroll_begin`, `gy_tree`,
+    /// `gy_panel_begin`, and `gy_section`, which starts its own row) inside an open row close the row first and set
+    /// `gy_last_error`. `gy_chips` takes one cell per chip (it is n `gy_select` calls). `gy_text_wrap` is allowed
+    /// in a cell: it wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one
+    /// never folds (whatever its fold number; `gy_last_error` says so); shown in the » menu it is one line. Up to
+    /// 128 rows per frame are measured; rows past that still lay out (`GY_AUTO` cells 8 em wide, no text floors)
+    /// and `gy_last_error` says so once. A folded widget is still called every frame; while the » menu is closed it
+    /// draws nothing, is not in the Tab walk, takes no arrow keys, typed characters or mouse drags (a drag or
+    /// typing in progress when its cell folds ends there; a number being typed into takes the typed value, as on a
+    /// click elsewhere), but a `gy_button_key` shortcut still fires (on purpose: a shortcut works whether its
+    /// button shows or not). A `gy_combo` or context menu in a cell with fold \> 0 never opens its list
+    /// (`gy_last_error` says so); in a cell with fold 0 it works as anywhere (its `gy_context_end` or
+    /// `gy_popup_end` leaves the row open, and the row's next widgets get their cells).
     pub fn gy_items_over() -> c_int;
+    /// n panes (2..16) side by side (`GY_H`) or stacked (`GY_V`), with n-1 dividers. sizes\[n\] are what the app
+    /// keeps and saves, each in its pane's own unit: `GY_PX` DIPs, `GY_PCT` percent, `GY_STRETCH` a weight
+    /// (`GY_AUTO` counts as `GY_STRETCH`; weights are kept in steps of 1/65536, from 1/65536 to 127); 0 means
+    /// panes\[k\].v. A window resize never writes sizes\[\]: `GY_PX` panes keep their DIPs, `GY_PCT` panes their
+    /// share, `GY_STRETCH` panes split what is left after every pane's minimum by weight, so a resize back gives
+    /// the same rects. Dragging divider k writes sizes\[k\] and sizes\[k+1\] only, in their own units. Between two
+    /// PX / PCT panes or two STRETCH panes every other pane's rect stays exactly where it was; between a STRETCH
+    /// and a PX / PCT pane the PX / PCT panes stay exactly and the other STRETCH panes may move by 1 px (their
+    /// shared space changed size). Double-click on a divider: every unlocked pane's sizes\[\] back to 0. dir |
+    /// `GY_SPLIT_LOCK` locks every divider; `GY_ITEM_LOCK` on a pane locks the two dividers beside it, and a locked
+    /// pane's sizes\[\] is never written. The widgets until `gy_pane_next` go into pane 0; `gy_pane_next` moves on;
+    /// `gy_split_end` closes it. Pane min 0 means `gy_split`'s 40/15 em (40 DIPs at the default font).
     pub fn gy_splitn(id: *const c_char, dir: c_int, n: c_int, sizes: *mut f32, panes: *const gy_item);
+    /// n panes (2..16) side by side (`GY_H`) or stacked (`GY_V`), with n-1 dividers. sizes\[n\] are what the app
+    /// keeps and saves, each in its pane's own unit: `GY_PX` DIPs, `GY_PCT` percent, `GY_STRETCH` a weight
+    /// (`GY_AUTO` counts as `GY_STRETCH`; weights are kept in steps of 1/65536, from 1/65536 to 127); 0 means
+    /// panes\[k\].v. A window resize never writes sizes\[\]: `GY_PX` panes keep their DIPs, `GY_PCT` panes their
+    /// share, `GY_STRETCH` panes split what is left after every pane's minimum by weight, so a resize back gives
+    /// the same rects. Dragging divider k writes sizes\[k\] and sizes\[k+1\] only, in their own units. Between two
+    /// PX / PCT panes or two STRETCH panes every other pane's rect stays exactly where it was; between a STRETCH
+    /// and a PX / PCT pane the PX / PCT panes stay exactly and the other STRETCH panes may move by 1 px (their
+    /// shared space changed size). Double-click on a divider: every unlocked pane's sizes\[\] back to 0. dir |
+    /// `GY_SPLIT_LOCK` locks every divider; `GY_ITEM_LOCK` on a pane locks the two dividers beside it, and a locked
+    /// pane's sizes\[\] is never written. The widgets until `gy_pane_next` go into pane 0; `gy_pane_next` moves on;
+    /// `gy_split_end` closes it. Pane min 0 means `gy_split`'s 40/15 em (40 DIPs at the default font).
     pub fn gy_pane_next();
+    /// every field 0 except: sort_col, cursor and anchor -1. Set frozen, sel and order after it
     pub fn gy_table_init(t: *mut gy_table, cols: *mut gy_column, ncols: c_int, nrows: c_int, flags: c_int);
+    /// a table h DIPs high (h \<= 0: the rest of the area), full width, never shorter than its header plus one row.
+    /// Draws the header, takes its keys, fills t-\>first..t-\>last; returns `GY_TABLE_SORT` / SEL / COLS for this
+    /// frame's keys and header clicks. A bad table (t NULL, ncols outside 0..64, nrows outside 0..50,000,000, a
+    /// table already open, too few clips, layout or id slots left) draws nothing, sets first 0 and last -1, returns
+    /// 0 and says why in `gy_last_error`; `gy_table_end` is then a no-op
     pub fn gy_table_begin(id: *const c_char, t: *mut gy_table, h: f32) -> c_int;
+    /// starts display row i (rows outside first..last draw nothing); 1 when the row is selected. Pushes the data
+    /// row as an id until the next row, so "##on" in every row is a different widget per row
     pub fn gy_table_row(i: c_int) -> c_int;
+    /// the next column's cell: 1 when it shows (the next widget fills it, clipped), 0 when the column is hidden or
+    /// the row is off screen. One widget per cell
     pub fn gy_table_cell() -> c_int;
+    /// `gy_table_cell` plus one line of text, cut with an ellipsis when it does not fit (the hovered cell's whole
+    /// text is then its tooltip); right-aligned in a `GY_COLUMN_RIGHT` column. Formats as `gy_text` (no width or
+    /// zero-padding: use your own snprintf and "%s"); a hidden cell formats nothing
     pub fn gy_table_text(fmt: *const c_char, ...);
+    /// ends the table: row clicks, double-clicks, the wheels, the scroll bar. Returns `GY_TABLE_SEL` / ACTIVATE /
+    /// COLS for what happened since `gy_table_begin` (a click shows from the next pass). Ctrl+C with the keys on
+    /// the rows copies the selected rows (without `GY_TABLE_MULTI`: the cursor row) as text: the columns shown now,
+    /// tab-separated, one line a row, in display order; it pastes into any spreadsheet. Only `gy_table_text` cells
+    /// (and `gy_list`'s rows) have text; a tab or a line break inside one becomes a space. In that one frame
+    /// first..last also spans the selected rows off screen, so the app's row loop formats them (they draw nothing,
+    /// and `gy_table_cell` is 0 there). Over 32 MB of text nothing is copied and `gy_last_error` says so
     pub fn gy_table_end() -> c_int;
+    /// a list in one call: one stretch column, no header, row text from text(u, data row), called only for the rows
+    /// on screen. t-\>cols NULL and ncols 0. Returns `gy_table_end`'s flags
     pub fn gy_list(id: *const c_char, t: *mut gy_table, h: f32, text: Option<unsafe extern "C" fn(*mut c_void, c_int) -> *const c_char>, u: *mut c_void) -> c_int;
+    /// the user's part as one ini line: "gyt1:\<sort_col\>,\<desc\>,\<coloff\>,\<sized hex\>:\<w0\>,\<w1\>,..."
+    /// (DIPs, one decimal). 1 on success, 0 when cap is too small (buf then empty)
     pub fn gy_table_save(t: *const gy_table, buf: *mut c_char, cap: c_int) -> c_int;
+    /// 1: loaded. 0: refused and t exactly as before (wrong prefix or column count, a bad or out-of-range number, a
+    /// sized bit on a column that does not stretch). A locked column keeps its width and its sized bit; a width
+    /// under its column's min loads as the min
     pub fn gy_table_load(t: *mut gy_table, line: *const c_char) -> c_int;
+    /// after a widget: 1 while its right-click menu is open
+    ///
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_context_begin() -> c_int;
+    /// a row: 1 on the frame it is picked (the mouse, Enter or Space, or its letter); every menu closes. W2: it
+    /// reads '&' and '\\t' (below) and works in drop-down menus too
+    ///
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_menu_item(label: *const c_char) -> c_int;
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_context_end();
+    /// a layer of your own at r, open until `gy_popup_close`
+    ///
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_begin(id: *const c_char, r: gy_rect) -> c_int;
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_end();
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_open(id: *const c_char);
+    /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_close();
+    /// the menu bar. Called at the root before any widget or tile, it is the window's top strip and the tiles start
+    /// under it. Called anywhere else, it is one row of the current layout. Returns 1 when drawn; 0 (draw nothing,
+    /// call no `gy_menubar_end`) outside a frame or for a second bar in one frame (`gy_last_error`:
+    /// "`gy_menubar_begin`: one menu bar a frame").
     pub fn gy_menubar_begin() -> c_int;
+    /// the menu bar. Called at the root before any widget or tile, it is the window's top strip and the tiles start
+    /// under it. Called anywhere else, it is one row of the current layout. Returns 1 when drawn; 0 (draw nothing,
+    /// call no `gy_menubar_end`) outside a frame or for a second bar in one frame (`gy_last_error`:
+    /// "`gy_menubar_begin`: one menu bar a frame").
     pub fn gy_menubar_end();
+    /// in a menu bar: a top menu. In an open menu or a right-click menu: a row that opens a submenu. 1 while it is
+    /// open: then put its rows and call `gy_menu_end`. 0: call nothing. Deeper than 6 levels: 0, and
+    /// `gy_last_error` "`gy_menu_begin`: 6 levels at most".
     pub fn gy_menu_begin(label: *const c_char) -> c_int;
+    /// in a menu bar: a top menu. In an open menu or a right-click menu: a row that opens a submenu. 1 while it is
+    /// open: then put its rows and call `gy_menu_end`. 0: call nothing. Deeper than 6 levels: 0, and
+    /// `gy_last_error` "`gy_menu_begin`: 6 levels at most".
     pub fn gy_menu_end();
+    /// a row with a check mark. Picking it flips \*on and returns 1.
     pub fn gy_menu_check(label: *const c_char, on: *mut c_int) -> c_int;
+    /// a row with a dot when \*v == value. Picking it sets \*v = value and returns 1 (also when \*v already was
+    /// value).
     pub fn gy_menu_radio(label: *const c_char, v: *mut c_int, value: c_int) -> c_int;
+    /// a thin line between rows. Never highlighted, never picked, skipped by the arrow keys.
     pub fn gy_menu_divider();
+    /// 1 while a menu of the bar or a right-click menu is open, or the bar has the keys (after F10 or an Alt tap).
+    /// For apps that want to hold their own plain-key shortcuts meanwhile.
     pub fn gy_menu_active() -> c_int;
     pub fn gy_color_pick(label: *const c_char, argb: *mut u32, flags: c_int) -> c_int;
+    /// preset colours for the NEXT `gy_color_pick` only (straight ARGB, n \<= 16; the array must live until that
+    /// call)
     pub fn gy_color_swatches(argb: *const u32, n: c_int);
+    /// straight ARGB to a `gy_color`
     pub fn gy_premul(argb: u32) -> u32;
+    /// "#68C470" or "#68C470FF"; the length
     pub fn gy_color_hex(argb: u32, alpha: c_int, buf: *mut c_char, cap: c_int) -> c_int;
+    /// "#RGB", "#RRGGBB", "#RRGGBBAA", '#' optional, any case, spaces around ignored; 1 when it parsed (#RGB,
+    /// \#RRGGBB: alpha FF)
     pub fn gy_color_parse(s: *const c_char, argb: *mut u32) -> c_int;
     pub fn gy_date_pick(label: *const c_char, d: *mut gy_date, flags: c_int) -> c_int;
+    /// the limits of the NEXT `gy_date_pick` only (final: nothing the user does passes them); lo after hi: swapped,
+    /// and `gy_last_error` says so
     pub fn gy_date_range(lo: gy_date, hi: gy_date);
+    /// the local date
     pub fn gy_today() -> gy_date;
     pub fn gy_time_pick(label: *const c_char, t: *mut gy_time, flags: c_int) -> c_int;
+    /// "January\\0...\\0" (12) and "Mo\\0Tu\\0...\\0" (7, from Monday) for every date picker from now on (an
+    /// app-wide setting); NULL: English. The strings must live while in use
     pub fn gy_pick_names(months: *const c_char, days: *const c_char);
+    /// items "a\\0b\\0c\\0"
+    ///
+    /// searchable combo: the open field is a search box that filters the list (ASCII case-insensitive, a match
+    /// anywhere; the items that start with the text come first)
     pub fn gy_combo_find(label: *const c_char, sel: *mut c_int, items: *const c_char) -> c_int;
+    /// searchable combo: the open field is a search box that filters the list (ASCII case-insensitive, a match
+    /// anywhere; the items that start with the text come first)
     pub fn gy_combo_find_n(label: *const c_char, sel: *mut c_int, n: c_int, item: Option<unsafe extern "C" fn(*mut c_void, c_int) -> *const c_char>, u: *mut c_void) -> c_int;
+    /// key (shortcut) picker: \*key is `GY_KEYCODE`(mods, key) or 0 (none). The Windows key's chords and Print
+    /// Screen never reach a window and can't be picked
     pub fn gy_key_pick(label: *const c_char, key: *mut c_int) -> c_int;
+    /// "Ctrl+Shift+K", "Alt+F4", "none"; the names `gy_tile_keys_save` writes
+    ///
+    /// key (shortcut) picker: \*key is `GY_KEYCODE`(mods, key) or 0 (none). The Windows key's chords and Print
+    /// Screen never reach a window and can't be picked
     pub fn gy_key_name(key: c_int, buf: *mut c_char, cap: c_int) -> c_int;
+    /// the reverse; 0 when it is not a key
+    ///
+    /// key (shortcut) picker: \*key is `GY_KEYCODE`(mods, key) or 0 (none). The Windows key's chords and Print
+    /// Screen never reach a window and can't be picked
     pub fn gy_key_parse(s: *const c_char) -> c_int;
+    /// the GUICy key it is too ("zoom_in", "tile focus_left"), or NULL
+    ///
+    /// key (shortcut) picker: \*key is `GY_KEYCODE`(mods, key) or 0 (none). The Windows key's chords and Print
+    /// Screen never reach a window and can't be picked
     pub fn gy_key_clash(key: c_int) -> *const c_char;
     pub fn gy_font_pick(label: *const c_char, f: *mut gy_font_choice, flags: c_int) -> c_int;
+    /// the installed faces (sorted); the preview never takes one of the app's 16 font slots
     pub fn gy_font_count() -> c_int;
+    /// face i, UTF-8; NULL out of range
     pub fn gy_font_name(i: c_int) -> *const c_char;
+    /// an inner window: a card with a title bar, above the layout, in a z order of its own. title is its id too
+    /// ("Find##2" for a second one). open: NULL for no close button; else the window shows only while \*open is 1,
+    /// and a click on its close button (or the close key while it has the focus) sets \*open = 0. r: the window's
+    /// outer rect in DIPs, owned by the app; a user move or resize writes it; r-\>w \<= 0 means "pick one": 320 x
+    /// 240 DIPs centred. flags: `GY_LOCK_MOVE`, `GY_LOCK_SIZE`, `GY_LOCK_CLOSE` (the user can't move, size or close
+    /// it: final, as tile locks are) and `GY_WIN_AUTO_H`. Returns 1 when it is shown: put its widgets next, then
+    /// call `gy_window_end`. Returns 0 when \*open is 0, and the window then holds no slot, no rank and no Tab
+    /// stop; do not call `gy_window_end`. A window that is not begun in a frame is gone (as a popup nobody draws);
+    /// begun again (or \*open set to 1 again), it opens at the front. It may be begun anywhere in the frame, inside
+    /// a tile's code too: it is never clipped by the tile. 32 windows at most; never inside a modal's body (nest a
+    /// modal).
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_window_begin(title: *const c_char, open: *mut c_int, r: *mut gy_rect, flags: c_int) -> c_int;
+    /// an inner window: a card with a title bar, above the layout, in a z order of its own. title is its id too
+    /// ("Find##2" for a second one). open: NULL for no close button; else the window shows only while \*open is 1,
+    /// and a click on its close button (or the close key while it has the focus) sets \*open = 0. r: the window's
+    /// outer rect in DIPs, owned by the app; a user move or resize writes it; r-\>w \<= 0 means "pick one": 320 x
+    /// 240 DIPs centred. flags: `GY_LOCK_MOVE`, `GY_LOCK_SIZE`, `GY_LOCK_CLOSE` (the user can't move, size or close
+    /// it: final, as tile locks are) and `GY_WIN_AUTO_H`. Returns 1 when it is shown: put its widgets next, then
+    /// call `gy_window_end`. Returns 0 when \*open is 0, and the window then holds no slot, no rank and no Tab
+    /// stop; do not call `gy_window_end`. A window that is not begun in a frame is gone (as a popup nobody draws);
+    /// begun again (or \*open set to 1 again), it opens at the front. It may be begun anywhere in the frame, inside
+    /// a tile's code too: it is never clipped by the tile. 32 windows at most; never inside a modal's body (nest a
+    /// modal).
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_window_end();
+    /// bring it to the front by code (takes effect next frame)
+    ///
+    /// an inner window: a card with a title bar, above the layout, in a z order of its own. title is its id too
+    /// ("Find##2" for a second one). open: NULL for no close button; else the window shows only while \*open is 1,
+    /// and a click on its close button (or the close key while it has the focus) sets \*open = 0. r: the window's
+    /// outer rect in DIPs, owned by the app; a user move or resize writes it; r-\>w \<= 0 means "pick one": 320 x
+    /// 240 DIPs centred. flags: `GY_LOCK_MOVE`, `GY_LOCK_SIZE`, `GY_LOCK_CLOSE` (the user can't move, size or close
+    /// it: final, as tile locks are) and `GY_WIN_AUTO_H`. Returns 1 when it is shown: put its widgets next, then
+    /// call `gy_window_end`. Returns 0 when \*open is 0, and the window then holds no slot, no rank and no Tab
+    /// stop; do not call `gy_window_end`. A window that is not begun in a frame is gone (as a popup nobody draws);
+    /// begun again (or \*open set to 1 again), it opens at the front. It may be begun anywhere in the frame, inside
+    /// a tile's code too: it is never clipped by the tile. 32 windows at most; never inside a modal's body (nest a
+    /// modal).
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_window_raise(title: *const c_char);
+    /// in-app modal dialogs. `gy_modal_open`(id) opens one (on top of any open modal: they stack, 4 deep). From
+    /// that call on, in the same frame too, nothing under it takes the mouse or a key. `gy_modal_begin` returns 1
+    /// while it is open: put its widgets next, then `gy_modal_end`. It is centred, w DIPs wide (0: 360), as high as
+    /// its contents; the window under it is dimmed and Tab stays inside the top modal. The first widget gets the
+    /// keyboard focus when it opens, as if Tabbed to. Esc, or its close button, closes it; Enter that no widget
+    /// took presses its `gy_button_accent`. A text field in the top modal lets Enter and Esc through (it still
+    /// reports `GY_EDIT_ENTER`), so Enter in the field presses the accent button and Esc closes; a focused button
+    /// keeps Enter, a number box being typed in keeps Enter and Esc, and a multi-line text box keeps Enter (a new
+    /// line). flags: `GY_LOCK_CLOSE` (no Esc, no close button: only your code closes it), `GY_LOCK_MOVE` (its title
+    /// can't be dragged). Closed by the user, `gy_modal_begin` returns 0 from the next frame on: treat that as
+    /// Cancel. A modal not begun in a frame is closed (as a popup); `gy_modal_open` counts as a begin for the frame
+    /// it is called in, so `gy_modal_begin` may come before `gy_modal_open` in a frame (it starts returning 1 on
+    /// the next frame) and the modal still lives. While a modal is open, `gy_key_pressed` returns 0 unless it is
+    /// called between that modal's `gy_modal_begin` and `gy_modal_end`.
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_modal_open(id: *const c_char);
+    /// in-app modal dialogs. `gy_modal_open`(id) opens one (on top of any open modal: they stack, 4 deep). From
+    /// that call on, in the same frame too, nothing under it takes the mouse or a key. `gy_modal_begin` returns 1
+    /// while it is open: put its widgets next, then `gy_modal_end`. It is centred, w DIPs wide (0: 360), as high as
+    /// its contents; the window under it is dimmed and Tab stays inside the top modal. The first widget gets the
+    /// keyboard focus when it opens, as if Tabbed to. Esc, or its close button, closes it; Enter that no widget
+    /// took presses its `gy_button_accent`. A text field in the top modal lets Enter and Esc through (it still
+    /// reports `GY_EDIT_ENTER`), so Enter in the field presses the accent button and Esc closes; a focused button
+    /// keeps Enter, a number box being typed in keeps Enter and Esc, and a multi-line text box keeps Enter (a new
+    /// line). flags: `GY_LOCK_CLOSE` (no Esc, no close button: only your code closes it), `GY_LOCK_MOVE` (its title
+    /// can't be dragged). Closed by the user, `gy_modal_begin` returns 0 from the next frame on: treat that as
+    /// Cancel. A modal not begun in a frame is closed (as a popup); `gy_modal_open` counts as a begin for the frame
+    /// it is called in, so `gy_modal_begin` may come before `gy_modal_open` in a frame (it starts returning 1 on
+    /// the next frame) and the modal still lives. While a modal is open, `gy_key_pressed` returns 0 unless it is
+    /// called between that modal's `gy_modal_begin` and `gy_modal_end`.
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_modal_begin(id: *const c_char, title: *const c_char, w: f32, flags: c_int) -> c_int;
+    /// in-app modal dialogs. `gy_modal_open`(id) opens one (on top of any open modal: they stack, 4 deep). From
+    /// that call on, in the same frame too, nothing under it takes the mouse or a key. `gy_modal_begin` returns 1
+    /// while it is open: put its widgets next, then `gy_modal_end`. It is centred, w DIPs wide (0: 360), as high as
+    /// its contents; the window under it is dimmed and Tab stays inside the top modal. The first widget gets the
+    /// keyboard focus when it opens, as if Tabbed to. Esc, or its close button, closes it; Enter that no widget
+    /// took presses its `gy_button_accent`. A text field in the top modal lets Enter and Esc through (it still
+    /// reports `GY_EDIT_ENTER`), so Enter in the field presses the accent button and Esc closes; a focused button
+    /// keeps Enter, a number box being typed in keeps Enter and Esc, and a multi-line text box keeps Enter (a new
+    /// line). flags: `GY_LOCK_CLOSE` (no Esc, no close button: only your code closes it), `GY_LOCK_MOVE` (its title
+    /// can't be dragged). Closed by the user, `gy_modal_begin` returns 0 from the next frame on: treat that as
+    /// Cancel. A modal not begun in a frame is closed (as a popup); `gy_modal_open` counts as a begin for the frame
+    /// it is called in, so `gy_modal_begin` may come before `gy_modal_open` in a frame (it starts returning 1 on
+    /// the next frame) and the modal still lives. While a modal is open, `gy_key_pressed` returns 0 unless it is
+    /// called between that modal's `gy_modal_begin` and `gy_modal_end`.
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_modal_end();
+    /// close the top modal (your OK / Cancel buttons)
+    ///
+    /// in-app modal dialogs. `gy_modal_open`(id) opens one (on top of any open modal: they stack, 4 deep). From
+    /// that call on, in the same frame too, nothing under it takes the mouse or a key. `gy_modal_begin` returns 1
+    /// while it is open: put its widgets next, then `gy_modal_end`. It is centred, w DIPs wide (0: 360), as high as
+    /// its contents; the window under it is dimmed and Tab stays inside the top modal. The first widget gets the
+    /// keyboard focus when it opens, as if Tabbed to. Esc, or its close button, closes it; Enter that no widget
+    /// took presses its `gy_button_accent`. A text field in the top modal lets Enter and Esc through (it still
+    /// reports `GY_EDIT_ENTER`), so Enter in the field presses the accent button and Esc closes; a focused button
+    /// keeps Enter, a number box being typed in keeps Enter and Esc, and a multi-line text box keeps Enter (a new
+    /// line). flags: `GY_LOCK_CLOSE` (no Esc, no close button: only your code closes it), `GY_LOCK_MOVE` (its title
+    /// can't be dragged). Closed by the user, `gy_modal_begin` returns 0 from the next frame on: treat that as
+    /// Cancel. A modal not begun in a frame is closed (as a popup); `gy_modal_open` counts as a begin for the frame
+    /// it is called in, so `gy_modal_begin` may come before `gy_modal_open` in a frame (it starts returning 1 on
+    /// the next frame) and the modal still lives. While a modal is open, `gy_key_pressed` returns 0 unless it is
+    /// called between that modal's `gy_modal_begin` and `gy_modal_end`.
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_modal_close();
+    /// 1 when shown: then put the tile's widgets here. The whole label ("##" part too) is the tile, 63 bytes at
+    /// most (longer: 0 and an error); 64 tiles at most, 16 tabs a stack
+    ///
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile(name: *const c_char) -> c_int;
+    /// bring it in (beside the focused tile, focus stays)
+    ///
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile_open(name: *const c_char);
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile_close(name: *const c_char);
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile_focus(name: *const c_char);
+    /// the layout as one line "gy2:v\<n\>:...", for the app's ini; "" for no layout. 0 when the line would pass cap
+    /// (T4: buf is left as it was, `gy_last_error` names the bytes needed)
+    ///
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tiles_save(buf: *mut c_char, cap: c_int) -> c_int;
+    /// 1 loaded; 0 refused, and the layout, focus and zoom stay as they were. Reads gy2: lines and the older H/V/\[
+    /// lines. Uses at most about 15 KB of stack (14.4 KB measured for a 64-deep line; the big buffers are in
+    /// GUICy's own memory, made on the first load)
+    ///
+    /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tiles_load(line: *const c_char) -> c_int;
+    /// the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
+    /// arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
+    /// preview and locks as dragging its title) and, with `GUICY_TILING_FULL`, "equal" (Alt+Shift+E) and
+    /// "presel_left/right/up/down" (Ctrl+Alt+Shift+arrows; not Ctrl+Alt+arrows, which many graphics drivers take to
+    /// rotate the screen). T2 adds "layout" (Alt+Shift+Period, the \> key: the focused tile's container takes the
+    /// next arrangement; ones the locks refuse are skipped) and "layout_back" (Alt+Shift+Comma, the \< key; never
+    /// Alt+Space, which is Windows' window menu), and with `GUICY_TILING_FULL` "master" (Alt+Enter: the focused
+    /// tile becomes the master), "master_more" (Alt+Period) and "master_less" (Alt+Comma). W5 core adds
+    /// "window_focus" (Alt+F3); T4 adds "float" (Alt+F2), "scratch" (Alt+F1), "scratch_send" (Alt+Shift+F1),
+    /// "autohide" (Alt+F5) and "autohide_show" (Alt+Shift+F5); T5 adds "attention" (Alt+Shift+A: the tile whose dot
+    /// is oldest) and "reopen" (Alt+Shift+W: the tile the user closed last). A line without them keeps their
+    /// defaults. Two tile actions given one key: the later one in the table is turned off, with a banner. Give it
+    /// 1024 bytes
     pub fn gy_tile_keys_save(buf: *mut c_char, cap: c_int) -> c_int;
+    /// 1 every part read; 0 a part was not (an unknown action or key name, say from a newer build): the parts that
+    /// were read are applied
+    ///
+    /// the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
+    /// arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
+    /// preview and locks as dragging its title) and, with `GUICY_TILING_FULL`, "equal" (Alt+Shift+E) and
+    /// "presel_left/right/up/down" (Ctrl+Alt+Shift+arrows; not Ctrl+Alt+arrows, which many graphics drivers take to
+    /// rotate the screen). T2 adds "layout" (Alt+Shift+Period, the \> key: the focused tile's container takes the
+    /// next arrangement; ones the locks refuse are skipped) and "layout_back" (Alt+Shift+Comma, the \< key; never
+    /// Alt+Space, which is Windows' window menu), and with `GUICY_TILING_FULL` "master" (Alt+Enter: the focused
+    /// tile becomes the master), "master_more" (Alt+Period) and "master_less" (Alt+Comma). W5 core adds
+    /// "window_focus" (Alt+F3); T4 adds "float" (Alt+F2), "scratch" (Alt+F1), "scratch_send" (Alt+Shift+F1),
+    /// "autohide" (Alt+F5) and "autohide_show" (Alt+Shift+F5); T5 adds "attention" (Alt+Shift+A: the tile whose dot
+    /// is oldest) and "reopen" (Alt+Shift+W: the tile the user closed last). A line without them keeps their
+    /// defaults. Two tile actions given one key: the later one in the table is turned off, with a banner. Give it
+    /// 1024 bytes
     pub fn gy_tile_keys_load(line: *const c_char) -> c_int;
+    /// the app's own keys (`GY_KEYCODE`): tile keys never take them
+    ///
+    /// the tile keys as one line, for the app's ini. T1 adds "move" (Alt+Shift+M: move the focused tile with keys;
+    /// arrows pick the tile it goes to, Tab and Shift+Tab the zone, Enter drops it, Esc cancels: the same zones,
+    /// preview and locks as dragging its title) and, with `GUICY_TILING_FULL`, "equal" (Alt+Shift+E) and
+    /// "presel_left/right/up/down" (Ctrl+Alt+Shift+arrows; not Ctrl+Alt+arrows, which many graphics drivers take to
+    /// rotate the screen). T2 adds "layout" (Alt+Shift+Period, the \> key: the focused tile's container takes the
+    /// next arrangement; ones the locks refuse are skipped) and "layout_back" (Alt+Shift+Comma, the \< key; never
+    /// Alt+Space, which is Windows' window menu), and with `GUICY_TILING_FULL` "master" (Alt+Enter: the focused
+    /// tile becomes the master), "master_more" (Alt+Period) and "master_less" (Alt+Comma). W5 core adds
+    /// "window_focus" (Alt+F3); T4 adds "float" (Alt+F2), "scratch" (Alt+F1), "scratch_send" (Alt+Shift+F1),
+    /// "autohide" (Alt+F5) and "autohide_show" (Alt+Shift+F5); T5 adds "attention" (Alt+Shift+A: the tile whose dot
+    /// is oldest) and "reopen" (Alt+Shift+W: the tile the user closed last). A line without them keeps their
+    /// defaults. Two tile actions given one key: the later one in the table is turned off, with a banner. Give it
+    /// 1024 bytes
     pub fn gy_keys_owned(keys: *const c_int, n: c_int);
     pub fn gy_tile_rule(name: *const c_char, r: gy_rule);
+    /// 1: the user can change nothing in the layout (the tiles' own locks stay when it goes off)
     pub fn gy_layout_lock(on: c_int);
+    /// back to the code layout (the user's key: Alt+Shift+Backspace)
     pub fn gy_tiles_reset();
+    /// move a tile there by code. 1: done. 0: refused, and `gy_last_error` says why: no such open tile; its rule
+    /// holds `GY_LOCK_FLOAT`, `GY_LOCK_MOVE` or `GY_LOCK_SIZE` ("GUICy: \<name\> is locked into the layout"); it is
+    /// one tab of a stack that holds a `GY_LOCK_TABS` tile ("GUICy: \<name\>'s stack is locked"); 32 overlays
+    /// already in use; place out of range. Not stopped by `gy_layout_lock` (that lock is the user's). TREE puts it
+    /// back where it was before it left, or where your rules place a new tile when that place is gone
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_tile_place(name: *const c_char, place: c_int) -> c_int;
+    /// `GY_PLACE_*`, or -1 when it is closed or unknown
+    ///
+    /// move a tile there by code. 1: done. 0: refused, and `gy_last_error` says why: no such open tile; its rule
+    /// holds `GY_LOCK_FLOAT`, `GY_LOCK_MOVE` or `GY_LOCK_SIZE` ("GUICy: \<name\> is locked into the layout"); it is
+    /// one tab of a stack that holds a `GY_LOCK_TABS` tile ("GUICy: \<name\>'s stack is locked"); 32 overlays
+    /// already in use; place out of range. Not stopped by `gy_layout_lock` (that lock is the user's). TREE puts it
+    /// back where it was before it left, or where your rules place a new tile when that place is gone
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_tile_place_get(name: *const c_char) -> c_int;
+    /// a floating or scratchpad tile's outer rect (its card, title bar included), in DIPs from the client area's
+    /// top-left. Get: 1 and \*r filled when the tile floats (shown or not), else 0 and \*r untouched. Set: 1 when
+    /// done; the rect is kept as given and only clamped when drawn, so a window that shrinks and grows back shows
+    /// the same rect; w and h below the tile minimum are raised to it
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_tile_float_rect(name: *const c_char, r: *mut gy_rect) -> c_int;
+    /// a floating or scratchpad tile's outer rect (its card, title bar included), in DIPs from the client area's
+    /// top-left. Get: 1 and \*r filled when the tile floats (shown or not), else 0 and \*r untouched. Set: 1 when
+    /// done; the rect is kept as given and only clamped when drawn, so a window that shrinks and grows back shows
+    /// the same rect; w and h below the tile minimum are raised to it
     #[cfg(not(feature = "no_overlay"))]
     pub fn gy_tile_float_set(name: *const c_char, r: gy_rect) -> c_int;
+    /// T2: which arrangements Alt+Shift+Period and Alt+Shift+Comma visit, as bits (1u \<\< `GY_ARR_*`). Default:
+    /// every arrangement this build has (H, V, TABBED, STACKED; with `GUICY_TILING_FULL` also MASTER..MONOCLE).
+    /// Bits for arrangements the build lacks are ignored. With fewer than 2 bits left the two keys do nothing and
+    /// are not taken, so they reach the app. Not saved in the layout line.
     pub fn gy_tile_layouts(mask: c_uint);
+    /// the container around the tile's stack takes arr: 1 done, 0 refused (a lock: "Locked: \<name\>" 2 s; no such
+    /// tile; the stack is the whole layout; a tile would go under its minimum). TABBED and STACKED are refused over
+    /// a MOVE, SIZE or TABS tile. Shares are kept, so going back to H or V gives the old sizes
     pub fn gy_tile_arrange(name: *const c_char, arr: c_int) -> c_int;
+    /// the tile's content rect (DIPs): 1 when shown this frame, 0 (r untouched) when closed, a hidden tab, in a
+    /// hidden branch, or zoomed away
     pub fn gy_tile_rect(name: *const c_char, r: *mut gy_rect) -> c_int;
+    /// the app's layout version, 1..999999 (default 1): `gy_tiles_save` writes it, `gy_tiles_load` refuses another
+    /// one. A line without gy2: is version 1
     pub fn gy_tiles_version(v: c_int);
+    /// T5 (plans/t5.md): slots, regions, attention dots, the closed-tiles strip, gaps, focus follows the mouse. A
+    /// template is the app's layout of empty, named places: a layout in the gy2 grammar without the "gy2:v\<n\>:"
+    /// prefix whose leaves are all slots, written {name}; a region is written \<name\> before a node. Example:
+    /// "H0.250({tools},\<docs\>V0.700({editor},{log}))": a tools column, and a docs region holding an editor over a
+    /// log. Names: 1..31 bytes of A-Z a-z 0-9 _ -. At most 32 slots and 8 regions; regions do not nest; every
+    /// region holds at least one slot; no T, S or automatic letter; at most 4096 bytes. 1: taken, and the layout is
+    /// reset to it (`gy_tiles_reset`). 0: refused, the old template and the layout stay, `gy_last_error` says why.
+    /// NULL or "": no template (and the layout is reset). An empty slot takes no room until a tile lands in it; a
+    /// slot is never removed by closing its tiles. Call it before `gy_tile_rule` and `gy_tiles_load`
     pub fn gy_tiles_template(body: *const c_char) -> c_int;
+    /// on 1: the tile has news, a gold dot shows on its tab (and on what hides it) until the user focuses it. on 0:
+    /// the dot goes. Returns 1 when a dot is now set, 0 when not (on 0; no such tile; or the tile is the focused,
+    /// shown tile already). Alt+Shift+A goes to the tile whose dot is oldest
     pub fn gy_tile_attention(name: *const c_char, on: c_int) -> c_int;
+    /// 1 while its dot is set
+    ///
+    /// on 1: the tile has news, a gold dot shows on its tab (and on what hides it) until the user focuses it. on 0:
+    /// the dot goes. Returns 1 when a dot is now set, 0 when not (on 0; no such tile; or the tile is the focused,
+    /// shown tile already). Alt+Shift+A goes to the tile whose dot is oldest
     pub fn gy_tile_attention_get(name: *const c_char) -> c_int;
+    /// the tiles the user closed (never the ones the app closed), newest first, as their whole labels. Fills up to
+    /// cap pointers into GUICy's own storage (valid until the next GUICy call that changes tiles); returns how many
+    /// there are (it may be more than cap). They are saved in the layout line ("!A|B")
     pub fn gy_tiles_closed(names: *mut *const c_char, cap: c_int) -> c_int;
+    /// bring one back, exactly as a click on its button in the closed strip (or Alt+Shift+W for the newest): placed
+    /// by its rule, focused. 1: done. 0: refused (`gy_layout_lock`(1)), not a user-closed tile, or no room
     pub fn gy_tile_reopen(name: *const c_char) -> c_int;
+    /// which of the three are on. Default `GY_TILES_CLOSED_STRIP` | `GY_TILES_FOCUS_BORDER`. Other bits are
+    /// ignored. With the strip off the user's closed tiles still come back by Alt+Shift+W, `gy_tile_reopen` and the
+    /// reset key
     pub fn gy_tiles_options(flags: c_int);
+    /// which of the three are on. Default `GY_TILES_CLOSED_STRIP` | `GY_TILES_FOCUS_BORDER`. Other bits are
+    /// ignored. With the strip off the user's closed tiles still come back by Alt+Shift+W, `gy_tile_reopen` and the
+    /// reset key
     pub fn gy_tiles_options_get() -> c_int;
+    /// gaps in DIPs: inner between neighbouring tiles (added to the divider's width), outer around the whole tile
+    /// area. Each is clamped to 0..32 and resolved to an even number of device pixels at the current scale. Default
+    /// 0, 0, which is today's layout to the pixel
     pub fn gy_tiles_gaps(inner: f32, outer: f32);
+    /// returns an image id (\> 0), 0 on failure
     pub fn gy_image_make(w: c_int, h: c_int, px: *const c_void, fmt: c_int) -> c_int;
     pub fn gy_image_update(img: c_int, px: *const c_void, fmt: c_int) -> c_int;
     pub fn gy_image_free(img: c_int);
+    /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
+    /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
+    /// with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it (a camera's
+    /// rotation mark is not applied). Returns an image id as `gy_image_make` (free it with `gy_image_free`), or 0,
+    /// and `gy_last_error` says why. ole32 and windowscodecs are loaded on the first call, never before. COM: when
+    /// the calling thread has not started it, the first load does (apartment-threaded, as a window's thread wants
+    /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
+    /// exactly as it was
     pub fn gy_image_load(path: *const c_char) -> c_int;
+    /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
+    /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
+    /// with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it (a camera's
+    /// rotation mark is not applied). Returns an image id as `gy_image_make` (free it with `gy_image_free`), or 0,
+    /// and `gy_last_error` says why. ole32 and windowscodecs are loaded on the first call, never before. COM: when
+    /// the calling thread has not started it, the first load does (apartment-threaded, as a window's thread wants
+    /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
+    /// exactly as it was
     pub fn gy_image_load_mem(p: *const c_void, n: c_int) -> c_int;
+    /// 1 and its size in pixels (either may be NULL); 0 and 0 x 0 for no image
+    ///
+    /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
+    /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
+    /// with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it (a camera's
+    /// rotation mark is not applied). Returns an image id as `gy_image_make` (free it with `gy_image_free`), or 0,
+    /// and `gy_last_error` says why. ole32 and windowscodecs are loaded on the first call, never before. COM: when
+    /// the calling thread has not started it, the first load does (apartment-threaded, as a window's thread wants
+    /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
+    /// exactly as it was
     pub fn gy_image_size(img: c_int, w: *mut c_int, h: *mut c_int) -> c_int;
+    /// the image's pixels into out (w\*h\*4 bytes, rows top to bottom) as `GY_FMT_RGBA`, BGRA (straight alpha,
+    /// rounded so `gy_image_update` gives the same image back) or BGRA_PM (as kept); 1, or 0 and `gy_last_error`
+    ///
+    /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
+    /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
+    /// with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it (a camera's
+    /// rotation mark is not applied). Returns an image id as `gy_image_make` (free it with `gy_image_free`), or 0,
+    /// and `gy_last_error` says why. ole32 and windowscodecs are loaded on the first call, never before. COM: when
+    /// the calling thread has not started it, the first load does (apartment-threaded, as a window's thread wants
+    /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
+    /// exactly as it was
     pub fn gy_image_pixels(img: c_int, out: *mut c_void, fmt: c_int) -> c_int;
+    /// an image widget, w x h DIPs, scaled nearest (pixel art stays sharp); `GY_IMG_DEVICE_PX` for w and h: the
+    /// image's own pixels, 1:1
+    ///
+    /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
+    /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
+    /// with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it (a camera's
+    /// rotation mark is not applied). Returns an image id as `gy_image_make` (free it with `gy_image_free`), or 0,
+    /// and `gy_last_error` says why. ole32 and windowscodecs are loaded on the first call, never before. COM: when
+    /// the calling thread has not started it, the first load does (apartment-threaded, as a window's thread wants
+    /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
+    /// exactly as it was
     pub fn gy_image(img: c_int, w: c_int, h: c_int);
     pub fn gy_canvas_rect(r: gy_rect, fill: u32, radius: f32);
     pub fn gy_canvas_box(r: gy_rect, fill: u32, border: u32, radius: f32, border_w: f32);
     pub fn gy_canvas_circle(cx: c_int, cy: c_int, r: c_int, c: u32);
     pub fn gy_canvas_line(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: u32);
     pub fn gy_canvas_dash(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, dash: f32, c: u32);
+    /// x, y = the top-left of the line
     pub fn gy_canvas_text(x: c_int, y: c_int, s: *const c_char, c: u32);
+    /// smooth 0: nearest, 1: bilinear
     pub fn gy_canvas_image(img: c_int, r: gy_rect, smooth: c_int);
+    /// a filled polygon of n points (x0,y0, x1,y1, ...), any shape: concave, crossing or touching itself; the
+    /// non-zero winding rule, edges anti-aliased by exact area
     pub fn gy_canvas_poly(xy: *const f32, n: c_int, fill: u32);
+    /// an ellipse around cx,cy: fill (0: none), and a border border_w wide inside its edge (0: none), solid or,
+    /// with dash \> 0, dashes of that length (DIPs)
     pub fn gy_canvas_ellipse(cx: f32, cy: f32, rx: f32, ry: f32, fill: u32, border: u32, border_w: f32, dash: f32);
+    /// the mouse is over the last widget
+    ///
+    /// an ellipse around cx,cy: fill (0: none), and a border border_w wide inside its edge (0: none), solid or,
+    /// with dash \> 0, dashes of that length (DIPs)
     pub fn gy_hovered() -> c_int;
+    /// the last widget was clicked with that button
+    ///
+    /// an ellipse around cx,cy: fill (0: none), and a border border_w wide inside its edge (0: none), solid or,
+    /// with dash \> 0, dashes of that length (DIPs)
     pub fn gy_clicked(button: c_int) -> c_int;
+    /// it has the keyboard focus (Tab, a click or `gy_focus_next`)
+    ///
+    /// the last widget's state (call right after it)
     pub fn gy_item_focused() -> c_int;
+    /// it is held with the mouse, or it is an edit box with the keys
+    ///
+    /// the last widget's state (call right after it)
     pub fn gy_item_active() -> c_int;
+    /// it changed its value in this frame
+    ///
+    /// the last widget's state (call right after it)
     pub fn gy_item_edited() -> c_int;
+    /// it was let go after a change: a drag released, an edit box left, a click or a key that changed it. 1 in one
+    /// frame only (that one, or the next when it let go after this call): the time to keep an undo step
+    ///
+    /// the last widget's state (call right after it)
     pub fn gy_item_done() -> c_int;
+    /// the next widget that takes the keyboard focus gets it, with the ring; an edit box gets the keys with its
+    /// text selected. Widgets in a popup or menu are not in the walk; unused, it lapses after the next frame
+    ///
+    /// the last widget's state (call right after it)
     pub fn gy_focus_next();
+    /// the system clipboard's text (UTF-8); off screen (no window) GUICy keeps its own
     pub fn gy_clipboard_set(text: *const c_char);
+    /// "" when it holds no text; the string lasts until the next `gy_begin`
+    ///
+    /// the system clipboard's text (UTF-8); off screen (no window) GUICy keeps its own
     pub fn gy_clipboard_get() -> *const c_char;
+    /// copy: image img with its alpha; 1 done, 0 not (`gy_last_error`)
+    ///
+    /// pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
+    /// GUICy keeps its own, and a copied text replaces a copied picture as on the real one
     pub fn gy_clipboard_image_set(img: c_int) -> c_int;
+    /// paste: the clipboard's picture as a new image (`gy_image_free` it), 0 when it holds none; 0 and
+    /// `gy_last_error` when it holds one GUICy can't read (RLE or JPEG / PNG inside the DIB, over 16384 a side)
+    ///
+    /// pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
+    /// GUICy keeps its own, and a copied text replaces a copied picture as on the real one
     pub fn gy_clipboard_image_get() -> c_int;
+    /// DIPs
+    ///
+    /// pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
+    /// GUICy keeps its own, and a copied text replaces a copied picture as on the real one
     pub fn gy_text_width(s: *const c_char) -> f32;
+    /// DIPs
+    ///
+    /// pictures on the clipboard (CF_DIBV5, which Windows also makes from and for CF_DIB and CF_BITMAP); off screen
+    /// GUICy keeps its own, and a copied text replaces a copied picture as on the real one
     pub fn gy_line_height() -> f32;
+    /// a pixel icon (`GY_PIX_*`) in a 16-DIP box, in the text colour
     pub fn gy_icon(pix: c_int);
+    /// the glyph alone, in a box as wide and tall as the current font, in the text colour; 1 when a font has it. 0:
+    /// no installed font has it (an older Windows): nothing is drawn, the box keeps its size, no error is set, and
+    /// the app can draw a `GY_PIX_*` icon instead
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_glyph(cp: u32) -> c_int;
+    /// 1 when `gy_icon_glyph`(cp) would draw (ask before a label uses it)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_glyph_has(cp: u32) -> c_int;
+    /// cp as UTF-8 and a zero into out (5 bytes at least), for building a label; returns the bytes before the zero
+    /// (NULL out: 0)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_glyph_utf8(cp: u32, out: *mut c_char) -> c_int;
+    /// a pixel icon, then the text (shown whole, not a label: no "##" part)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_label_icon(pix: c_int, text: *const c_char);
+    /// a button with the icon, then the label's text before "##" (none: just the icon); 1 when clicked.
+    /// `gy_button_icon` also takes a `GY_PIX_*` id: a square button, the label its tooltip
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_button_pix(label: *const c_char, pix: c_int) -> c_int;
+    /// the picture with its top-left at x, y (DIPs), mult device pixels a bit (0: the scale's multiple)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_canvas_icon(pix: c_int, x: f32, y: f32, mult: c_int, c: u32);
+    /// a .gyi file (UTF-8 path): the number of icons it set, or -1 on any error (then nothing changed;
+    /// `gy_last_error` says the line)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icons_load(path: *const c_char) -> c_int;
+    /// the same from text in memory (len \< 0: up to the zero, which must come in the first 16 MB)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icons_load_mem(text: *const c_char, len: c_int) -> c_int;
+    /// every icon with a picture as .gyi text, ended by a zero; returns its length. When that is cap or more, the
+    /// text was cut: call again with more room (buf NULL, cap 0: only the length)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icons_save(buf: *mut c_char, cap: c_int) -> c_int;
+    /// the picture's 16 rows (top bit = left pixel) into rows (or NULL); returns `GY_PIX_SRC_*` (NONE: no picture,
+    /// rows all 0)
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_get(pix: c_int, rows: *mut u16) -> c_int;
+    /// set one icon (16 rows) with its `GY_PIX_SRC_*` (other values: OWN); rows NULL takes the set one out, so the
+    /// built-in picture shows again. 0 when pix is not a `GY_PIX_*` id
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_set(pix: c_int, rows: *const u16, src: c_int) -> c_int;
+    /// "FILE_OPEN" for `GY_PIX_FILE_OPEN`; "" for other ids
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_name(pix: c_int) -> *const c_char;
+    /// the id of a name (with or without "`GY_PIX_`", any case); 0: none
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icon_find(name: *const c_char) -> c_int;
+    /// how many icons are built in: `GY_PIX_COUNT` with `GUICY_RAYGUI_ICONS`, else 0
+    ///
+    /// Icon glyphs from Windows' own icon fonts, by code point: a private-use character (U+E000..U+F8FF) that the
+    /// current font lacks comes from Segoe Fluent Icons (Windows 11), then Segoe MDL2 Assets (Windows 10), then the
+    /// other fallback fonts, in any text: `gy_button`("\\xEE\\x9C\\xA1 Search") shows U+E721 and the word. Only the
+    /// installed fonts are used (an app must not ship them: their licence keeps them with Windows); the code points
+    /// are Microsoft's "Segoe Fluent Icons font" list, mostly the same in both. The glyph is as tall as the font
+    /// and centred on its line. A font of the app's own (`gy_font_add`, `gy_font`) that has the character wins, as
+    /// for every character
     pub fn gy_icons_builtin() -> c_int;
+    /// how the monitor factor is chosen (the default: DPI and resolution)
     pub fn gy_scale_mode(mode: c_int);
+    /// `GY_SCALE_FIXED`: the app's own factor (also the off-screen one)
     pub fn gy_scale_set(f: f32);
+    /// device pixels per DIP now
     pub fn gy_scale() -> f32;
+    /// the user's font size in DIPs (0: the theme's); the whole UI follows it
     pub fn gy_font_size(px: c_int);
+    /// 0\.75 .. 3.0; Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel step it
     pub fn gy_zoom_set(z: f32);
     pub fn gy_zoom() -> f32;
+    /// the zoom and font size as one ini line: "zoom=1.10;font=15"
     pub fn gy_view_save(buf: *mut c_char, cap: c_int) -> c_int;
     pub fn gy_view_load(line: *const c_char) -> c_int;
+    /// which parts are on (the default: `GY_A11Y_ALL`; 0: none)
     pub fn gy_a11y(flags: c_int);
+    /// Windows' Text size in effect, percent: 100 .. 225 (100 when off)
     pub fn gy_text_size() -> c_int;
+    /// returns its index; 0 is the theme's font
+    ///
+    /// fonts, theme, kernels, stats, errors
     pub fn gy_font_add(face: *const c_char, px: c_int, bold: c_int) -> c_int;
+    /// text from here on uses font i
+    ///
+    /// fonts, theme, kernels, stats, errors
     pub fn gy_font(i: c_int);
+    /// fonts, theme, kernels, stats, errors
     pub fn gy_theme_get() -> *const gy_theme;
+    /// fonts, theme, kernels, stats, errors
     pub fn gy_theme_set(t: *const gy_theme);
+    /// the theme back to the built-in one (the light one in the light mode); style overrides are left alone
+    ///
+    /// fonts, theme, kernels, stats, errors
     pub fn gy_theme_default();
+    /// 1 when the light colours are in use now, 0 when the dark ones
     pub fn gy_theme_mode(mode: c_int) -> c_int;
+    /// the same answer, nothing changed
     pub fn gy_theme_light() -> c_int;
+    /// font 0's face (UTF-8, 31 bytes at most; NULL or "": Segoe UI). 1 when it is installed; else Segoe UI is
+    /// used, `gy_last_error` says so, and 0. A face with , or # is refused (0, nothing changed): a .gys could not
+    /// hold it
     pub fn gy_font_face(face: *const c_char) -> c_int;
+    /// colours are STRAIGHT 0xAARRGGBB (as `GY_RGB` and the style file write them); `gy_style_get` gives back what
+    /// was set. 0 is a real colour (nothing drawn), not "unset". Sizes are clamped to their ranges. A control or
+    /// prop out of range is ignored (get: 0)
     pub fn gy_style_set(control: c_int, prop: c_int, value: u32);
+    /// colours are STRAIGHT 0xAARRGGBB (as `GY_RGB` and the style file write them); `gy_style_get` gives back what
+    /// was set. 0 is a real colour (nothing drawn), not "unset". Sizes are clamped to their ranges. A control or
+    /// prop out of range is ignored (get: 0)
     pub fn gy_style_unset(control: c_int, prop: c_int);
+    /// 1 when it is set (and \*value is it), 0 when not
+    ///
+    /// colours are STRAIGHT 0xAARRGGBB (as `GY_RGB` and the style file write them); `gy_style_get` gives back what
+    /// was set. 0 is a real colour (nothing drawn), not "unset". Sizes are clamped to their ranges. A control or
+    /// prop out of range is ignored (get: 0)
     pub fn gy_style_get(control: c_int, prop: c_int, value: *mut u32) -> c_int;
+    /// every override unset; the theme is left alone
+    ///
+    /// colours are STRAIGHT 0xAARRGGBB (as `GY_RGB` and the style file write them); `gy_style_get` gives back what
+    /// was set. 0 is a real colour (nothing drawn), not "unset". Sizes are clamped to their ranges. A control or
+    /// prop out of range is ignored (get: 0)
     pub fn gy_style_clear();
+    /// 1 on success; path is UTF-8
+    ///
+    /// A style file (.gys, UTF-8 text, 64 KB and 256 bytes a line at most): the line "gys 1", then "key = value"
+    /// lines; # starts a comment (a # right after the = is a colour). Keys: name = Amber terminal font = Cascadia
+    /// Mono, 15 face and size in DIPs (6..72) theme.\<field\> = #RRGGBB or #RRGGBBAA any `gy_theme` colour by its
+    /// name (theme.bg, theme.accent_hot, ...) theme.\<size\> = 0.25 any `gy_theme` size in em by its name
+    /// (theme.radius, theme.row_h, ...) \<control\>.\<border|base|text\>.\<normal|hot|down|off|focus\> = #RRGGBB
+    /// \<control\>.\<border_w|radius|pad|align|on\> = 1 | 0.15 (em) | left, centre, right | #RRGGBB with
+    /// \<control\> one of default button accent toggle check slider progress combo field list tabs scroll menu tip
+    /// tile status. The last line of a key wins; numbers are clamped to their ranges; unknown keys are skipped (the
+    /// first is named in `gy_last_error`, and the load still succeeds). A load starts from the built-in theme, no
+    /// overrides and Segoe UI, then applies the file. It is all or nothing: a file that can't be read, or a line
+    /// that can't be (no "gys" line first, no =, a bad value, a line over 256 bytes), changes nothing, and
+    /// `gy_last_error` says which line.
     pub fn gy_style_load(path: *const c_char) -> c_int;
+    /// len \< 0: up to the NUL
+    ///
+    /// A style file (.gys, UTF-8 text, 64 KB and 256 bytes a line at most): the line "gys 1", then "key = value"
+    /// lines; # starts a comment (a # right after the = is a colour). Keys: name = Amber terminal font = Cascadia
+    /// Mono, 15 face and size in DIPs (6..72) theme.\<field\> = #RRGGBB or #RRGGBBAA any `gy_theme` colour by its
+    /// name (theme.bg, theme.accent_hot, ...) theme.\<size\> = 0.25 any `gy_theme` size in em by its name
+    /// (theme.radius, theme.row_h, ...) \<control\>.\<border|base|text\>.\<normal|hot|down|off|focus\> = #RRGGBB
+    /// \<control\>.\<border_w|radius|pad|align|on\> = 1 | 0.15 (em) | left, centre, right | #RRGGBB with
+    /// \<control\> one of default button accent toggle check slider progress combo field list tabs scroll menu tip
+    /// tile status. The last line of a key wins; numbers are clamped to their ranges; unknown keys are skipped (the
+    /// first is named in `gy_last_error`, and the load still succeeds). A load starts from the built-in theme, no
+    /// overrides and Segoe UI, then applies the file. It is all or nothing: a file that can't be read, or a line
+    /// that can't be (no "gys" line first, no =, a bad value, a line over 256 bytes), changes nothing, and
+    /// `gy_last_error` says which line.
     pub fn gy_style_load_mem(text: *const c_char, len: c_int) -> c_int;
+    /// the "gys 1" line, the name, the font if not the default, the theme's fields that differ from the built-in
+    /// theme, and the set overrides, in a fixed order: the same style always gives the same bytes. 1: written. It
+    /// writes \<path\>.tmp, then puts it in path's place: on a failure the old file stays as it was. A theme set by
+    /// hand with a colour that is not validly premultiplied, or sizes outside the file's ranges (font over 72),
+    /// comes back clamped
+    ///
+    /// A style file (.gys, UTF-8 text, 64 KB and 256 bytes a line at most): the line "gys 1", then "key = value"
+    /// lines; # starts a comment (a # right after the = is a colour). Keys: name = Amber terminal font = Cascadia
+    /// Mono, 15 face and size in DIPs (6..72) theme.\<field\> = #RRGGBB or #RRGGBBAA any `gy_theme` colour by its
+    /// name (theme.bg, theme.accent_hot, ...) theme.\<size\> = 0.25 any `gy_theme` size in em by its name
+    /// (theme.radius, theme.row_h, ...) \<control\>.\<border|base|text\>.\<normal|hot|down|off|focus\> = #RRGGBB
+    /// \<control\>.\<border_w|radius|pad|align|on\> = 1 | 0.15 (em) | left, centre, right | #RRGGBB with
+    /// \<control\> one of default button accent toggle check slider progress combo field list tabs scroll menu tip
+    /// tile status. The last line of a key wins; numbers are clamped to their ranges; unknown keys are skipped (the
+    /// first is named in `gy_last_error`, and the load still succeeds). A load starts from the built-in theme, no
+    /// overrides and Segoe UI, then applies the file. It is all or nothing: a file that can't be read, or a line
+    /// that can't be (no "gys" line first, no =, a bad value, a line over 256 bytes), changes nothing, and
+    /// `gy_last_error` says which line.
     pub fn gy_style_save(path: *const c_char) -> c_int;
+    /// the same text into buf, NUL-ended: its length, or -1 when it does not fit (cap bytes, the NUL included)
+    ///
+    /// A style file (.gys, UTF-8 text, 64 KB and 256 bytes a line at most): the line "gys 1", then "key = value"
+    /// lines; # starts a comment (a # right after the = is a colour). Keys: name = Amber terminal font = Cascadia
+    /// Mono, 15 face and size in DIPs (6..72) theme.\<field\> = #RRGGBB or #RRGGBBAA any `gy_theme` colour by its
+    /// name (theme.bg, theme.accent_hot, ...) theme.\<size\> = 0.25 any `gy_theme` size in em by its name
+    /// (theme.radius, theme.row_h, ...) \<control\>.\<border|base|text\>.\<normal|hot|down|off|focus\> = #RRGGBB
+    /// \<control\>.\<border_w|radius|pad|align|on\> = 1 | 0.15 (em) | left, centre, right | #RRGGBB with
+    /// \<control\> one of default button accent toggle check slider progress combo field list tabs scroll menu tip
+    /// tile status. The last line of a key wins; numbers are clamped to their ranges; unknown keys are skipped (the
+    /// first is named in `gy_last_error`, and the load still succeeds). A load starts from the built-in theme, no
+    /// overrides and Segoe UI, then applies the file. It is all or nothing: a file that can't be read, or a line
+    /// that can't be (no "gys" line first, no =, a bad value, a line over 256 bytes), changes nothing, and
+    /// `gy_last_error` says which line.
     pub fn gy_style_save_mem(buf: *mut c_char, cap: c_int) -> c_int;
+    /// 1 when it was loaded (a face that is not installed falls back, as above)
     pub fn gy_style_ready(which: c_int) -> c_int;
+    /// "Dark", "Light", "High contrast", "Amber terminal", "Paper" ("" out of range)
     pub fn gy_style_ready_name(which: c_int) -> *const c_char;
+    /// its .gys text ("" out of range)
     pub fn gy_style_ready_text(which: c_int) -> *const c_char;
+    /// returns the one in use (lower if the CPU can't)
     pub fn gy_isa_set(isa: c_int) -> c_int;
     pub fn gy_isa_name() -> *const c_char;
     pub fn gy_get_stats() -> gy_stats;
+    /// 0: off; `GY_XRAY_ALL`: the wash and the HUD; 1 alone: the wash
     pub fn gy_debug_xray(flags: c_int);
+    /// the `GY_XRAY_*` flags on now (0 when it is not built in)
     pub fn gy_debug_xray_get() -> c_int;
+    /// "" when there is none
     pub fn gy_last_error() -> *const c_char;
+    /// a heading row (as `gy_section`) that, inside a scroll region, stays pinned at the region's top while its
+    /// part scrolls under it, until the next sticky heading pushes it up. Not in a region that uses
+    /// `gy_scroll_rows` (it draws as a plain `gy_section` there and `gy_last_error` says why).
     #[cfg(feature = "tiling_full")]
     pub fn gy_section_sticky(title: *const c_char);
     #[cfg(feature = "tiling_full")]
     pub fn gy_allow_user_lock(on: c_int);
+    /// the user's lock on a tile, as from your own menu: on 1 locks, 0 unlocks. Works like Alt+Shift+L and through
+    /// the same gate. Returns 1 when it changed something, 0 when refused or not allowed (`gy_allow_user_lock`(0),
+    /// `gy_layout_lock`(1), no such open tile, nothing left to lock, a drag held, or the tile is inside a tabbed or
+    /// stacked container, which can't hold a pinned tile). The lock is on the tile, but the gate works per stack:
+    /// while one tab of a stack is locked, every tab in that stack stays where it is, no tab joins it and the
+    /// stack's dividers hold. Only the locked tab shows the padlock. A user lock never moves a tile you locked:
+    /// your code-locked tiles are placed by your rules as if no user lock existed, and a user size gives way before
+    /// any of your sizes does. The reset key and `gy_tiles_reset` clear every user lock.
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_user_lock(name: *const c_char, on: c_int) -> c_int;
+    /// the locks in force on a tile: returns its code lock (`GY_LOCK_*`); \*user, when not NULL, gets the user's
+    /// own bits (never a bit the code lock already holds). -1 for a tile GUICy has never seen.
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_locks(name: *const c_char, user: *mut c_int) -> c_int;
+    /// one step back (Alt+Backspace): the layout before the last change the user made. Returns 1 when a step was
+    /// undone, 0 when there is none, the layout is locked, a drag is held, or the saved step can no longer be read
+    /// (say the app changed `gy_tiles_version` since; the history is then cleared). Uses at most about 15 KB of
+    /// stack (14.6 KB measured; the big buffers are in GUICy's own memory, made on the first load or undo).
     #[cfg(feature = "tiling_full")]
     pub fn gy_layout_undo() -> c_int;
+    /// the steps that can be undone, 0..16
+    ///
+    /// one step back (Alt+Backspace): the layout before the last change the user made. Returns 1 when a step was
+    /// undone, 0 when there is none, the layout is locked, a drag is held, or the saved step can no longer be read
+    /// (say the app changed `gy_tiles_version` since; the history is then cleared). Uses at most about 15 KB of
+    /// stack (14.6 KB measured; the big buffers are in GUICy's own memory, made on the first load or undo).
     #[cfg(feature = "tiling_full")]
     pub fn gy_layout_undo_count() -> c_int;
+    /// how many workspaces the user may use, 1..9. 1 (the default): none, and Alt+1..9, Alt+Shift+1..9 and
+    /// Alt+Shift+P stay the app's keys. n: Alt+1..n and Alt+Shift+1..n are tile keys (higher ones stay the app's);
+    /// Alt+Shift+P is a tile key when n \>= 2. Going down shows workspace 1 first when the shown one is above n,
+    /// then gathers the tiles of workspaces above n onto workspace 1 (workspace by workspace upwards, each tree's
+    /// leaves in order, each stack's tabs in order); going to 1 also unpins every pin the user made (your code pins
+    /// stay). A saved line with more workspaces loads the same way. A held drag ends first. Outside 1..9: refused,
+    /// `gy_last_error` "`gy_workspaces`: 1..9". An app that wants workspaces under its own control only turns the
+    /// keys off with `gy_tile_keys_load`("workspace_1=none;...;pin=none"); its own calls keep working.
     #[cfg(feature = "tiling_full")]
     pub fn gy_workspaces(n: c_int);
+    /// the shown workspace, 1..9 (1 when there are none)
+    ///
+    /// how many workspaces the user may use, 1..9. 1 (the default): none, and Alt+1..9, Alt+Shift+1..9 and
+    /// Alt+Shift+P stay the app's keys. n: Alt+1..n and Alt+Shift+1..n are tile keys (higher ones stay the app's);
+    /// Alt+Shift+P is a tile key when n \>= 2. Going down shows workspace 1 first when the shown one is above n,
+    /// then gathers the tiles of workspaces above n onto workspace 1 (workspace by workspace upwards, each tree's
+    /// leaves in order, each stack's tabs in order); going to 1 also unpins every pin the user made (your code pins
+    /// stay). A saved line with more workspaces loads the same way. A held drag ends first. Outside 1..9: refused,
+    /// `gy_last_error` "`gy_workspaces`: 1..9". An app that wants workspaces under its own control only turns the
+    /// keys off with `gy_tile_keys_load`("workspace_1=none;...;pin=none"); its own calls keep working.
     #[cfg(feature = "tiling_full")]
     pub fn gy_workspace() -> c_int;
+    /// show workspace ws (1..n), as Alt+\<ws\> does. 1: shown (or it was). 0: ws outside 1..n, or a drag is held
     #[cfg(feature = "tiling_full")]
     pub fn gy_workspace_set(ws: c_int) -> c_int;
+    /// move a tile to workspace ws (1..n): your call, so no lock refuses it but your own pin (`gy_tile_pin`: unpin
+    /// it first); a tile the user pinned is unpinned. It is placed on ws as a new tile is (its rule, else beside
+    /// that workspace's focused tile). 1: moved (or already there); 0: no such open tile, ws outside 1..n,
+    /// code-pinned, or no room on ws, and then the tile has not moved
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_send(name: *const c_char, ws: c_int) -> c_int;
+    /// 1\..9 its workspace, 0 pinned (on every workspace), -1 closed or unknown
+    ///
+    /// move a tile to workspace ws (1..n): your call, so no lock refuses it but your own pin (`gy_tile_pin`: unpin
+    /// it first); a tile the user pinned is unpinned. It is placed on ws as a new tile is (its rule, else beside
+    /// that workspace's focused tile). 1: moved (or already there); 0: no such open tile, ws outside 1..n,
+    /// code-pinned, or no room on ws, and then the tile has not moved
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_workspace(name: *const c_char) -> c_int;
+    /// your pin: on 1 puts the tile in the pinned band (now, or when it first opens), and the user can never take
+    /// it out; on 0 lifts your pin (the tile goes to the shown workspace). A line never pins or unpins it, though
+    /// the band's own arrangement is the user's (unless the tile has a code lock too). While anything is pinned,
+    /// `gy_tiles_save` writes the workspace form of the line, which a GUICy build before workspaces refuses
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_pin(name: *const c_char, on: c_int);
+    /// T1: preselect where the next tile that opens goes: side (`GY_SIDE_LEFT`/RIGHT/TOP/BOTTOM) of the tile name,
+    /// shown as a tinted preview of its exact rect; `GY_SIDE_NONE` clears it. The user's keys are
+    /// Ctrl+Alt+Shift+arrows on the focused tile (the same key again clears it). A tile with a side or tab_of rule
+    /// still goes where its rule says. Not saved in the layout line; a load or a reset clears it; placing a tile by
+    /// it is not an undo step. Returns 1 when set (or cleared), 0 when the locks or the room refuse it.
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_presel(name: *const c_char, side: c_int) -> c_int;
+    /// the master settings of the container around the named tile's stack. nmaster: masters, 0..63 (-1: keep);
+    /// mfact: the master area's part of the free width, 0.1..0.9 (0: keep), kept to 1/1000. Only MASTER, CENTRED
+    /// (both) and SPIRAL (mfact) read them; they are saved while the container is automatic. 1: done. 0: refused
+    /// (the layout is locked, a pinned tile would move, no such tile, the stack is the whole layout, a value out of
+    /// range). The defaults are nmaster 1, mfact 0.55.
     #[cfg(feature = "tiling_full")]
     pub fn gy_tile_master(name: *const c_char, nmaster: c_int, mfact: f32) -> c_int;
     #[cfg(feature = "tiling_full")]
