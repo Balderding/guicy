@@ -90,6 +90,7 @@ rem G1 (plans/g1.md): the shader tool and its check, the GPU objects (with and w
 rem drop GUICY_NO_GPU), the GPU test host, the demo with the GPU, the race bench; then tools\g1check.py (no D3D
 rem in a build without GUICY_GPU or with the drop, the imports)
 clang %CLANG_FLAGS% %W% -static -o build\gyshader.exe tools\gyshader.c || exit /b 1
+build\gyshader.exe --self-test || exit /b 1
 build\gyshader.exe --check || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gpu.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_TILING_FULL -c -o build\guicy_gpu_full.o guicy.h || exit /b 1
