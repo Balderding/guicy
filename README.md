@@ -655,6 +655,24 @@ go to the CPU. `gy_renderer_name()` says what draws and why; `gy_on_log` gets th
   (`__FAST_MATH__`) gets the CPU renderer only, and says so. clang's `-ffp-contract=fast` on its own
   cannot be seen from the code: do not use it for the file that holds the implementation.
 
+### Changing the shaders (`gyshader`)
+
+`guicy.h` never compiles HLSL. The bytes of its four shaders come from `shaders/guicy.hlsl` through
+`build\gyshader.exe` (built by `build.cmd`, which also runs its `--self-test` and `--check`). It uses
+Windows' own `d3dcompiler_47.dll` at build time only.
+
+| Command | What it does |
+|---|---|
+| `gyshader` | compile and write the block between the `GY__SHADERS` markers in `guicy.h`, only if it changed (through a temp file) |
+| `gyshader --check` | compare only; on a difference it names the array and the line in `guicy.h` |
+| `gyshader --info` | each shader's size and the instance struct's offsets |
+| `gyshader --disasm ps` | the disassembly of one entry (`vs`, `ps`, `vs_full`, `ps_kit`) |
+| `gyshader --self-test` | test the tool on copies in `work\tmp` |
+| `--hlsl FILE`, `--header FILE` | use other files than the repo's |
+
+Exit codes: 0 = done or equal, 1 = differs or a pixel shader has a float `min`/`max` (it must use a
+compare, so a NaN behaves as on the CPU), 2 = error. Compile errors come as `path(line,col): error`.
+
 ## Rust
 
 `bindings/rust` is a Rust crate (`guicy`) with no crates.io dependency at all: its own `build.rs` compiles
