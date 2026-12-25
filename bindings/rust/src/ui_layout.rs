@@ -220,6 +220,15 @@ impl<'g> Ui<'g> {
     pub fn popup_close(&mut self) {
         unsafe { sys::gy_popup_close() }
     }
+    /// (new in 0.10) a short note at the bottom right for ms (0 or less: 4000); never takes the focus
+    pub fn toast<L: Label + ?Sized>(&mut self, text: &L, ms: i32) {
+        let p = self.gui.s.p(0, text);
+        unsafe { sys::gy_toast(p, ms) }
+    }
+    /// (new in 0.10) the toasts shown or fading now
+    pub fn toast_count(&mut self) -> i32 {
+        unsafe { sys::gy_toast_count() }
+    }
     /// (GUICY_TILING_FULL) a heading that stays pinned at a scroll region's top
     #[cfg(feature = "tiling_full")]
     pub fn section_sticky<L: Label + ?Sized>(&mut self, title: &L) {
