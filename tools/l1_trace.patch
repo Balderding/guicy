@@ -1,3 +1,4 @@
+# STATUS: one-off (G2 milestone, for fuzz_trace_cmp.py). Not run by tools/gate.py; kept for the record.
 # g2.md 4.1: apply to the commit before G2 (2a5c686): git apply tools/l1_trace.patch
 # Adds only gytest's --trace switch and l1_fuzz's trace line (work\l1_fuzz_trace_old.txt); no library change.
 diff --git a/tests/gytest.c b/tests/gytest.c

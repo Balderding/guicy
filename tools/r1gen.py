@@ -15,6 +15,8 @@ set, so it needs only a clang (LLVM) (env LLVM_HOME + SYSROOT from its env.cmd, 
 <repo>/../tools/llvm/env.cmd). Anything it can't parse is an error naming the statement, never a skip.
 """
 import os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gytools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CRATE = os.path.join(ROOT, 'bindings', 'rust')
@@ -71,19 +73,11 @@ class GenError(Exception):
 
 # --- the toolchain ------------------------------------------------------------------------------------------
 def toolchain():
-    llvm, sysroot = os.environ.get('LLVM_HOME'), os.environ.get('SYSROOT')
-    if not (llvm and sysroot):
-        env = os.environ.get('GUICY_LLVM_ENV') or os.path.join(os.path.dirname(ROOT), 'tools', 'llvm', 'env.cmd')
-        if not os.path.exists(env):
-            raise GenError('r1gen: no clang. Call your LLVM env.cmd first, or set GUICY_LLVM_ENV')
-        llvm = os.path.dirname(os.path.abspath(env))
-        sysroot = os.path.join(os.path.dirname(llvm), 'gcc', 'mingw64')
-    vers = sorted((d for d in os.listdir(llvm) if os.path.exists(os.path.join(llvm, d, 'bin', 'clang.exe'))),
-                  key=lambda v: [int(x) if x.isdigit() else 0 for x in v.split('.')])
-    if not vers:
-        raise GenError('r1gen: no clang.exe under %s\\<version>\\bin' % llvm)
-    b = os.path.join(llvm, vers[-1], 'bin')
-    return os.path.join(b, 'clang.exe'), os.path.join(b, 'llvm-nm.exe'), sysroot.replace('\\', '/')
+    try:
+        tc = gytools.toolchain()
+    except gytools.ToolchainError as e:
+        raise GenError('r1gen: %s' % e)
+    return tc['clang'], tc['nm'], tc['sysroot']
 
 
 def run(cmd, **kw):
@@ -712,31 +706,7 @@ def win32_owner(names):
     return out
 
 
-def pe_exports(path):
-    import struct
-    with open(path, 'rb') as f:
-        b = f.read()
-    pe = struct.unpack_from('<I', b, 0x3C)[0]
-    nsec = struct.unpack_from('<H', b, pe + 6)[0]
-    optsz = struct.unpack_from('<H', b, pe + 20)[0]
-    opt = pe + 24
-    magic = struct.unpack_from('<H', b, opt)[0]
-    dd = opt + (112 if magic == 0x20B else 96)
-    erva = struct.unpack_from('<I', b, dd)[0]
-    secs = [struct.unpack_from('<8sIIII', b, pe + 24 + optsz + 40 * i) for i in range(nsec)]
-    def off(rva):
-        for _, vs, va, rs, rp in secs:
-            if va <= rva < va + max(vs, rs):
-                return rva - va + rp
-        raise ValueError(rva)
-    e = off(erva)
-    nnames, names_rva = struct.unpack_from('<I', b, e + 24)[0], struct.unpack_from('<I', b, e + 32)[0]
-    no = off(names_rva)
-    out = set()
-    for i in range(nnames):
-        s = off(struct.unpack_from('<I', b, no + 4 * i)[0])
-        out.add(b[s:b.index(b'\0', s)].decode('ascii'))
-    return out
+pe_exports = gytools.pe_exports
 
 
 def sigcheck(tc, sig_c):

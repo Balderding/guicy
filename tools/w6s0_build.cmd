@@ -1,4 +1,5 @@
 @echo off
+rem STATUS: one-off (the W6 S0 spike, with w6s0.py). Not run by tools/gate.py; kept for the record.
 rem spike/w6-s0 only: builds the S0 bench (bench\w6s0.c), gystress base and P (default, full, aligned control)
 rem and the size objects into work\s0; then run tools\w6s0.py (plans/w6.md section 12)
 if defined GUICY_LLVM_ENV (call "%GUICY_LLVM_ENV%") else call "%~dp0..\..\tools\llvm\env.cmd"

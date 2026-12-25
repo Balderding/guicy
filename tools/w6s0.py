@@ -1,5 +1,7 @@
 """w6s0.py - W6's S0 measurement (plans/w6.md "S0 (2026-11-30)"). Spike branch spike/w6-s0 only.
 
+STATUS: one-off (the W6 S0 spike; its results are in bench/w6s0-results.txt). Not run by tools/gate.py; kept for the record.
+
     python -I tools/low.py tools\\w6s0_build.cmd           build (work\\s0\\*.exe, the size table)
     python -I tools/low.py python -I tools/w6s0.py [ROUNDS]   run (default 9 rounds), hidden, below normal
     ... w6s0.py ROUNDS _a                                  only the gystress pairs, the aligned layout control

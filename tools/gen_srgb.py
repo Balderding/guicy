@@ -1,5 +1,7 @@
 """gen_srgb.py - T5's sRGB byte -> linear table for guicy.h (gy__srgb_lin), 0..65535, the exact sRGB formula, rounded.
 
+STATUS: one-off (its table is already in guicy.h (gy__srgb_lin); rerun only to rebuild it). Not run by tools/gate.py; kept for the record.
+
     python -I tools/gen_srgb.py     prints the C initialiser (16 values a line)
 """
 def lin(i):

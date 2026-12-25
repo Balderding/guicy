@@ -1,5 +1,7 @@
 """Compare two l1_fuzz traces (gytest --no-more --trace l1_fuzz), g2.md 4.1.
 
+STATUS: one-off (G2 milestone, with l1_trace.patch; done). Not run by tools/gate.py; kept for the record.
+
     python tools/fuzz_trace_cmp.py OLD_TRACE NEW_TRACE
 
 Each trace line is "<event> <generator state before it> <the saved line before it>". The saver writes
