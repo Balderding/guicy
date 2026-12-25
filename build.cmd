@@ -57,6 +57,8 @@ rem pixel icons: raygui's notice stands above its icon data (the gate); a librar
 rem in (GUICY_RAYGUI_ICONS); the default library holds none of it; gyicons (the icon editor, built with the data) and
 rem its hidden smoke test, the main page drawn off screen (no window) into a PNG
 python -I tools\rayicons.py gate || exit /b 1
+rem the cheat sheet's gate: every public gy_ function is on docs\cheatsheet.html with a note, and the page is up to date
+python -I tools\cheatsheet.py --check || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_RAYGUI_ICONS -c -o build\guicy_rgi.o guicy.h || exit /b 1
 python -I tools\rayicons.py nm build\guicy.o build\guicy_rgi.o || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_RAYGUI_ICONS -static -o build\gytest_rgi.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -90,6 +92,7 @@ rem G1 (plans/g1.md): the shader tool and its check, the GPU objects (with and w
 rem drop GUICY_NO_GPU), the GPU test host, the demo with the GPU, the race bench; then tools\g1check.py (no D3D
 rem in a build without GUICY_GPU or with the drop, the imports)
 clang %CLANG_FLAGS% %W% -static -o build\gyshader.exe tools\gyshader.c || exit /b 1
+build\gyshader.exe --self-test || exit /b 1
 build\gyshader.exe --check || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -c -o build\guicy_gpu.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_GPU -DGUICY_TILING_FULL -c -o build\guicy_gpu_full.o guicy.h || exit /b 1

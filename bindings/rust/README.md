@@ -115,6 +115,41 @@ Copied during the call (checked): `gy_tile_rule`'s `tab_of`, `slot` and `region`
 `gy_error`, `gy_section_sticky`, `gy_font_add`, tile names, combo / chips / radios / split-button items. `gy_tiles_closed` hands back pointers into GUICy's own
 storage; `Gui::tiles_closed` copies them into `String`s at once.
 
+## Every function has a safe method
+
+`UNWRAPPED.txt` is empty: each `sys::gy_*` has a safe method, and `r1gen.py --check` fails when a new header
+function has neither one nor a line there with a reason. Where C takes a plain `int` that means one of a few
+things, the safe layer takes a type (as imgui-rs and raylib-rs do):
+
+| C | Rust |
+|---|---|
+| a `GY_PIX_*` icon id | `Pix`, every icon a constant in `guicy::pix` (generated: `pix::FILE_OPEN`); `Pix::find("file_open")`, `pix.name()`, `pix::all()`; its `Debug` shows the name |
+| `GY_PIX_SRC_*` | `PixSrc` (`None`, `Raygui`, `Changed`, `Own`); a picture is a `PixRows` (`[u16; 16]`) |
+| `GY_THEME_*` | `ThemeMode` (`Dark`, `Light`, `System`) for `Gui::theme_mode` |
+| `GY_A11Y_*` | `A11y` flags (`A11y::TEXT_SIZE \| A11y::CARET_LOOK`) for `Gui::a11y` |
+| `GY_SIZE_*` with `gy_push_size` / `gy_pop_size` | `Size` and a closure: `ui.size(Size::RowH, 3.0, \|ui\| ...)`, like `ui.color` |
+| `char *buf, int cap` + 1 / 0 / -1 of the file dialogs | `Result<Option<String>, Error>`: `Ok(Some(path))` picked, `Ok(None)` cancelled |
+| an image id from `gy_image_load` / `gy_clipboard_image_get` | an owned `Image` (freed on `Drop`); `Image::pixels(fmt)` reads it back |
+
+```rust
+let mut gui = guicy::Gui::offscreen(200, 80).unwrap();
+gui.theme_mode(guicy::ThemeMode::Light);
+let rows = [0x8001u16; 16];
+gui.icon_set(guicy::pix::FILE_OPEN, Some((&rows, guicy::PixSrc::Own)));
+gui.draw(|ui| {
+    ui.label_icon(guicy::pix::FILE_OPEN, "Open");
+    let h = ui.anim("h", 1.0, 200); // eases when the target changes
+    ui.size(guicy::Size::RowH, 2.0 * h, |ui| ui.button("Tall"));
+});
+```
+
+`examples/viewer.rs` uses them together: the Open dialog, dropped files, the clipboard picture, the theme mode and
+`anim`. `viewer --shot out.bmp` draws it off screen.
+
+**Docs from the header.** Like bindgen, `r1gen.py` copies guicy.h's comments into `sys.rs`: the comment after a
+prototype, then the block comment above a group of prototypes (the section note), as `///` lines. GUICy's own
+names show as code, the other text is escaped so rustdoc shows it as written.
+
 ## A window procedure of your own
 
 `Gui::event` is an associated `unsafe fn`: it needs no `&mut Gui`, so it works for messages Windows sends while a
@@ -136,9 +171,12 @@ unsafe extern "system" fn wndproc(hwnd: *mut c_void, msg: u32, wp: usize, lp: is
 `--check` (fresh = committed, signatures checked by C under 6 switch sets, the CRT rule, every function wrapped or
 in `UNWRAPPED.txt`), the doc check (no example that opens a window runs: they are `no_run`), `cargo test` for 8
 feature sets, `--release`, and with MinGW gcc; the CRT gate on every object; the Cargo.lock check; `hello --shot`
-(its hash is the `r1_hello` golden), `orbit --shot` (a scripted left drag, right drag and wheel), and the panic edge
+(its hash is the `r1_hello` golden), `orbit --shot` (a scripted left drag, right drag and wheel), `viewer --shot`
+(the 0.9 methods together), and the panic edge
 in a release-profile binary. The picture tests compare with gytest's own goldens (`widgets`, `button_hot`,
 `check_hot`, `button_down`, `blank`, `tile_layout`, `a1_shapes`, `w1_list`) and R1's `r1_hello` and `r1_modal`
-(each also drawn by C in the same process). Frames go to `work\out\rust\` for eyes.
+(each also drawn by C in the same process). Frames go to `work\out\rust\` for eyes. `tests/wave09.rs` covers the
+icons (the `.gyi` round trip), images decoded from a BMP made in memory, the clipboard picture, the theme mode,
+`a11y`, `size` and `anim`.
 
 After changing guicy.h's public part: `python -I tools\r1gen.py`, and commit the regenerated files with the header.

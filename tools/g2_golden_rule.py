@@ -1,4 +1,6 @@
 """g2.md 4.1: with the » on, a golden of a test that existed before G2 may change only when that test
+
+STATUS: one-off (G2 milestone (base 2a5c686); done). Not run by tools/gate.py; kept for the record.
 drew a » or opened a list (its count in work/more_counts.txt is above 0), or it is l1_fuzz.
 
     python tools/g2_golden_rule.py [BASE]      BASE: the commit before G2 (default 2a5c686)

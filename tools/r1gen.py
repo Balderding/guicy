@@ -1,6 +1,7 @@
 """r1gen.py - the Rust bindings' generator and completeness check (plans/r1.md 5). Python standard library only.
 
-    python -I tools/r1gen.py              write bindings/rust/src/sys.rs, tests/abi.rs, tests/abi_table.c, tests/sigcheck.c
+    python -I tools/r1gen.py              write bindings/rust/src/sys.rs (with guicy.h's comments as docs), src/pix.rs,
+                                          tests/abi.rs, tests/abi_table.c, tests/sigcheck.c
     python -I tools/r1gen.py --check      fresh = committed (line ends normalised), sigcheck.c compiled per switch set,
                                           the CRT rule on the public API, every sys::gy_* wrapped or in UNWRAPPED.txt
     python -I tools/r1gen.py --selftest   the parser against every C spelling in today's header
@@ -14,11 +15,15 @@ set, so it needs only a clang (LLVM) (env LLVM_HOME + SYSROOT from its env.cmd, 
 <repo>/../tools/llvm/env.cmd). Anything it can't parse is an error naming the statement, never a skip.
 """
 import os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gytools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CRATE = os.path.join(ROOT, 'bindings', 'rust')
 OUTS = {'sys': os.path.join(CRATE, 'src', 'sys.rs'), 'abi': os.path.join(CRATE, 'tests', 'abi.rs'),
-        'table': os.path.join(CRATE, 'tests', 'abi_table.c'), 'sig': os.path.join(CRATE, 'tests', 'sigcheck.c')}
+        'table': os.path.join(CRATE, 'tests', 'abi_table.c'), 'sig': os.path.join(CRATE, 'tests', 'sigcheck.c'),
+        'pix': os.path.join(CRATE, 'src', 'pix.rs')}
+PIX_NOT_ICONS = {'GY_PIX_FIRST', 'GY_PIX_END', 'GY_PIX_COUNT'}   # range markers; GY_PIX_SRC_* are sources, not icons
 UNWRAPPED = os.path.join(CRATE, 'UNWRAPPED.txt')
 NO_WINDOW = 0x08000000
 MARK = 'int r1__mark__;'
@@ -68,19 +73,11 @@ class GenError(Exception):
 
 # --- the toolchain ------------------------------------------------------------------------------------------
 def toolchain():
-    llvm, sysroot = os.environ.get('LLVM_HOME'), os.environ.get('SYSROOT')
-    if not (llvm and sysroot):
-        env = os.environ.get('GUICY_LLVM_ENV') or os.path.join(os.path.dirname(ROOT), 'tools', 'llvm', 'env.cmd')
-        if not os.path.exists(env):
-            raise GenError('r1gen: no clang. Call your LLVM env.cmd first, or set GUICY_LLVM_ENV')
-        llvm = os.path.dirname(os.path.abspath(env))
-        sysroot = os.path.join(os.path.dirname(llvm), 'gcc', 'mingw64')
-    vers = sorted((d for d in os.listdir(llvm) if os.path.exists(os.path.join(llvm, d, 'bin', 'clang.exe'))),
-                  key=lambda v: [int(x) if x.isdigit() else 0 for x in v.split('.')])
-    if not vers:
-        raise GenError('r1gen: no clang.exe under %s\\<version>\\bin' % llvm)
-    b = os.path.join(llvm, vers[-1], 'bin')
-    return os.path.join(b, 'clang.exe'), os.path.join(b, 'llvm-nm.exe'), sysroot.replace('\\', '/')
+    try:
+        tc = gytools.toolchain()
+    except gytools.ToolchainError as e:
+        raise GenError('r1gen: %s' % e)
+    return tc['clang'], tc['nm'], tc['sysroot']
 
 
 def run(cmd, **kw):
@@ -344,6 +341,115 @@ def header_pos(name):
     return _HPOS.get(name, 1 << 30)
 
 
+# --- the docs: guicy.h's own comments, as bindgen carries them ----------------------------------------------
+def comment_text(c):
+    """a C comment's words on one line: no /* */, no ---- rules, whitespace collapsed"""
+    c = re.sub(r'^/\*+|\*+/$', '', c.strip())
+    c = re.sub(r'-{3,}', ' ', c)
+    return ' '.join(c.split())
+
+
+def scan_docs(text):
+    """{gy_name: [comment, ...]} from header text: the comment that starts after a prototype's ';' on its line, and
+       the block comment that stands right above a run of prototypes (a group note: a blank line, a # line or any
+       other statement ends it)"""
+    docs, i, n = {}, 0, len(text)
+    group, pend, depth, stmt = None, [], 0, ''         # pend: this line's prototypes, waiting for a trailing comment
+    line_code = line_cmt = False
+    while i < n:
+        if text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            c = comment_text(text[i:j])
+            if pend:
+                docs.setdefault(pend[-1], []).insert(0, c)
+                pend = []
+            elif not line_code and depth == 0 and c:
+                group = c
+            line_cmt = True
+            i = j
+            continue
+        if text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        ch = text[i]
+        i += 1
+        if ch == '\n':
+            if not line_code and not line_cmt:
+                group = None                            # a blank line ends a group note
+            pend, line_code, line_cmt = [], False, False
+            stmt += ' '
+            continue
+        if ch == '#' and not line_code and not stmt.strip():
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            group, stmt = None, ''
+            continue
+        if not ch.isspace():
+            line_code = True
+        stmt += ch
+        if ch == '{':
+            if ' '.join(stmt.split()) == 'extern "C" {':
+                stmt = ''
+            else:
+                depth += 1
+        elif ch == '}':
+            depth = max(0, depth - 1)
+            if depth == 0 and not stmt.strip().startswith(('enum', 'typedef', 'struct')):
+                stmt = ''                               # the end of extern "C"
+        elif ch == ';' and depth == 0:
+            st = ' '.join(stmt.split())
+            m = re.match(r'^[\w\s\*]*?\b(gy_\w+)\s*\(', st)
+            if m and not st.startswith(('typedef', 'enum', 'struct')):
+                if group:
+                    docs.setdefault(m.group(1), []).append(group)
+                pend.append(m.group(1))
+            else:
+                group = None
+            stmt = ''
+    return docs
+
+_DOCS = {}
+def header_docs():
+    if not _DOCS:
+        with open(os.path.join(ROOT, 'guicy.h'), encoding='utf-8') as f:
+            pub = f.read().split('#ifdef GUICY_IMPLEMENTATION', 1)[0]
+        _DOCS.update(scan_docs(pub))
+    return _DOCS
+
+
+def md_escape(s):
+    """plain header text as rustdoc Markdown that shows exactly that text; GUICy's own names (gy_*, GY_*) as code"""
+    out = []
+    for k, part in enumerate(re.split(r'\b((?:gy|GY|GUICY)_\w+(?:\(\))?\*?)', s)):
+        out.append('`%s`' % part if k % 2 else re.sub(r'([\\`*\[\]<>~])', r'\\\1', part))
+    return ''.join(out)
+
+
+def doc_lines(parts, indent, width=116):
+    """/// lines: the trailing comment first, then the group note as its own paragraph"""
+    out = []
+    for k, p in enumerate(parts):
+        if k:
+            out.append(indent + '///')
+        words, cur = md_escape(p).split(' '), ''
+        lines = []
+        for w in words:
+            if cur and len(cur) + 1 + len(w) > width - len(indent) - 4:
+                lines.append(cur)
+                cur = w
+            else:
+                cur = (cur + ' ' + w) if cur else w
+        if cur:
+            lines.append(cur)
+        for ln in lines:
+            ln = re.sub(r'^([-+#=])', r'\\\1', ln)              # no list, heading or rule at a line start
+            ln = re.sub(r'^(\d+)([.)])', r'\1\\\2', ln)
+            out.append(indent + '/// ' + ln)
+    return out
+
+
 # --- all sets -----------------------------------------------------------------------------------------------
 def fnv64(s):
     x = 1469598103934665603
@@ -452,8 +558,10 @@ def generate(tc):
         rs.append('%simpl Default for %s {\n    fn default() -> Self { unsafe { core::mem::zeroed() } }   // all zero: NULL pointers, None callbacks\n}' % (cfg_rs(pat), n))
     rs.append('')
     rs.append('extern "C" {')
+    docs = header_docs()
     for n, (ret, args, var), pat in fns:
         a = ', '.join('%s: %s' % x for x in args) + ((', ...' if args else '...') if var else '')
+        rs += doc_lines(docs.get(n, []), '    ')
         rs.append('%s    pub fn %s(%s)%s;' % (cfg_rs(pat, '    '), n, a, '' if ret == '()' else ' -> ' + ret))
     rs.append('}')
     for old, new in sorted(aliases.items()):
@@ -512,9 +620,27 @@ def generate(tc):
         ctype = '%s (*)(%s)' % (rev(ret), ', '.join(al) if al else 'void')
         s += guard(pat, ['_Static_assert(__builtin_types_compatible_p(__typeof__(&%s), %s), "%s");' % (n, ctype, n)])
     sig_c = '\n'.join(s) + '\n'
+    # src/pix.rs: the pixel icons as typed constants (a GY_PIX_* id is no plain int in the safe layer)
+    x = [head(version, hashes, '//'),
+         '//! The pixel icons (`GY_PIX_*`) as [`Pix`] values, for `Ui::icon`, `Ui::label_icon`, `Ui::button_pix`',
+         '//! and `Ui::canvas_icon`. Generated from guicy.h\'s enum: the names are the C ones without `GY_PIX_`.',
+         'use crate::Pix;', '']
+    npix = 0
+    for n, (v, u), pat in consts:
+        if n.startswith('GY_PIX_') and not n.startswith('GY_PIX_SRC_') and n not in PIX_NOT_ICONS:
+            short = n[len('GY_PIX_'):]
+            if not re.fullmatch(r'[A-Z][A-Z0-9_]*', short):
+                raise GenError('r1gen: icon %s: its short name %r is no Rust constant name' % (n, short))
+            x.append('%spub const %s: Pix = Pix(%d);' % (cfg_rs(pat), short, v))
+            npix += 1
+    x += ['', '/// every icon id from `GY_PIX_FIRST` up to (not with) `GY_PIX_END`, in order',
+          'pub fn all() -> impl Iterator<Item = Pix> {', '    (crate::sys::GY_PIX_FIRST..crate::sys::GY_PIX_END).map(Pix)', '}']
+    pix_rs = '\n'.join(x) + '\n'
     stats = {'consts': len(consts), 'structs': len(structs), 'fns': len(fns),
              'fns_by_cell': {k: len(per[k][2]) for k in CELLS}, 'structs_by_cell': {k: len(per[k][1]) for k in CELLS}}
-    return {'sys': sys_rs, 'abi': abi_rs, 'table': table_c, 'sig': sig_c}, per, stats, fns
+    stats['pix'] = npix
+    stats['docs'] = sum(1 for n, _, _ in fns if docs.get(n))
+    return {'sys': sys_rs, 'abi': abi_rs, 'table': table_c, 'sig': sig_c, 'pix': pix_rs}, per, stats, fns
 
 
 # --- the checks ---------------------------------------------------------------------------------------------
@@ -580,31 +706,7 @@ def win32_owner(names):
     return out
 
 
-def pe_exports(path):
-    import struct
-    with open(path, 'rb') as f:
-        b = f.read()
-    pe = struct.unpack_from('<I', b, 0x3C)[0]
-    nsec = struct.unpack_from('<H', b, pe + 6)[0]
-    optsz = struct.unpack_from('<H', b, pe + 20)[0]
-    opt = pe + 24
-    magic = struct.unpack_from('<H', b, opt)[0]
-    dd = opt + (112 if magic == 0x20B else 96)
-    erva = struct.unpack_from('<I', b, dd)[0]
-    secs = [struct.unpack_from('<8sIIII', b, pe + 24 + optsz + 40 * i) for i in range(nsec)]
-    def off(rva):
-        for _, vs, va, rs, rp in secs:
-            if va <= rva < va + max(vs, rs):
-                return rva - va + rp
-        raise ValueError(rva)
-    e = off(erva)
-    nnames, names_rva = struct.unpack_from('<I', b, e + 24)[0], struct.unpack_from('<I', b, e + 32)[0]
-    no = off(names_rva)
-    out = set()
-    for i in range(nnames):
-        s = off(struct.unpack_from('<I', b, no + 4 * i)[0])
-        out.add(b[s:b.index(b'\0', s)].decode('ascii'))
-    return out
+pe_exports = gytools.pe_exports
 
 
 def sigcheck(tc, sig_c):
@@ -782,7 +884,26 @@ int gy_chips(const char *const *items, int n, int *sel);
         bad += 1
     except KeyError:
         pass
-    print('r1gen selftest: %d declaration spellings, then the statements, macros, reverse map, refusals and the CRT rule; %d failed' % (len(cases), bad))
+    # the docs: a trailing comment (also over lines), a group note, what ends one, and no docs from inside { }
+    hdr = ('#ifdef __cplusplus\nextern "C" {\n#endif\n'
+           '/* --- the frame ---- */\nvoid gy_a(void);\nint  gy_b(int x);              /* b says\n'
+           '                                 more */\n\nvoid gy_c(void);\n'
+           'enum { GY_K = 1 };              /* about K */\nint gy_d(const char *s);\n'
+           'typedef struct gy_s { int (*f)(void); /* f */ } gy_s;\n'
+           '/* note */\n#define GY_X 1\nvoid gy_e(void);\n/* e2 */\nvoid gy_f(int a,\n          int b);   /* f2 */\n')
+    want = {'gy_a': ['the frame'], 'gy_b': ['b says more', 'the frame'], 'gy_f': ['f2', 'e2']}
+    got = scan_docs(hdr)
+    if got != want:
+        print('FAIL selftest: scan_docs gave %r, not %r' % (got, want))
+        bad += 1
+    esc = md_escape('w*h [a] <b> gy_x() GY_PIX_* `q`')
+    if esc != r'w\*h \[a\] \<b\> `gy_x()` `GY_PIX_*` \`q\`':
+        print('FAIL selftest: md_escape gave %r' % esc)
+        bad += 1
+    if doc_lines(['- a 1. b'], '', 9) != ['/// \\- a', '/// 1\\. b']:
+        print('FAIL selftest: doc_lines %r' % doc_lines(['- a 1. b'], '', 9))
+        bad += 1
+    print('r1gen selftest: %d declaration spellings, then the statements, macros, reverse map, refusals, the CRT rule and the docs; %d failed' % (len(cases), bad))
     return bad
 
 

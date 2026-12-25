@@ -1,3 +1,4 @@
+/* STATUS: one-off (T1; its output is tests/golden/t1-*.txt). Not run by tools/gate.py; kept for the record. */
 /* oldref.c - built once against the pre-T1 guicy.h (9b45b4d, work/t1/old/guicy.h) to write the two
    reference files T1's tests compare with: the t_scene instance list at rest, and today's swap drag line.
    Not part of the build; tests/golden/t1-*.txt are its output. */
