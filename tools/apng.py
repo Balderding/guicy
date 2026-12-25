@@ -81,6 +81,8 @@ def ch(t, d):
 
 
 def main():
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
     prefix, out = sys.argv[1], sys.argv[2]
     ms = int(sys.argv[3]) if len(sys.argv) > 3 else 40
     ptr = [tuple(int(v) for v in ln.split()) for ln in open(prefix + '.txt') if ln.strip()]
@@ -120,7 +122,10 @@ def main():
             if x1 <= x0:
                 x0, x1 = 0, 1
         data = zlib.compress(b''.join(b'\x00' + bytes(rows[y][x0 * 3:x1 * 3]) for y in range(y0, y1)), 9)
-        out_b.append(ch(b'fcTL', struct.pack('>IIIIIHHBB', seq, x1 - x0, y1 - y0, x0, y0, n * ms, 1000, 0, 0)))
+        num, den = n * ms, 1000
+        while num > 65535:                     # a long still stretch: the delay is a 16-bit fraction, so coarser units
+            num, den = (num + 5) // 10, den // 10
+        out_b.append(ch(b'fcTL', struct.pack('>IIIIIHHBB', seq, x1 - x0, y1 - y0, x0, y0, num, max(den, 1), 0, 0)))
         seq += 1
         if k == 0:
             out_b.append(ch(b'IDAT', data))
