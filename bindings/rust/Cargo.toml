@@ -34,6 +34,9 @@ name = "orbit"
 [[example]]
 name = "panic_edge"
 
+[[example]]
+name = "viewer"
+
 # the profile the BENCH size figures use (a final binary's own Cargo.toml sets these, not a library's):
 # panic = "unwind" on windows-gnu, never "abort" (plans/r1.md 21: "abort" breaks access-violation handling there)
 [profile.release]
