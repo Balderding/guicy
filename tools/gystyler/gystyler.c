@@ -108,6 +108,7 @@ static const char *const KEYS[] = {
     "Ctrl+Z             undo (Ctrl+Y or Ctrl+Shift+Z: redo)",
     "F8 / F7            the next / previous control in the list (Tab walks the widgets)",
     "Delete             unset the focused prop (back to its theme field)",
+    "Ctrl+F             fix the contrast pair shown above the table (Ctrl+Shift+F: every miss)",
     "F1                 these keys",
     "F2                 rename the style",
     "F5                 show every state's colours on the live page (on / off)",
@@ -984,6 +985,75 @@ static void draw_left(void) {
     gy_scroll_end();
 }
 static int row_ctl(int i) { return gyc_rows[i].fc >= 0 ? gyc_rows[i].fc : gyc_rows[i].bc >= 0 ? gyc_rows[i].bc : THEME_SEL; }
+/* --- contrast fixes: the row's front colour, nearest lightness that passes (gyc_fix), on the control's own prop
+   when the row has one (only that control changes), else on the theme field --------------------------------- */
+static int ct_pick = -1;                       /* the row shown in the fix strip (-1: the weakest) */
+static int fix_put(int i) {
+    const gyc_row *r = &gyc_rows[i];
+    gy_color c;
+    if (!gyc_fix(i, text_limit(), &c)) return 0;
+    if (r->fc >= 0 && r->fp >= 0) gy_style_set(r->fc, r->fp, c);   /* opaque: straight and premultiplied are the same */
+    else { gy_theme t = *gy_theme_get(); (&t.bg)[r->ff] = c; gy_theme_set(&t); }
+    return 1;
+}
+static void act_fix(int i) {
+    double was;
+    if (i < 0 || i >= GYC_NROWS) { say("Every pair passes: nothing to fix"); return; }
+    was = gyc_check(i, text_limit()).ratio;
+    if (!fix_put(i)) { say("%s: %s", gyc_rows[i].name, gyc_check(i, text_limit()).pass ? "passes already" : "no lightness of its colour passes"); return; }
+    commit(0);
+    say("Fixed %s: %.2f:1 -> %.2f:1 (Ctrl+Z undoes it)", gyc_rows[i].name, was, gyc_check(i, text_limit()).ratio);
+}
+static int fix_pick(void) { int w; gyc_check_all(text_limit(), &w); return ct_pick >= 0 ? ct_pick : w; }
+static void act_fix_all(void) {                /* every miss, in a few rounds (a theme field fix can move other rows): one step */
+    int round, i, n = 0, left;
+    for (round = 0; round < 4; round++) {
+        int any = 0;
+        for (i = 0; i < GYC_NROWS; i++) if (fix_put(i)) { n++; any = 1; }
+        if (!any) break;
+    }
+    left = gyc_check_all(text_limit(), NULL);
+    if (n) commit(0);
+    say(n ? "%d fix(es), one undo step; %d miss(es) left" : "Nothing to fix (%d miss(es) without a fix)", n ? n : left, left);
+}
+/* "Aa" text in fg on bg, w DIPs wide */
+static void swatch(const char *id, gy_color fg, gy_color bg, float w, const char *text) {
+    const gy_theme *t = gy_theme_get();
+    float fpx = (float)t->font_px;
+    gy_drag d;
+    gy_rect r;
+    gy_drag_area(id, w, fpx * 1.9f, &d);
+    r = gy_last_rect();
+    gy_canvas_box(r, bg | 0xFF000000u, t->border, t->radius * fpx, 1);
+    gy_canvas_text((int)(r.x + 8), (int)(r.y + (r.h - fpx * 1.35f) / 2), text, fg | 0xFF000000u);
+}
+static void fix_strip(void) {
+    static const float w7[7] = { -1, 150, 64, 150, 64, 110, 110 };
+    const gy_theme *t = gy_theme_get();
+    double lim = text_limit();
+    int worst, miss = gyc_check_all(lim, &worst), i = ct_pick >= 0 ? ct_pick : worst;
+    gyc_result res;
+    gy_color fx;
+    int has_fix;
+    if (i < 0) return;
+    res = gyc_check(i, lim);
+    has_fix = gyc_fix(i, lim, &fx);
+    gy_row(7, w7);
+    if (res.limit <= 0) gy_text_col(t->text_dim, "%s: shown only (no limit)", gyc_rows[i].name);
+    else if (res.pass) gy_text_col(t->good, "%s: passes, %.2f:1 of %.1f:1", gyc_rows[i].name, res.ratio, res.limit);
+    else gy_text_col(t->warn, "! %s: %.2f:1, needs %.1f:1", gyc_rows[i].name, res.ratio, res.limit);
+    swatch("now", res.fg, res.bg, 150, "Aa  now");
+    gy_text("%.2f:1", res.ratio);
+    if (has_fix) {
+        swatch("fixed", fx, res.bg, 150, "Aa  fixed");
+        gy_text("%.2f:1", gyc_ratio_with(i, fx));
+        if (gy_button_accent("Apply fix")) act_fix(i);
+        gy_tip("Ctrl+F: this pair's front colour, the nearest lightness that passes (hue kept; never red or teal)");
+    } else { gy_spacer(); gy_spacer(); gy_spacer(); }
+    if (miss) { if (gy_button("Fix all")) act_fix_all(); gy_tip("Ctrl+Shift+F: every miss, one undo step"); }
+    else gy_spacer();
+    gy_row(0, NULL);
+}
 static void draw_contrast(void) {
     static gy_column cols[5] = { { "Check", 70, 0, 0, 0 }, { "Pair", 220, 0, 0, GY_COLUMN_STRETCH }, { "Ratio", 70, 0, 0, GY_COLUMN_RIGHT },
                                  { "Needs", 64, 0, 0, GY_COLUMN_RIGHT }, { "Colours", 150, 0, 0, 0 } };
@@ -994,6 +1064,7 @@ static void draw_contrast(void) {
     int r, fl;
     if (!made) { gy_table_init(&ct, cols, 5, GYC_NROWS, 0); made = 1; }
     ct.nrows = GYC_NROWS;
+    fix_strip();
     gy_table_begin("contrast", &ct, 0);
     for (r = ct.first; r <= ct.last; r++) {
         gyc_result res = gyc_check(r, lim);
@@ -1012,6 +1083,7 @@ static void draw_contrast(void) {
     fl = gy_table_end();
     if ((fl & (GY_TABLE_SEL | GY_TABLE_ACTIVATE)) && ct.cursor >= 0 && ct.cursor < GYC_NROWS) {
         select_ctl(row_ctl(ct.cursor));
+        ct_pick = ct.cursor;
         say("%s: %s", gyc_rows[ct.cursor].name, sel == THEME_SEL ? "a theme field (Theme)" : ctl_label[sel]);
     }
 }
@@ -1050,6 +1122,9 @@ static void draw_menu(void) {
         if (gy_menu_item("U&nset the focused prop\tDelete")) act_unset();
         if (gy_menu_item("Unset &all of this control")) { if (sel != THEME_SEL) act_unset_all(sel); }
         if (gy_menu_item("Re&name the style...\tF2")) open_rename();
+        gy_menu_divider();
+        if (gy_menu_item("&Fix the shown contrast pair\tCtrl+F")) act_fix(fix_pick());
+        if (gy_menu_item("Fix e&very contrast miss\tCtrl+Shift+F")) act_fix_all();
         gy_menu_divider();
         if (gy_menu_item("Ne&xt control\tF8")) step_ctl(1);
         if (gy_menu_item("&Previous control\tF7")) step_ctl(-1);
@@ -1166,6 +1241,8 @@ static void keys(void) {
     if (gy_key_pressed(GY_KEY_F5)) show_all = !show_all;
     if (gy_key_pressed(GY_KEY_F6)) mag_on = !mag_on;
     if (gy_key_pressed(GY_KEY_F9)) act_view((view_mode + 1) % 3);
+    if (gy_key_pressed(GY_KEYCODE(C, 'F'))) act_fix(fix_pick());
+    if (gy_key_pressed(GY_KEYCODE(C | S, 'F'))) act_fix_all();
 }
 static void update_title(void) {
     static char last[400];
@@ -1650,6 +1727,50 @@ static int mode_selftest(void) {
         st_check(!has_light && act == 0, "a new style has no light variant");
         free(dark0); free(light1);
         DeleteFileW(wp); DeleteFileW(lp);
+    }
+    /* 11. contrast fixes: the nearest lightness that passes, on the control's own prop, hue kept, one undo step;
+           a red front is fixed as a grey; Fix all leaves no miss that has a fix, and suggests no red or teal */
+    {   int bt = -1, dt = -1;
+        uint32_t got = 0;
+        double h0, s0, l0, h1, s1, l1;
+        for (i = 0; i < GYC_NROWS; i++) { if (!strcmp(gyc_rows[i].name, "button text")) bt = i; if (!strcmp(gyc_rows[i].name, "dim text on panel")) dt = i; }
+        gy_style_ready(GY_STYLE_LIGHT); doc_single(); hist_start();
+        prop_set(GY_CTL_BUTTON, GY_PROP_TEXT(GY_STATE_NORMAL), 0xFF9AA6C0u, 0);   /* a pale blue on a pale button */
+        n0 = hist_n;
+        st_check(bt >= 0 && !gyc_check(bt, 4.5).pass, "a pale button text misses");
+        ct_pick = bt; act_fix(fix_pick()); ct_pick = -1;
+        gy_style_get(GY_CTL_BUTTON, GY_PROP_TEXT(GY_STATE_NORMAL), &got);
+        gyc_hsl(0xFF9AA6C0u, &h0, &s0, &l0); gyc_hsl(got, &h1, &s1, &l1);
+        st_check(gyc_check(bt, 4.5).pass && hist_n == n0 + 1 && fabs(h1 - h0) < 6 && l1 < l0, "Ctrl+F's fix passes, keeps the hue (darker on a light ground), one step");
+        st_check(gyc_check(bt, 4.5).ratio < 5.2, "and it is the nearest that passes (not plain black)");
+        act_undo(0);
+        st_check(!gyc_check(bt, 4.5).pass, "undo takes the fix back");
+        prop_set(GY_CTL_BUTTON, GY_PROP_TEXT(GY_STATE_NORMAL), 0xFFE08080u, 0);   /* a red: the house rule says no */
+        act_fix(bt);
+        gy_style_get(GY_CTL_BUTTON, GY_PROP_TEXT(GY_STATE_NORMAL), &got);
+        gyc_hsl(got, &h1, &s1, &l1);
+        st_check(gyc_check(bt, 4.5).pass && s1 < 0.02, "a red front is fixed as a grey");
+        gy_style_ready(GY_STYLE_LIGHT); doc_single(); hist_start();
+        { gy_theme t = *gy_theme_get(); t.text_dim = GY_RGB(0xC8, 0xC8, 0xB0); gy_theme_set(&t); }
+        st_check(dt >= 0 && !gyc_check(dt, 4.5).pass, "a pale theme text_dim misses");
+        act_fix(dt);
+        st_check(gyc_check(dt, 4.5).pass && !gy_style_get(GY_CTL_DEFAULT, GY_PROP_TEXT(GY_STATE_NORMAL), NULL), "a theme pair is fixed on the theme field");
+        gy_style_ready(GY_STYLE_DARK); doc_single(); hist_start();
+        { gy_theme t = *gy_theme_get(); t.text = GY_RGB(0x60, 0x60, 0x70); t.border = GY_RGB(0x30, 0x30, 0x34); gy_theme_set(&t); }
+        miss = gyc_check_all(4.5, NULL);
+        {   gy_theme before = *gy_theme_get();
+            int left = 0, house = 1, c2, p2;
+            gy_color c;
+            act_fix_all();
+            for (i = 0; i < GYC_NROWS; i++) if (gyc_fix(i, 4.5, &c)) left++;
+            for (i = 0; i < GY_COL_COUNT; i++) if (theme_col(i) != (&before.bg)[i] && !gyc_house_ok(theme_col(i))) house = 0;
+            for (c2 = 0; c2 < GY_CTL_COUNT; c2++) for (p2 = 0; p2 < GY_PROP_BORDER_W; p2++) if (gy_style_get(c2, p2, &v) && !gyc_house_ok(v)) house = 0;
+            snprintf(what, sizeof what, "Fix all: %d miss(es) before, %d after, none left with a fix, no red or teal made", miss, gyc_check_all(4.5, NULL));
+            st_check(miss > 0 && left == 0 && house && gyc_check_all(4.5, NULL) < miss, what);
+        }
+        st_frames(2);                          /* the fix strip draws with a miss and with none */
+        gy_style_ready(GY_STYLE_LIGHT); doc_single(); hist_start(); st_frames(2);
+        st_check(1, "the fix strip draws with misses and without");
     }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
