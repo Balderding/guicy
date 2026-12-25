@@ -205,6 +205,38 @@ impl<'g> Ui<'g> {
     pub fn progress(&mut self, done: f32) {
         unsafe { sys::gy_progress(done) }
     }
+    /// a bar for work of unknown length (new in 0.10)
+    pub fn progress_busy(&mut self) {
+        unsafe { sys::gy_progress_busy() }
+    }
+    /// a busy spinner, then the label (new in 0.10)
+    pub fn spinner<L: Label + ?Sized>(&mut self, label: &L) {
+        let p = self.gui.s.p(0, label);
+        unsafe { sys::gy_spinner(p) }
+    }
+    /// a loading placeholder w x h DIPs, 0: the cell's width or the row's height (new in 0.10)
+    pub fn skeleton(&mut self, w: f32, h: f32) {
+        unsafe { sys::gy_skeleton(w, h) }
+    }
+    /// a number counting from the one shown toward target over ms (new in 0.10)
+    pub fn count<L: Label + ?Sized>(&mut self, id: &L, target: i32, ms: i32) -> i32 {
+        let p = self.gui.s.p(0, id);
+        unsafe { sys::gy_count(p, target, ms) }
+    }
+    /// start a shake of the widgets between shake_begin and shake_end with this label (new in 0.10)
+    pub fn shake<L: Label + ?Sized>(&mut self, label: &L) {
+        let p = self.gui.s.p(0, label);
+        unsafe { sys::gy_shake(p) }
+    }
+    /// the widgets drawn until shake_end move with label's shake (new in 0.10)
+    pub fn shake_begin<L: Label + ?Sized>(&mut self, label: &L) {
+        let p = self.gui.s.p(0, label);
+        unsafe { sys::gy_shake_begin(p) }
+    }
+    /// the end of shake_begin's widgets (new in 0.10)
+    pub fn shake_end(&mut self) {
+        unsafe { sys::gy_shake_end() }
+    }
     /// a tooltip for the last widget
     pub fn tip<L: Label + ?Sized>(&mut self, text: &L) {
         let p = self.gui.s.p(0, text);
