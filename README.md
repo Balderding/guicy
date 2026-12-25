@@ -42,6 +42,9 @@ Version 0.9.0. `examples/demo.c` shows every feature in one window: `build\demo.
 [docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
 guicy.h).
 
+**What changed:** [CHANGELOG.md](CHANGELOG.md) lists what is new and fixed in each version, and
+[UPGRADING.md](UPGRADING.md) says what to change in an app built against an older version.
+
 ## How the tiles move
 
 A GUICy window is made of **tiles**: each part of your tool (a list, an editor, a log) lives in its own tile

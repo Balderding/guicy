@@ -1,0 +1,113 @@
+w6s0.py 9 (shipping layout), 2026-11-30, spike/w6-s0 on merge/w5 8009c23
+round 1 of 9 done
+round 2 of 9 done
+round 3 of 9 done
+round 4 of 9 done
+round 5 of 9 done
+round 6 of 9 done
+round 7 of 9 done
+round 8 of 9 done
+round 9 of 9 done
+
+## switch and frame pair (QPC ns / thread cycles: median of 9 rounds [min-max])
+
+| build | sizeof gy__ctx | case | variant | ns | cycles |
+|---|---|---|---|---|---|
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | pair | P | 100500.0 [99500.0-104400.0] | 300600 [297600-312300] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | pair | S-memcpy | 139800.0 [136700.0-144100.0] | 414300 [408600-430500] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | pair | S-sse2 | 143400.0 [142200.0-148600.0] | 428400 [425100-444300] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | single | P | 81800.0 [81200.0-85100.0] | 244500 [243000-254400] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | single | S | 83500.0 [80400.0-84500.0] | 246300 [240600-252600] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | switch | P | 150.0 [150.0-150.0] | 150 [150-150] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | switch | S-memcpy | 14200.0 [13200.0-14800.0] | 42000 [39150-43800] |
+| default | build default variant P sizeof_gy__ctx 345192; build default variant S sizeof_gy__ctx 345192 | switch | S-sse2 | 17950.0 [17850.0-18250.0] | 53250 [53100-54150] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | pair | P | 104300.0 [99900.0-104800.0] | 312000 [298800-313500] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | pair | S-memcpy | 351800.0 [350400.0-352800.0] | 1053000 [1049700-1056000] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | pair | S-sse2 | 393000.0 [392200.0-393600.0] | 1177200 [1174500-1178700] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | single | P | 81900.0 [81500.0-85600.0] | 244800 [243600-255900] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | single | S | 77100.0 [76800.0-81800.0] | 230700 [229500-244800] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | switch | P | 150.0 [150.0-150.0] | 150 [150-150] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | switch | S-memcpy | 118600.0 [118050.0-119950.0] | 354900 [353100-358800] |
+| full | build full variant P sizeof_gy__ctx 989016; build full variant S sizeof_gy__ctx 989016 | switch | S-sse2 | 143750.0 [143450.0-144150.0] | 430500 [426900-431700] |
+
+## per frame, P against base (gystress, ms per frame: median of 9 rounds [min-max])
+
+| build | case | base | P | P vs base |
+|---|---|---|---|---|
+| default | typical 1080p: hover | 0.04800 [0.04780-0.05030] | 0.04830 [0.04810-0.05090] | +0.6 % |
+| default | typical 1080p: typing | 0.02610 [0.02580-0.02700] | 0.02630 [0.02590-0.02730] | +0.8 % |
+| default | typical 1080p: full redraw | 0.62130 [0.60710-0.62910] | 0.62840 [0.60090-0.63990] | +1.1 % |
+| default | typical 1080p: unchanged | 0.01220 [0.01160-0.01620] | 0.01210 [0.01160-0.01630] | -0.8 % |
+| default | 1,000 buttons: unchanged | 0.13320 [0.12750-0.13410] | 0.12910 [0.12400-0.17120] | -3.1 % |
+| default | 1,000 buttons: hover | 0.19060 [0.18270-0.19190] | 0.18620 [0.17840-0.18660] | -2.3 % |
+| default | 1,000 buttons: full redraw | 2.12230 [2.11190-2.17370] | 2.12340 [2.10400-2.23070] | +0.1 % |
+| default | gate 1 move: 1,000 buttons | 0.15710 [0.15320-0.16020] | 0.15360 [0.14890-0.15570] | -2.2 % |
+| default | gate 1 plain: 1,000 buttons | 0.15410 [0.15140-0.15900] | 0.14930 [0.14690-0.15360] | -3.1 % |
+| default | gate 2 move: 1,000 stateful + gy_hovered | 0.16820 [0.16720-0.17600] | 0.16890 [0.16660-0.17270] | +0.4 % |
+| default | gate 2 plain: 1,000 stateful + gy_hovered | 0.16810 [0.16460-0.17290] | 0.16660 [0.16370-0.17150] | -0.9 % |
+| default | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.04370 [0.04190-0.04410] | 0.04210 [0.04180-0.04370] | -3.7 % |
+| default | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03900 [0.03870-0.04080] | 0.03870 [0.03850-0.04050] | -0.8 % |
+| default | gate 4 plain: demo hover on/off | 0.08410 [0.08100-0.08530] | 0.08320 [0.07990-0.08410] | -1.1 % |
+| full | typical 1080p: hover | 0.04700 [0.04670-0.04910] | 0.04820 [0.04790-0.05040] | +2.6 % |
+| full | typical 1080p: typing | 0.02490 [0.02470-0.02590] | 0.02620 [0.02610-0.02730] | +5.2 % |
+| full | typical 1080p: full redraw | 0.62590 [0.61420-0.64210] | 0.62470 [0.61430-0.64070] | -0.2 % |
+| full | typical 1080p: unchanged | 0.01140 [0.01100-0.01540] | 0.01160 [0.01140-0.01610] | +1.8 % |
+| full | 1,000 buttons: unchanged | 0.11690 [0.11170-0.11740] | 0.12390 [0.12050-0.12610] | +6.0 % |
+| full | 1,000 buttons: hover | 0.17220 [0.16540-0.17350] | 0.17740 [0.17570-0.18400] | +3.0 % |
+| full | 1,000 buttons: full redraw | 2.14200 [2.08860-2.15870] | 2.11210 [2.09400-2.16830] | -1.4 % |
+| full | gate 1 move: 1,000 buttons | 0.13690 [0.13600-0.14080] | 0.14760 [0.14660-0.14920] | +7.8 % |
+| full | gate 1 plain: 1,000 buttons | 0.13570 [0.13470-0.14110] | 0.14630 [0.14480-0.15180] | +7.8 % |
+| full | gate 2 move: 1,000 stateful + gy_hovered | 0.16170 [0.16110-0.16930] | 0.17250 [0.16640-0.17460] | +6.7 % |
+| full | gate 2 plain: 1,000 stateful + gy_hovered | 0.15870 [0.15840-0.16390] | 0.16430 [0.16380-0.17010] | +3.5 % |
+| full | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03930 [0.03920-0.04120] | 0.04330 [0.04280-0.04500] | +10.2 % |
+| full | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03610 [0.03590-0.03820] | 0.04000 [0.03950-0.05500] | +10.8 % |
+| full | gate 4 plain: demo hover on/off | 0.07710 [0.07680-0.08050] | 0.08110 [0.08070-0.08500] | +5.2 % |
+
+w6s0.py 9 _a (aligned-layout control: -falign-functions=64 -falign-loops=32)
+round 1 of 9 done
+round 2 of 9 done
+round 3 of 9 done
+round 4 of 9 done
+round 5 of 9 done
+round 6 of 9 done
+round 7 of 9 done
+round 8 of 9 done
+round 9 of 9 done
+
+## switch and frame pair (QPC ns / thread cycles: median of 9 rounds [min-max])
+
+| build | sizeof gy__ctx | case | variant | ns | cycles |
+|---|---|---|---|---|---|
+
+## per frame, P against base (gystress, ms per frame: median of 9 rounds [min-max])
+
+| build | case | base | P | P vs base |
+|---|---|---|---|---|
+| default | typical 1080p: hover | 0.04680 [0.04660-0.04920] | 0.04750 [0.04740-0.04990] | +1.5 % |
+| default | typical 1080p: typing | 0.02490 [0.02440-0.02600] | 0.02560 [0.02510-0.02690] | +2.8 % |
+| default | typical 1080p: full redraw | 0.61370 [0.60560-0.62130] | 0.61860 [0.61050-0.62380] | +0.8 % |
+| default | typical 1080p: unchanged | 0.01100 [0.01040-0.01470] | 0.01110 [0.01100-0.01160] | +0.9 % |
+| default | 1,000 buttons: unchanged | 0.11290 [0.11170-0.11740] | 0.11910 [0.11630-0.12340] | +5.5 % |
+| default | 1,000 buttons: hover | 0.16870 [0.16640-0.17550] | 0.17240 [0.17120-0.17990] | +2.2 % |
+| default | 1,000 buttons: full redraw | 2.07790 [2.05700-2.10240] | 2.09410 [2.07150-2.13200] | +0.8 % |
+| default | gate 1 move: 1,000 buttons | 0.13840 [0.13790-0.14450] | 0.14430 [0.14210-0.14930] | +4.3 % |
+| default | gate 1 plain: 1,000 buttons | 0.13710 [0.13590-0.14320] | 0.14130 [0.14090-0.14750] | +3.1 % |
+| default | gate 2 move: 1,000 stateful + gy_hovered | 0.16240 [0.16220-0.17040] | 0.16390 [0.16360-0.17250] | +0.9 % |
+| default | gate 2 plain: 1,000 stateful + gy_hovered | 0.15960 [0.15910-0.16720] | 0.16130 [0.16080-0.16930] | +1.1 % |
+| default | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03920 [0.03880-0.04090] | 0.04090 [0.03990-0.04250] | +4.3 % |
+| default | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03610 [0.03520-0.03770] | 0.03780 [0.03730-0.03940] | +4.7 % |
+| default | gate 4 plain: demo hover on/off | 0.07760 [0.07720-0.08150] | 0.08210 [0.07920-0.08400] | +5.8 % |
+| full | typical 1080p: hover | 0.04680 [0.04640-0.04920] | 0.04740 [0.04730-0.04980] | +1.3 % |
+| full | typical 1080p: typing | 0.02490 [0.02460-0.02580] | 0.02560 [0.02520-0.02670] | +2.8 % |
+| full | typical 1080p: full redraw | 0.61300 [0.60640-0.63380] | 0.61730 [0.60800-0.62800] | +0.7 % |
+| full | typical 1080p: unchanged | 0.01100 [0.01050-0.01470] | 0.01160 [0.01100-0.01550] | +5.5 % |
+| full | 1,000 buttons: unchanged | 0.11210 [0.11160-0.11710] | 0.11440 [0.11370-0.11980] | +2.1 % |
+| full | 1,000 buttons: hover | 0.16670 [0.16610-0.18200] | 0.17560 [0.16930-0.17760] | +5.3 % |
+| full | 1,000 buttons: full redraw | 2.08150 [2.06720-2.11200] | 2.09690 [2.06190-2.11870] | +0.7 % |
+| full | gate 1 move: 1,000 buttons | 0.13810 [0.13700-0.14380] | 0.14000 [0.13940-0.14560] | +1.4 % |
+| full | gate 1 plain: 1,000 buttons | 0.13630 [0.13560-0.14210] | 0.14290 [0.13800-0.14570] | +4.8 % |
+| full | gate 2 move: 1,000 stateful + gy_hovered | 0.16020 [0.15960-0.16780] | 0.16460 [0.16430-0.17220] | +2.7 % |
+| full | gate 2 plain: 1,000 stateful + gy_hovered | 0.15750 [0.15690-0.16540] | 0.16200 [0.16160-0.16920] | +2.9 % |
+| full | gate 3 move: 8 tiles, 2 stacks, zoomed | 0.03940 [0.03930-0.04140] | 0.04110 [0.04090-0.04310] | +4.3 % |
+| full | gate 3 plain: 8 tiles, 2 stacks, zoomed | 0.03640 [0.03570-0.03820] | 0.03810 [0.03770-0.03990] | +4.7 % |
+| full | gate 4 plain: demo hover on/off | 0.07740 [0.07680-0.08090] | 0.07960 [0.07880-0.08270] | +2.8 % |
