@@ -11,8 +11,10 @@ static void p2_scene(void) {
     (void)gy_button("Tip");
     if (P2.tip) gy_tip("A tooltip");
     if (P2.pop && gy_popup_begin("P2pop", (gy_rect){ 120, 20, 120, 80 })) { gy_text("in the popup"); gy_popup_end(); }
+#ifndef GUICY_NO_OVERLAY
     if (P2.win) { if (gy_window_begin("P2win", &P2.wopen, &P2.wr, 0)) { gy_text("a window"); gy_window_end(); } }
     if (P2.modal && gy_modal_begin("P2modal", "Modal", 200, 0)) { gy_text("modal text"); gy_modal_end(); }
+#endif
     if (P2.toast) { gy_toast(P2.toast, P2.toast_ms); P2.toast = NULL; }
     gy_end();
 }
@@ -94,7 +96,9 @@ static int p2_one(int what, int *fin, int *fout, uint64_t *hin, uint64_t *hout, 
     if (!p2_open(level)) return 0;
     if (what == 0) { gy_popup_open("P2pop"); P2.pop = 1; }
     if (what == 1) { P2.win = 1; P2.wopen = 1; }
+#ifndef GUICY_NO_OVERLAY
     if (what == 2) { gy_modal_open("P2modal"); P2.modal = 1; }
+#endif
     if (what == 3) { P2.tip = 1; gy_input_mouse(P2.combo.x + 4, P2.combo.y + P2.combo.h + 8); }
     tick(16); p2_scene();
     if (what == 3) { tick(600); p2_scene(); }
@@ -104,7 +108,9 @@ static int p2_one(int what, int *fin, int *fout, uint64_t *hin, uint64_t *hout, 
     *hin = frame_hash();
     if (what == 0) gy_popup_close();
     if (what == 1) P2.wopen = 0;
+#ifndef GUICY_NO_OVERLAY
     if (what == 2) gy_modal_close();
+#endif
     if (what == 3) gy_input_mouse(-100, -100);
     tick(16); p2_scene();
     *fout = p2_settle();
@@ -120,6 +126,9 @@ static int p2_layers_body(void) {
     for (w = 0; w < 4; w++) {
         int fi[2], fo[2], r;
         uint64_t hi[2], ho[2];
+#ifdef GUICY_NO_OVERLAY
+        if (w == 1 || w == 2) continue;        /* no windows, no modals in this build */
+#endif
         for (k = 0; k < 2; k++) {
             r = p2_one(w, &fi[k], &fo[k], &hi[k], &ho[k], k ? GY_MOTION_FULL : GY_MOTION_OFF);
             CHECK(r == 1, "%s, motion %d: %s", nm[w], k, r == 0 ? "no window" : r == -1 ? "a frame asked once it opened" : "a frame asked once it closed");
