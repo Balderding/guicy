@@ -11,18 +11,19 @@ static const char *const s1b_key[GY_STYLE_COUNT] = { "dark", "light", "contrast"
 #define S1B_NOT_OLD() do { if (gy__test_theme) { LOG("not checked under --old-theme; "); return open_at(64, 64) && (gy_begin(), gy_end(), 1); } } while (0)
 static double s1b_text_limit(int s) { return s == GY_STYLE_CONTRAST ? 7.0 : 4.5; }
 
-/* dark is today's theme, unchanged (no overrides): the pairs it misses are listed here, with why, and nowhere else */
-static int s1b_known_miss(int s, const char *row) {
-    /* dark is the look with no style: its tab texts stay as today (text_dim for a shown tab without focus,
-       text_off for hidden tabs, 2.38:1 on card), so the gate lists them as known, never as misses */
-    return s == GY_STYLE_DARK && (!strcmp(row, "tab text, hidden") || !strcmp(row, "tab text, hidden, hot")
-                                  || !strcmp(row, "tab text, shown, no focus"));
-}
+/* dark is the built-in theme with text_dim and text_off lifted to 4.5:1 (0.9.1): it misses no pair */
+static int s1b_known_miss(int s, const char *row) { (void)s; (void)row; return 0; }
 
-/* every ready style loads, saves back to exactly its own text, and is small; dark is the look with no style */
+/* every ready style loads, saves back to exactly its own text, and is small; dark is the built-in theme but for
+   text_dim and text_off (s1b_dark_is_builtin) */
+static int s1b_dark_is_builtin(void) {
+    gy_theme t = *gy__theme_builtin();
+    t.text_dim = GY_RGB(0xB9, 0xBD, 0xC5); t.text_off = GY_RGB(0x9A, 0x9D, 0xA6);
+    return !memcmp(gy_theme_get(), &t, sizeof(gy_theme));
+}
 static int t_s1b_ready(void) {
     static char buf[8192];
-    uint64_t plain, h;
+    uint64_t plain, h, dark = 0;
     int s, n;
     S1B_NOT_OLD();
     if (!v_open()) return 0;
@@ -37,15 +38,16 @@ static int t_s1b_ready(void) {
         CHECK(gy_style_save_mem(buf, 8) == -1 && buf[0] == 0, "a save into 8 bytes did not say -1");
         frames(v_scene, 2);
         h = frame_hash();
-        CHECK((h == plain) == (s == GY_STYLE_DARK), "%s: %s", gy_style_ready_name(s), s == GY_STYLE_DARK ? "differs from the look with no style" : "looks the same as no style");
+        CHECK(h != plain, "%s looks the same as no style", gy_style_ready_name(s));
+        if (s == GY_STYLE_DARK) dark = h;
         LOG("%s %d bytes; ", s1b_key[s], n);
     }
     CHECK(gy_style_ready(GY_STYLE_AMBER) && (!strcmp(gy__c.face0, "Cascadia Mono") || !strcmp(gy__c.face0, "Consolas")), "amber's face is '%s'", gy__c.face0);
     LOG("amber's face %s; ", gy__c.face0);
     CHECK(gy_style_ready(GY_STYLE_DARK) && gy__c.face0[0] == 0, "dark after amber kept the face '%s'", gy__c.face0);
     frames(v_scene, 2);
-    CHECK(frame_hash() == plain, "dark after amber is not the look with no style");
-    CHECK(!memcmp(gy_theme_get(), gy__theme_builtin(), sizeof(gy_theme)), "dark is not the built-in theme");
+    CHECK(frame_hash() == dark, "dark after amber is not the Dark style's look");
+    CHECK(s1b_dark_is_builtin(), "dark is not the built-in theme with text_dim and text_off lifted");
     CHECK(!gy_style_ready(GY_STYLE_COUNT) && !gy_style_ready(-1), "an unknown style loaded");
     CHECK(!strcmp(gy_style_ready_name(GY_STYLE_PAPER), "Paper") && !gy_style_ready_name(99)[0] && !gy_style_ready_text(-1)[0], "the names");
     return 1;

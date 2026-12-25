@@ -309,8 +309,8 @@ LT(t_light_style) {
     gy_theme_mode(GY_THEME_LIGHT);
     CHECK(gy_style_ready(GY_STYLE_PAPER) && !gy_theme_light() && gy__c.th_mode == GY_THEME_DARK, "a style load left the light mode on");
     lt_sys = 1; gy_theme_mode(GY_THEME_SYSTEM);
-    CHECK(gy_style_ready(GY_STYLE_DARK) && !gy_theme_light() && gy__c.th_mode == GY_THEME_DARK && !memcmp(gy_theme_get(), gy__theme_builtin(), sizeof(gy_theme)),
-          "the Dark style after SYSTEM (light) is not the built-in theme");
+    CHECK(gy_style_ready(GY_STYLE_DARK) && !gy_theme_light() && gy__c.th_mode == GY_THEME_DARK && s1b_dark_is_builtin(),
+          "the Dark style after SYSTEM (light) is not its own theme");
     lt_sys = 0;
     /* the gate's pairs in the light mode with no overrides: all but the two hidden-tab rows, which the gate reads
        from the style's props (the mode draws them by its own rule: lt_scan checks those as drawn) */
