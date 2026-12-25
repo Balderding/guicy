@@ -57,6 +57,7 @@ static const char *const col_name[GY_COL_COUNT] = { "bg", "panel", "card", "bord
 static const char *const tsize_name[TSIZES] = { "pad", "gap", "row_h", "radius", "check", "scroll", "split", "title",
     "tile_w", "tile_h", "track", "knob", "button_w", "inset" };
 static const float tsize_min[TSIZES] = { 0, 0, 0.5f, 0, 0.25f, 0.1f, 0.1f, 0.5f, 1, 1, 0.1f, 0.1f, 0.25f, 0 };
+static const float tsize_max[TSIZES] = { 2, 2, 4, 1.5f, 3, 2, 2, 4, 60, 60, 2, 3, 20, 2 };   /* the sliders' ends */
 static const char *const ready_key[GY_STYLE_COUNT] = { "dark", "light", "contrast", "amber", "paper" };
 
 /* the theme field each colour prop falls back to (plans/s1-theme-map.md): border x5, base x5, text x5, on */
@@ -793,6 +794,112 @@ static void state_chips(int c, int header) {
     }
     if (d.pressed & 1) select_ctl(c);
 }
+/* --- the gallery: the other widget families, drawn in the style too (icons, images, tables, the 0.9 sizes) --- */
+static int density = 1;                        /* the gallery's gy_push_size preview: 0 compact, 1 the theme, 2 roomy */
+static int gal_img, gal_sw = 1, gal_radio = 1, gal_chip = 0, gal_c3 = GY_CHECK_MIXED, gal_spin = 12;
+static float gal_lo = 0.2f, gal_hi = 0.7f, gal_knob = 0.6f;
+static gy_table gal_tb;
+/* a picture made in the style's own colours: the accent fading into the card, and a 4 px checker, so an image
+   widget shows on the ground it will be drawn on */
+static void gal_image_make(void) {
+    static uint32_t px[48 * 32];
+    const gy_theme *t = gy_theme_get();
+    int x, y, k;
+    for (y = 0; y < 32; y++) for (x = 0; x < 48; x++) {
+        uint32_t a = t->accent, b = t->card, o = 0xFF000000u;
+        int f = x * 255 / 47;
+        for (k = 0; k < 24; k += 8) o |= (((a >> k & 255) * (uint32_t)(255 - f) + (b >> k & 255) * (uint32_t)f) / 255) << k;
+        if (y >= 24 && ((x >> 2) + (y >> 2)) & 1) o = t->text | 0xFF000000u;
+        px[y * 48 + x] = o;
+    }
+    if (gal_img) gy_image_update(gal_img, px, GY_FMT_BGRA_PM);
+    else gal_img = gy_image_make(48, 32, px, GY_FMT_BGRA_PM);
+}
+static const char *gal_cell(int row, int col) {
+    static const char *const v[4][3] = { { "Button", "button", "4.81:1" }, { "Field", "field", "9.02:1" },
+                                         { "Menu", "menu", "6.40:1" }, { "Tip", "tip", "7.75:1" } };
+    return v[row & 3][col % 3];
+}
+/* an icon glyph and a word, or the word alone where Windows has no icon font (before Windows 10) */
+static const char *glyph_label(uint32_t cp, const char *word, char *out, int cap) {
+    char g[8];
+    if (cp && gy_icon_glyph_has(cp) && gy_icon_glyph_utf8(cp, g)) snprintf(out, (size_t)cap, "%s  %s", g, word);
+    else snprintf(out, (size_t)cap, "%s", word);
+    return out;
+}
+static void gallery(void) {
+    static const uint32_t glyphs[8] = { 0xE8E5, 0xE74E, 0xE7A7, 0xE7A6, 0xE706, 0xE708, 0xE790, 0xE713 };
+    static const char *const chips[3] = { "Compact", "Theme", "Roomy" }, *const dchips[3] = { "Day", "Week", "Month" };
+    static const float w4[4] = { 150, -1, -1, -1 }, w3[3] = { 150, -1, -1 }, wimg[3] = { 150, 110, -1 },
+                       w9[9] = { 150, 40, 40, 40, 40, 40, 40, 40, 40 };
+    static gy_column cols[3] = { { "Control", 110, 0, 0, GY_COLUMN_STRETCH }, { "Key", 90, 0, 0, 0 }, { "Ratio", 70, 0, 0, GY_COLUMN_RIGHT } };
+    static int made;
+    const gy_theme *t = gy_theme_get();
+    static const float pushed[3][3] = { { 0.18f, 0.18f, 1.55f }, { 0, 0, 0 }, { 0.55f, 0.55f, 2.4f } };   /* pad, gap, row_h em */
+    char lab[64];
+    int i, d;
+    if (!made) { gy_table_init(&gal_tb, cols, 3, 4, 0); gal_tb.cursor = gal_tb.anchor = 1; made = 1; }
+    gal_image_make();                          /* the style's colours of this frame */
+    gy_section("More widgets: icons, images, tables, sizes (0.9)");
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Density");
+    d = density;
+    gy_chips(chips, 3, &d);
+    if (d != density) { density = d; say("The gallery at %s density: gy_push_size, a preview only (Theme > sizes saves them)", chips[d]); }
+    gy_row(0, NULL);
+    if (density != 1) {
+        gy_push_size(GY_SIZE_PAD, pushed[density][0]);
+        gy_push_size(GY_SIZE_GAP, pushed[density][1]);
+        gy_push_size(GY_SIZE_ROW_H, pushed[density][2]);
+    }
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Icon glyphs");
+    gy_button(glyph_label(glyphs[0], "Open", lab, (int)sizeof lab));
+    gy_button_accent(glyph_label(glyphs[1], "Save", lab, (int)sizeof lab));
+    gy_row(0, NULL);
+    gy_row(9, w9);
+    gy_spacer();
+    for (i = 0; i < 8; i++) { gy_id_push(i); if (!gy_icon_glyph(glyphs[i])) gy_icon(GY_ICON_CHECK); gy_id_pop(); }
+    gy_row(0, NULL);
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Line icons");
+    gy_button_icon("Search##gal", GY_ICON_SEARCH);
+    gy_button_icon("Add##gal", GY_ICON_PLUS);
+    gy_button_icon("Close##gal", GY_ICON_CLOSE);
+    gy_row(3, wimg);
+    gy_text_col(t->text_dim, "%s", "Image");
+    if (gal_img) gy_image(gal_img, 96, 64); else gy_spacer();
+    gy_text_wrap("gy_image: a picture in the style's accent and card colours");
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Switch, radios");
+    gy_switch("Switch##gal", &gal_sw);
+    gy_radio("One##gal", &gal_radio, 0);
+    gy_radio("Two##gal", &gal_radio, 1);
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Chips, check3");
+    gy_chips(dchips, 2, &gal_chip);
+    gy_check3("Mixed##gal", &gal_c3);
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Range, knob, spin");
+    gy_range("##range", &gal_lo, &gal_hi, 0, 1, 0.01f);
+    gy_knob("##knob", &gal_knob, 0, 1, 0.5f, "%.2f");
+    gy_spin_i("##spin", &gal_spin, 1, 0, 99);
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Link, eased bar");
+    if (gy_link("A link##gal")) say("A link: on is its colour (button.on)");
+    gy_progress(gy_anim("gal_bar", demo_fv, 300));   /* gy_anim: the bar eases when the slider above moves */
+    gy_row(0, NULL);
+    gy_table_begin("gal_table", &gal_tb, (float)t->font_px * 9.5f);
+    for (i = gal_tb.first; i <= gal_tb.last; i++) {
+        gy_table_row(i);
+        gy_table_text("%s", gal_cell(i, 0));
+        gy_table_text("%s", gal_cell(i, 1));
+        gy_table_text("%s", gal_cell(i, 2));
+    }
+    if (gy_table_end() & GY_TABLE_SEL) select_ctl(GY_CTL_LIST);
+    if (gy_tree("A tree row##gal")) { gy_text("%s", "Inside the open row"); gy_tree_end(); }
+    if (density != 1) { gy_pop_size(); gy_pop_size(); gy_pop_size(); }
+}
 static void live_page(int sheet) {
     static const float w3[3] = { 150, -1, -1 }, w2[2] = { 150, -1 };
     int c, used;
@@ -821,6 +928,7 @@ static void live_page(int sheet) {
         }
         gy_id_pop();
     }
+    gallery();
     gy_id_pop();
 }
 
@@ -943,14 +1051,18 @@ static void theme_props(void) {
         gy_id_pop();
     }
     gy_row(0, NULL);
-    gy_section("Theme: the sizes (em of the font)");
+    gy_section("Theme: the sizes (em of the font, live)");
     for (i = 0; i < TSIZES; i++) {
-        float f = (&t.pad)[i], was = f;
+        float f = (&t.pad)[i], was = f, hi = tsize_max[i] > was ? tsize_max[i] : was;
+        float grid = (float)(int)(was / 0.005f + 0.5f) * 0.005f;   /* was on the slider's grid */
         gy_id_push(6000 + i);
         gy_row(2, w2);
         gy_text("%s", tsize_name[i]);
-        gy_field_float("##ts", &f, tsize_min[i], 64, "%.3f");
-        if (f != was) { gy_theme t2 = *gy_theme_get(); (&t2.pad)[i] = f; theme_put(&t2, 0); }
+        /* the slider snaps to its step and calls that a change: only a move off the snapped value is an edit */
+        if (gy_slider_ex("##ts", &f, tsize_min[i], hi, 0.005f, "%.3f em", 0) && fabsf(f - grid) > 0.0001f) {
+            gy_theme t2 = *gy_theme_get(); (&t2.pad)[i] = f; theme_put(&t2, 6000 + i);
+        }
+        if (gy_item_done() && last_key == 6000 + i) last_key = 0;   /* the next drag is a step of its own */
         gy_id_pop();
     }
     gy_row(0, NULL);
@@ -964,14 +1076,16 @@ static void draw_left(void) {
     char lab[96];
     gy_section("Start from");
     for (s = 0; s < GY_STYLE_COUNT; s++) {
-        char tip[64];
+        char tip[96];
+        if (!(s & 1)) gy_row(2, NULL);
         snprintf(lab, sizeof lab, "%s##ready", gy_style_ready_name(s));
         gy_id_push(s);
         if (gy_button(lab)) act_ready(s);
-        snprintf(tip, sizeof tip, "Start from %s (Ctrl+%d)", gy_style_ready_name(s), s + 1);
+        snprintf(tip, sizeof tip, "Start the %s from %s (Ctrl+%d)", act ? "light variant" : "style", gy_style_ready_name(s), s + 1);
         gy_tip(tip);
         gy_id_pop();
     }
+    gy_row(0, NULL);
     gy_section("Controls");
     gy_scroll_begin("ctl_list", 0);
     if (gy_select("Theme##ctl", sel == THEME_SEL)) select_ctl(THEME_SEL);
@@ -1028,7 +1142,7 @@ static void swatch(const char *id, gy_color fg, gy_color bg, float w, const char
     gy_canvas_text((int)(r.x + 8), (int)(r.y + (r.h - fpx * 1.35f) / 2), text, fg | 0xFF000000u);
 }
 static void fix_strip(void) {
-    static const float w7[7] = { -1, 150, 64, 150, 64, 110, 110 };
+    static const float w7[7] = { -1, 112, 58, 112, 58, 96, 80 };
     const gy_theme *t = gy_theme_get();
     double lim = text_limit();
     int worst, miss = gyc_check_all(lim, &worst), i = ct_pick >= 0 ? ct_pick : worst;
@@ -1041,7 +1155,7 @@ static void fix_strip(void) {
     gy_row(7, w7);
     if (res.limit <= 0) gy_text_col(t->text_dim, "%s: shown only (no limit)", gyc_rows[i].name);
     else if (res.pass) gy_text_col(t->good, "%s: passes, %.2f:1 of %.1f:1", gyc_rows[i].name, res.ratio, res.limit);
-    else gy_text_col(t->warn, "! %s: %.2f:1, needs %.1f:1", gyc_rows[i].name, res.ratio, res.limit);
+    else gy_text_col(t->warn, "! %s  %.2f < %.1f", gyc_rows[i].name, res.ratio, res.limit);
     swatch("now", res.fg, res.bg, 150, "Aa  now");
     gy_text("%.2f:1", res.ratio);
     if (has_fix) {
@@ -1070,15 +1184,16 @@ static void draw_contrast(void) {
         gyc_result res = gyc_check(r, lim);
         int miss = res.limit > 0 && !res.pass;
         gy_table_row(r);
-        if (gy_table_cell()) gy_text_col(miss ? t->warn : res.limit > 0 ? t->good : t->text_dim, "%s", miss ? "! miss" : res.limit > 0 ? "pass" : "info");
-        if (gy_table_cell()) { if (miss) gy_text_col(t->warn, "%s", gyc_rows[r].name); else gy_table_text("%s", gyc_rows[r].name); }
-        if (gy_table_cell()) { if (miss) gy_text_col(t->warn, "%.2f:1", res.ratio); else gy_table_text("%.2f:1", res.ratio); }
-        if (gy_table_cell()) { if (res.limit > 0) gy_table_text("%.1f:1", res.limit); else gy_table_text("%s", "-"); }
-        if (gy_table_cell()) {
-            char pair[40];
-            snprintf(pair, sizeof pair, "#%06X on #%06X", (unsigned)(res.fg & 0xFFFFFF), (unsigned)(res.bg & 0xFFFFFF));
-            gy_table_text("%s", pair);
-        }
+        /* gy_table_text takes its cell itself (no gy_table_cell before it); a miss's cells are in the warning gold */
+        gy_push_col(GY_COL_TEXT, miss ? t->warn : t->text);
+        gy_push_col(GY_COL_TEXT, miss ? t->warn : res.limit > 0 ? t->good : t->text_dim);
+        gy_table_text("%s", miss ? "! miss" : res.limit > 0 ? "pass" : "info");
+        gy_pop_col();
+        gy_table_text("%s", gyc_rows[r].name);
+        gy_table_text("%.2f:1", res.ratio);
+        if (res.limit > 0) gy_table_text("%.1f:1", res.limit); else gy_table_text("%s", "-");
+        gy_table_text("#%06X on #%06X", (unsigned)(res.fg & 0xFFFFFF), (unsigned)(res.bg & 0xFFFFFF));
+        gy_pop_col();
     }
     fl = gy_table_end();
     if ((fl & (GY_TABLE_SEL | GY_TABLE_ACTIVATE)) && ct.cursor >= 0 && ct.cursor < GYC_NROWS) {
@@ -1257,24 +1372,72 @@ static void update_title(void) {
     MultiByteToWideChar(CP_UTF8, 0, t, -1, w, 400);
     SetWindowTextW(gy__c.hwnd, w);
 }
+/* the tool bar: every file and undo action, the preview mode and the contrast fix, one click each */
+static int tb_button(uint32_t cp, const char *word, const char *tip, int accent) {
+    char lab[64];
+    int r;
+    glyph_label(cp, word, lab, (int)sizeof lab);
+    r = accent ? gy_button_accent(lab) : gy_button(lab);
+    gy_tip(tip);
+    return r;
+}
+static void toolbar(void) {
+    static const float w[15] = { 78, 82, 78, 96, 90, 6, 78, 78, 6, 82, 82, 92, 6, 90, -1 };
+    static const uint32_t vg[3] = { 0xE708, 0xE706, 0xE7F4 };
+    static const char *const vtip[3] = { "Show and edit the dark style (F9 cycles)", "Show and edit the light variant (made from Light the first time; F9 cycles)",
+                                         "Follow Windows' app mode: the page shows the variant Windows asks for (F9 cycles)" };
+    const gy_theme *t = gy_theme_get();
+    char n[48], lab[64];
+    int i, miss = gyc_check_all(text_limit(), NULL);
+    gy_row(15, w);
+    if (tb_button(0xE710, "New", "A new style from Dark (Ctrl+N)", 0)) act_new();
+    if (tb_button(0xE8E5, "Open", "Open a .gys (Ctrl+O), or drop one on the window", 0)) act_open();
+    if (tb_button(0xE74E, "Save", "Save the style and its light variant (Ctrl+S)", 0)) act_save(0);
+    if (tb_button(0xE792, "Save as", "Save under a new name (Ctrl+Shift+S)", 0)) act_save(1);
+    if (tb_button(0xEDE1, "Export", "A C header for gy_style_load_mem (Ctrl+E)", 0)) act_export();
+    gy_spacer();
+    if (tb_button(0xE7A7, "Undo", "Ctrl+Z", 0)) act_undo(0);
+    if (tb_button(0xE7A6, "Redo", "Ctrl+Y", 0)) act_undo(1);
+    gy_spacer();
+    for (i = 0; i < 3; i++) {
+        gy_id_push(i);
+        if (gy_select(glyph_label(vg[i], view_name[i], lab, (int)sizeof lab), view_mode == i)) act_view(i);
+        gy_tip(vtip[i]);
+        gy_id_pop();
+    }
+    gy_spacer();
+    if (miss) { if (tb_button(0xE90F, "Fix all", "Fix every contrast miss, one undo step (Ctrl+Shift+F)", 1)) act_fix_all(); }
+    else gy_text_col(t->good, "%s", "All pass");
+    cur_name(n, (int)sizeof n);
+    gy_text_col(t->text_dim, "%s%s%s%s", unsaved ? "* " : "", n[0] ? n : "(no name)", has_light ? (act ? "  (light variant)" : "  (+ light)") : "",
+                path_u[0] ? "" : "  - not saved");
+    gy_row(0, NULL);
+}
 static void ui(void) {
-    static float status_h, left_w, right_w, contrast_h;
+    static float menu_h, top_h, status_h, left_w, right_w, contrast_h;
     follow_system();
+    /* the menu bar and the tool bar share the top dock: a root menu bar first takes the root's first rows, which
+       next/0.9 counts as root widgets before the docks (gy_dock_begin then refuses every root dock) */
+    gy_dock_begin("menu", GY_SIDE_TOP | GY_DOCK_FIXED, &menu_h, 0);
     draw_menu();
+    gy_dock_end();
+    gy_dock_begin("tools", GY_SIDE_TOP | GY_DOCK_FIXED, &top_h, 0);
+    toolbar();
+    gy_dock_end();
     gy_dock_begin("status", GY_SIDE_BOTTOM | GY_DOCK_FIXED, &status_h, 0);
     draw_status();
     gy_dock_end();
     gy_dock_begin("left", GY_SIDE_LEFT, &left_w, 220);
     draw_left();
     gy_dock_end();
-    gy_dock_begin("right", GY_SIDE_RIGHT, &right_w, 300);
+    gy_dock_begin("right", GY_SIDE_RIGHT, &right_w, 380);
     gy_scroll_begin("props", 0);
     gy_id_push(sel + 1);
     if (sel == THEME_SEL) theme_props(); else ctl_props(sel);
     gy_id_pop();
     gy_scroll_end();
     gy_dock_end();
-    gy_dock_begin("contrast_dock", GY_SIDE_BOTTOM, &contrast_h, 190);
+    gy_dock_begin("contrast_dock", GY_SIDE_BOTTOM, &contrast_h, 230);
     draw_contrast();
     gy_dock_end();
     live_r = gy_avail();
@@ -1382,7 +1545,7 @@ static int mode_sheet(int argc, char **argv) { /* --sheet OUT style */
     if (argc != 4) { fprintf(stderr, "usage: gystyler --sheet OUT.png style\n"); return 2; }
     shot_mode = 1;
     shot_style = argv[3];
-    if (!gyl_shot_frames(960, 1500, 1, shot_setup, sheet_frame, NULL)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    if (!gyl_shot_frames(960, 2240, 1, shot_setup, sheet_frame, NULL)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
     if (!shot_ok) { fprintf(stderr, "gystyler: the style %s did not load\n", shot_style); gy_shutdown(); return 1; }
     ok = gyl_write_png(argv[2], gy_pixels(), gy_width(), gy_height());
     gy_shutdown();
@@ -1771,6 +1934,25 @@ static int mode_selftest(void) {
         st_frames(2);                          /* the fix strip draws with a miss and with none */
         gy_style_ready(GY_STYLE_LIGHT); doc_single(); hist_start(); st_frames(2);
         st_check(1, "the fix strip draws with misses and without");
+    }
+    /* 12. the page: the docks are docks (the live page is right of the left one), the gallery and the theme page
+           draw at every density and set nothing, a theme size slider's drag is one step, the tool bar acts */
+    {   gy_theme t;
+        gy_style_ready(GY_STYLE_DARK); doc_single(); path_w[0] = 0; path_u[0] = 0; hist_start();
+        st_frames(3);
+        snprintf(what, sizeof what, "the live page sits between the docks (x %.0f, w %.0f of 1280)", live_r.x, live_r.w);
+        st_check(live_r.x > 150 && live_r.x + live_r.w < 1100 && live_r.y > 40, what);
+        for (density = 0; density < 3; density++) { sel = THEME_SEL; st_frames(2); sel = GY_CTL_BUTTON; st_frames(2); }
+        density = 1;
+        st_check(hist_n == 1 && !unsaved && gal_img, "the gallery (every density) and the theme page set nothing; the image is made");
+        t = *gy_theme_get(); t.row_h = 2.2f; theme_put(&t, 6002);
+        t.row_h = 2.4f; theme_put(&t, 6002);
+        st_check(hist_n == 2 && fabsf(gy_theme_get()->row_h - 2.4f) < 1e-6f, "a drag of a theme size is one undo step, and it is live");
+        act_undo(0);
+        st_check(hist_n == 2 && hist_at == 0 && fabsf(gy_theme_get()->row_h - t.row_h) > 0.1f, "and undo takes it back");
+        {   char g[8];
+            st_check(!strcmp(glyph_label(0, "Save", g, (int)sizeof g), "Save"), "a label without a glyph is the word alone");
+        }
     }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
