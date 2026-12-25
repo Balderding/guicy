@@ -67,6 +67,22 @@ program runs. Your app's own locks are never broken.
 - A zone your locks forbid, or one that would squeeze a tile under its minimum size, is never offered. The
   layout saves to one ini line (`gy_tiles_save` / `gy_tiles_load`), so it comes back the same next time.
 
+### Tile motion (new in 0.10)
+
+- **While you drag** a title, a card of the tile (its title and a body, at most 320 x 200 DIPs) follows the
+  pointer on the same frame, held where you grabbed it. The guides and the tinted landing box show on top.
+- **When you drop**, the layout changes at once and the tile flies from the card into its slot (180 ms,
+  ease-out). A Ctrl swap flies the other tile too.
+- **Esc, or a drop on nothing,** flies the card back home (150 to 250 ms, longer for a longer way). The
+  layout does not change.
+- **By keys:** Alt+Shift+arrows (`swap_left` ... `swap_down`) swap the focused tile with its neighbour; both
+  tiles slide to their new places (220 ms, ease-in-out). Every other tile key that moves tiles (grow,
+  shrink, flip, Enter in the Alt+Shift+M move mode) slides the same way.
+- Frames run only while something moves; then GUICy is idle again.
+- **To turn it off:** call `gy_motion(0)`, or switch off Windows' "Animation effects" (Settings >
+  Accessibility > Visual effects; GUICy reads `SPI_GETCLIENTAREAANIMATION`). Off, there is no card and every
+  move is instant, exactly as in 0.9.
+
 ## What is in it
 
 - **Widgets:** text and wrapped text, buttons, check boxes, choices and chips, sliders, number

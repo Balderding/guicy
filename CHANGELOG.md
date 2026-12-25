@@ -4,6 +4,15 @@ What changed in each GUICy version, for people who use the library. Function and
 exactly as in `guicy.h`. How to move an app from 0.5 to today is in [UPGRADING.md](UPGRADING.md).
 GUICy's own step-by-step numbers (sizes, timings, tests) are in [BENCH.md](BENCH.md).
 
+## 0.10 (not released yet)
+
+### Added
+- **Tile motion:** a tile dragged by its title shows a card that follows the pointer; a drop flies
+  the tile into its slot, Esc or a drop on nothing flies the card home, and the swap keys
+  (Alt+Shift+arrows) and the other moving tile keys slide the tiles to their new places. Frames run
+  only while something moves. `gy_motion(0)`, or Windows' "Animation effects" off, turns it all off:
+  then every move is instant, as in 0.9.
+
 ## 0.9.0 (2026-12-25)
 
 Six new features. The exe's import table is still kernel32, user32 and gdi32: every other DLL is
