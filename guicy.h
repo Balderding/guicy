@@ -14470,9 +14470,10 @@ GY__NOFMA float gy_ease(int kind, float t) {
     case GY_EASE_BACK_OUT: q = t - 1.0f; return 1.0f + 2.70158f * q * q * q + 1.70158f * q * q;
     default:
         if (kind >= GY_EASE_STANDARD && kind < GY_EASE_STANDARD + (int)(sizeof gy__bz / sizeof gy__bz[0])) return gy__bezier(gy__bz[kind - GY_EASE_STANDARD], t);
-        /* fall through: GY_EASE_OUT and any unknown kind */
-    case GY_EASE_OUT: q = 1.0f - t; return 1.0f - q * q * q;
+        break;                                 /* GY_EASE_OUT and any unknown kind: below */
     }
+    q = 1.0f - t;
+    return 1.0f - q * q * q;
 }
 static float gy__ease(unsigned el, int ms, int inout) { return gy_ease(inout ? GY_EASE_INOUT : GY_EASE_OUT, (float)el / (float)ms); }   /* the tiles' */
 static int gy__lerpi(int a, int b, float e) { float v = (float)a + (float)(b - a) * e; return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
