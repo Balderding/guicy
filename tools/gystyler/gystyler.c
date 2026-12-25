@@ -3,15 +3,21 @@
    with a picker, the theme field it falls back to, and a set / unset toggle; then the edge width, radius,
    padding, alignment and the "on" colour. "Theme" edits the gy_theme fields, sizes and font. Start from any
    ready style, undo every step, load and save .gys files (always through gy_style_save: canonical text),
-   and export a C header for gy_style_load_mem. A contrast panel lists every pair the gate checks
-   (tools/gystyler/gys_contrast.h); a miss is marked in gold with a "!" (never red text).
+   and export a C header for gy_style_load_mem. A style may have a light variant (NAME.light.gys beside it):
+   the tool bar shows and edits Dark, Light or what Windows uses (System). A contrast panel lists every pair the
+   gate checks (tools/gystyler/gys_contrast.h); a miss is marked in gold with a "!" (never red text), and the
+   pair above the table shows its colours now and fixed (the nearest lightness that passes, hue kept). Below
+   the controls a gallery shows the other widget families (icon glyphs, an image, a table, ...) in the style.
 
-   Build:   clang -O2 tools/gystyler/gystyler.c -lgdi32 -luser32 -lcomdlg32   (build.cmd does it)
-   Run:     gystyler.exe [file.gys]                 the editor
-            gystyler.exe --shot OUT.png W H [style] the editor's page off screen, as a PNG (no window)
+   Build:   clang -O2 tools/gystyler/gystyler.c -lgdi32 -luser32 -lshell32   (build.cmd does it)
+   Run:     gystyler.exe [file.gys]                 the editor (drop a .gys on it to open it)
+            gystyler.exe --shot OUT.png W H [style [light]]  the editor's page off screen, as a PNG (no window);
+                                                    with a second style, that one is the light variant, shown
             gystyler.exe --sheet OUT.png style      a picture sheet of every control in every state
             gystyler.exe --resave in.gys out.gys    load, then save (a canonical file gives the same bytes)
-            gystyler.exe --selftest                 round trips, undo, set / unset, contrast (build.cmd gystyler)
+            gystyler.exe --header in.gys out.h      the C header (with gy_style_<id>_light for a pair)
+            gystyler.exe --check style...           the contrast gate (a .gys with a light variant: both)
+            gystyler.exe --selftest                 round trips, undo, variants, fixes, drops (build.cmd gystyler)
    [style] / style: dark, light, contrast, amber, paper (or a ready style's name, 0..4, or a .gys file).
 
    Keys (outside text fields; every one is also a menu row or a button): F1, or README "gystyler". */
