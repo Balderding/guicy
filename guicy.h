@@ -146,7 +146,15 @@ float gy_anim(const char *id, float target, int ms);   /* a value that follows t
                                                  It reads GUICy's own clock (gy_input_time in tests), and jumps
                                                  when Windows' "animation effects" setting is off or ms <= 0.
                                                  The id follows gy_push_id like a label, and may equal a widget's */
-void gy_wake(void);                           /* from any thread: run a frame soon. It posts a message of
+void gy_motion(int on);                       /* (new in 0.10) tile motion, 1 (the default) or 0: a tile dragged by
+                                                 its title shows a card that follows the cursor; a drop flies the
+                                                 tile into its slot (180 ms, ease-out), Esc or a drop on nothing
+                                                 flies the card home (150-250 ms); a key that swaps or moves tiles
+                                                 slides each moved tile to its new place (220 ms, ease-in-out).
+                                                 Frames run only while something moves. Off here, or Windows'
+                                                 "animation effects" off (SPI_GETCLIENTAREAANIMATION): no card,
+                                                 every move instant, exactly as in 0.9. One setting for the process */
+void gy_wake(void);                          /* from any thread: run a frame soon. It posts a message of
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
 void gy_tiles(int on);                        /* 0: redraw every pixel every frame (to test the tiles) */
@@ -2640,6 +2648,14 @@ typedef struct gy__ctx {
     gy__tile tl[GY__TILEMAX];
     int ntl, troot, tfocus, tzoom, tlaid, in_tile, tloaded;
     gy__tdrop td;                              /* T1: the title drag or the move mode */
+    gy__ir tm_from[GY__TILEMAX], tm_disp[GY__TILEMAX], tm_snap[GY__TILEMAX];   /* 0.10 motion: each tile's start, last drawn, before rects */
+    uint64_t tm_mask, tm_snapok;               /* the tiles in flight; the tiles with a before rect */
+    unsigned tm_t0, tm_tgen;                   /* the flight's start; tgen before this frame's tile keys */
+    int tm_ms, tm_inout;                       /* its length; 1: ease-in-out (a key), 0: ease-out (a drop) */
+    int tm_hold;                               /* 1: tm_snap was taken before the move mode's Enter (gy_begin) */
+    gy__ir gf_from, gf_to;                     /* the card flying home (Esc, a drop on nothing) */
+    unsigned gf_t0;
+    int gf_ms, gf_tile;                        /* gf_ms 0: no card in flight */
     unsigned tgen;                             /* T1: bumped by every write that can change a drop's answer or rect */
     int own_release;                           /* T1: 1 while gy__handle releases its own capture */
 #ifdef GUICY_TILING_FULL
@@ -14310,6 +14326,120 @@ GY__SMALL static void gy__drop_open(int t, int L) {
 static gy_color gy__tint(gy_color c, uint32_t a) {   /* the colour at a/255, premultiplied */
     return a << 24 | gy__div255(((c >> 16) & 255) * a) << 16 | gy__div255(((c >> 8) & 255) * a) << 8 | gy__div255((c & 255) * a);
 }
+/* --- 0.10: tile motion (gy_motion). A flight lerps the leaf rects after the frame's last layout, so the
+   chrome and gy_tile both draw there; the next frame's layout puts the true rects back first ---------- */
+static int gy__motion_user = 1;                /* gy_motion: one setting for the process (a context reset keeps it) */
+void gy_motion(int on) { gy__motion_user = on != 0; }
+GY__SMALL static int gy__motion_ok(void) {
+    BOOL on = TRUE;
+    if (!gy__motion_user) return 0;
+    if (!gy__os.spi(0x1042, 0, &on, 0)) on = TRUE;   /* SPI_GETCLIENTAREAANIMATION; on when it can't say */
+    return on != 0;
+}
+GY__NOFMA static float gy__ease(unsigned el, int ms, int inout) {   /* 0..1 at el ms of ms; cubic */
+    float p = (float)el / (float)ms, q;
+    if (!inout) { q = 1.0f - p; return 1.0f - q * q * q; }
+    if (p < 0.5f) return 4.0f * p * p * p;
+    q = 2.0f - 2.0f * p;
+    return 1.0f - q * q * q * 0.5f;
+}
+static int gy__lerpi(int a, int b, float e) { float v = (float)a + (float)(b - a) * e; return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
+static gy__ir gy__lerpr(gy__ir a, gy__ir b, float e) {
+    gy__ir r;
+    r.x = gy__lerpi(a.x, b.x, e); r.y = gy__lerpi(a.y, b.y, e);
+    r.w = gy__lerpi(a.x + a.w, b.x + b.w, e) - r.x; r.h = gy__lerpi(a.y + a.h, b.y + b.h, e) - r.y;
+    return r;
+}
+static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
+    int l;
+    if (gy__c.tzoom >= 0 || gy__c.tl[t].hidden || (l = gy__tile_leaf(t)) < 0) return -1;
+    if (!gy__in_tree(l) || !gy__tn_shown(l) || gy__c.tn[l].tabs[gy__c.tn[l].active] != t) return -1;
+    return l;
+}
+GY__SMALL static void gy__tm_snapshot(void) {   /* every shown tile's rect as drawn now */
+    int t, l;
+    gy__c.tm_snapok = 0;
+    for (t = 0; t < gy__c.ntl && t < 64; t++) {
+        if ((l = gy__tm_leaf(t)) < 0) continue;
+        gy__c.tm_snap[t] = gy__c.tm_mask >> t & 1 ? gy__c.tm_disp[t] : gy__c.tn[l].r;
+        gy__c.tm_snapok |= 1ull << t;
+    }
+}
+/* after a layout: each snapshotted tile whose rect changed flies from its before rect; tile ft (>= 0) from *fr */
+GY__SMALL static void gy__tm_start(int ms, int inout, int ft, const gy__ir *fr) {
+    int t, l;
+    uint64_t m = 0;
+    if (!gy__motion_ok()) { gy__c.tm_mask = 0; return; }
+    for (t = 0; t < gy__c.ntl && t < 64; t++) {
+        gy__ir a;
+        if ((l = gy__tm_leaf(t)) < 0) continue;
+        if (t == ft && fr) a = *fr;
+        else if (gy__c.tm_snapok >> t & 1) a = gy__c.tm_snap[t];
+        else continue;
+        if (!gy__memcmp(&a, &gy__c.tn[l].r, sizeof a)) continue;
+        gy__c.tm_from[t] = gy__c.tm_disp[t] = a; m |= 1ull << t;
+    }
+    gy__c.tm_snapok = 0;
+    if (!m) return;
+    gy__c.tm_mask = m; gy__c.tm_t0 = gy__c.now; gy__c.tm_ms = ms; gy__c.tm_inout = inout;
+    gy_animate(0);
+}
+GY__SMALL static void gy__tm_apply(void) {      /* after the frame's last layout: the rects in flight */
+    unsigned el;
+    float e;
+    int t, l;
+    if (!gy__c.tm_mask) return;
+    el = gy__c.now - gy__c.tm_t0;
+    if (el >= (unsigned)gy__c.tm_ms || !gy__motion_user) { gy__c.tm_mask = 0; return; }   /* there: the true rects, no more frames */
+    e = gy__ease(el, gy__c.tm_ms, gy__c.tm_inout);
+    for (t = 0; t < gy__c.ntl && t < 64; t++) {
+        if (!(gy__c.tm_mask >> t & 1)) continue;
+        if ((l = gy__tm_leaf(t)) < 0) { gy__c.tm_mask &= ~(1ull << t); continue; }
+        gy__c.tn[l].r = gy__c.tm_disp[t] = gy__lerpr(gy__c.tm_from[t], gy__c.tn[l].r, e);
+    }
+    if (gy__c.tm_mask) gy_animate(16);
+}
+/* the card of a dragged tile t: its title row and a body, at most 320 x 200 DIPs, held where it was grabbed */
+GY__SMALL static gy__ir gy__ghost_rect(int t) {
+    int l = gy__tile_leaf(t), gx;
+    gy__ir S = l >= 0 ? gy__c.tn[l].r : (gy__ir){ 0, 0, 0, 0 }, g;
+    g.w = gy__mini(S.w, gy__dip1(320)); g.h = gy__mini(S.h, gy__dip1(200));
+    g.w = gy__maxi(g.w, gy__dip1(80)); g.h = gy__maxi(g.h, GY__TITLE_H + gy__dip1(16));
+    gx = gy__clampi(gy__c.td.x0 - S.x, 0, gy__maxi(0, g.w - gy__dip1(24)));
+    g.x = gy__mxr() - gx; g.y = gy__myr() - gy__clampi(gy__c.td.y0 - S.y, 0, GY__TITLE_H);
+    return g;
+}
+GY__SMALL static void gy__ghost_draw(gy__ir g, int t) {
+    int layer0 = gy__c.layer, rad = GY__S.radius, ln = GY__S.line, o = gy__dip1(4), n;
+    const char *s = gy__c.tl[t].name;
+    gy__c.layer = GY__LAY_TIP;
+    gy__box((gy__ir){ g.x - o, g.y, g.w + 2 * o, g.h + 2 * o }, gy__tint(0, 40), 0, (float)(rad + o), 0);   /* the shadow, 4 DIPs down */
+    gy__box((gy__ir){ g.x, g.y + o / 2, g.w, g.h }, gy__tint(0, 60), 0, (float)rad, 0);
+    gy__box(g, gy__tint(GY__T.panel, 230), GY__T.accent, (float)rad, (float)ln);
+    gy__box((gy__ir){ g.x + ln, g.y + ln, g.w - 2 * ln, GY__TITLE_H - ln }, gy__tint(GY__T.card, 230), 0, (float)rad, 0);
+    for (n = gy__c.tl[t].nshow; n > 0 && gy__text_w(s, s + n) > g.w - 2 * GY__S.pad; n--) {}
+    gy__draw_text_n(g.x + GY__S.pad, g.y + (GY__TITLE_H - gy__lineh()) / 2, s, s + n, GY__T.text);
+    gy__c.layer = layer0;
+}
+/* the card flies home from where it is now (Esc, a drop on nothing): 150 ms + 1 ms per 8 px, at most 250 */
+GY__SMALL static void gy__ghost_home(void) {
+    gy__tdrop *d = &gy__c.td;
+    int l, dx, dy, dist;
+    if (d->tile < 0 || !d->on || d->keys || !gy__motion_ok() || (l = gy__tile_leaf(d->tile)) < 0) return;
+    gy__c.gf_from = gy__ghost_rect(d->tile); gy__c.gf_to = gy__c.tn[l].r; gy__c.gf_tile = d->tile;
+    dx = gy__c.gf_to.x - gy__c.gf_from.x; dy = gy__c.gf_to.y - gy__c.gf_from.y;
+    dx = dx < 0 ? -dx : dx; dy = dy < 0 ? -dy : dy; dist = dx > dy ? dx + dy / 2 : dy + dx / 2;
+    gy__c.gf_ms = gy__clampi(150 + dist / 8, 150, 250); gy__c.gf_t0 = gy__c.now;
+    gy_animate(0);
+}
+GY__SMALL static void gy__ghost_fly(void) {     /* the card on its way home, each frame until it lands */
+    unsigned el;
+    if (!gy__c.gf_ms) return;
+    el = gy__c.now - gy__c.gf_t0;
+    if (el >= (unsigned)gy__c.gf_ms || gy__c.gf_tile >= gy__c.ntl || !gy__motion_user) { gy__c.gf_ms = 0; return; }
+    gy__ghost_draw(gy__lerpr(gy__c.gf_from, gy__c.gf_to, gy__ease(el, gy__c.gf_ms, 0)), gy__c.gf_tile);
+    gy_animate(16);
+}
 /* the guides of the target (its open zones), then the preview; with Ctrl the swap's two rects. On GY__LAY_TIP */
 GY__SMALL static void gy__drop_draw(void) {
     gy__tdrop *d = &gy__c.td;
@@ -14486,7 +14616,9 @@ GY__SMALL static void gy__drop_keys(void) {
                 if (d->open >> z & 1) { d->zone = z; break; }
             }
         } else if (k == GY_KEY_ENTER && m2 == 0) {
-            if (d->zone != GY__Z_NONE && (d->open >> d->zone & 1)) { gy__drop_commit(d->tile, d->target, d->zone, &d->rz[d->zone], GY__DC_UNDO); end = 1; }
+            if (d->zone != GY__Z_NONE && (d->open >> d->zone & 1)) {
+                if (gy__motion_user) { gy__tm_snapshot(); gy__c.tm_hold = 1; }   /* 0.10: the chrome slides the moved tiles */
+                gy__drop_commit(d->tile, d->target, d->zone, &d->rz[d->zone], GY__DC_UNDO); end = 1; }
         } else end = 1;                        /* Esc, a Ctrl key, any other key: the mode ends, the key is eaten */
     }
     gy__c.nchars = 0; gy__c.wheel = 0;
@@ -14555,10 +14687,19 @@ GY__SMALL static void gy__drop_frame(void) {
         d->prev = d->zone ? d->rz[d->zone] : (gy__ir){ 0, 0, 0, 0 };
     }
     d->target = L;
+    if (!gy__c.released[0] && gy__motion_ok()) gy__ghost_draw(gy__ghost_rect(t), t);   /* 0.10: the card under the guides */
     if (gy__c.released[0]) {
+        int fly = gy__motion_ok() && (d->ctrl || d->verdict == GY__DV_OK);   /* 0.10: the drop flies in */
+        gy__ir g = gy__ghost_rect(t);
+        unsigned gen = gy__c.tgen;
+        if (fly) gy__tm_snapshot();
         if (d->ctrl) gy__swap_commit(t, L, &d->prev, &d->prev2, d->verdict);
         else if (d->verdict == GY__DV_OK) gy__drop_commit(t, L, d->zone, &d->prev, GY__DC_UNDO);
         else if (d->verdict == GY__DV_LOCKED) { gy__ir r; int o; if (gy__drop_sim(t, L, d->zone, &r, &o) == GY__DV_LOCKED) gy__refuse_own(o); }
+        if (fly && gy__c.tgen != gen) {        /* it landed: the new rects now, then each moved tile flies there */
+            if (gy__c.troot >= 0) gy__tlayout_all();   /* (it lays out the band too) */
+            gy__tm_start(180, 0, t, &g);
+        } else gy__ghost_home();               /* nothing landed: the card goes home */
         gy__drop_cancel();
         return;
     }
@@ -16142,11 +16283,18 @@ static void gy__tile_chrome(void) {
         if (gy__count_apply()) { gy__focus_sync(); gy__tlayout_all(); }   /* T2: the count rules see this frame's fit */
 #endif
     }
+    if (gy__x->tm_hold) gy__x->tm_tgen = gy__x->tgen - 1;   /* 0.10: the move mode's Enter took the before rects */
+    else {
+        if (gy__motion_user && gy__x->td.tile < 0) gy__tm_snapshot(); else gy__x->tm_snapok = 0;   /* 0.10: the rects before the keys */
+        gy__x->tm_tgen = gy__x->tgen;
+    }
+    gy__x->tm_hold = 0;
     gy__tile_keys();
 #ifdef GUICY_TILING_FULL
     gy__umenu_run();                           /* a title menu pick meets the state a key meets */
     gy__dmenu_run();                           /* T1: and a divider menu pick */
 #endif
+    if (gy__x->tgen == gy__x->tm_tgen) gy__x->tm_snapok = 0;   /* no key or pick changed anything */
 #ifdef GUICY_TILING_FULL
     if (!gy__tiles_any()) { gy__drop_cancel(); return; }
 #else
@@ -16158,8 +16306,9 @@ static void gy__tile_chrome(void) {
 #endif
         gy__tlayout_all();
     }
+    if (gy__x->tm_snapok) gy__tm_start(220, 1, -1, NULL);   /* 0.10: a key moved tiles: each slides to its new place */
 #ifdef GUICY_TILING_FULL
-    gy__alt_gestures();                        /* T1: Alt+drag, Alt+right-drag, before any strip or widget sees the press */
+    gy__alt_gestures();                       /* T1: Alt+drag, Alt+right-drag, before any strip or widget sees the press */
     gy__rdrag_frame();
 #endif
     if (gy__x->topt & GY_TILES_FOCUS_MOUSE) gy__ffm();   /* T5: off, nothing is tested */
@@ -16257,6 +16406,7 @@ static void gy__tile_chrome(void) {
 #if GY__AUTO
     gy__focus_net();                           /* T2: the net after the last layout (its test counter stays 0) */
 #endif
+    gy__tm_apply();                            /* 0.10: the tiles in flight, drawn on their way */
 #ifdef GUICY_TILING_FULL
     if (gy__x->tzoom < 0 && gy__x->proot >= 0) gy__hider_chrome(gy__x->proot);   /* T3: the band's hiders first */
     if (gy__x->tzoom < 0 && gy__x->troot >= 0) gy__hider_chrome(gy__x->troot);
@@ -16284,6 +16434,7 @@ static void gy__tile_chrome(void) {
     gy__dmenu_draw();                          /* the divider menu */
 #endif
     gy__drop_frame();                          /* T1: the drag: its zones, its preview, its drop */
+    gy__ghost_fly();                           /* 0.10: a card flying home */
     gy__att_seen();                            /* T5: the late dot clear (a click on a tab moved the focus after its dot was drawn) */
     gy__closed_strip();                        /* T5: last, under the window clip */
 }
@@ -20489,7 +20640,7 @@ void gy_begin(void) {
 #endif
     }
     if (gy__x->td.keys) gy__drop_keys();        /* T1: every key of the frame, before the Tab walk and any app code */
-    else if (GY__DRAG_ON() && (gy__take_key(GY_KEY_ESC, 0) || gy__take_key(GY_KEY_ESC, GY_MOD_ALT))) gy__drop_cancel();   /* T1: Esc ends a mouse drag (Alt may be held: an Alt+drag) */
+    else if (GY__DRAG_ON() && (gy__take_key(GY_KEY_ESC, 0) || gy__take_key(GY_KEY_ESC, GY_MOD_ALT))) { gy__ghost_home(); gy__drop_cancel(); }   /* T1: Esc ends a mouse drag (Alt may be held: an Alt+drag) */
     gy__x->ktabbed = 0;
     gy__x->nkf_prev = gy__x->nkf;
     gy__x->rclick_taken = 0;

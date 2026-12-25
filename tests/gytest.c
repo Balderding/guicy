@@ -217,6 +217,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "l1_tests.inc"
 #include "g2_tests.inc"
 #include "t1_tests.inc"
+#include "m1_tests.inc"
 #include "t2_tests.inc"
 #ifdef GUICY_TILING_FULL
 #include "full_tests.inc"
@@ -421,6 +422,9 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "w1_table_125", t_w1_table_125, 0 },
     { "w1_list", t_w1_list, 0 },
     { "w1_row_ctx_owner", t_w1_row_ctx_owner, 1 },   /* W1 bug: every row's right-click menu had one owner */
+    { "m1_key_swap", t_m1_key_swap, 1 },       /* 0.10: tile motion (gy_motion) */
+    { "m1_drop", t_m1_drop, 1 },
+    { "m1_cancel", t_m1_cancel, 1 },
     { "t1_threshold", t_t1_threshold, 1 },     /* T1 (plans/t1.md 4): drop zones for title drags */
     { "t1_zone_geom", t_t1_zone_geom, 1 },
     { "t1_zone_left", t_t1_zone_left, 0 },
@@ -1069,6 +1073,7 @@ int main(int argc, char **argv) {
     char out[MAX_PATH], hashes[MAX_PATH], *s;
     int update = 0, fails = 0, ran = 0, skipped = 0, i, a, named = 0, shots = 0, windowed = 0, old_theme = 0, speed_off = 0, no_more = 0, half = 0, nw = 0, wi = 0, no_strip = 0;
     FILE *counts, *scounts;
+    gy_motion(0);                              /* 0.10: tile motion off for every test but m1's, which turn it on */
     GetModuleFileNameA(NULL, g_root, MAX_PATH);
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\build */
     if ((s = strrchr(g_root, '\\'))) *s = 0;   /* ...\guicy */
