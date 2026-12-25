@@ -17,7 +17,6 @@
    Keys (outside text fields; every one is also a menu row or a button): F1, or README "gystyler". */
 #define GUICY_IMPLEMENTATION
 #include "../../guicy.h"
-#include <commdlg.h>
 #include <shellapi.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -369,22 +368,34 @@ static int load_path(const wchar_t *p) {
 }
 /* mode 0 open a .gys, 1 save a .gys, 2 save a .h into out */
 static const wchar_t *st_dialog;               /* the self test's answer to a dialog (never a window off screen) */
+/* GUICy's own dialogs (gy_file_open / gy_file_save: Windows' common item dialogs, UTF-8): out comes back as the
+   picked path. Off screen (--selftest, --shot) no dialog ever opens: the self test's answer stands in */
 static int file_dialog(int mode, wchar_t *out) {
-    OPENFILENAMEW o;
-    wchar_t buf[MAX_PATH];
+    char u[MAX_PATH * 3];
+    int r;
     if (shot_mode) { if (!st_dialog) return 0; wcscpy(out, st_dialog); return 1; }
-    wcscpy(buf, out);
-    memset(&o, 0, sizeof o);
-    o.lStructSize = sizeof o;
-    o.lpstrFilter = mode == 2 ? L"C headers (*.h)\0*.h\0All files\0*.*\0" : L"GUICy styles (*.gys)\0*.gys\0All files\0*.*\0";
-    o.lpstrFile = buf; o.nMaxFile = MAX_PATH;
-    o.lpstrDefExt = mode == 2 ? L"h" : L"gys";
-    o.Flags = mode ? OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR : OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!(mode ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o))) return 0;
-    wcscpy(out, buf);
+    r = mode ? gy_file_save(mode == 2 ? "C headers|*.h|All files|*.*" : "GUICy styles|*.gys|All files|*.*", u, (int)sizeof u)
+             : gy_file_open("GUICy styles|*.gys|All files|*.*", u, (int)sizeof u);
+    if (r < 0) say("No file dialog: %s", gy_last_error());
+    if (r != 1 || !MultiByteToWideChar(CP_UTF8, 0, u, -1, out, MAX_PATH)) return 0;
     return 1;
 }
+static int ends_with_i(const wchar_t *s, const wchar_t *tail) {
+    size_t a = wcslen(s), b = wcslen(tail);
+    return a >= b && !_wcsicmp(s + a - b, tail);
+}
 static void act_open(void) { wchar_t p[MAX_PATH]; wcscpy(p, path_w); if (file_dialog(0, p)) load_path(p); }
+/* a file dropped on the window: a .gys opens (the first one of a drop; the rest are named in the status line) */
+static int on_drop(const char *u) {
+    wchar_t w[MAX_PATH];
+    if (!u || !u[0] || !MultiByteToWideChar(CP_UTF8, 0, u, -1, w, MAX_PATH)) return 0;
+    if (!ends_with_i(w, L".gys")) { say("Not a style: %s (drop a .gys file)", u); return 0; }
+    return load_path(w);
+}
+static void take_drops(void) {
+    int i, n = gy_dropped_files(), done = 0;
+    for (i = 0; i < n && !done; i++) done = on_drop(gy_dropped_file(i));
+}
 /* Save As: the steps of the old file are this file's now (else an undo took the old file back, and Ctrl+S wrote
    over it) */
 static void hist_retarget(const wchar_t *was) {
@@ -1001,6 +1012,7 @@ static void ui(void) {
     magnifier();
     if (ask_close) { ask_close = 0; gy_modal_open("unsaved"); }
     dialogs();
+    take_drops();
     keys();
     update_title();
 }
@@ -1134,6 +1146,12 @@ static void st_key(int key, int mods) {
     if (mods & GY_MOD_SHIFT) gy_input_key(GY_KEY_SHIFT, 0);
     if (mods & GY_MOD_CTRL) gy_input_key(GY_KEY_CTRL, 0);
     st_frames(1);
+}
+static void st_tmp(const wchar_t *name, wchar_t *w, char *u) {   /* a scratch file in %TMP% (build.cmd: work\tmp) */
+    DWORD n = GetTempPathW(MAX_PATH - 40, w);
+    if (!n || n >= MAX_PATH - 40) wcscpy(w, L".\\");
+    wcscat(w, name);
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, u, MAX_PATH * 3, NULL, NULL);
 }
 static int st_same(const char *a) { char *t = style_text(); int r = t && a && !strcmp(t, a); free(t); return r; }
 static int mode_selftest(void) {
@@ -1327,6 +1345,23 @@ static int mode_selftest(void) {
         f = ok ? _wfopen(wp, L"rb") : NULL;
         st_check(f != NULL, "a picture path that is not ASCII gets the right file name");
         if (f) { fclose(f); DeleteFileW(wp); }
+    }
+    /* 9. a dropped .gys opens; anything else is refused and changes nothing; a cancelled dialog does nothing */
+    {   wchar_t wp[MAX_PATH];
+        char up[MAX_PATH * 3], n[64];
+        st_tmp(L"gys_drop.gys", wp, up);
+        gy_style_ready(GY_STYLE_AMBER);
+        gy_style_save(up);
+        gy_style_ready(GY_STYLE_DARK);
+        hist_start();
+        st_check(on_drop(up) && (cur_name(n, (int)sizeof n), !strcmp(n, "Amber terminal")) && !wcscmp(path_w, wp) && !unsaved,
+                 "a dropped .gys opens: its style, its file, nothing unsaved");
+        a = style_text();
+        st_check(!on_drop("st_picture.png") && !on_drop("") && st_same(a), "a dropped file that is not a .gys changes nothing");
+        st_dialog = NULL; act_open();
+        st_check(st_same(a) && !wcscmp(path_w, wp), "a cancelled Open changes nothing");
+        free(a);
+        DeleteFileW(wp);
     }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
