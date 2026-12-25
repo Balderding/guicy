@@ -327,6 +327,15 @@ impl<'g> Ui<'g> {
     pub fn anim_busy(&mut self) -> bool {
         unsafe { sys::gy_anim_busy() != 0 }
     }
+    /// a shared-element move: the rect to draw at; when key was last drawn elsewhere it flies from there to r
+    pub fn connect<L: Label + ?Sized>(&mut self, key: &L, r: Rect) -> Rect {
+        let p = self.gui.s.p(0, key);
+        unsafe { sys::gy_connect(p, r) }
+    }
+    /// let an edit box's caret glide along its line (off by default)
+    pub fn caret_glide(&mut self, on: bool) {
+        unsafe { sys::gy_caret_glide(on as i32) }
+    }
     /// run this frame's UI once more before sleeping
     pub fn again(&mut self) {
         unsafe { sys::gy_again() }
