@@ -144,16 +144,60 @@ float gy_anim(const char *id, float target, int ms);   /* a value that follows t
                                                  gives target; when target changes, the value eases to it over ms
                                                  (fast first, then slower) and asks for frames only while it moves.
                                                  It reads GUICy's own clock (gy_input_time in tests), and jumps
-                                                 when Windows' "animation effects" setting is off or ms <= 0.
+                                                 when Windows' "animation effects" setting is off, motion is not
+                                                 GY_MOTION_FULL (gy_motion), or ms <= 0.
                                                  The id follows gy_push_id like a label, and may equal a widget's */
-void gy_motion(int on);                       /* (new in 0.10) tile motion, 1 (the default) or 0: a tile dragged by
-                                                 its title shows a card that follows the cursor; a drop flies the
-                                                 tile into its slot (180 ms, ease-out), Esc or a drop on nothing
-                                                 flies the card home (150-250 ms); a key that swaps or moves tiles
-                                                 slides each moved tile to its new place (220 ms, ease-in-out).
-                                                 Frames run only while something moves. Off here, or Windows'
-                                                 "animation effects" off (SPI_GETCLIENTAREAANIMATION): no card,
-                                                 every move instant, exactly as in 0.9. One setting for the process */
+enum { GY_MOTION_OFF = 0, GY_MOTION_FULL = 1, GY_MOTION_REDUCED = 2 };
+void gy_motion(int level);                    /* (new in 0.10) all motion: GY_MOTION_FULL (1, the default),
+                                                 GY_MOTION_REDUCED (fades and colour changes only: nothing moves or
+                                                 grows) or GY_MOTION_OFF (0: every change instant, exactly as in 0.9).
+                                                 Windows' "animation effects" off (SPI_GETCLIENTAREAANIMATION, read
+                                                 once a frame) counts as off. Tiles: a tile dragged by its title
+                                                 shows a card that follows the cursor; a drop flies the tile into its
+                                                 slot (180 ms, ease-out), Esc or a drop on nothing flies the card home
+                                                 (150-250 ms); a key that swaps or moves tiles slides each moved tile
+                                                 to its new place (220 ms, ease-in-out). Frames run only while
+                                                 something moves. One setting for the process */
+int  gy_motion_level(void);                   /* (new in 0.10) the level in force: gy_motion's, or GY_MOTION_OFF when
+                                                 Windows' animation effects are off */
+enum {                                        /* (new in 0.10) easing curves for gy_ease and the tweens */
+    GY_EASE_OUT = 0,                          /* 1 - (1-t)^3: fast, then slow (gy_anim's); the default */
+    GY_EASE_LINEAR, GY_EASE_IN,               /* t; t^3 (for things leaving) */
+    GY_EASE_INOUT,                            /* t < 1/2 ? 4t^3 : 1 - (2-2t)^3 / 2 */
+    GY_EASE_OUT_QUINT,                        /* 1 - (1-t)^5: long moves */
+    GY_EASE_BACK_OUT,                         /* 1 + 2.70158 (t-1)^3 + 1.70158 (t-1)^2: overshoots a little; opt-in */
+    GY_EASE_STANDARD,                         /* cubic-bezier(0.2, 0, 0, 1): Material 3 standard */
+    GY_EASE_DECEL,                            /* (0, 0, 0, 1): M3 standard decelerate, Fluent 2 decelerateMid */
+    GY_EASE_ACCEL,                            /* (0.3, 0, 1, 1): M3 standard accelerate */
+    GY_EASE_EMPH_DECEL,                       /* (0.05, 0.7, 0.1, 1): M3 emphasized decelerate */
+    GY_EASE_EMPH_ACCEL,                       /* (0.3, 0, 0.8, 0.15): M3 emphasized accelerate */
+    GY_EASE_EASY,                             /* (0.33, 0, 0.67, 1): Fluent 2 easyEase */
+    GY_EASE_EASY_MAX,                         /* (0.8, 0, 0.2, 1): Fluent 2 easyEaseMax */
+    GY_EASE_DECEL_MAX,                        /* (0.1, 0.9, 0.2, 1): Fluent 2 decelerateMax */
+    GY_EASE_ACCEL_MAX,                        /* (0.9, 0.1, 1, 0.2): Fluent 2 accelerateMax */
+    GY_EASE_ACCEL_MID,                        /* (1, 0, 1, 1): Fluent 2 accelerateMid */
+    GY_EASE_COUNT,
+    GY_EASE_FADE = 0x100                      /* or'd into gy_tween's ease: a fade (opacity), which still runs at
+                                                 GY_MOTION_REDUCED */
+};
+enum { GY_MS_FAST = 100, GY_MS_NORMAL = 200, GY_MS_SLOW = 300 };   /* (new in 0.10) Fluent 2's faster, normal, slow */
+float gy_ease(int ease, float t);            /* (new in 0.10) the curve at t (0..1): exactly 0 at t <= 0, 1 at t >= 1 */
+float gy_tween(const char *id, float target, int ms, int ease, int *done);   /* (new in 0.10) gy_anim with a
+                                                 curve (GY_EASE_*, | GY_EASE_FADE for an opacity); *done (may be
+                                                 NULL) is 1 when the value rests at target, which it then returns
+                                                 exactly. A new target starts from the value shown now */
+gy_rect gy_tween_rect(const char *id, gy_rect target, int ms, int ease, int *done);   /* (new in 0.10) the same
+                                                 for a rect (its four edges); a move, so instant unless FULL */
+gy_color gy_tween_color(const char *id, gy_color target, int ms, int *done);   /* (new in 0.10) a colour,
+                                                 channel by channel, linear; runs at FULL and REDUCED */
+float gy_spring(const char *id, float target, int period_ms, float zeta, int *done);   /* (new in 0.10) a
+                                                 value on a damped spring: period_ms the swing time (250 is
+                                                 brisk), zeta 1 for no overshoot (0.7 bounces a little). Exact at
+                                                 any frame rate; keeps its speed when the target moves; rests on
+                                                 target exactly. A move, so instant unless FULL */
+int  gy_anim_busy(void);                      /* (new in 0.10) 1 when anything moved in the last frame (a tween,
+                                                 spring, tile flight or fade): for tests, which step the clock until
+                                                 it is 0, after which no frame is asked for */
 void gy_wake(void);                          /* from any thread: run a frame soon. It posts a message of
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
@@ -1656,6 +1700,32 @@ typedef struct gy__st {
                                                   them as floats, which pass 1 px steps past 2^24) */
 } gy__st;
 
+/* --- 0.10 motion core: keyed tweens and springs (gy__tw_*), the closing list (gy__fade_*) ---------- */
+#define GY__TWN 256                            /* tween slots; a slot unused for 2 frames is free again */
+#define GY__FADES 16                           /* things closed but still fading out */
+#define GY__FADE_DATA 96                       /* the bytes a closing thing keeps to draw itself */
+typedef struct gy__tw {
+    uint32_t id;                               /* 0: free */
+    int seen;                                  /* gy__c.frames when it was last asked for */
+    float from[4], to[4], now[4];              /* a tween: from where, to where, the value drawn now */
+    double x[4], v[4];                         /* a spring: position and speed (per second) */
+    unsigned t0;                               /* a tween's start, a spring's last step (gy__c.now) */
+    int ms;                                    /* a tween's length; a spring: its period */
+    float zeta;                                /* a spring's damping ratio */
+    unsigned char n, ease, cls, moving;        /* n values; the GY_EASE_* curve; the GY__MC_* class; 1 while it moves */
+    unsigned char known;                       /* 1 after the first call */
+} gy__tw;
+struct gy__fade;
+typedef void (*gy__fade_fn)(const struct gy__fade *f, float alpha);   /* draws f at alpha (1 down to 0) */
+typedef struct gy__fade {
+    uint32_t key;                              /* 0: free; the closed thing's id (a new close of the same key restarts it) */
+    gy__ir r;                                  /* where it was, device px */
+    unsigned t0;
+    int ms, layer;                             /* how long the fade takes; the layer it draws on */
+    gy__fade_fn draw;
+    unsigned char data[GY__FADE_DATA];         /* the caller's own copy of what it needs (text, colours) */
+} gy__fade;
+
 /* --- W3: a multi-line text box's cache (line starts, x checkpoints of long lines, undo) ---------- */
 #define GY__TX 8                               /* text box slots made at first; the array grows */
 #define GY__TX_CK 4096                         /* bytes between x checkpoints in a long visual line */
@@ -2656,6 +2726,11 @@ typedef struct gy__ctx {
     gy__ir gf_from, gf_to;                     /* the card flying home (Esc, a drop on nothing) */
     unsigned gf_t0;
     int gf_ms, gf_tile;                        /* gf_ms 0: no card in flight */
+    gy__tw tw[GY__TWN];                        /* 0.10 motion core: the keyed tweens and springs */
+    int tw_moved;                              /* tweens that moved this frame (gy_anim_busy) */
+    unsigned mo_at;                            /* the frame (frames + 1) the Windows setting was read for */
+    int mo_os;                                 /* Windows' "animation effects", read once a frame */
+    gy__fade fades[GY__FADES];                 /* closed things fading out, drawn at gy_end */
     unsigned tgen;                             /* T1: bumped by every write that can change a drop's answer or rect */
     int own_release;                           /* T1: 1 while gy__handle releases its own capture */
 #ifdef GUICY_TILING_FULL
@@ -14328,27 +14403,298 @@ static gy_color gy__tint(gy_color c, uint32_t a) {   /* the colour at a/255, pre
 }
 /* --- 0.10: tile motion (gy_motion). A flight lerps the leaf rects after the frame's last layout, so the
    chrome and gy_tile both draw there; the next frame's layout puts the true rects back first ---------- */
-static int gy__motion_user = 1;                /* gy_motion: one setting for the process (a context reset keeps it) */
-void gy_motion(int on) { gy__motion_user = on != 0; }
-GY__SMALL static int gy__motion_ok(void) {
-    BOOL on = TRUE;
-    if (!gy__motion_user) return 0;
-    if (!gy__os.spi(0x1042, 0, &on, 0)) on = TRUE;   /* SPI_GETCLIENTAREAANIMATION; on when it can't say */
-    return on != 0;
+/* --- 0.10 motion core (plans/plan-animation.md section 2; work/anim-core-api.md is the guide) ---------
+   The policy: gy_motion's level joined with Windows' "animation effects" (SPI_GETCLIENTAREAANIMATION),
+   read once a frame. Each motion has a class: MOVE (places, sizes, springs) runs at FULL only; FADE,
+   COLOUR and LOOP (a spinner) run at FULL and REDUCED; at OFF all is instant (a LOOP draws a still frame). */
+enum { GY__MC_MOVE, GY__MC_FADE, GY__MC_COLOUR, GY__MC_LOOP };
+static int gy__motion_user = GY_MOTION_FULL;   /* gy_motion: one setting for the process (a context reset keeps it) */
+void gy_motion(int level) { gy__motion_user = level == GY_MOTION_REDUCED ? GY_MOTION_REDUCED : level != 0; }
+static int gy__motion_os(void) {
+    if (gy__c.mo_at != (unsigned)gy__c.frames + 1u) {
+        BOOL on = TRUE;
+        if (!gy__os.spi || !gy__os.spi(0x1042, 0, &on, 0)) on = TRUE;   /* SPI_GETCLIENTAREAANIMATION; on when it can't say */
+        gy__c.mo_os = on != 0; gy__c.mo_at = (unsigned)gy__c.frames + 1u;
+    }
+    return gy__c.mo_os;
 }
-GY__NOFMA static float gy__ease(unsigned el, int ms, int inout) {   /* 0..1 at el ms of ms; cubic */
-    float p = (float)el / (float)ms, q;
-    if (!inout) { q = 1.0f - p; return 1.0f - q * q * q; }
-    if (p < 0.5f) return 4.0f * p * p * p;
-    q = 2.0f - 2.0f * p;
-    return 1.0f - q * q * q * 0.5f;
+int gy_motion_level(void) { return gy__motion_os() ? gy__motion_user : GY_MOTION_OFF; }
+static int gy__motion_ok(int cls) {
+    int lv = gy_motion_level();
+    return lv == GY_MOTION_FULL || (lv == GY_MOTION_REDUCED && cls != GY__MC_MOVE);
 }
+/* the curves. A cubic bezier (x1, y1, x2, y2) as CSS has it: x(s) solved by Newton, bisection when that strays */
+static const float gy__bz[][4] = {
+    { 0.2f, 0.0f, 0.0f, 1.0f },               /* GY_EASE_STANDARD: Material 3 standard */
+    { 0.0f, 0.0f, 0.0f, 1.0f },               /* GY_EASE_DECEL: M3 standard decelerate, Fluent 2 curveDecelerateMid */
+    { 0.3f, 0.0f, 1.0f, 1.0f },               /* GY_EASE_ACCEL: M3 standard accelerate */
+    { 0.05f, 0.7f, 0.1f, 1.0f },              /* GY_EASE_EMPH_DECEL: M3 emphasized decelerate */
+    { 0.3f, 0.0f, 0.8f, 0.15f },              /* GY_EASE_EMPH_ACCEL: M3 emphasized accelerate */
+    { 0.33f, 0.0f, 0.67f, 1.0f },             /* GY_EASE_EASY: Fluent 2 curveEasyEase */
+    { 0.8f, 0.0f, 0.2f, 1.0f },               /* GY_EASE_EASY_MAX: Fluent 2 curveEasyEaseMax */
+    { 0.1f, 0.9f, 0.2f, 1.0f },               /* GY_EASE_DECEL_MAX: Fluent 2 curveDecelerateMax */
+    { 0.9f, 0.1f, 1.0f, 0.2f },               /* GY_EASE_ACCEL_MAX: Fluent 2 curveAccelerateMax */
+    { 1.0f, 0.0f, 1.0f, 1.0f },               /* GY_EASE_ACCEL_MID: Fluent 2 curveAccelerateMid */
+};
+GY__NOFMA static double gy__bz1(double a, double b, double s) { double r = 1.0 - s; return 3.0 * r * r * s * a + 3.0 * r * s * s * b + s * s * s; }
+GY__NOFMA static float gy__bezier(const float *c, float xf) {
+    double x = xf, s = x, lo = 0, hi = 1;
+    int i;
+    for (i = 0; i < 8; i++) {                  /* Newton */
+        double e = gy__bz1(c[0], c[2], s) - x, r = 1.0 - s;
+        double d = 3.0 * r * r * c[0] + 6.0 * r * s * (c[2] - c[0]) + 3.0 * s * s * (1.0 - c[2]);
+        if (e > -1e-7 && e < 1e-7) return (float)gy__bz1(c[1], c[3], s);
+        if (d < 1e-6 && d > -1e-6) break;
+        s -= e / d;
+        if (s < 0 || s > 1) break;
+    }
+    for (i = 0; i < 40; i++) {                 /* bisection: x(s) rises with s for x1, x2 in [0, 1] */
+        s = (lo + hi) * 0.5;
+        if (gy__bz1(c[0], c[2], s) < x) lo = s; else hi = s;
+    }
+    return (float)gy__bz1(c[1], c[3], (lo + hi) * 0.5);
+}
+GY__NOFMA float gy_ease(int kind, float t) {
+    float q;
+    if (!(t > 0.0f)) return 0.0f;              /* the ends exactly, so a settled value is its target */
+    if (t >= 1.0f) return 1.0f;
+    switch (kind) {
+    case GY_EASE_LINEAR: return t;
+    case GY_EASE_IN: return t * t * t;
+    case GY_EASE_INOUT:
+        if (t < 0.5f) return 4.0f * t * t * t;
+        q = 2.0f - 2.0f * t;
+        return 1.0f - q * q * q * 0.5f;
+    case GY_EASE_OUT_QUINT: q = 1.0f - t; return 1.0f - q * q * q * q * q;
+    case GY_EASE_BACK_OUT: q = t - 1.0f; return 1.0f + 2.70158f * q * q * q + 1.70158f * q * q;
+    default:
+        if (kind >= GY_EASE_STANDARD && kind < GY_EASE_STANDARD + (int)(sizeof gy__bz / sizeof gy__bz[0])) return gy__bezier(gy__bz[kind - GY_EASE_STANDARD], t);
+        /* fall through: GY_EASE_OUT and any unknown kind */
+    case GY_EASE_OUT: q = 1.0f - t; return 1.0f - q * q * q;
+    }
+}
+static float gy__ease(unsigned el, int ms, int inout) { return gy_ease(inout ? GY_EASE_INOUT : GY_EASE_OUT, (float)el / (float)ms); }   /* the tiles' */
 static int gy__lerpi(int a, int b, float e) { float v = (float)a + (float)(b - a) * e; return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
 static gy__ir gy__lerpr(gy__ir a, gy__ir b, float e) {
     gy__ir r;
     r.x = gy__lerpi(a.x, b.x, e); r.y = gy__lerpi(a.y, b.y, e);
     r.w = gy__lerpi(a.x + a.w, b.x + b.w, e) - r.x; r.h = gy__lerpi(a.y + a.h, b.y + b.h, e) - r.y;
     return r;
+}
+/* exp, sin and cos in double without the C library: a spring's closed form needs them */
+GY__NOFMA static double gy__expd(double x) {
+    union { double d; uint64_t u; } s;
+    double r, p;
+    int k, i;
+    if (x < -700.0) return 0.0;
+    if (x > 700.0) x = 700.0;
+    k = (int)(x * 1.4426950408889634 + (x < 0 ? -0.5 : 0.5));
+    r = (x - (double)k * 0.693147180369123816490) - (double)k * 1.90821492927058770002e-10;   /* |r| <= ln2/2 */
+    for (p = 1.0, i = 13; i >= 1; i--) p = 1.0 + p * r / (double)i;   /* Taylor, under 1e-16 */
+    if (k < -1022) return 0.0;
+    s.u = (uint64_t)(k + 1023) << 52;
+    return p * s.d;
+}
+GY__NOFMA static void gy__sincosd(double a, double *sn, double *cs) {
+    double h, h2, s, c;
+    int k = (int)(a * 0.15915494309189535 + (a < 0 ? -0.5 : 0.5));
+    a -= (double)k * 6.283185307179586;          /* [-pi, pi] */
+    h = a * 0.5; h2 = h * h;                     /* the half angle, |h| <= pi/2: Taylor to h^15, h^16 */
+    s = h * (1 - h2 / 6 * (1 - h2 / 20 * (1 - h2 / 42 * (1 - h2 / 72 * (1 - h2 / 110 * (1 - h2 / 156 * (1 - h2 / 210)))))));
+    c = 1 - h2 / 2 * (1 - h2 / 12 * (1 - h2 / 30 * (1 - h2 / 56 * (1 - h2 / 90 * (1 - h2 / 132 * (1 - h2 / 182 * (1 - h2 / 240)))))));
+    *sn = 2.0 * s * c; *cs = 1.0 - 2.0 * s * s;
+}
+/* the slot of key h, made when new (a slot unused for 2 frames is taken over); NULL when all are in use */
+static gy__tw *gy__tw_get(uint32_t h) {
+    uint32_t i, k;
+    gy__tw *fr = NULL;
+    if (!h) h = 1;
+    i = (h * 2654435761u) & (GY__TWN - 1);
+    for (k = 0; k < GY__TWN; k++, i = (i + 1) & (GY__TWN - 1)) {
+        gy__tw *w = &gy__c.tw[i];
+        if (w->id == h) { w->seen = gy__c.frames; return w; }
+        if (!w->id) { if (!fr) fr = w; break; }  /* the end of its chain: it is new */
+        if (!fr && gy__c.frames - w->seen >= 2) fr = w;
+    }
+    if (!fr) return NULL;
+    gy__memset(fr, 0, sizeof *fr);
+    fr->id = h; fr->seen = gy__c.frames;
+    return fr;
+}
+/* a tween of n values (n <= 4) toward v over ms on curve ease, of class cls (GY__MC_*). out gets the value to
+   draw; returns 1 when it rests at v (out == v exactly). The first call for h gives v; a new v starts from the
+   value drawn now; ms <= 0 or the policy jumps. While it moves it asks for frames (gy_animate(16)) */
+GY__NOFMA static int gy__tw_run(uint32_t h, int n, const float *v, int ms, int ease, int cls, float *out) {
+    gy__tw *w = gy__tw_get(h);
+    unsigned el;
+    float p, r;
+    int i, same = 1;
+    if (!w) { for (i = 0; i < n; i++) out[i] = v[i]; return 1; }
+    for (i = 0; i < n; i++) if (v[i] != w->to[i]) same = 0;
+    if (w->known && !same && ms > 0 && gy__motion_ok(cls)) {
+        for (i = 0; i < n; i++) { w->from[i] = w->now[i]; w->to[i] = v[i]; }
+        w->t0 = gy__c.now; w->moving = 1; same = 1;
+    }
+    el = gy__c.now - w->t0;
+    if (!w->moving || !same || ms <= 0 || el >= (unsigned)ms) {   /* at rest, or there: no frame asked */
+        w->known = 1; w->moving = 0;
+        for (i = 0; i < n; i++) out[i] = w->from[i] = w->to[i] = w->now[i] = v[i];
+        return 1;
+    }
+    p = (float)el / (float)ms;
+    if (ease == GY_EASE_OUT) { r = 1.0f - p; r = r * r * r; }   /* what is left: gy_anim's own sum, to the bit */
+    else r = 1.0f - gy_ease(ease, p);
+    for (i = 0; i < n; i++) out[i] = w->now[i] = w->to[i] + (w->from[i] - w->to[i]) * r;
+    gy__c.tw_moved++;
+    gy_animate(16);
+    return 0;
+}
+/* a damped spring for n values toward g: period_ms the swing time, zeta 1 no overshoot (under 1 bounces).
+   Each step is the exact solution over the time since the last (at most 100 ms), so 10 steps of 10 ms land
+   where 1 step of 100 ms does. Rests (out == g exactly) once within 1/2000 of the move, and slow */
+GY__NOFMA static int gy__sp_run(uint32_t h, int n, const float *g, int period_ms, float zeta, float *out) {
+    gy__tw *w = gy__tw_get(h);
+    double dt, om, z = zeta < 0.05f ? 0.05 : (double)zeta;
+    int i, same = 1, rest = 1;
+    if (!w) { for (i = 0; i < n; i++) out[i] = g[i]; return 1; }
+    for (i = 0; i < n; i++) if (g[i] != w->to[i]) same = 0;
+    if (!w->known || period_ms <= 0 || !gy__motion_ok(GY__MC_MOVE)) {
+        w->known = 1; w->moving = 0; w->t0 = gy__c.now;
+        for (i = 0; i < n; i++) { out[i] = w->to[i] = g[i]; w->x[i] = g[i]; w->v[i] = 0; }
+        return 1;
+    }
+    if (!same) {
+        if (!w->moving) { w->t0 = gy__c.now; w->moving = 1; }   /* from rest: time starts now */
+        for (i = 0; i < n; i++) { w->to[i] = g[i]; w->from[i] = (float)(w->x[i] - g[i]); if (w->from[i] < 0) w->from[i] = -w->from[i]; }
+    }
+    if (!w->moving) { for (i = 0; i < n; i++) out[i] = g[i]; return 1; }
+    dt = (double)(gy__c.now - w->t0);
+    if (dt > 100.0) dt = 100.0;
+    dt *= 0.001; w->t0 = gy__c.now;
+    om = 6.283185307179586 / ((double)period_ms * 0.001);
+    for (i = 0; i < n; i++) {
+        double y = w->x[i] - g[i], v = w->v[i], eps = 0.0005 * (w->from[i] > 1.0f ? (double)w->from[i] : 1.0);
+        if (dt > 0) {
+            if (z > 0.9999 && z < 1.0001) {         /* critical */
+                double e = gy__expd(-om * dt), b = v + om * y;
+                y = (y + b * dt) * e; v = (v - om * b * dt) * e;
+            } else if (z < 1.0) {                   /* under-damped */
+                double a = z * om, wd, s, c, e = gy__expd(-z * om * dt), B, sq = 1.0 - z * z, q = (double)gy__sqrtf((float)sq);
+                q = 0.5 * (q + sq / q); q = 0.5 * (q + sq / q);
+                wd = om * q; B = (v + a * y) / wd;
+                gy__sincosd(wd * dt, &s, &c);
+                v = e * ((B * wd - a * y) * c - (y * wd + a * B) * s);
+                y = e * (y * c + B * s);
+            } else {                                /* over-damped */
+                double sq = z * z - 1.0, q = (double)gy__sqrtf((float)sq), r1, r2, c1, c2, e1, e2;
+                q = 0.5 * (q + sq / q); q = 0.5 * (q + sq / q);
+                r1 = -om * (z - q); r2 = -om * (z + q);
+                c2 = (v - r1 * y) / (r2 - r1); c1 = y - c2;
+                e1 = gy__expd(r1 * dt); e2 = gy__expd(r2 * dt);
+                y = c1 * e1 + c2 * e2; v = c1 * r1 * e1 + c2 * r2 * e2;
+            }
+        }
+        w->x[i] = g[i] + y; w->v[i] = v;
+        if ((y < 0 ? -y : y) > eps || (v < 0 ? -v : v) * 0.016 > eps) rest = 0;
+    }
+    if (rest) {                                 /* there: the target itself, no more frames */
+        w->moving = 0;
+        for (i = 0; i < n; i++) { out[i] = g[i]; w->x[i] = g[i]; w->v[i] = 0; }
+        return 1;
+    }
+    for (i = 0; i < n; i++) out[i] = (float)w->x[i];
+    gy__c.tw_moved++;
+    gy_animate(16);
+    return 0;
+}
+/* a device-pixel rect through a tween (its edges, rounded); a colour (premultiplied channels, rounded) */
+GY__FN gy__ir gy__tw_rect(uint32_t h, gy__ir t, int ms, int ease, int *done) {
+    float v[4], o[4];
+    gy__ir r;
+    int d;
+    v[0] = (float)t.x; v[1] = (float)t.y; v[2] = (float)(t.x + t.w); v[3] = (float)(t.y + t.h);
+    d = gy__tw_run(h, 4, v, ms, ease, GY__MC_MOVE, o);
+    if (done) *done = d;
+    if (d) return t;
+    r.x = gy__rnd(o[0]); r.y = gy__rnd(o[1]); r.w = gy__rnd(o[2]) - r.x; r.h = gy__rnd(o[3]) - r.y;
+    return r;
+}
+static gy_color gy__tw_color(uint32_t h, gy_color c, int ms, int *done) {
+    float v[4], o[4];
+    int i, d;
+    for (i = 0; i < 4; i++) v[i] = (float)(c >> (8 * i) & 255);
+    d = gy__tw_run(h, 4, v, ms, GY_EASE_LINEAR, GY__MC_COLOUR, o);
+    if (done) *done = d;
+    if (d) return c;
+    for (c = 0, i = 0; i < 4; i++) c |= (gy_color)gy__clampi((int)(o[i] + 0.5f), 0, 255) << (8 * i);
+    return c;
+}
+/* the closing list: a thing closed this frame still draws, fading out, without its caller. key: its id (a
+   second close of the key restarts it; gy__fade_drop(key) when it opens again); r: where it was; fn draws it
+   from data (a copy, at most GY__FADE_DATA bytes) at alpha 1 down to 0, on layer. Only when fades may run */
+GY__SMALL GY__FN void gy__fade_add(uint32_t key, gy__ir r, int ms, int layer, gy__fade_fn fn, const void *data, int n) {
+    gy__fade *f = NULL;
+    int i;
+    if (!key || !fn || ms <= 0 || n < 0 || n > GY__FADE_DATA || !gy__motion_ok(GY__MC_FADE)) return;
+    for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key == key) f = &gy__c.fades[i];
+    for (i = 0; i < GY__FADES && !f; i++) if (!gy__c.fades[i].key) f = &gy__c.fades[i];
+    if (!f) {                                  /* full: the oldest goes */
+        f = &gy__c.fades[0];
+        for (i = 1; i < GY__FADES; i++) if (gy__c.now - gy__c.fades[i].t0 > gy__c.now - f->t0) f = &gy__c.fades[i];
+    }
+    f->key = key; f->r = r; f->t0 = gy__c.now; f->ms = ms; f->layer = layer; f->draw = fn;
+    if (n) gy__memcpy(f->data, data, (size_t)n);
+    gy_animate(0);
+}
+GY__FN void gy__fade_drop(uint32_t key) {
+    int i;
+    for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key == key) gy__c.fades[i].key = 0;
+}
+GY__SMALL static void gy__fades_draw(void) {   /* in gy_end, over the frame */
+    int i, layer0 = gy__c.layer;
+    for (i = 0; i < GY__FADES; i++) {
+        gy__fade *f = &gy__c.fades[i];
+        unsigned el;
+        if (!f->key) continue;
+        el = gy__c.now - f->t0;
+        if (el >= (unsigned)f->ms || !gy__motion_ok(GY__MC_FADE)) { f->key = 0; continue; }
+        gy__c.layer = f->layer;
+        f->draw(f, 1.0f - gy_ease(GY_EASE_OUT, (float)el / (float)f->ms));
+        gy__c.tw_moved++;
+        gy_animate(16);
+    }
+    gy__c.layer = layer0;
+}
+/* the public face, ids as labels (gy_push_id) each with its own salt */
+float gy_tween(const char *id, float target, int ms, int ease, int *done) {
+    float o;
+    int d = gy__tw_run(gy__id(id) ^ 0x74776E31u, 1, &target, ms, ease & 0xFF, ease & GY_EASE_FADE ? GY__MC_FADE : GY__MC_MOVE, &o);
+    if (done) *done = d;
+    return o;
+}
+gy_rect gy_tween_rect(const char *id, gy_rect target, int ms, int ease, int *done) {
+    float v[4], o[4];
+    gy_rect r;
+    int d;
+    v[0] = target.x; v[1] = target.y; v[2] = target.x + target.w; v[3] = target.y + target.h;
+    d = gy__tw_run(gy__id(id) ^ 0x74776E34u, 4, v, ms, ease & 0xFF, GY__MC_MOVE, o);
+    if (done) *done = d;
+    if (d) return target;
+    r.x = o[0]; r.y = o[1]; r.w = o[2] - o[0]; r.h = o[3] - o[1];
+    return r;
+}
+gy_color gy_tween_color(const char *id, gy_color target, int ms, int *done) { return gy__tw_color(gy__id(id) ^ 0x74776E63u, target, ms, done); }
+float gy_spring(const char *id, float target, int period_ms, float zeta, int *done) {
+    float o;
+    int d = gy__sp_run(gy__id(id) ^ 0x73707231u, 1, &target, period_ms, zeta, &o);
+    if (done) *done = d;
+    return o;
+}
+int gy_anim_busy(void) {
+    int i;
+    if (gy__c.tw_moved || gy__c.tm_mask || gy__c.gf_ms) return 1;
+    for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key) return 1;
+    return 0;
 }
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -14369,7 +14715,7 @@ GY__SMALL static void gy__tm_snapshot(void) {   /* every shown tile's rect as dr
 GY__SMALL static void gy__tm_start(int ms, int inout, int ft, const gy__ir *fr) {
     int t, l;
     uint64_t m = 0;
-    if (!gy__motion_ok()) { gy__c.tm_mask = 0; return; }
+    if (!gy__motion_ok(GY__MC_MOVE)) { gy__c.tm_mask = 0; return; }
     for (t = 0; t < gy__c.ntl && t < 64; t++) {
         gy__ir a;
         if ((l = gy__tm_leaf(t)) < 0) continue;
@@ -14425,7 +14771,7 @@ GY__SMALL static void gy__ghost_draw(gy__ir g, int t) {
 GY__SMALL static void gy__ghost_home(void) {
     gy__tdrop *d = &gy__c.td;
     int l, dx, dy, dist;
-    if (d->tile < 0 || !d->on || d->keys || !gy__motion_ok() || (l = gy__tile_leaf(d->tile)) < 0) return;
+    if (d->tile < 0 || !d->on || d->keys || !gy__motion_ok(GY__MC_MOVE) || (l = gy__tile_leaf(d->tile)) < 0) return;
     gy__c.gf_from = gy__ghost_rect(d->tile); gy__c.gf_to = gy__c.tn[l].r; gy__c.gf_tile = d->tile;
     dx = gy__c.gf_to.x - gy__c.gf_from.x; dy = gy__c.gf_to.y - gy__c.gf_from.y;
     dx = dx < 0 ? -dx : dx; dy = dy < 0 ? -dy : dy; dist = dx > dy ? dx + dy / 2 : dy + dx / 2;
@@ -14687,9 +15033,9 @@ GY__SMALL static void gy__drop_frame(void) {
         d->prev = d->zone ? d->rz[d->zone] : (gy__ir){ 0, 0, 0, 0 };
     }
     d->target = L;
-    if (!gy__c.released[0] && gy__motion_ok()) gy__ghost_draw(gy__ghost_rect(t), t);   /* 0.10: the card under the guides */
+    if (!gy__c.released[0] && gy__motion_ok(GY__MC_MOVE)) gy__ghost_draw(gy__ghost_rect(t), t);   /* 0.10: the card under the guides */
     if (gy__c.released[0]) {
-        int fly = gy__motion_ok() && (d->ctrl || d->verdict == GY__DV_OK);   /* 0.10: the drop flies in */
+        int fly = gy__motion_ok(GY__MC_MOVE) && (d->ctrl || d->verdict == GY__DV_OK);   /* 0.10: the drop flies in */
         gy__ir g = gy__ghost_rect(t);
         unsigned gen = gy__c.tgen;
         if (fly) gy__tm_snapshot();
@@ -20592,6 +20938,7 @@ void gy_begin(void) {
     if (gy__fl.hot && gy__files_begin()) return;   /* F1: no frame inside a file dialog; the dropped files turn over */
     if (gy__x->nszstack) gy__size_unwind();    /* gy_push_size outside a frame, or a frame that never ended */
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
+    gy__x->tw_moved = 0;                       /* 0.10 motion core: gy_anim_busy counts this frame's moves */
 #ifdef GY__XRAY
     if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
 #endif
@@ -21281,6 +21628,7 @@ void gy_end(void) {
         gy__textxy(GY__S.pad, gy__x->h - h + GY__S.inset, gy__x->banner, GY__T.warn);
         gy__x->layer = sl;
     }
+    gy__fades_draw();                          /* 0.10 motion core: closed things fading out */
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__x->popup_id && gy__x->pressed[0] | gy__x->pressed[1]) {
         int inside = 0;
@@ -25543,27 +25891,12 @@ void gy_animate(int ms) {
     if (!gy__c.anim_on || (int)(at - gy__c.anim_at) < 0) { gy__c.anim_at = at; gy__c.anim_on = 1; }
 }
 
-/* a value that eases to its target. st: f0 from, f1 to, f2 now, i0 the start time, i1 known, i2 moving */
-GY__SMALL GY__NOFMA float gy_anim(const char *id, float target, int ms) {
-    uint32_t h = gy__id(id) ^ 0x616E696Du;     /* its own state, also beside a widget with the same label */
-    gy__st *st = gy__state(h ? h : 1);
-    unsigned el;
-    float t;
-    if (st->i1 && target != st->f1 && ms > 0) {
-        BOOL on = TRUE;                        /* Windows' "animation effects" (SPI_GETCLIENTAREAANIMATION); on when it can't say */
-        if (!gy__os.spi(0x1042, 0, &on, 0)) on = TRUE;
-        if (on) { st->f0 = st->f2; st->f1 = target; st->i0 = (int)gy__c.now; st->i2 = 1; }
-    }
-    el = gy__c.now - (unsigned)st->i0;
-    if (!st->i2 || target != st->f1 || ms <= 0 || el >= (unsigned)ms) {   /* at rest, or there: nothing asks for a frame */
-        st->i1 = 1; st->i2 = 0;
-        st->f0 = st->f1 = st->f2 = target;
-        return target;
-    }
-    t = 1.0f - (float)el / (float)ms;
-    st->f2 = st->f1 + (st->f0 - st->f1) * (t * t * t);   /* ease out, cubic */
-    gy_animate(16);
-    return st->f2;
+/* a value that eases to its target: the motion core's tween, cubic ease-out, class MOVE (0.10) */
+GY__SMALL float gy_anim(const char *id, float target, int ms) {
+    uint32_t h = gy__id(id) ^ 0x616E696Du;     /* its own slot, also beside a widget with the same label */
+    float o;
+    gy__tw_run(h ? h : 1, 1, &target, ms, GY_EASE_OUT, GY__MC_MOVE, &o);
+    return o;
 }
 
 void gy_wake(void) {

@@ -187,7 +187,13 @@ static void pn_scene(void) {
     if (pn_got != (want) || pn_got2 != pn_got || pn_other != 7.0f || (gy_get_stats().next_wake_ms != 0) != (wake)) { \
         LOG("at +%u ms to %g: %g (twice: %g), want %g; wake %u, want %s; other %g", (unsigned)(dt), pn_target, pn_got, pn_got2, (double)(want), gy_get_stats().next_wake_ms, (wake) ? "one" : "none", pn_other); \
         gy__os = keep; return 0; } } while (0)
-static int t_pacing_anim(void) {
+static int t_pacing_anim_run(void);
+static int t_pacing_anim(void) {               /* 0.10: gy_motion covers gy_anim too, and gytest turns it off */
+    int ok;
+    gy_motion(GY_MOTION_FULL); ok = t_pacing_anim_run(); gy_motion(GY_MOTION_OFF);
+    return ok;
+}
+static int t_pacing_anim_run(void) {
     gy__os_t keep = gy__os;
     if (!open_at(240, 120)) return 0;
     pn_prev = gy__os.spi; gy__os.spi = pn_spi; pn_on = 1;
