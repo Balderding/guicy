@@ -21,11 +21,11 @@
 enum { GK_ROW, GK_ITEMS, GK_SPLIT, GK_SPLITN, GK_PANE, GK_DOCK, GK_PANEL, GK_SCROLL, GK_TREE, GK_TILE,
        GK_TABLE, GK_COL, GK_TEXT, GK_WRAP, GK_SECTION, GK_BUTTON, GK_ACCENT, GK_TOGGLE, GK_SWITCH,
        GK_CHECK, GK_RADIO, GK_CHIPS, GK_SLIDER, GK_NUMBER, GK_PROGRESS, GK_COMBO, GK_FIELD, GK_LINK,
-       GK_SPACER, GK_COUNT };
+       GK_SPACER, GK_ICON, GK_IMAGE, GK_COUNT };
 static const char *const gl_kind_name[GK_COUNT] = {
     "row", "items", "split", "splitn", "pane", "dock", "panel", "scroll", "tree", "tile",
     "table", "col", "text", "wrap", "section", "button", "accent", "toggle", "switch",
-    "check", "radio", "chips", "slider", "number", "progress", "combo", "field", "link", "spacer" };
+    "check", "radio", "chips", "slider", "number", "progress", "combo", "field", "link", "spacer", "icon", "image" };
 static int gl_is_widget(int k) { return k >= GK_TEXT; }
 /* a widget that takes exactly one cell of an items row */
 static int gl_is_cell(int k) { return gl_is_widget(k) && k != GK_SECTION && k != GK_CHIPS; }
@@ -39,10 +39,13 @@ typedef struct gl_node {
     int n[GL_NUMS];            /* the kind's numbers */
     int e, flags, dis;         /* the kind's choice (dir, side, align), its flag bits, disabled */
     int cu, cv, cmin, cmax, cfold;   /* its cell in an items row or its pane in an N-way split */
+    int sz[GY_SIZE_COUNT];     /* gy_push_size for it and what it holds, in thousandths of an em; GL_THEME: the theme's */
 } gl_node;
+#define GL_THEME (-1000)        /* a size key's default (-1): no gy_push_size, the theme's own size */
 typedef struct gl_doc {
     char name[GL_ID];          /* the generated names' prefix: <name>_state, <name>_setup, <name>_frame */
     int w, h;                  /* the app's size, DIPs */
+    int theme;                 /* GY_THEME_DARK (not written), _LIGHT or _SYSTEM: gy_theme_mode in <name>_setup */
     int count;
     gl_node node[GL_MAXN];     /* in pre-order; depth 0 is the window's root */
 } gl_doc;
@@ -77,6 +80,11 @@ static const gl_prop gl_p_table[] = { PN("h", 0, 1, 0, GL_MAXV), PI("rows", 1, 0
                                       PF("multi\0stripes\0lock\0noheader\0"), PEND };
 static const gl_prop gl_p_col[] = { LBL, PN("w", 0, 1, 1000, GL_MAXV), PN("min", 1, 1, 0, GL_MAXV), PF("sort\0lock\0right\0stretch\0"), PEND };
 static const gl_prop gl_p_on[] = { LBL, PB("on", 0), PEND };
+/* a glyph: the code point as 1..6 hex digits ("E721"); on a button it goes before the label */
+static const gl_prop gl_p_glyph_btn[] = { LBL, PS("glyph", 1, 6), PEND };
+static const gl_prop gl_p_toggle[] = { LBL, PB("on", 0), PS("glyph", 1, 6), PEND };
+static const gl_prop gl_p_icon[] = { PS("glyph", 1, 6), PEND };
+static const gl_prop gl_p_image[] = { PS("path", 2, 127), PI("w", 0, 1, 1, 4096), PI("h", 1, 1, 1, 4096), PEND };
 static const gl_prop gl_p_radio[] = { LBL, PS("group", 1, GL_ID - 1), PI("value", 0, 0, 0, 1000), PB("chosen", 1), PEND };
 static const gl_prop gl_p_chips[] = { PS("items", 1, 127), PI("sel", 0, 0, 0, GL_LIST - 1), PEND };
 static const gl_prop gl_p_slider[] = { LBL, PN("value", 0, 0, -GL_MAXV, GL_MAXV), PN("lo", 1, 0, -GL_MAXV, GL_MAXV), PN("hi", 2, 0, -GL_MAXV, GL_MAXV), PEND };
@@ -88,15 +96,19 @@ static const gl_prop gl_p_field[] = { LBL, PS("hint", 1, 127), PS("text", 2, 127
                                       PF("password\0number\0integer\0search\0readonly\0"), PEND };
 static const gl_prop *const gl_kind_props[GK_COUNT] = {
     gl_p_row, gl_p_items, gl_p_split, gl_p_splitn, gl_p_none, gl_p_dock, gl_p_none, gl_p_scroll, gl_p_label, gl_p_tile,
-    gl_p_table, gl_p_col, gl_p_label, gl_p_label, gl_p_label, gl_p_label, gl_p_label, gl_p_on, gl_p_on,
-    gl_p_on, gl_p_radio, gl_p_chips, gl_p_slider, gl_p_number, gl_p_progress, gl_p_combo, gl_p_field, gl_p_label,
-    gl_p_none };
+    gl_p_table, gl_p_col, gl_p_label, gl_p_label, gl_p_label, gl_p_glyph_btn, gl_p_glyph_btn, gl_p_toggle, gl_p_on,
+    gl_p_on, gl_p_radio, gl_p_chips, gl_p_slider, gl_p_number, gl_p_progress, gl_p_combo, gl_p_field, gl_p_glyph_btn,
+    gl_p_none, gl_p_icon, gl_p_image };
 /* the cell of a child of an items row (fold) or a pane of an N-way split (lock) */
 static const gl_prop gl_p_cell[] = { { "cell", P_ENUM, 0, 0, 0, 0, "px\0pct\0stretch\0auto\0" }, PN("size", 0, 0, 0, GL_MAXV),
                                      PN("min", 1, 1, 0, GL_MAXV), PN("max", 2, 1, 0, GL_MAXV), PI("fold", 3, 0, 0, 255), PEND };
 static const gl_prop gl_p_pane[] = { { "cell", P_ENUM, 0, 0, 0, 0, "px\0pct\0stretch\0auto\0" }, PN("size", 0, 0, 0, GL_MAXV),
                                      PN("min", 1, 1, 0, GL_MAXV), PN("max", 2, 1, 0, GL_MAXV), PB("lock", 3), PEND };
 static const gl_prop gl_p_widget[] = { PB("disabled", 0), PS("tip", 3, 127), PEND };
+/* the theme sizes pushed for a node and what it holds (gy_push_size), in em; -1 (the default): the theme's */
+static const gl_prop gl_p_size[] = { PN("pad", GY_SIZE_PAD, 0, GL_THEME, 64000), PN("gap", GY_SIZE_GAP, 0, GL_THEME, 64000),
+                                     PN("row_h", GY_SIZE_ROW_H, 0, GL_THEME, 64000), PN("radius", GY_SIZE_RADIUS, 0, GL_THEME, 64000), PEND };
+static const char *const gl_theme_names = "dark\0light\0system\0";
 
 /* the i-th "\0"-separated name, or NULL */
 static const char *gl_name_at(const char *names, int i) {
@@ -109,8 +121,9 @@ static int gl_name_find(const char *names, const char *s, size_t len) {
     return -1;
 }
 
-/* where a property lives in a node; group 0 the kind's, 1 the cell's, 2 the widget's */
+/* where a property lives in a node; group 0 the kind's, 1 the cell's, 2 the widget's, 3 the sizes */
 static int *gl_num_slot(gl_node *n, const gl_prop *p, int group) {
+    if (group == 3) return &n->sz[p->slot];
     if (group == 1) { int *c[4] = { &n->cv, &n->cmin, &n->cmax, &n->cfold }; return p->type == P_ENUM ? &n->cu : c[p->slot]; }
     if (group == 2) return &n->dis;
     if (p->type == P_ENUM) return &n->e;
@@ -120,8 +133,10 @@ static int *gl_num_slot(gl_node *n, const gl_prop *p, int group) {
 
 /* the defaults: a property is written only when it differs from these */
 static void gl_defaults(gl_node *n, int kind) {
+    int k;
     memset(n, 0, sizeof *n);
     n->kind = kind;
+    for (k = 0; k < GY_SIZE_COUNT; k++) n->sz[k] = GL_THEME;
     n->cu = 2; n->cv = 1000;   /* stretch, weight 1 */
     switch (kind) {
     case GK_SPLIT: n->n[0] = 200000; break;
@@ -132,8 +147,36 @@ static void gl_defaults(gl_node *n, int kind) {
     case GK_NUMBER: n->n[0] = 10000; n->n[1] = 1000; n->n[3] = 100000; break;
     case GK_PROGRESS: n->n[0] = 500; break;
     case GK_FIELD: n->n[0] = 64000; break;
+    case GK_ICON: strcpy(n->str[1], "E721"); break;   /* Search */
+    case GK_IMAGE: n->n[0] = n->n[1] = 64000; break;
     default: break;
     }
+}
+/* a glyph key's code point: 1..6 hex digits, U+0020..U+10FFFF and not a surrogate; 0 when it is not one ("" too) */
+static unsigned gl_glyph(const char *s) {
+    unsigned v = 0;
+    int i;
+    for (i = 0; s[i]; i++) {
+        char c = s[i];
+        int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0 || i >= 6) return 0;
+        v = v * 16 + (unsigned)d;
+    }
+    return v >= 0x20 && v <= 0x10FFFF && (v < 0xD800 || v > 0xDFFF) ? v : 0;
+}
+static int gl_has_glyph(int k) { return k == GK_BUTTON || k == GK_ACCENT || k == GK_TOGGLE || k == GK_LINK || k == GK_ICON; }
+/* a widget's label as GUICy gets it: the glyph (UTF-8) and a space before the label, when it has one */
+static const char *gl_label(const gl_node *n, char *out) {
+    unsigned cp;
+    int k = 0;
+    if (n->kind == GK_ICON || !gl_has_glyph(n->kind) || !(cp = gl_glyph(n->str[1]))) return n->str[0];
+    if (cp < 0x80) out[k++] = (char)cp;
+    else if (cp < 0x800) { out[k++] = (char)(0xC0 | cp >> 6); out[k++] = (char)(0x80 | (cp & 63)); }
+    else if (cp < 0x10000) { out[k++] = (char)(0xE0 | cp >> 12); out[k++] = (char)(0x80 | (cp >> 6 & 63)); out[k++] = (char)(0x80 | (cp & 63)); }
+    else { out[k++] = (char)(0xF0 | cp >> 18); out[k++] = (char)(0x80 | (cp >> 12 & 63)); out[k++] = (char)(0x80 | (cp >> 6 & 63)); out[k++] = (char)(0x80 | (cp & 63)); }
+    if (n->str[0][0] && strncmp(n->str[0], "##", 2)) out[k++] = ' ';
+    strcpy(out + k, n->str[0]);
+    return out;
 }
 static float gl_f(int milli) { return (float)milli / 1000.0f; }
 
@@ -314,6 +357,7 @@ static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     case GK_SPLITN: sprintf(out[c++], "%s_sizes", n->id); break;
     case GK_TILE: sprintf(out[c++], "%s_shown", n->id); break;
     case GK_TREE: sprintf(out[c++], "%s_open", n->id); break;
+    case GK_IMAGE: sprintf(out[c++], "%s_img", n->id); break;
     case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id);
                    sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id);
                    if (n->flags & 1) sprintf(out[c++], "%s_sel", n->id);   /* multi: the selection's bytes */
@@ -337,6 +381,7 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
     if ((d->name[0] == 'g' || d->name[0] == 'G') && (d->name[1] == 'y' || d->name[1] == 'Y') && (!d->name[2] || d->name[2] == '_'))
         return gl_fail(err, cap, "name: gy and gy_... belong to GUICy (gy_frame would clash)");
     if (d->w < 64 || d->w > 4096 || d->h < 64 || d->h > 4096) return gl_fail(err, cap, "size: 64..4096 DIPs each way");
+    if (d->theme < GY_THEME_DARK || d->theme > GY_THEME_SYSTEM) return gl_fail(err, cap, "theme: dark, light or system");
     if (d->count < 0 || d->count > GL_MAXN) return gl_fail(err, cap, "at most %d nodes", GL_MAXN);
     for (i = 0; i < d->count; i++) {
         const gl_node *n = &d->node[i];
@@ -375,6 +420,13 @@ static int gl_check(const gl_doc *d, char *err, int cap) {
         if (k == GK_FIELD && (int)strlen(n->str[2]) >= n->n[0] / 1000) return gl_fail(err, cap, "%s: the text is longer than cap - 1", n->id);
         if (k == GK_SLIDER && n->n[1] >= n->n[2]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
         if (k == GK_NUMBER && n->n[2] >= n->n[3]) return gl_fail(err, cap, "%s: lo must be below hi", n->id);
+        if (gl_has_glyph(k) && (n->str[1][0] || k == GK_ICON) && !gl_glyph(n->str[1]))
+            return gl_fail(err, cap, "%s: glyph is a code point in 1..6 hex digits (E721): 20..10FFFF, not a surrogate", n->id);
+        for (j = 0; j < GY_SIZE_COUNT; j++) {
+            if (n->sz[j] == GL_THEME) continue;
+            if (k == GK_COL || k == GK_PANE) return gl_fail(err, cap, "%s: a %s takes no size keys (put them on the %s)", n->id, gl_kind_name[k], k == GK_COL ? "table" : "split or its widgets");
+            if (n->sz[j] < 0) return gl_fail(err, cap, "%s: a size is -1 (the theme's) or 0..64 em", n->id);
+        }
         if (k == GK_RADIO && (why = gl_ident_why(n->str[1])) != NULL) return gl_fail(err, cap, "%s: group \"%s\" (the field holding the choice) can't be a C name: %s", n->id, n->str[1], why);
         if (k == GK_TILE) {
             if (!n->str[0][0] || strlen(n->str[0]) > 63) return gl_fail(err, cap, "%s: a tile needs a label (its name, 1..63 bytes)", n->id);
@@ -459,6 +511,7 @@ static void gl_write_props(gl_sb *b, gl_node *n, const gl_node *def, const gl_pr
 static int gl_save(gl_doc *d, gl_sb *b) {
     int i, k;
     sb_printf(b, "gyl 1\nname %s\nsize %d %d\n", d->name, d->w, d->h);
+    if (d->theme) sb_printf(b, "theme %s\n", gl_name_at(gl_theme_names, d->theme));
     for (i = 0; i < d->count; i++) {
         gl_node *n = &d->node[i], def;
         int ck = gl_cell_kind(d, i);
@@ -468,6 +521,7 @@ static int gl_save(gl_doc *d, gl_sb *b) {
         gl_write_props(b, n, &def, gl_kind_props[n->kind], 0);
         if (ck) gl_write_props(b, n, &def, ck == 1 ? gl_p_cell : gl_p_pane, 1);
         if (gl_is_widget(n->kind)) gl_write_props(b, n, &def, gl_p_widget, 2);
+        gl_write_props(b, n, &def, gl_p_size, 3);
         sb_puts(b, "\n");
     }
     return !b->bad;
@@ -519,7 +573,7 @@ static int gl_parse(const char *text, size_t len, gl_doc *out, char *err, int ca
     static gl_doc t;
     static char ln[GL_LINE + 1];
     size_t at = 0;
-    int line = 0, have_name = 0, have_size = 0;
+    int line = 0, have_name = 0, have_size = 0, have_theme = 0;
     memset(&t, 0, sizeof t);
     if (len > GL_FILE) return gl_fail(err, cap, "the file is bigger than 1 MB");
     if (memchr(text, 0, len)) return gl_fail(err, cap, "the file holds a NUL byte");
@@ -549,6 +603,12 @@ static int gl_parse(const char *text, size_t len, gl_doc *out, char *err, int ca
                 return gl_fail(err, cap, "line %d: size W H, whole DIPs", line);
             t.w = w / 1000; t.h = h / 1000; have_size = 1; continue;
         }
+        if (!strncmp(ln, "theme ", 6)) {
+            int m = gl_name_find(gl_theme_names, ln + 6, strlen(ln + 6));
+            if (have_theme || t.count || !have_size) return gl_fail(err, cap, "line %d: one theme, after the size and before the nodes", line);
+            if (m < 0) return gl_fail(err, cap, "line %d: theme dark, light or system", line);
+            t.theme = m; have_theme = 1; continue;
+        }
         if (!have_name || !have_size) return gl_fail(err, cap, "line %d: name and size come before the nodes", line);
         if (t.count >= GL_MAXN) return gl_fail(err, cap, "line %d: more than %d nodes", line, GL_MAXN);
         s = ln;
@@ -563,7 +623,7 @@ static int gl_parse(const char *text, size_t len, gl_doc *out, char *err, int ca
         {
             gl_node *n = &t.node[t.count];
             const char *a;
-            int seen[3][8] = { { 0 } };
+            int seen[4][8] = { { 0 } };
             gl_defaults(n, k);
             n->depth = ind / 2;
             if (*s++ != ' ') return gl_fail(err, cap, "line %d: a kind, then its id", line);
@@ -575,14 +635,14 @@ static int gl_parse(const char *text, size_t len, gl_doc *out, char *err, int ca
             /* the parent (for the cell keys) is known now: nodes are in pre-order */
             while (*s == ' ') {
                 int g, pi = -1, ck;
-                const gl_prop *ps[3];
+                const gl_prop *ps[4];
                 s++;
                 a = s;
                 while ((*s >= 'a' && *s <= 'z') || *s == '_') s++;
                 if (*s != '=') return gl_fail(err, cap, "line %d: key=value expected", line);
                 ck = n->depth > GL_DEPTH ? 0 : gl_cell_kind(&t, t.count - 1);
-                ps[0] = gl_kind_props[k]; ps[1] = ck == 1 ? gl_p_cell : ck == 2 ? gl_p_pane : gl_p_none; ps[2] = gl_is_widget(k) ? gl_p_widget : gl_p_none;
-                for (g = 0; g < 3 && pi < 0; g++)
+                ps[0] = gl_kind_props[k]; ps[1] = ck == 1 ? gl_p_cell : ck == 2 ? gl_p_pane : gl_p_none; ps[2] = gl_is_widget(k) ? gl_p_widget : gl_p_none; ps[3] = gl_p_size;
+                for (g = 0; g < 4 && pi < 0; g++)
                     for (i = 0; ps[g][i].key; i++)
                         if (strlen(ps[g][i].key) == (size_t)(s - a) && !memcmp(ps[g][i].key, a, (size_t)(s - a))) { pi = i; break; }
                 if (pi < 0) return gl_fail(err, cap, "line %d: a %s has no key \"%.*s\" here", line, gl_kind_name[k], (int)(s - a), a);
@@ -633,7 +693,10 @@ static void gl_union(gy_rect *a, gy_rect b) {
 static void gl_run_free(gl_run *r) {
     int i;
     if (!r->rt) return;
-    for (i = 0; i < r->d->count; i++) { free(r->rt[i].buf); free(r->rt[i].cols); free(r->rt[i].sel); }
+    for (i = 0; i < r->d->count; i++) {
+        free(r->rt[i].buf); free(r->rt[i].cols); free(r->rt[i].sel);
+        if (r->d->node[i].kind == GK_IMAGE && r->rt[i].iv) gy_image_free(r->rt[i].iv);
+    }
     free(r->rt); r->rt = NULL;
 }
 /* a "a|b|c" list into buf "a\0b\0c\0\0" and list[] */
@@ -653,6 +716,7 @@ static int gl_setup(gl_run *r) {
     int i, j;
     r->rt = (gl_rt *)calloc((size_t)(d->count ? d->count : 1), sizeof(gl_rt));
     if (!r->rt) return 0;
+    if (d->theme) gy_theme_mode(d->theme);
     for (i = 0; i < d->count; i++) {
         gl_node *n = &d->node[i];
         gl_rt *rt = &r->rt[i];
@@ -660,6 +724,7 @@ static int gl_setup(gl_run *r) {
         case GK_TOGGLE: case GK_SWITCH: case GK_CHECK: rt->iv = n->n[0] / 1000; break;
         case GK_CHIPS: case GK_COMBO: rt->iv = n->n[0] / 1000; if (!gl_split_items(rt, n->str[1])) return 0; break;
         case GK_SLIDER: case GK_NUMBER: case GK_PROGRESS: rt->fv = gl_f(n->n[0]); break;
+        case GK_IMAGE: rt->iv = n->str[2][0] ? gy_image_load(n->str[2]) : 0; break;
         case GK_RADIO:
             for (j = 0; j < i; j++) if (d->node[j].kind == GK_RADIO && !strcmp(d->node[j].str[1], n->str[1])) break;
             rt->grp = j < i ? r->rt[j].grp : i;
@@ -709,11 +774,22 @@ static int gl_run_kids(gl_run *r, int i, gy_rect *u) {
     while (j < e) { int nx = gl_run_node(r, j); if (r->rt[j].drawn) gl_union(u, r->rt[j].r); j = nx; }
     return e;
 }
+static int gl_run_node1(gl_run *r, int i);
+/* one node, inside the theme sizes it pushes (gy_push_size ... gy_pop_size around it and what it holds) */
 static int gl_run_node(gl_run *r, int i) {
+    const gl_node *n = &r->d->node[i];
+    int k, pushed = 0, e;
+    for (k = 0; k < GY_SIZE_COUNT; k++) if (n->sz[k] != GL_THEME) { gy_push_size(k, gl_f(n->sz[k])); pushed++; }
+    e = gl_run_node1(r, i);
+    while (pushed--) gy_pop_size();
+    return e;
+}
+static int gl_run_node1(gl_run *r, int i) {
     gl_doc *d = r->d;
     gl_node *n = &d->node[i];
     gl_rt *rt = &r->rt[i];
     int e = gl_end(d, i), j, c, k;
+    char lb[GL_STR + 8];
     gy_rect u = { 0, 0, 0, 0 };
     rt->drawn = 1;
     if (gl_is_widget(n->kind) && n->dis) gy_disable_begin();
@@ -807,10 +883,10 @@ static int gl_run_node(gl_run *r, int i) {
     case GK_TEXT: gy_text("%s", n->str[0]); break;
     case GK_WRAP: gy_text_wrap(n->str[0]); break;
     case GK_SECTION: gy_section(n->str[0]); break;
-    case GK_BUTTON: rt->changed = gy_button(n->str[0]); break;
-    case GK_ACCENT: rt->changed = gy_button_accent(n->str[0]); break;
-    case GK_LINK: rt->changed = gy_link(n->str[0]); break;
-    case GK_TOGGLE: rt->changed = gy_button_toggle(n->str[0], &rt->iv); break;
+    case GK_BUTTON: rt->changed = gy_button(gl_label(n, lb)); break;
+    case GK_ACCENT: rt->changed = gy_button_accent(gl_label(n, lb)); break;
+    case GK_LINK: rt->changed = gy_link(gl_label(n, lb)); break;
+    case GK_TOGGLE: rt->changed = gy_button_toggle(gl_label(n, lb), &rt->iv); break;
     case GK_SWITCH: rt->changed = gy_switch(n->str[0], &rt->iv); break;
     case GK_CHECK: rt->changed = gy_check(n->str[0], &rt->iv); break;
     case GK_RADIO: rt->changed = gy_radio(n->str[0], &r->rt[rt->grp].iv, n->n[0] / 1000); break;
@@ -821,6 +897,8 @@ static int gl_run_node(gl_run *r, int i) {
     case GK_COMBO: rt->changed = gy_combo(n->str[0], &rt->iv, rt->buf); break;
     case GK_FIELD: rt->flags = gy_field(n->str[0], rt->buf, n->n[0] / 1000, n->flags, n->str[1][0] ? n->str[1] : NULL); break;
     case GK_SPACER: gy_spacer(); break;
+    case GK_ICON: gy_icon_glyph(gl_glyph(n->str[1])); break;
+    case GK_IMAGE: gy_image(rt->iv, n->n[0] / 1000, n->n[1] / 1000); break;
     default: break;
     }
     rt->r = gy_last_rect();
@@ -879,13 +957,25 @@ static void gl_citem(gl_sb *b, const gl_node *cn, int pane) {
 }
 static const char *gl_group_of(const gl_doc *d, int i) { return d->node[i].str[1]; }
 static void gl_gen_node(const gl_doc *d, int i, gl_sb *b, int ind);
+static void gl_gen_node1(const gl_doc *d, int i, gl_sb *b, int ind);
+static const char *const gl_c_sizes[GY_SIZE_COUNT] = { "GY_SIZE_PAD", "GY_SIZE_GAP", "GY_SIZE_ROW_H", "GY_SIZE_RADIUS" };
+/* one node, inside the theme sizes it pushes */
+static void gl_gen_node(const gl_doc *d, int i, gl_sb *b, int ind) {
+    const gl_node *n = &d->node[i];
+    int k, pushed = 0;
+    for (k = 0; k < GY_SIZE_COUNT; k++)
+        if (n->sz[k] != GL_THEME) { gl_cind(b, ind); sb_printf(b, "gy_push_size(%s, ", gl_c_sizes[k]); gl_cnum(b, n->sz[k], 1); sb_printf(b, ");   /* %s */\n", n->id); pushed++; }
+    gl_gen_node1(d, i, b, ind);
+    while (pushed--) { gl_cind(b, ind); sb_puts(b, "gy_pop_size();\n"); }
+}
 static void gl_gen_kids(const gl_doc *d, int i, gl_sb *b, int ind) {
     int e = i < 0 ? d->count : gl_end(d, i), j = i + 1;
     while (j < e) { gl_gen_node(d, j, b, ind); j = gl_end(d, j); }
 }
-static void gl_gen_node(const gl_doc *d, int i, gl_sb *b, int ind) {
+static void gl_gen_node1(const gl_doc *d, int i, gl_sb *b, int ind) {
     const gl_node *n = &d->node[i];
     const char *id = n->id;
+    char lb[GL_STR + 8];
     int e = gl_end(d, i), j, c;
     if (gl_is_widget(n->kind) && n->dis) { gl_cind(b, ind); sb_puts(b, "gy_disable_begin();\n"); }
     gl_cind(b, ind);
@@ -956,10 +1046,10 @@ static void gl_gen_node(const gl_doc *d, int i, gl_sb *b, int ind) {
     case GK_SECTION: sb_puts(b, "gy_section("); gl_cstr(b, n->str[0], 0); sb_puts(b, ");\n"); break;
     case GK_BUTTON: case GK_ACCENT: case GK_LINK:
         sb_printf(b, "s->%s_clicked = %s(", id, n->kind == GK_BUTTON ? "gy_button" : n->kind == GK_ACCENT ? "gy_button_accent" : "gy_link");
-        gl_cstr(b, n->str[0], 0); sb_puts(b, ");\n"); break;
+        gl_cstr(b, gl_label(n, lb), 0); sb_puts(b, ");\n"); break;
     case GK_TOGGLE: case GK_SWITCH: case GK_CHECK:
         sb_printf(b, "s->%s_changed = %s(", id, n->kind == GK_TOGGLE ? "gy_button_toggle" : n->kind == GK_SWITCH ? "gy_switch" : "gy_check");
-        gl_cstr(b, n->str[0], 0); sb_printf(b, ", &s->%s);\n", id); break;
+        gl_cstr(b, gl_label(n, lb), 0); sb_printf(b, ", &s->%s);\n", id); break;
     case GK_RADIO:
         sb_printf(b, "s->%s_changed = gy_radio(", id); gl_cstr(b, n->str[0], 0); sb_printf(b, ", &s->%s, %d);\n", gl_group_of(d, i), n->n[0] / 1000); break;
     case GK_CHIPS: sb_printf(b, "s->%s_changed = gy_chips(%s_items, %d, &s->%s);\n", id, id, gl_items_count(n->str[1]), id); break;
@@ -990,6 +1080,8 @@ static void gl_gen_node(const gl_doc *d, int i, gl_sb *b, int ind) {
         if (n->str[1][0]) gl_cstr(b, n->str[1], 0); else sb_puts(b, "NULL");
         sb_puts(b, ");\n"); break;
     case GK_SPACER: sb_puts(b, "gy_spacer();\n"); break;
+    case GK_ICON: sb_printf(b, "gy_icon_glyph(0x%X);\n", gl_glyph(n->str[1])); break;
+    case GK_IMAGE: sb_printf(b, "gy_image(s->%s_img, %d, %d);\n", id, n->n[0] / 1000, n->n[1] / 1000); break;
     default: sb_puts(b, ";\n"); break;
     }
     if (n->str[3][0]) { gl_cind(b, ind); sb_puts(b, "gy_tip("); gl_cstr(b, n->str[3], 0); sb_puts(b, ");\n"); }
@@ -1027,6 +1119,7 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
         case GK_SPLITN: sb_printf(h, "    float %s_sizes[%d];   /* split %s: each pane's size in its unit (0: the default) */\n", id, gl_children(d, i), id); break;
         case GK_TILE: sb_printf(h, "    int %s_shown;   /* tile \"%s\" is shown this frame */\n", id, lb); break;
         case GK_TREE: sb_printf(h, "    int %s_open;   /* tree \"%s\" is open */\n", id, lb); break;
+        case GK_IMAGE: sb_printf(h, "    int %s_img;   /* image \"%s\": gy_image_load's id (0: not loaded); the app frees it with gy_image_free */\n", id, gl_cmt(n->str[2])); break;
         case GK_TABLE:
             tables++;
             sb_printf(h, "    gy_table %s; gy_column %s_cols[%d]; int %s_flags;   /* table %s and what it did this frame */\n", id, id, gl_children(d, i), id, id);
@@ -1045,6 +1138,7 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
     sb_printf(c, "/* %s.c - made by gylayout from a .gyl layout (gyl 1). Change the .gyl and generate again\n"
                  "   rather than editing this file. */\n#include <string.h>\n#include \"%s.h\"\n\n", base, base);
     sb_printf(c, "void %s_setup(%s_state *s) {\n    memset(s, 0, sizeof *s);\n", nm, nm);
+    if (d->theme) sb_printf(c, "    gy_theme_mode(%s);\n", d->theme == GY_THEME_LIGHT ? "GY_THEME_LIGHT" : "GY_THEME_SYSTEM");
     for (i = 0; i < d->count; i++) {
         const gl_node *n = &d->node[i];
         const char *id = n->id;
@@ -1058,6 +1152,9 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
             break;
         case GK_SLIDER: case GK_NUMBER: case GK_PROGRESS:
             if (n->n[0]) { sb_printf(c, "    s->%s = ", id); gl_cnum(c, n->n[0], 1); sb_puts(c, ";\n"); }
+            break;
+        case GK_IMAGE:
+            if (n->str[2][0]) { sb_printf(c, "    s->%s_img = gy_image_load(", id); gl_cstr(c, n->str[2], 0); sb_puts(c, ");   /* relative to the app's working folder */\n"); }
             break;
         case GK_FIELD:
             if (n->str[2][0]) { sb_printf(c, "    memcpy(s->%s, ", id); gl_cstr(c, n->str[2], 0); sb_puts(c, ", sizeof "); gl_cstr(c, n->str[2], 0); sb_puts(c, ");\n"); }
