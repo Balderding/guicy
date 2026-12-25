@@ -484,7 +484,19 @@ void gy_scroll_here(float where);             /* bring the last widget into view
 #define GY_SCROLL_SHOW (-1)
 int  gy_tree(const char *label);              /* a fold-out row; 1 when open (then call gy_tree_end) */
 void gy_tree_end(void);
-void gy_panel_begin(void);                    /* a card around the widgets until _end */
+/* 0.10 P3, scrolling and lists in motion (new in 0.10; gy_motion turns them off).
+   A wheel notch, PgUp / PgDn in a table, gy_scroll_set and gy_scroll_here glide to the new offset (the
+   target is kept exact; a touchpad's small steps go 1:1). A scroll-bar thumb thrown and let go coasts to a
+   stop. gy_tree and gy_header open and fold smoothly: while one folds shut it still returns 1 for the few
+   frames of the fold, so draw its children as usual. */
+int  gy_header(const char *label);            /* (new in 0.10) a full-width collapsing heading; 1 when open (then
+                                                 call gy_header_end). Its children are not indented */
+void gy_header_end(void);
+void gy_list_key(int key);                    /* (new in 0.10) starts the app's row "key" (unique in the list) and ends
+                                                 the one before. A new key grows in, a gone key's space closes, a
+                                                 row whose place changed slides there. End the last with: */
+void gy_list_key_end(void);
+void gy_panel_begin(void);                   /* a card around the widgets until _end */
 void gy_panel_end(void);
 enum { GY_H = 0, GY_V = 1 };                  /* side by side, stacked */
 void gy_split(const char *id, int dir, float *pos, float def);  /* two panes; *pos = the first one's px */
@@ -1726,6 +1738,16 @@ typedef struct gy__fade {
     unsigned char data[GY__FADE_DATA];         /* the caller's own copy of what it needs (text, colours) */
 } gy__fade;
 
+/* --- 0.10 P3: scrolling and lists in motion: the helpers, after the motion core (search "0.10 P3") -- */
+static double gy__p3_target(uint32_t id, gy__st *st);
+static void gy__p3_step(uint32_t id, gy__st *st, double range);
+static void gy__p3_go(uint32_t id, gy__st *st, double to, int glide, double v0, int ms);
+static void gy__p3_thumb(uint32_t id, gy__st *st, double to, int held, double range);
+static int gy__p3_txs(uint32_t id, int sy0, int sy, int glide, int max);
+static int gy__p3_fold(uint32_t id, int open, float *f);
+static gy_color gy__tint(gy_color c, uint32_t a);
+static uint32_t gy__hash2(uint32_t seed, uint32_t a, uint32_t b);
+
 /* --- W3: a multi-line text box's cache (line starts, x checkpoints of long lines, undo) ---------- */
 #define GY__TX 8                               /* text box slots made at first; the array grows */
 #define GY__TX_CK 4096                         /* bytes between x checkpoints in a long visual line */
@@ -2387,6 +2409,7 @@ typedef struct gy__tb {
                                                   a copied row is open, its tabs so far; the columns shown */
     char *cp; int cpn, cpcap;                  /* the copied text (HeapAlloc), its bytes, its block's size */
     gy_color rowtext;                          /* text and cursor outline on select / button_hot rows */
+    int selmv; double selv;                    /* 0.10 P3: the selected-row fill slides (selv: its row, fractional) */
 } gy__tb;
 
 /* --- W2 (plans/w2.md 2.3): one open menu level and the menu bar; members mlev[] and mb of the context --- */
@@ -8400,7 +8423,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
     gy__st *st = gy__state(id);                /* i2: the caret's blink start; f1: 1 while it has the keys (DONE) */
     gy__tx *t;
     int H, lh = gy__lineh(), ro = flags & GY_TEXT_READONLY, wrapf = flags & GY_TEXT_WRAP, menu = !(flags & GY_TEXT_NOMENU);
-    int hot, held, focused, sst, out = 0, moved = 0, i, sb = GY__S.scroll, inset = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset), vshow, hshow, content, sy, sx, vh, vw, cmd = 0;
+    int hot, held, focused, sst, out = 0, moved = 0, i, sb = GY__S.scroll, inset = gy__sz(GY_CTL_FIELD, GY_PROP_PAD, GY__S.inset), vshow, hshow, content, sy, sx, vh, vw, cmd = 0, p3sy, p3w = -1, dsy;
     float sc = gy__c.scale > 0 ? gy__c.scale : 1;
     GY__NAT(gy__px(20.0f), gy__px(8.0f));
     H = h > 0 ? gy__dip(h) : gy__maxi(GY__S.row_h, l->area.y + l->area.h - r.y);
@@ -8435,6 +8458,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
     sx = d->scroll_x == t->sx_f ? t->sx_px : (int)(d->scroll_x * sc + 0.5f);
     sy = gy__clampi(sy, 0, gy__maxi(0, content - vh));
     sx = wrapf ? 0 : gy__clampi(sx, 0, gy__maxi(0, t->wmax + GY__S.line - vw));
+    p3sy = sy;                                 /* 0.10 P3: the scroll before this frame's changes */
     vb.x = r.x + r.w - sb; vb.y = r.y + 3 * GY__S.line; vb.w = sb - 3 * GY__S.line; vb.h = r.h - 6 * GY__S.line - (hshow ? sb : 0);
     hb.x = r.x + 3 * GY__S.line; hb.y = r.y + r.h - sb; hb.h = sb - 3 * GY__S.line; hb.w = r.w - 6 * GY__S.line - (vshow ? sb : 0);
     /* the scroll thumbs: their own ids, before the box takes the press */
@@ -8479,7 +8503,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
         int my = gy__myr(), line;
         if (my < ta.y || my >= ta.y + ta.h) {  /* past an edge: one line every 50 ms */
             unsigned dt = gy__c.now - t->scroll_t;
-            if (dt >= 50) { sy = gy__clampi(sy + (my < ta.y ? -lh : lh), 0, gy__maxi(0, content - vh)); t->scroll_t = gy__c.now; gy_animate(50); }
+            if (dt >= 50) { sy = gy__clampi(sy + (my < ta.y ? -lh : lh), 0, gy__maxi(0, content - vh)); p3w = sy; t->scroll_t = gy__c.now; gy_animate(50); }   /* 0.10 P3: glides */
             else gy_animate((int)(50 - dt));
         }
         line = gy__clampi((my - ta.y + sy) / gy__maxi(1, lh), 0, t->nls - 1);
@@ -8571,7 +8595,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
     /* the wheel: only when the text can scroll and the box may take it (gy__wheel_ok, or it has the keys) */
     if (gy__mouse_in(r) && gy__c.wheel != 0 && !gy__c.disabled && (gy__wheel_ok(id) || focused)) {
         if ((gy__c.mods & GY_MOD_SHIFT) && !wrapf && t->wmax + GY__S.line > vw) { sx = gy__clampi(sx - (int)(gy__c.wheel * (float)(3 * gy__tx_adv(' ') * 4)), 0, t->wmax + GY__S.line - vw); gy__c.wheel = 0; }
-        else if (content > vh) { sy = gy__clampi(sy - (int)(gy__c.wheel * (float)(3 * lh)), 0, content - vh); gy__c.wheel = 0; }
+        else if (content > vh) { sy = gy__clampi(sy - (int)(gy__c.wheel * (float)(3 * lh)), 0, content - vh); if (gy__c.wheel == (float)(int)gy__c.wheel) p3w = sy; gy__c.wheel = 0; }   /* 0.10 P3: a notch glides */
     }
     /* the caret in view after it moved */
     {   int cl = gy__tx_line_of(t, d->caret), cx = gy__tx_x(t, d, d->caret, &d->col), cy = cl * lh;
@@ -8583,18 +8607,19 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
         }
         sy = gy__clampi(sy, 0, gy__maxi(0, content - vh));
         sx = wrapf ? 0 : gy__clampi(sx, 0, gy__maxi(0, t->wmax + GY__S.line - vw));
+        dsy = gy__p3_txs(id, p3sy, sy, hot && gy__c.pressed[0] ? -1 : p3w == sy, gy__maxi(0, content - vh));   /* 0.10 P3: what is drawn */
         d->scroll_y = t->sy_f = (float)sy / sc; d->scroll_x = t->sx_f = (float)sx / sc; t->sy_px = sy; t->sx_px = sx;
         /* draw: the box, the visible lines (selection, text, composition), the caret, the scroll bars */
         sst = gy__c.disabled ? GY_STATE_OFF : focused ? GY_STATE_FOCUS : hot ? GY_STATE_HOT : GY_STATE_NORMAL;
         gy__box(r, ro ? GY__T.panel : GY__SF(GY_CTL_FIELD, sst, focused || hot ? GY__T.field_hot : GY__T.field), GY__SB(GY_CTL_FIELD, sst, focused || hot ? GY__T.accent : GY__T.border),
                 (float)GY__SRAD(GY_CTL_FIELD), (float)GY__SLINE(GY_CTL_FIELD));
         {
-            int clip = gy__clip_push(ta), saved = GY__L.clip, first = sy / gy__maxi(1, lh), last = gy__mini(t->nls - 1, (sy + vh) / gy__maxi(1, lh));
+            int clip = gy__clip_push(ta), saved = GY__L.clip, first = dsy / gy__maxi(1, lh), last = gy__mini(t->nls - 1, (dsy + vh) / gy__maxi(1, lh));
             int a = gy__mini(d->caret, d->anchor), b = gy__maxi(d->caret, d->anchor), ime = focused && gy__c.ime[0] && !ro, cw = ime ? gy__text_w(gy__c.ime, NULL) : 0, al = gy__tx_line_of(t, a);
             gy_color col = GY__STX(GY_CTL_FIELD, sst, gy__c.disabled ? GY__T.text_off : GY__T.text);
             GY__L.clip = clip;
             for (i = first; i <= last; i++) {
-                int y = ta.y + i * lh - sy, ls = t->ls[i], le = t->ls[i + 1];
+                int y = ta.y + i * lh - dsy, ls = t->ls[i], le = t->ls[i + 1];
                 if (focused && a != b && !ime && a < le && b > ls) {   /* the selection on this line (a selected \n: one space wide) */
                     int x0 = gy__tx_x(t, d, gy__maxi(a, ls), NULL), x1;
                     if (b >= le && i < t->nls - 1) x1 = t->lw[i] + (d->buf[le - 1] == '\n' ? gy__tx_adv(' ') : 0);
@@ -8605,8 +8630,8 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
             }
             if (focused) {                     /* where the IME puts its windows; the caret, blinking */
                 int imx = ime ? gy__text_w(gy__c.ime, gy__c.ime + gy__c.ime_cur) : 0;
-                gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - sy; gy__c.ime_h = lh;
-                if (!ro) gy__caret(ta.x - sx + cx + imx, ta.y + cy - sy, lh, GY__STX(GY_CTL_FIELD, sst, GY__T.text), gy__c.now - (unsigned)st->i2);
+                gy__c.ime_x = ta.x - sx + cx + imx; gy__c.ime_y = ta.y + cy - dsy; gy__c.ime_h = lh;
+                if (!ro) gy__caret(ta.x - sx + cx + imx, ta.y + cy - dsy, lh, GY__STX(GY_CTL_FIELD, sst, GY__T.text), gy__c.now - (unsigned)st->i2);
             }
             GY__L.clip = saved;
         }
@@ -8614,7 +8639,7 @@ GY__SMALL static int gy__textbox_body(const char *idl, gy_textdoc *d, float h, i
             if (vshow) {
                 (void)bh; (void)bd;
                 th = vb; th.h = gy__maxi(2 * sb, (int)((float)vb.h * (float)vh / (float)gy__maxi(1, content)));
-                th.y = vb.y + (int)((float)(vb.h - th.h) * (float)sy / (float)gy__maxi(1, content - vh));
+                th.y = vb.y + (int)((float)(vb.h - th.h) * (float)dsy / (float)gy__maxi(1, content - vh));
                 bh = gy__c.active == (id ^ 0xBA5u) || gy__at(vb);
                 gy__rectf(th, GY__SF(GY_CTL_SCROLL, bh ? GY_STATE_HOT : GY_STATE_NORMAL, bh ? GY__T.accent : GY__T.divider), gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));
             }
@@ -9690,6 +9715,7 @@ static void gy__scroll_begin_px(uint32_t id, int hpx, int no_frame) {   /* W2: n
     l->id = id;
     l->top = in.y;
     gy__soff_set(st, gy__clampd(gy__soff(st), 0, gy__scont(st) > in.h ? gy__scont(st) - in.h : 0));
+    gy__p3_step(id, st, gy__scont(st) > in.h ? gy__scont(st) - in.h : 0);   /* 0.10 P3: a glide's next step */
     gy__scroll_sety(l, (int64_t)in.y - (int64_t)st->d0);
     l->area.y = l->cur_y; l->y0 = (int64_t)l->cur_y - l->skip;
     st->f2 = (float)in.h;
@@ -9803,14 +9829,15 @@ static void gy__scroll_close(gy__lay *l, double content, int any_wheel) {
     {   int i;                                 /* gy_scroll_set / gy_scroll_here: the wanted offset, in this frame's content */
         for (i = 0; i < gy__c.nswant; i++) if (gy__c.swant[i].id == id) {
             double f = gy__clampd(gy__c.swant[i].y, 0, range);
-            if (f != off) { gy__soff_set(st, off = f); gy__ask(1); }
+            if (f != gy__p3_target(id, st)) { gy__p3_go(id, st, f, 1, 0, 0); off = gy__soff(st); gy__ask(1); }   /* 0.10 P3: glides */
             gy__c.swant[i] = gy__c.swant[--gy__c.nswant];
             break;
         }
     }
     if (gy__mouse_in(view) && gy__c.wheel != 0 && (any_wheel || st->f1 > st->f2 + 0.5f)) {   /* the innermost region under the mouse takes the wheel */
-        off = gy__clampd(off - (double)gy__c.wheel * (double)(GY__S.row_h * 3), 0, range);
-        gy__soff_set(st, off);
+        double wl = (double)gy__c.wheel;       /* 0.10 P3: from the exact target; whole notches glide, a touchpad's steps go 1:1 */
+        gy__p3_go(id, st, gy__clampd(gy__clampd(gy__p3_target(id, st), 0, range) - wl * (double)(GY__S.row_h * 3), 0, range), wl == (double)(int)wl, 0, 0);
+        off = gy__soff(st);
         gy__c.wheel = 0;
         gy__ask(1);
     }
@@ -9820,52 +9847,77 @@ static void gy__scroll_close(gy__lay *l, double content, int any_wheel) {
         thumb.h = gy__maxi(2 * GY__S.scroll, (int)((float)bar.h * st->f2 / st->f1));
         thumb.y = bar.y + (int)((double)(bar.h - thumb.h) * off / (range > 1 ? range : 1));
         (void)gy__button_logic(id ^ 0xBA5u, bar, &hot, &held);
-        if (held && bar.h > thumb.h) {
-            gy__soff_set(st, gy__clampd((double)(gy__myr() - bar.y - thumb.h / 2) / (double)(bar.h - thumb.h) * range, 0, range));
-        }
+        if (held && bar.h > thumb.h)           /* 1:1 while held; 0.10 P3: thrown and let go, it coasts */
+            gy__p3_thumb(id, st, gy__clampd((double)(gy__myr() - bar.y - thumb.h / 2) / (double)(bar.h - thumb.h) * range, 0, range), 1, range);
+        else gy__p3_thumb(id, st, 0, 0, range);
         gy__rectf(thumb, GY__SF(GY_CTL_SCROLL, held ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL, hot || held ? GY__T.accent : gy__c.mb.depth >= 0 ? GY__T.border : GY__T.divider),
                   gy__srf(GY_CTL_SCROLL, (float)(3 * GY__S.line)));   /* W2: a menu's
                                                   thumb in border (divider is the popup ground's colour) */
     }
 }
 
-int gy_tree(const char *label) {
-    gy__ir r = (gy__c.ir_open ? gy__items_close("gy_tree") : (void)0, gy__next());
+/* gy_tree and gy_header (0.10 P3: hdr 1, a full-width bar, children not indented). The fold: st->i0 open,
+   st->f1 the children's height (and the gap after them) last frame, st->f2 the fold drawn (1 open at rest);
+   while it moves the children are clipped to that share of their height and the rows below follow */
+static int gy__fold(const char *label, int hdr) {
+    gy__ir r = (gy__c.ir_open ? gy__items_close(hdr ? "gy_header" : "gy_tree") : (void)0, gy__next());
     uint32_t id = gy__id(label);
     gy__st *st = gy__state(id);
     const char *end = gy__label_end(label);
-    int hot, held;
+    int hot, held, rest, in;
+    float f;
+    gy_color ic;
     gy__lay *l;
     GY__SK(GY_CTL_LIST);
     if (gy__button_logic(id, r, &hot, &held) | gy__kfocus(id, r)) st->i0 = !st->i0;
-    if (hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY__SST(hot, held), GY__T.button_hot), (float)GY__SRAD(GY_CTL_LIST));
-    gy__draw_icon(st->i0 ? GY__I_DOWN : GY__I_RIGHT, r.x, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__c.disabled ? GY__T.text_off : GY__T.text_dim);
-    gy__label_cut(r.x + GY__S.check + GY__S.radius, gy__text_y(r), r.w - GY__S.check - GY__S.radius, label, end, GY__STX(GY_CTL_LIST, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
-    if (!st->i0) return 0;
+    rest = gy__p3_fold(id, st->i0, &f);
+    if (hdr) gy__rectf(r, GY__SF(GY_CTL_LIST, GY__SST(hot, held), hot ? GY__T.button_hot : GY__T.button), (float)GY__SRAD(GY_CTL_LIST));
+    else if (hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY__SST(hot, held), GY__T.button_hot), (float)GY__SRAD(GY_CTL_LIST));
+    ic = gy__c.disabled ? GY__T.text_off : GY__T.text_dim;
+    in = hdr ? GY__S.radius : 0;
+    if (rest) gy__draw_icon(st->i0 ? GY__I_DOWN : GY__I_RIGHT, r.x + in, r.y + (r.h - GY__S.check) / 2, GY__S.check, ic);
+    else {                                     /* the arrow turning: the two arrows blended by the fold */
+        gy__draw_icon(GY__I_RIGHT, r.x + in, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__tint(ic, (uint32_t)gy__rnd((1.0f - f) * 255.0f)));
+        gy__draw_icon(GY__I_DOWN, r.x + in, r.y + (r.h - GY__S.check) / 2, GY__S.check, gy__tint(ic, (uint32_t)gy__rnd(f * 255.0f)));
+    }
+    gy__label_cut(r.x + in + GY__S.check + GY__S.radius, gy__text_y(r), r.w - in - GY__S.check - GY__S.radius, label, end, GY__STX(GY_CTL_LIST, GY__SST(hot, held), gy__c.disabled ? GY__T.text_off : GY__T.text), r, id);
+    st->f2 = rest ? (st->i0 ? 1.0f : 0.0f) : f;
+    if (!st->i0 && rest) return 0;
     /* the children: an indented area below this row */
     {
         gy__lay *p = &GY__L;
-        int y;
+        int y, x = hdr ? p->area.x : p->area.x + GY__S.check + 2 * GY__S.line, clip = p->clip;
         gy__newline(p);
         y = p->cur_y;
-        l = gy__lay_push(GY__L_TREE, (gy__ir){ p->area.x + GY__S.check + 2 * GY__S.line, y, p->area.w - GY__S.check - 2 * GY__S.line, p->area.y + p->area.h - y }, p->clip);
+        if (!rest) clip = gy__clip_push((gy__ir){ -0x100000, y, 0x200000, gy__rnd(st->f1 * f) });   /* the fold's share */
+        l = gy__lay_push(GY__L_TREE, (gy__ir){ x, y, p->area.x + p->area.w - x, p->area.y + p->area.h - y }, clip);
         l->id = id;
+        l->top = y;
         gy_id_push((int)id);
     }
     return 1;
 }
+int gy_tree(const char *label) { return gy__fold(label, 0); }
+int gy_header(const char *label) { return gy__fold(label, 1); }
 
-void gy_tree_end(void) {
+static void gy__fold_end(const char *who) {
     gy__lay *l;
+    gy__st *st;
     int bottom;
-    gy__items_end_check("gy_tree_end");
+    gy__items_end_check(who);
     l = &GY__L;
     if (gy__c.nlay < 2 || l->kind != GY__L_TREE) return;
     gy_id_pop();
     bottom = gy__lay_bottom(l);
+    st = gy__state(l->id);
+    st->f1 = (float)(bottom + GY__S.gap - l->top);
     gy__c.nlay--;
-    GY__L.cur_y = bottom + GY__S.gap; GY__L.col = 0; GY__L.row_extra = 0;
+    if (st->f2 >= 1.0f) GY__L.cur_y = bottom + GY__S.gap;   /* open: as 0.9 */
+    else GY__L.cur_y = l->top + gy__rnd(st->f1 * st->f2);   /* 0.10 P3: folding, the rows below follow */
+    GY__L.col = 0; GY__L.row_extra = 0;
 }
+void gy_tree_end(void) { gy__fold_end("gy_tree_end"); }
+void gy_header_end(void) { gy__fold_end("gy_header_end"); }
 
 void gy_panel_begin(void) {
     gy__lay *p, *l;
@@ -14705,6 +14757,186 @@ int gy_anim_busy(void) {
     for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key) return 1;
     return 0;
 }
+/* --- 0.10 P3: scrolling and lists in motion (plans/plan-animation.md items 16-19, 24, 25, 34) ----------
+   A scroll region's glide: its offset (gy__soff: what is drawn) follows a target kept exact in a double,
+   by a core spring on the remainder (offset - target), so a wheel notch moves the target by exactly 3 rows
+   however many come mid-glide, and the glide lands on it to the bit. The state rides in the region's own
+   tween slot (id ^ GY__P3_SC), which the spring uses only at [0]: x[1] the target; x[2] the offset it last
+   set (an offset set by other code is seen and taken as the target); x[3], v[2], v[3] a held thumb's last
+   offset, time and speed; from[3] 1 once set up; now[3] the spring's period; now[2] 1 while the thumb is
+   held; v[1] the frame the offset last moved. With motion off (or REDUCED: it is a MOVE) every change jumps,
+   as 0.9 did. */
+#define GY__P3_SC 0x50335331u                  /* 'P3S1' */
+#define GY__P3_GLIDE 200                       /* a notch's or a jump's glide: the spring's period, ms (about 300 ms to rest) */
+#define GY__P3_TAU 325.0                       /* a thrown thumb coasts: its speed falls as exp(-t / 325 ms) */
+static gy__tw *gy__p3_slot(uint32_t id, gy__st *st) {
+    gy__tw *w = gy__tw_get(id ^ GY__P3_SC);
+    double off = gy__soff(st);
+    if (w && (w->from[3] != 1.0f || w->x[2] != off)) {   /* new, or the offset was set by other code: from there */
+        w->from[3] = 1.0f; w->x[1] = w->x[2] = off; w->x[0] = w->v[0] = 0; w->moving = 0; w->known = 1;
+        w->now[3] = (float)GY__P3_GLIDE;
+    }
+    return w;
+}
+static double gy__p3_target(uint32_t id, gy__st *st) { gy__tw *w = gy__p3_slot(id, st); return w ? w->x[1] : gy__soff(st); }
+/* in the region's begin, after the offset was clamped to the content: one step of a glide */
+GY__NOFMA static void gy__p3_step(uint32_t id, gy__st *st, double range) {
+    gy__tw *w = gy__p3_slot(id, st);
+    float z = 0, o;
+    double off;
+    if (!w || !w->moving) return;
+    (void)gy__sp_run(id ^ GY__P3_SC, 1, &z, (int)w->now[3], 1.0f, &o);   /* (motion off: it rests at once) */
+    if (w->moving && w->now[3] > 1000.0f && w->v[0] < 10.0 * gy__c.scale && w->v[0] > -10.0 * gy__c.scale) {   /* a coast stops under 10 DIPs a second, where it is */
+        w->x[1] = gy__clampd(w->x[1] + w->x[0], 0, range); w->moving = 0; w->x[0] = w->v[0] = 0;
+    }
+    w->x[1] = gy__clampd(w->x[1], 0, range);
+    off = w->moving ? gy__clampd(w->x[1] + w->x[0], 0, range) : w->x[1];
+    if (w->moving && (off == 0 || off == range) && off != w->x[1]) { w->moving = 0; w->x[0] = w->v[0] = 0; off = w->x[1]; }   /* thrown into an end: no bounce */
+    if (off != gy__soff(st)) w->v[1] = (double)gy__c.frames;
+    gy__soff_set(st, off); w->x[2] = off;
+}
+/* the target to `to` (in range): a glide from the offset drawn now (glide 1 and motion may run; v0 a start
+   speed in px/s, 0 keeps the one it has; ms the spring's period, 0 the notch's), else a jump */
+static void gy__p3_go(uint32_t id, gy__st *st, double to, int glide, double v0, int ms) {
+    gy__tw *w = gy__p3_slot(id, st);
+    double off = gy__soff(st), y;
+    if (!w || !glide || !gy__motion_ok(GY__MC_MOVE)) {
+        if (off != to) { gy__soff_set(st, to); if (w) w->v[1] = (double)gy__c.frames; }
+        if (w) { w->x[1] = w->x[2] = to; w->x[0] = w->v[0] = 0; w->moving = 0; }
+        return;
+    }
+    if (!w->moving) { w->t0 = gy__c.now; w->moving = 1; w->v[0] = 0; }
+    if (v0 != 0) w->v[0] = v0;
+    y = off - to;
+    w->x[0] = y; w->x[1] = to; w->x[2] = off; w->to[0] = 0;
+    w->from[0] = 500.0f;                       /* the spring rests within 1/4 px (1/2000 of this) */
+    w->now[3] = (float)(ms > 0 ? ms : GY__P3_GLIDE);
+    gy__c.tw_moved++;
+    gy_animate(16);
+}
+/* the scroll-bar thumb: held, the offset follows the mouse 1:1 (and its speed is kept); let go while it
+   still moves (in the last 50 ms, over 300 DIPs a second), it coasts: a critically damped spring of rate
+   1/tau with that start speed is exactly v0 tau (1 - exp(-t / tau)), landing on the end it aims at */
+static void gy__p3_thumb(uint32_t id, gy__st *st, double to, int held, double range) {
+    gy__tw *w = gy__p3_slot(id, st);
+    double el;
+    if (held) {
+        gy__p3_go(id, st, to, 0, 0, 0);
+        if (!w) return;
+        if (w->now[2] != 1.0f) { w->now[2] = 1.0f; w->x[3] = to; w->v[2] = (double)gy__c.now; w->v[3] = 0; return; }
+        el = (double)(unsigned)(gy__c.now - (unsigned)w->v[2]);
+        if (to != w->x[3] && el > 0) {
+            double s = (to - w->x[3]) * 1000.0 / el;
+            w->v[3] = el >= 50 || (s > 0) != (w->v[3] > 0) ? s : 0.5 * (s + w->v[3]);
+            w->x[3] = to; w->v[2] = (double)gy__c.now;
+        }
+        return;
+    }
+    if (!w || w->now[2] != 1.0f) return;
+    w->now[2] = 0;                             /* let go */
+    el = (double)(unsigned)(gy__c.now - (unsigned)w->v[2]);
+    if (el < 50 && (w->v[3] > 300.0 * gy__c.scale || w->v[3] < -300.0 * gy__c.scale) && gy__motion_ok(GY__MC_MOVE)) {
+        double vm = 4.0 * (double)st->f2, v = gy__clampd(w->v[3], -vm, vm);   /* at most 4 views a second */
+        double off = gy__soff(st), d = gy__clampd(off + v * GY__P3_TAU * 0.001, 0, range);
+        if (d != off) { gy__p3_go(id, st, d, 1, v, (int)(6.283185307179586 * GY__P3_TAU)); gy__ask(1); }
+    }
+}
+/* a text box's glide: sy (its scroll, px, whole) is the target; what is drawn is sy plus a remainder that a
+   spring takes to 0. sy0 the scroll before this frame's change; glide 1 for a wheel notch or an auto-scroll
+   step, else a change jumps. Returns the scroll to draw */
+#define GY__P3_TX 0x50335458u                  /* 'P3TX' */
+GY__NOFMA static int gy__p3_txs(uint32_t id, int sy0, int sy, int glide, int max) {
+    gy__tw *w = gy__tw_get(id ^ GY__P3_TX);
+    float z = 0, o;
+    double y;
+    if (!w) return sy;
+    if (!w->known) { w->known = 1; w->moving = 0; }
+    if (glide < 0) { w->moving = 0; w->x[0] = w->v[0] = 0; return sy; }   /* a press: the text where the mouse is */
+    if (sy != sy0) {
+        if (glide && gy__motion_ok(GY__MC_MOVE)) {
+            if (!w->moving) { w->t0 = gy__c.now; w->moving = 1; w->x[0] = w->v[0] = 0; }
+            w->x[0] += (double)(sy0 - sy);
+            w->from[0] = 500.0f;               /* rests within 1/4 px */
+            gy__c.tw_moved++; gy_animate(16);
+            return gy__clampi(sy + gy__rndd(w->x[0]), 0, max);
+        }
+        w->moving = 0; w->x[0] = w->v[0] = 0;
+    }
+    if (!w->moving) return sy;
+    (void)gy__sp_run(id ^ GY__P3_TX, 1, &z, GY__P3_GLIDE, 1.0f, &o);
+    y = w->moving ? w->x[0] : 0;
+    return gy__clampi(sy + gy__rndd(y), 0, max);
+}
+/* a tree's or header's fold: 0 shut .. 1 open, eased; returns 1 at rest */
+static int gy__p3_fold(uint32_t id, int open, float *f) {
+    float t = open ? 1.0f : 0.0f;
+    return gy__tw_run(id ^ 0x50334631u, 1, &t, GY_MS_NORMAL, GY_EASE_OUT, GY__MC_MOVE, f);
+}
+/* 0.10 P3: gy_list_key, the app's keyed rows (FLIP). Each row's place is kept as content y (from the
+   innermost scroll region's content top, so scrolling moves nothing); when it changes the row slides from
+   the old place (a core tween of that y). A key new to a list seen last frame grows in: its widgets are
+   clipped to a share of its height that opens with the slide of the rows below; a gone key leaves and the
+   rows below slide up into its space. Rows coming into view by a scroll do not grow. The open rows (one per
+   lay depth) are kept here for the frame */
+#define GY__P3_LK 0x50334C4Bu                  /* 'P3LK' */
+typedef struct gy__lkrow { uint32_t h; int nlay, y, dy, clip; } gy__lkrow;
+static gy__lkrow gy__lk[8];
+static int gy__nlk, gy__lk_frame = -1;
+static void gy__lk_close(void) {
+    gy__lay *l = &GY__L;
+    gy__tw *w;
+    gy__lkrow *e;
+    if (gy__lk_frame != gy__c.frames) { gy__nlk = 0; gy__lk_frame = gy__c.frames; }
+    while (gy__nlk && gy__lk[gy__nlk - 1].nlay > gy__c.nlay) gy__nlk--;   /* (its lay closed under it) */
+    if (!gy__nlk || gy__lk[gy__nlk - 1].nlay != gy__c.nlay) return;
+    e = &gy__lk[--gy__nlk];
+    if (l->col) gy__newline(l);
+    l->cur_y -= e->dy;                         /* the natural place again */
+    if ((w = gy__tw_get(e->h)) != NULL) w->x[1] = (double)(l->cur_y - e->y);   /* its height, for the next frame's reveal */
+    if (e->clip >= 0) l->clip = e->clip;
+}
+GY__NOFMA void gy_list_key(int key) {
+    gy__lay *l, *sl;
+    gy__tw *w, *g;
+    gy__lkrow *e;
+    uint32_t gid, h;
+    int grow = 0, dy = 0, saved = -1;
+    float one = 1.0f, zero = 0.0f, f, rel, o;
+    if (gy__c.ir_open) gy__items_close("gy_list_key");
+    gy__lk_close();
+    if (gy__nlk == 8) { gy__set_error("gy_list_key", "more than 8 keyed lists inside each other"); return; }
+    l = &GY__L;
+    if (l->col) gy__newline(l);
+    gid = gy__id("\001gy_list_key");
+    h = gy__hash2(gid, (uint32_t)key, GY__P3_LK);
+    sl = gy__scroll_lay();
+    rel = sl ? (float)((int64_t)l->cur_y - (l == sl ? l->skip : 0) - sl->y0) : (float)(l->cur_y - l->area.y);
+    if ((g = gy__tw_get(gid ^ GY__P3_LK)) != NULL) {   /* the list's own mark (x[1]: its first frame): was it there before */
+        if (!g->known) { g->known = 1; g->x[1] = (double)gy__c.frames; }
+        w = gy__tw_get(h);
+        if (g->x[1] != (double)gy__c.frames && w && !w->known) {
+            gy__tw *sw = sl ? gy__tw_get(sl->id ^ GY__P3_SC) : NULL;
+            grow = !(sw && sw->from[3] == 1.0f && gy__c.frames - (int)sw->v[1] <= 1);   /* not by a scroll */
+        }
+    }
+    if (grow) (void)gy__tw_run(h, 1, &zero, GY_MS_NORMAL, GY_EASE_OUT, GY__MC_MOVE, &f);   /* from 0 */
+    (void)gy__tw_run(h, 1, &one, GY_MS_NORMAL, GY_EASE_OUT, GY__MC_MOVE, &f);
+    if (!gy__tw_run(h ^ 0x51DEu, 1, &rel, GY_MS_NORMAL, GY_EASE_OUT, GY__MC_MOVE, &o)) dy = gy__rnd(o - rel);
+    e = &gy__lk[gy__nlk++];
+    e->h = h; e->nlay = gy__c.nlay; e->y = l->cur_y; e->dy = dy;
+    l->cur_y += dy;
+    if (f < 1.0f) {                            /* growing in: the share of its height shown */
+        w = gy__tw_get(h);
+        saved = l->clip;
+        l->clip = gy__clip_push((gy__ir){ -0x100000, l->cur_y, 0x200000, w ? gy__rnd((float)w->x[1] * f) : 0 });
+    }
+    e->clip = saved;
+}
+void gy_list_key_end(void) {
+    if (gy__c.ir_open) gy__items_close("gy_list_key_end");
+    gy__lk_close();
+}
+
 static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -26538,13 +26770,13 @@ GY__SMALL static void gy__tb_body_keys(gy__st *sb) {
         if (!multi) t->anchor = c;
         else if (md == GY_MOD_SHIFT) { t->anchor = a0; gy__tb_sel(t, GY__SEL_RANGE, a0, c); }
         else if (md == 0) { t->anchor = c; gy__tb_sel(t, GY__SEL_ONE, c, c); }
-        if (c == n - 1) gy__soff_set(sb, gy__scont(sb) - sb->f2);   /* the exact end (2.7) */
-        else if (c == 0) gy__soff_set(sb, 0);
+        if (c == n - 1) gy__p3_go(b->bid, sb, gy__scont(sb) - sb->f2, 1, 0, 0);   /* the exact end (2.7); 0.10 P3: glides */
+        else if (c == 0) gy__p3_go(b->bid, sb, 0, 1, 0, 0);
         else {
-            double o = gy__soff(sb), t0 = (double)((int64_t)c * b->pitch), t1 = (double)((int64_t)(c + 1) * b->pitch - b->B.h);
+            double o = gy__p3_target(b->bid, sb), t0 = (double)((int64_t)c * b->pitch), t1 = (double)((int64_t)(c + 1) * b->pitch - b->B.h);
             if (o > t0) o = t0;
             if (o < t1) o = t1;
-            gy__soff_set(sb, o);
+            if (o != gy__p3_target(b->bid, sb)) gy__p3_go(b->bid, sb, o, 1, 0, 0);
         }
         b->flags |= GY_TABLE_SEL;
     }
@@ -26770,6 +27002,7 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
     l = gy__lay_push(GY__L_SCROLL, b->in, k);
     l->id = b->bid; l->top = b->in.y;
     gy__soff_set(sb, gy__clampd(gy__soff(sb), 0, gy__scont(sb) > b->in.h ? gy__scont(sb) - b->in.h : 0));
+    gy__p3_step(b->bid, sb, gy__scont(sb) > b->in.h ? gy__scont(sb) - b->in.h : 0);   /* 0.10 P3: a glide's next step */
     sb->f2 = (float)b->in.h;
     gy_id_push((int)b->bid);
     b->view = gy__c.clips[l->clip];
@@ -26788,6 +27021,13 @@ GY__SMALL int gy_table_begin(const char *idl, gy_table *t, float h) {
         }
     }
     b->vf = t->first; b->vl = t->last;
+    if (!gy__tb_multi(t)) {                    /* 0.10 P3: the selected row's fill slides to a new cursor (one select) */
+        gy__tw *w = gy__tw_get(b->id ^ 0x50335345u);
+        float c = (float)t->cursor, o;
+        int ms = w && w->known && w->to[0] >= 0 && t->cursor >= 0 && w->now[0] - c < (float)(b->vl - b->vf + 2) && c - w->now[0] < (float)(b->vl - b->vf + 2) ? GY_MS_NORMAL : 0;
+        b->selmv = !gy__tw_run(b->id ^ 0x50335345u, 1, &c, ms, GY_EASE_OUT, GY__MC_MOVE, &o);
+        b->selv = (double)o;
+    }
     if (b->copy) gy__tb_copy_span();
     for (k = 0; k < b->nc; k++) b->clip[k] = b->w[k] ? gy__clip_push((gy__ir){ b->x[k], b->view.y, b->w[k], b->view.h }) : l->clip;
     b->cell_lay = gy__c.nlay;
@@ -26831,8 +27071,13 @@ int gy_table_row(int i) {
     l = &GY__L;                                /* the cell lay back to the whole row, under the view's clip */
     l->clip = gy__c.lay[b->cell_lay - 1].clip; l->area = r;
     if ((t->flags & GY_TABLE_STRIPES) && (i & 1)) gy__rectf(r, GY__T.field, 0);
-    if (sel) gy__rectf(r, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), 0);
+    if (sel && !b->selmv) gy__rectf(r, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), 0);
     else if (b->row_hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY_STATE_HOT, GY__T.button_hot), 0);
+    if (b->selmv) {                            /* 0.10 P3: this row's piece of the sliding fill (each row draws its own, over its ground) */
+        double sy = (double)b->top + b->selv * (double)b->pitch;
+        gy__ir m = gy__isect(r, (gy__ir){ r.x, (int)(sy < 0 ? sy - 0.5 : sy + 0.5), r.w, b->pitch });
+        gy__rectf(m, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), 0);
+    }
     if (i == t->cursor && b->kshow)
         gy__box(r, 0, GY__SB(GY_CTL_LIST, GY_STATE_FOCUS, sel || b->row_hot ? b->rowtext : GY__T.accent), 0, (float)GY__S.line);
     return sel;

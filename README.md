@@ -683,6 +683,37 @@ float x = gy_spring("knob", on ? 20.0f : 0.0f, 250, 1.0f, NULL);   /* zeta 1: no
 - **Tests**: on the fake clock (`gy_input_time`), step 16 ms until `gy_anim_busy()` is 0; after that GUICy
   asks for no frame. A settled tween draws exactly what motion off draws.
 
+### Scrolling and lists in motion (new in 0.10)
+
+Scroll regions, tables, lists, text boxes and trees now move smoothly. You do not change your code.
+
+- **The mouse wheel**: one notch glides 3 rows in about a quarter of a second. Quick notches add up: the
+  place it goes to is kept exactly (no rounding), even 100,000 rows down a table. A touchpad's small steps
+  still move at once, 1:1, because Windows already smooths them.
+- **Jumps from code and keys**: `gy_scroll_set`, `gy_scroll_here` and a table's Up / Down / PgUp / PgDn /
+  Home / End glide too. A text box's wheel and its scroll while you drag a selection past an edge glide.
+- **A thrown scroll-bar thumb**: drag the thumb fast and let go while it still moves, and the content coasts
+  on and slows to a stop (no bounce at the ends). Held still, it stays where you let go. While you hold
+  the thumb it follows the mouse exactly.
+- **Trees and headers**: `gy_tree` opens and folds smoothly; its arrow turns. The new `gy_header(label)` /
+  `gy_header_end()` is a full-width collapsing heading (its children are not indented). While one folds
+  shut it still returns 1 for the few frames of the fold, so keep drawing its children as usual.
+- **Table and list selection**: in a one-select table or `gy_list`, the selected row's fill slides to the
+  new row.
+- **Your own rows** (`gy_list_key`): start each row with its own key and end the last one. A new key grows
+  in, a removed key's space closes up, and rows that change places slide there:
+
+```c
+for (i = 0; i < n; i++) {
+    gy_list_key(items[i].id);            /* unique in this list */
+    gy_checkbox(items[i].name, &items[i].done);
+}
+gy_list_key_end();
+```
+
+- **Turning it off**: all of this is movement, so `gy_motion(GY_MOTION_REDUCED)` or `GY_MOTION_OFF` (or
+  Windows' "Animation effects" off) makes every change instant, exactly as in 0.9.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that

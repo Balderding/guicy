@@ -73,6 +73,26 @@ impl<'g> Ui<'g> {
         unsafe { sys::gy_tree_end() };
         true
     }
+    /// (new in 0.10) a full-width collapsing heading; the closure runs while it is open (and while it folds
+    /// shut). `true` then
+    pub fn header<L: Label + ?Sized>(&mut self, label: &L, f: impl FnOnce(&mut Ui)) -> bool {
+        let p = self.gui.s.p(0, label);
+        if unsafe { sys::gy_header(p) } == 0 {
+            return false;
+        }
+        f(self);
+        unsafe { sys::gy_header_end() };
+        true
+    }
+    /// (new in 0.10) keyed rows: the closure runs once per key, as that row. New keys grow in, gone keys'
+    /// space closes, moved rows slide
+    pub fn list_keys(&mut self, keys: &[i32], mut f: impl FnMut(&mut Ui, usize)) {
+        for (i, k) in keys.iter().enumerate() {
+            unsafe { sys::gy_list_key(*k) };
+            f(self, i);
+        }
+        unsafe { sys::gy_list_key_end() };
+    }
     /// a card around the closure's widgets
     pub fn panel<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
         unsafe { sys::gy_panel_begin() };
