@@ -2,7 +2,7 @@
 //! `text_col` and `table_text` pass `"%s"` and the caller's string (format with `format!` in Rust).
 use crate::sys;
 use crate::text::Label;
-use crate::{callback, Color, Drag, TextBuf, Ui};
+use crate::{callback, Color, Drag, Rect, TextBuf, Ui};
 use core::ffi::c_int;
 
 static PCT_S: &[u8; 3] = b"%s\0";
@@ -283,9 +283,49 @@ impl<'g> Ui<'g> {
     pub fn animate(&mut self, ms: i32) {
         unsafe { sys::gy_animate(ms) }
     }
-    /// tile motion on (the default) or off: the drag card, the drop and swap slides (`gy_motion`)
+    /// all motion on (the default) or off: the drag card, the drop and swap slides, the tweens (`gy_motion`)
     pub fn motion(&mut self, on: bool) {
         unsafe { sys::gy_motion(on as i32) }
+    }
+    /// the motion level in force (`GY_MOTION_*`): gy_motion's, or off when Windows' animation effects are off
+    pub fn motion_level(&mut self) -> i32 {
+        unsafe { sys::gy_motion_level() }
+    }
+    /// an easing curve (`GY_EASE_*`) at t in 0..1, exact at the ends
+    pub fn ease(&mut self, ease: i32, t: f32) -> f32 {
+        unsafe { sys::gy_ease(ease, t) }
+    }
+    /// a number easing to target over ms on a curve; also true when it rests on target
+    pub fn tween<L: Label + ?Sized>(&mut self, id: &L, target: f32, ms: i32, ease: i32) -> (f32, bool) {
+        let p = self.gui.s.p(0, id);
+        let mut d = 0;
+        let v = unsafe { sys::gy_tween(p, target, ms, ease, &mut d) };
+        (v, d != 0)
+    }
+    /// a rect easing to target (its four edges); also true when it rests on target
+    pub fn tween_rect<L: Label + ?Sized>(&mut self, id: &L, target: Rect, ms: i32, ease: i32) -> (Rect, bool) {
+        let p = self.gui.s.p(0, id);
+        let mut d = 0;
+        let v = unsafe { sys::gy_tween_rect(p, target, ms, ease, &mut d) };
+        (v, d != 0)
+    }
+    /// a colour moving to target, channel by channel; also true when it rests on target
+    pub fn tween_color<L: Label + ?Sized>(&mut self, id: &L, target: Color, ms: i32) -> (Color, bool) {
+        let p = self.gui.s.p(0, id);
+        let mut d = 0;
+        let v = unsafe { sys::gy_tween_color(p, target, ms, &mut d) };
+        (v, d != 0)
+    }
+    /// a number on a damped spring (period in ms, zeta 1 = no overshoot); also true when it rests on target
+    pub fn spring<L: Label + ?Sized>(&mut self, id: &L, target: f32, period_ms: i32, zeta: f32) -> (f32, bool) {
+        let p = self.gui.s.p(0, id);
+        let mut d = 0;
+        let v = unsafe { sys::gy_spring(p, target, period_ms, zeta, &mut d) };
+        (v, d != 0)
+    }
+    /// true when anything moved in the last frame (for tests)
+    pub fn anim_busy(&mut self) -> bool {
+        unsafe { sys::gy_anim_busy() != 0 }
     }
     /// run this frame's UI once more before sleeping
     pub fn again(&mut self) {

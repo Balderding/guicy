@@ -14533,6 +14533,12 @@ GY__NOFMA static int gy__tw_run(uint32_t h, int n, const float *v, int ms, int e
     if (!w) { for (i = 0; i < n; i++) out[i] = v[i]; return 1; }
     for (i = 0; i < n; i++) if (v[i] != w->to[i]) same = 0;
     if (w->known && !same && ms > 0 && gy__motion_ok(cls)) {
+        el = gy__c.now - w->t0;
+        if (w->moving && w->ms > 0 && el < (unsigned)w->ms) {   /* turned mid-flight: from the value at this moment */
+            p = (float)el / (float)w->ms;
+            if (w->ease == GY_EASE_OUT) { r = 1.0f - p; r = r * r * r; } else r = 1.0f - gy_ease(w->ease, p);
+            for (i = 0; i < n; i++) w->now[i] = w->to[i] + (w->from[i] - w->to[i]) * r;
+        } else if (w->moving) for (i = 0; i < n; i++) w->now[i] = w->to[i];
         for (i = 0; i < n; i++) { w->from[i] = w->now[i]; w->to[i] = v[i]; }
         w->t0 = gy__c.now; w->moving = 1; same = 1;
     }
@@ -14542,6 +14548,7 @@ GY__NOFMA static int gy__tw_run(uint32_t h, int n, const float *v, int ms, int e
         for (i = 0; i < n; i++) out[i] = w->from[i] = w->to[i] = w->now[i] = v[i];
         return 1;
     }
+    w->ms = ms; w->ease = (unsigned char)ease;
     p = (float)el / (float)ms;
     if (ease == GY_EASE_OUT) { r = 1.0f - p; r = r * r * r; }   /* what is left: gy_anim's own sum, to the bit */
     else r = 1.0f - gy_ease(ease, p);
@@ -20952,6 +20959,7 @@ void gy_begin(void) {
     if (gy__x->nszstack) gy__size_unwind();    /* gy_push_size outside a frame, or a frame that never ended */
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
     gy__x->tw_moved = 0;                       /* 0.10 motion core: gy_anim_busy counts this frame's moves */
+    gy__x->mo_at = 0;                          /* and Windows' setting is read afresh, once, in this frame */
 #ifdef GY__XRAY
     if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
 #endif

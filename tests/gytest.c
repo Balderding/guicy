@@ -243,6 +243,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "files_tests.inc"
 #include "q1_tests.inc"
 #include "pacing_tests.inc"
+#include "anim_tests.inc"                      /* 0.10: the motion core */
 #include "a11y_tests.inc"
 #include "sizes_tests.inc"
 
@@ -896,6 +897,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q3_date_range", t_q3_date_range, 1 },
     { "q3_view_load", t_q3_view_load, 1 },
     { "q3_null", t_q3_null, 1 },
+    ANIM_TEST_ROWS                                      /* anim_tests.inc: the motion core (0.10) */
     PACING_TEST_ROWS                                    /* pacing_tests.inc: the frame wait's timer, gy_anim */
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },

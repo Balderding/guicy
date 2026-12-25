@@ -649,6 +649,37 @@ it is (fast first, then slower), and frames are asked for only while it moves. I
 clock, so a test that sets `gy_input_time` gets exact values. It jumps to the target when Windows'
 "Animation effects" setting is off, or when `ms` is 0. GUICy itself still animates nothing.
 
+### Motion: curves, tweens, springs (new in 0.10)
+
+`gy_anim` is now one of a small set. Each takes an id (like a label, it follows `gy_push_id`), asks for
+frames only while it moves, lands exactly on its target, and can tell you when it is done:
+
+```c
+int done;
+float a = gy_tween("fade", shown ? 1.0f : 0.0f, GY_MS_FAST, GY_EASE_DECEL | GY_EASE_FADE, &done);
+gy_rect r = gy_tween_rect("box", target_rect, GY_MS_NORMAL, GY_EASE_STANDARD, NULL);
+gy_color c = gy_tween_color("fill", hot ? hot_col : base_col, GY_MS_FAST, NULL);
+float x = gy_spring("knob", on ? 20.0f : 0.0f, 250, 1.0f, NULL);   /* zeta 1: no overshoot */
+```
+
+- **Curves** (`gy_ease(kind, t)`): `GY_EASE_OUT` (the default, `gy_anim`'s), `LINEAR`, `IN`, `INOUT`,
+  `OUT_QUINT`, `BACK_OUT` (overshoots a little), and the published cubic-bezier tokens: Material 3
+  `STANDARD` (0.2, 0, 0, 1), `DECEL` (0, 0, 0, 1), `ACCEL` (0.3, 0, 1, 1), `EMPH_DECEL` (0.05, 0.7, 0.1, 1),
+  `EMPH_ACCEL` (0.3, 0, 0.8, 0.15); Fluent 2 `EASY` (0.33, 0, 0.67, 1), `EASY_MAX` (0.8, 0, 0.2, 1),
+  `DECEL_MAX` (0.1, 0.9, 0.2, 1), `ACCEL_MAX` (0.9, 0.1, 1, 0.2), `ACCEL_MID` (1, 0, 1, 1). Every curve
+  gives exactly 0 at the start and 1 at the end.
+- **Times**: `GY_MS_FAST` 100, `GY_MS_NORMAL` 200, `GY_MS_SLOW` 300 (Fluent 2's faster, normal, slow).
+- **A new target** mid-way starts from the value shown at that moment, so nothing jumps. A spring keeps
+  its speed.
+- **Springs** are solved exactly for the time since the last frame, so they land in the same place at
+  30, 60 or 250 frames a second.
+- **Turning it off**: `gy_motion(GY_MOTION_FULL)` (the default), `gy_motion(GY_MOTION_REDUCED)` (only fades
+  and colour changes run; nothing moves, grows or springs) or `gy_motion(GY_MOTION_OFF)` (every change is
+  instant). Windows' "Animation effects" off counts as off; `gy_motion_level()` says which level is in
+  force. Mark an opacity tween with `| GY_EASE_FADE` so it still runs at the reduced level.
+- **Tests**: on the fake clock (`gy_input_time`), step 16 ms until `gy_anim_busy()` is 0; after that GUICy
+  asks for no frame. A settled tween draws exactly what motion off draws.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
