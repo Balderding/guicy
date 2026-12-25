@@ -425,6 +425,8 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "m1_key_swap", t_m1_key_swap, 1 },       /* 0.10: tile motion (gy_motion) */
     { "m1_drop", t_m1_drop, 1 },
     { "m1_cancel", t_m1_cancel, 1 },
+    { "rv_drop_jump", t_rv_drop_jump, 1 },     /* 0.10: tile motion review fixes */
+    { "rv_clear", t_rv_clear, 1 },
     { "t1_threshold", t_t1_threshold, 1 },     /* T1 (plans/t1.md 4): drop zones for title drags */
     { "t1_zone_geom", t_t1_zone_geom, 1 },
     { "t1_zone_left", t_t1_zone_left, 0 },

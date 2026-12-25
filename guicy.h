@@ -3406,6 +3406,7 @@ GY__SMALL static int gy__init(void) {
     if (n && n < sizeof isa) gy_isa_set(isa[0] == 's' && isa[1] == 'c' ? GY_ISA_SCALAR : isa[0] == 's' ? GY_ISA_SSE2 : GY_ISA_AVX2);
     else gy_isa_set(GY_ISA_AVX2);
     gy__c.troot = gy__c.tfocus = gy__c.tzoom = gy__c.td.tile = gy__c.td.target = -1;
+    gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0;   /* review: a context reset starts with nothing in flight */
 #ifndef GUICY_NO_OVERLAY
     gy__c.ofocus = gy__c.odrag = -1;
     gy__c.tfocus_tree = gy__c.ah_shown = -1;   /* T4 */
@@ -14696,6 +14697,7 @@ int gy_anim_busy(void) {
     for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key) return 1;
     return 0;
 }
+static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
     if (gy__c.tzoom >= 0 || gy__c.tl[t].hidden || (l = gy__tile_leaf(t)) < 0) return -1;
@@ -14736,7 +14738,7 @@ GY__SMALL static void gy__tm_apply(void) {      /* after the frame's last layout
     int t, l;
     if (!gy__c.tm_mask) return;
     el = gy__c.now - gy__c.tm_t0;
-    if (el >= (unsigned)gy__c.tm_ms || !gy__motion_user) { gy__c.tm_mask = 0; return; }   /* there: the true rects, no more frames */
+    if (el >= (unsigned)gy__c.tm_ms || !gy__motion_ok(GY__MC_MOVE)) { gy__c.tm_mask = 0; return; }   /* there (or motion went off, Windows' too): the true rects, no more frames */
     e = gy__ease(el, gy__c.tm_ms, gy__c.tm_inout);
     for (t = 0; t < gy__c.ntl && t < 64; t++) {
         if (!(gy__c.tm_mask >> t & 1)) continue;
@@ -14780,9 +14782,12 @@ GY__SMALL static void gy__ghost_home(void) {
 }
 GY__SMALL static void gy__ghost_fly(void) {     /* the card on its way home, each frame until it lands */
     unsigned el;
+    int l;
     if (!gy__c.gf_ms) return;
     el = gy__c.now - gy__c.gf_t0;
-    if (el >= (unsigned)gy__c.gf_ms || gy__c.gf_tile >= gy__c.ntl || !gy__motion_user) { gy__c.gf_ms = 0; return; }
+    if (el >= (unsigned)gy__c.gf_ms || gy__c.gf_tile >= gy__c.ntl || !gy__motion_ok(GY__MC_MOVE)
+        || (l = gy__tm_leaf(gy__c.gf_tile)) < 0) { gy__c.gf_ms = 0; return; }   /* review: no home any more (a load, a zoom) */
+    gy__c.gf_to = gy__c.tn[l].r;               /* review: home as laid out this frame (a resize or a DPI change mid-flight) */
     gy__ghost_draw(gy__lerpr(gy__c.gf_from, gy__c.gf_to, gy__ease(el, gy__c.gf_ms, 0)), gy__c.gf_tile);
     gy_animate(16);
 }
@@ -14837,6 +14842,7 @@ GY__SMALL static void gy__drop_cancel(void) {
 static void gy__drag_begin(int t) {            /* a press on tile t's tab (or, full, an Alt+press on its body) */
     gy__tdrop *d = &gy__c.td;
     d->tile = t; d->on = d->keys = d->ctrl = d->open = 0; d->target = -1; d->zone = GY__Z_NONE; d->verdict = GY__DV_NOROOM;
+    gy__tm_clear();                            /* review: the card reads true rects, and no second card flies */
     d->x0 = gy__mxr(); d->y0 = gy__myr();
     d->ck.tile = d->ce.tile = d->cs.tile = -2;
 }
@@ -15045,6 +15051,7 @@ GY__SMALL static void gy__drop_frame(void) {
         if (fly && gy__c.tgen != gen) {        /* it landed: the new rects now, then each moved tile flies there */
             if (gy__c.troot >= 0) gy__tlayout_all();   /* (it lays out the band too) */
             gy__tm_start(180, 0, t, &g);
+            gy__tm_apply();                    /* review: this frame's apply has run: the bodies draw at the card, not the end */
         } else gy__ghost_home();               /* nothing landed: the card goes home */
         gy__drop_cancel();
         return;
@@ -16631,7 +16638,12 @@ static void gy__tile_chrome(void) {
     }
     if (gy__x->tm_hold) gy__x->tm_tgen = gy__x->tgen - 1;   /* 0.10: the move mode's Enter took the before rects */
     else {
-        if (gy__motion_user && gy__x->td.tile < 0) gy__tm_snapshot(); else gy__x->tm_snapok = 0;   /* 0.10: the rects before the keys */
+#ifdef GUICY_TILING_FULL
+        int pend = 1;                          /* review: a title or divider menu pick may come this frame */
+#else
+        int pend = gy__x->nkev > 0;            /* review: only a key can move tiles here */
+#endif
+        if (pend && gy__x->td.tile < 0 && gy__motion_ok(GY__MC_MOVE)) gy__tm_snapshot(); else gy__x->tm_snapok = 0;   /* 0.10: the rects before the keys */
         gy__x->tm_tgen = gy__x->tgen;
     }
     gy__x->tm_hold = 0;
@@ -18075,6 +18087,7 @@ GY__SMALL GY__TLOAD_FN(const char *line) {
 #endif
     int empty = 0, nclosed = 0, closed0 = 0;  /* T5: "-" (T4's empty tree), the closed list's names */
     if (!gy__init() || !line || !*line) return 0;
+    gy__tm_clear();                            /* review: nothing flies across a load (or an undo) */
     if (!(W = (gy__tload_work *)gy__twork(GY__TW_LOAD))) {   /* nothing changed yet; gy_last_error says why */
         char m[160];
         gy__fmt(m, sizeof m, "gy_tiles_load: the saved layout could not be read: %s", gy_last_error());

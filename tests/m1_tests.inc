@@ -167,3 +167,43 @@ static int t_m1_cancel(void) {
     LOG("Esc and a drop on nothing: home in time, layout kept, off instant; ");
     return 1;
 }
+
+/* review fixes on the tile motion (feat/dockanim review) */
+static int t_rv_drop_jump(void) {             /* the release frame draws the tile at the card, not at its end */
+    gy__ir g, r0, r1;
+    int x, y, t;
+    if (!t1_open()) return 0;
+    m1_motion(1);
+    t1_zone_xy("Picker", GY__Z_LEFT, &x, &y); t1_drag_to("Log", x, y);
+    t = t1_t("Log"); g = gy__ghost_rect(t);
+    t1_up(); r0 = l1_r("Log"); t1_f(); r1 = l1_r("Log");
+    CHECK(!t1_req(r1, g) || t1_req(r0, g), "release frame drew the tile at its end rect, then it jumped back to the card");
+    m1_motion(0);
+    return 1;
+}
+static int t_rv_clear(void) {                 /* a load and a new drag stop a card in flight; Windows off mid-flight lands */
+    char line[GY__LINE_MAX];
+    int x, y, f;
+    if (!t1_open()) return 0;
+    m1_motion(1);
+    t1_save(line);
+    t1_zone_xy("Picker", GY__Z_MID, &x, &y); t1_drag_to("Log", x, y);
+    key(t1_f, 0, GY_KEY_ESC); t1_up();
+    CHECK(gy__c.gf_ms > 0, "no card flying home");
+    CHECK(gy_tiles_load(line), "the load was refused");
+    CHECK(gy__c.gf_ms == 0 && gy__c.tm_mask == 0, "a load kept something in flight (%d, %d)", gy__c.gf_ms, (int)gy__c.tm_mask);
+    CHECK(gy__c.gf_ms == 0 && gy__c.tm_mask == 0, "a load kept something in flight");
+    t1_zone_xy("Picker", GY__Z_MID, &x, &y); t1_drag_to("Log", x, y);
+    key(t1_f, 0, GY_KEY_ESC); t1_up();
+    CHECK(gy__c.gf_ms > 0, "no second card flying home");
+    t1_zone_xy("Picker", GY__Z_MID, &x, &y); t1_drag_to("Log", x, y);
+    CHECK(gy__c.gf_ms == 0, "a new drag kept the old card flying");
+    key(t1_f, 0, GY_KEY_ESC);
+    m1_win_anim = 0;                           /* Windows' setting turned off mid-flight: it lands at once */
+    tick(16); t1_f();
+    CHECK(gy__c.gf_ms == 0, "Windows off mid-flight: the card still flies");
+    for (f = 0; f < 3; f++) t1_f();
+    CHECK(m1_idle(), "a frame asked for after Windows went off");
+    m1_motion(0);
+    return 1;
+}
