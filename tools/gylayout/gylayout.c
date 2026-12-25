@@ -15,7 +15,6 @@
    The .gyl format: docs/gyl-format.md. */
 #define GUICY_IMPLEMENTATION
 #include "../../guicy.h"
-#include <commdlg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,32 +221,77 @@ static void act_delete(void) {
     tmp.count -= n;
     if (take(0, sel < tmp.count && (sel == 0 || tmp.node[sel].depth >= doc.node[sel].depth) ? sel : gl_parent(&doc, sel))) say("Deleted %d node(s)", n);
 }
-static void act_dup(void) {
-    int e, n, k;
-    if (sel < 0) { say("Select a node to duplicate"); return; }
-    memcpy(&tmp, &doc, sizeof doc);
-    e = gl_end(&tmp, sel); n = e - sel;
-    if (!insert_nodes(&tmp, e, tmp.node + sel, n)) { say("Not done: at most %d nodes", GL_MAXN); return; }
+/* copies at tmp's [at, at+n) get names of their own: an id still free (a cut's) stays, else "<base><n>"; a tile
+   label likewise, else "<label> (n)"; a radio a value its group has not got, and only the original stays chosen */
+static void name_copies(int at, int n) {
+    int k, i;
     for (k = 0; k < n; k++) {
-        gl_node *nd = &tmp.node[e + k];
+        gl_node *nd = &tmp.node[at + k];
         char base[GL_ID], id[GL_ID];
         size_t l = strlen(nd->id);
-        while (l > 1 && nd->id[l - 1] >= '0' && nd->id[l - 1] <= '9') l--;
-        memcpy(base, nd->id, l); base[l] = 0;
+        memcpy(base, nd->id, l + 1);
         nd->id[0] = 0;
-        fresh_id(&tmp, base, id); strcpy(nd->id, id);
+        if (id_used(&tmp, base) || gl_ident_why(base)) {
+            while (l > 1 && base[l - 1] >= '0' && base[l - 1] <= '9') l--;
+            base[l] = 0;
+            fresh_id(&tmp, base, id); strcpy(nd->id, id);
+        } else strcpy(nd->id, base);
         if (nd->kind == GK_TILE) {
-            char nm[GL_STR];
-            int m;
-            const char *lb = doc.node[sel + k].str[0];
-            int cut = (int)strlen(lb);
+            char lb[GL_STR], nm[GL_STR];
+            int m, cut;
+            strcpy(lb, nd->str[0]); nd->str[0][0] = 0;
+            if (!tile_used(&tmp, lb)) { strcpy(nd->str[0], lb); continue; }
+            cut = (int)strlen(lb);
             if (cut > 56) { cut = 56; while (cut > 0 && ((unsigned char)lb[cut] & 0xC0) == 0x80) cut--; }   /* on a character's start */
             for (m = 2; m < 1000; m++) { snprintf(nm, sizeof nm, "%.*s (%d)", cut, lb, m); if (!tile_used(&tmp, nm)) break; }
             strcpy(nd->str[0], nm);
         }
-        if (nd->kind == GK_RADIO) { nd->n[0] = radio_free_value(&tmp, e + k); nd->n[1] = 0; }   /* its own value; the original stays the chosen one */
+        if (nd->kind == GK_RADIO) {
+            nd->n[0] = radio_free_value(&tmp, at + k);
+            for (i = 0; i < tmp.count; i++)
+                if (i != at + k && tmp.node[i].kind == GK_RADIO && tmp.node[i].n[1] && !strcmp(tmp.node[i].str[1], nd->str[1])) { nd->n[1] = 0; break; }
+        }
     }
+}
+static void act_dup(void) {
+    int e, n;
+    if (sel < 0) { say("Select a node to duplicate"); return; }
+    memcpy(&tmp, &doc, sizeof doc);
+    e = gl_end(&tmp, sel); n = e - sel;
+    if (!insert_nodes(&tmp, e, tmp.node + sel, n)) { say("Not done: at most %d nodes", GL_MAXN); return; }
+    name_copies(e, n);
     if (take(0, e)) say("Duplicated %s as %s", doc.node[sel].id, tmp.node[e].id);
+}
+/* the clipboard: a subtree, its depths from 0 (kept in the designer, not Windows' clipboard) */
+static gl_node clip[GL_MAXN];
+static int clip_n;
+static void act_copy(int cut) {
+    int e, k;
+    if (sel < 0) { say("Select a node to %s", cut ? "cut" : "copy"); return; }
+    e = gl_end(&doc, sel); clip_n = e - sel;
+    memcpy(clip, doc.node + sel, sizeof(gl_node) * (size_t)clip_n);
+    for (k = 0; k < clip_n; k++) clip[k].depth -= doc.node[sel].depth;
+    if (!cut) { say("Copied %s (%d node%s): Ctrl+V pastes it after the selection", doc.node[sel].id, clip_n, clip_n == 1 ? "" : "s"); return; }
+    act_delete();
+    say("Cut %s (%d node%s): Ctrl+V puts it back", clip[0].id, clip_n, clip_n == 1 ? "" : "s");
+}
+/* the clipboard into the selection, else after it, else at the root's end: the first place the checks take */
+static void act_paste(void) {
+    int cand_at[3], cand_dep[3], nc = 0, c, k;
+    char err[256] = "";
+    if (!clip_n) { say("Nothing to paste: copy (Ctrl+C) or cut (Ctrl+X) a node first"); return; }
+    if (sel >= 0 && can_hold(doc.node[sel].kind)) { cand_at[nc] = gl_end(&doc, sel); cand_dep[nc++] = doc.node[sel].depth + 1; }
+    if (sel >= 0) { cand_at[nc] = gl_end(&doc, sel); cand_dep[nc++] = doc.node[sel].depth; }
+    cand_at[nc] = doc.count; cand_dep[nc++] = 0;
+    for (c = 0; c < nc; c++) {
+        if (cand_dep[c] + clip[0].depth >= GL_DEPTH) continue;
+        memcpy(&tmp, &doc, sizeof doc);
+        if (!insert_nodes(&tmp, cand_at[c], clip, clip_n)) { say("Not done: at most %d nodes", GL_MAXN); return; }
+        for (k = 0; k < clip_n; k++) tmp.node[cand_at[c] + k].depth += cand_dep[c];
+        name_copies(cand_at[c], clip_n);
+        if (gl_check(&tmp, err, sizeof err)) { take(0, cand_at[c]); say("Pasted %s", doc.node[sel].id); return; }
+    }
+    say("Can't paste here: %s", err);
 }
 static int prev_sibling(const gl_doc *d, int i) {
     int j;
@@ -341,25 +385,40 @@ static int load_path(const wchar_t *p) {
     say("Opened %s", path_u);
     return 1;
 }
-static const wchar_t *st_dialog;               /* the self test's answer to a dialog (never a window off screen) */
+static int load_path_u8(const char *u8) {
+    wchar_t w[MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, MAX_PATH)) { say("The path is too long"); return 0; }
+    return load_path(w);
+}
+/* GUICy's own Open and Save dialogs (gy_file_open / gy_file_save); 1 when a file was picked */
+static const char *st_dialog;                  /* the self test's answer to a dialog (never a window off screen) */
 static int file_dialog(int save) {
-    OPENFILENAMEW o;
-    wchar_t buf[MAX_PATH];
-    if (shot_mode) {
-        if (!st_dialog) return 0;
-        if (save) set_path(st_dialog); else load_path(st_dialog);
-        return 1;
+    char buf[MAX_PATH * 3];
+    int r;
+    if (shot_mode) { if (!st_dialog) return 0; snprintf(buf, sizeof buf, "%s", st_dialog); r = 1; }
+    else r = save ? gy_file_save("Layouts|*.gyl|All files|*.*", buf, (int)sizeof buf) : gy_file_open("Layouts|*.gyl|All files|*.*", buf, (int)sizeof buf);
+    if (r < 0) { say("The file dialog failed: %s", gy_last_error()); return 0; }
+    if (r == 0) return 0;
+    if (save) { wchar_t w[MAX_PATH]; if (!MultiByteToWideChar(CP_UTF8, 0, buf, -1, w, MAX_PATH)) { say("The path is too long"); return 0; } set_path(w); return 1; }
+    return load_path_u8(buf);
+}
+/* files dropped on the window: the first .gyl among them is opened (the rest are named in the status line) */
+static int open_dropped(int n, const char *(*nth)(int)) {
+    int i;
+    for (i = 0; i < n; i++) {
+        const char *p = nth(i);
+        size_t l = strlen(p);
+        if (l > 4 && !_stricmp(p + l - 4, ".gyl")) return load_path_u8(p);
     }
-    wcscpy(buf, path_w);
-    memset(&o, 0, sizeof o);
-    o.lStructSize = sizeof o;
-    o.lpstrFilter = L"Layouts (*.gyl)\0*.gyl\0All files\0*.*\0";
-    o.lpstrFile = buf; o.nMaxFile = MAX_PATH;
-    o.lpstrDefExt = L"gyl";
-    o.Flags = save ? OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR : OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-    if (!(save ? GetSaveFileNameW(&o) : GetOpenFileNameW(&o))) return 0;
-    if (save) set_path(buf); else load_path(buf);
-    return 1;
+    say("Dropped %d file%s, none of them a .gyl layout", n, n == 1 ? "" : "s");
+    return 0;
+}
+/* the folder of the layout's file (an image's path is relative to it on the canvas), or "" when never saved */
+static void layout_dir(wchar_t *out) {
+    wchar_t *s;
+    wcscpy(out, path_w);
+    s = wcsrchr(out, L'\\'); if (!s || wcsrchr(out, L'/') > s) s = wcsrchr(out, L'/');
+    if (s) *s = 0; else out[0] = 0;
 }
 static void act_save(int as) {
     char *t;
@@ -394,15 +453,14 @@ static int gen_files(const gl_doc *d, const wchar_t *dir, char *msg, int cap) {
     return ok;
 }
 static void act_gen(void) {
-    wchar_t dir[MAX_PATH], *s;
+    wchar_t dir[MAX_PATH];
     char m[200];
     if (!path_w[0]) {                          /* never saved: save it first, the C goes beside it */
         act_save(0);
         if (!path_w[0] || unsaved) { say("Save the layout first: the C goes beside it"); return; }
     }
-    wcscpy(dir, path_w);
-    s = wcsrchr(dir, L'\\'); if (!s) s = wcsrchr(dir, L'/');
-    if (s) *s = 0; else wcscpy(dir, L".");
+    layout_dir(dir);
+    if (!dir[0]) wcscpy(dir, L".");
     gen_files(&doc, dir, m, sizeof m);
     say("%s beside the layout (%s_setup, %s_frame)", m, doc.name, doc.name);
 }
@@ -425,11 +483,12 @@ typedef struct { float x, y, w, h; int drawn; } nrect;
 static int canvas_img, canvas_w, canvas_h, canvas_gen, canvas_n;
 static nrect canvas_r[GL_MAXN];
 static unsigned changed_at;
+static uint32_t canvas_corner;    /* the canvas's top-left pixel (the self test reads the layout's theme from it) */
 static gy_rect canvas_area;       /* where the canvas went this frame, and its scale (1, or less to fit) */
 static float canvas_fit = 1;
 static int last_gen_seen;
 static int render_canvas(void) {
-    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 64];
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 64], dir[MAX_PATH];
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE in_r, in_w, out_r, out_w;
     STARTUPINFOW si;
@@ -450,7 +509,8 @@ static int render_canvas(void) {
     memset(&si, 0, sizeof si);
     si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdInput = in_r; si.hStdOutput = out_w; si.hStdError = out_w;
-    if (!CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &si, &pi)) {
+    layout_dir(dir);                           /* an image's path is relative to the layout's folder */
+    if (!CreateProcessW(exe, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, dir[0] ? dir : NULL, &si, &pi)) {
         CloseHandle(in_r); CloseHandle(in_w); CloseHandle(out_r); CloseHandle(out_w); free(t);
         say("Canvas: could not start the renderer");
         return 0;
@@ -483,6 +543,7 @@ static int render_canvas(void) {
             ok = 1;
         }
     }
+    if (ok) memcpy(&canvas_corner, buf + 16, 4);
     if (!ok) say("Canvas: the renderer failed (%lu)", (unsigned long)ex);
     free(buf);
     return ok;
@@ -553,9 +614,18 @@ static int mode_canvas(int argc, char **argv) {   /* --canvas OUT W H file.gyl *
     gl_run r = { &d, NULL };
     int ok;
     if (argc != 6) { fprintf(stderr, "usage: gylayout --canvas OUT.png W H file.gyl\n"); return 2; }
+    char out[MAX_PATH * 3];
     if (!load_arg(argv[5], &d)) return 1;
+    {   /* an image's path is relative to the layout's folder, as on the designer's canvas: work from there */
+        wchar_t w[MAX_PATH], full[MAX_PATH], *q, *q2;
+        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, w, MAX_PATH);
+        if (!GetFullPathNameW(w, MAX_PATH, full, NULL) || !WideCharToMultiByte(CP_UTF8, 0, full, -1, out, (int)sizeof out, NULL, NULL)) { fprintf(stderr, "gylayout: bad path %s\n", argv[2]); return 1; }
+        MultiByteToWideChar(CP_UTF8, 0, argv[5], -1, w, MAX_PATH);
+        q = wcsrchr(w, L'\\'); q2 = wcsrchr(w, L'/'); if (q2 > q) q = q2;
+        if (q) { *q = 0; SetCurrentDirectoryW(w[0] ? w : L"\\"); }
+    }
     if (!gyl_shot_frames(atoi(argv[3]), atoi(argv[4]), 1, run_setup, run_frame, &r)) { fprintf(stderr, "gylayout: %s\n", gy_last_error()); return 1; }
-    ok = gyl_write_png(argv[2], gy_pixels(), gy_width(), gy_height());
+    ok = gyl_write_png(out, gy_pixels(), gy_width(), gy_height());
     gl_run_free(&r);
     gy_shutdown();
     if (!ok) { fprintf(stderr, "gylayout: could not write %s\n", argv[2]); return 1; }
@@ -620,6 +690,7 @@ static const struct { int kind, key, shift; const char *what; } palette[] = {
     { GK_SLIDER, 'J', 0, "a slider" }, { GK_NUMBER, 'Y', 0, "a number box" },
     { GK_PROGRESS, 'V', 0, "a progress bar" }, { GK_COMBO, 'D', 0, "a drop-down list" },
     { GK_FIELD, 'E', 0, "a text field" }, { GK_LINK, 'L', 1, "a link" },
+    { GK_ICON, 'I', 1, "an icon glyph (Segoe Fluent Icons)" }, { GK_IMAGE, 'P', 1, "a picture from a file" },
     { GK_SPACER, GY_KEY_PERIOD, 0, "an empty cell" } };
 #define PAL_N ((int)(sizeof palette / sizeof palette[0]))
 
@@ -773,8 +844,13 @@ static void draw_props(void) {
         prop_str(idx++, "name", doc.name, offsetof(gl_doc, name), GL_ID - 1, sync);
         prop_num(idx++, "width", &doc.w, offsetof(gl_doc, w), 64000, 4096000, 2, 0, sync);
         prop_num(idx++, "height", &doc.h, offsetof(gl_doc, h), 64000, 4096000, 2, 0, sync);
+        {   int m = doc.theme;
+            prop_key("theme");
+            if (gy_combo("##theme", &m, "dark\0light\0system\0")) apply_int(&doc.theme, m, "theme");
+            gy_tip("The app's colours: <name>_setup calls gy_theme_mode with it (dark: GUICy's default, no call)");
+        }
         gy_row(0, NULL);
-        gy_text_wrap("The name prefixes the generated C: <name>_state, <name>_setup() and <name>_frame(), in <name>.h and <name>.c. Width and height are the app's size in DIPs: the canvas shows the layout at that size.");
+        gy_text_wrap("The name prefixes the generated C: <name>_state, <name>_setup() and <name>_frame(), in <name>.h and <name>.c. Width and height are the app's size in DIPs: the canvas shows the layout at that size, in its theme.");
     } else {
         gl_node *n = &doc.node[sel];
         char fl[GL_FIELDS][GL_ID + 16];         /* a multi table makes 6 */
@@ -784,6 +860,11 @@ static void draw_props(void) {
         prop_list(n, gl_kind_props[n->kind], 0, &idx, sync);
         if (ck) { gy_row(0, NULL); gy_section(ck == 1 ? "Its cell in the items row" : "Its pane in the split"); prop_list(n, ck == 1 ? gl_p_cell : gl_p_pane, 1, &idx, sync); }
         if (gl_is_widget(n->kind)) prop_list(n, gl_p_widget, 2, &idx, sync);
+        if (n->kind != GK_COL && n->kind != GK_PANE) {
+            gy_row(0, NULL);
+            gy_section(gl_is_widget(n->kind) ? "Theme sizes, em (-1: the theme's)" : "Theme sizes for all it holds, em (-1: the theme's)");
+            prop_list(n, gl_p_size, 3, &idx, sync);
+        }
         gy_row(0, NULL);
         nf = gl_fields(n, fl);
         if (nf || n->kind == GK_RADIO) {
@@ -797,48 +878,73 @@ static void draw_props(void) {
     gy_id_pop();
     gy_scroll_end();
 }
+/* the designer's own colours: dark, light, or the system's (F7 steps through them); the canvas keeps the layout's */
+static int ui_theme;
+static const char *const theme_names = "Dark\0Light\0System\0";
+static void set_ui_theme(int m) {
+    ui_theme = m;
+    gy_theme_mode(m);
+    say("The designer in its %s colours (F7); the canvas shows the layout's own theme", m == GY_THEME_DARK ? "dark" : m == GY_THEME_LIGHT ? "light" : "system's");
+}
+/* the toolbar: every action with its icon glyph (Segoe Fluent Icons), its word, its key */
+enum { A_NEW, A_OPEN, A_SAVE, A_GEN, A_UNDO, A_REDO, A_UP, A_DOWN, A_INTO, A_OUT, A_CUT, A_COPY, A_PASTE, A_DUP, A_DEL,
+       A_SMALLER, A_BIGGER, A_COUNT };
+static const struct { unsigned glyph; const char *word, *tip; int fold; } tools[A_COUNT] = {
+    { 0xE8A5, "New", "A new layout (Ctrl+N; Ctrl+Z brings the old one back)", 0 },
+    { 0xE8E5, "Open", "Open a .gyl file (Ctrl+O), or drop one on the window", 0 },
+    { 0xE74E, "Save", "Save the .gyl file (Ctrl+S; Ctrl+Shift+S: save as)", 0 },
+    { 0xE943, "C code", "Write <name>.h and <name>.c beside the layout (Ctrl+G)", 0 },
+    { 0xE7A7, "Undo", "Ctrl+Z", 6 }, { 0xE7A6, "Redo", "Ctrl+Y or Ctrl+Shift+Z", 6 },
+    { 0xE74A, "Up", "Move it before the node above (Ctrl+Up)", 5 }, { 0xE74B, "Down", "Move it after the node below (Ctrl+Down)", 5 },
+    { 0xE76C, "Into", "Into the node above, as its last child (Ctrl+Right)", 5 }, { 0xE76B, "Out", "Out of its parent, after it (Ctrl+Left)", 5 },
+    { 0xE8C6, "Cut", "Cut it and what it holds (Ctrl+X)", 4 }, { 0xE8C8, "Copy", "Copy it and what it holds (Ctrl+C)", 4 },
+    { 0xE77F, "Paste", "Paste into the selection, or after it (Ctrl+V)", 4 }, { 0xF413, "Duplicate", "A copy right after it (Ctrl+D)", 3 },
+    { 0xE74D, "Delete", "Delete it and what it holds (Delete)", 3 },
+    { 0xE738, "Smaller", "Its size one snap step down ([; Shift+[: ten steps)", 2 }, { 0xE710, "Bigger", "Its size one snap step up (]; Shift+]: ten steps)", 2 } };
+static void run_tool(int a) {
+    switch (a) {
+    case A_NEW: act_new(); break;          case A_OPEN: file_dialog(0); break;
+    case A_SAVE: act_save(0); break;       case A_GEN: act_gen(); break;
+    case A_UNDO: act_undo(0); break;       case A_REDO: act_undo(1); break;
+    case A_UP: act_move(-1); break;        case A_DOWN: act_move(1); break;
+    case A_INTO: act_move(2); break;       case A_OUT: act_move(-2); break;
+    case A_CUT: act_copy(1); break;        case A_COPY: act_copy(0); break;
+    case A_PASTE: act_paste(); break;      case A_DUP: act_dup(); break;
+    case A_DEL: act_delete(); break;       case A_SMALLER: act_size(-1); break;
+    default: act_size(1); break;
+    }
+}
+/* a tool's label: its glyph and word when an icon font has the glyph, else the word */
+static const char *tool_label(int a, char *out) {
+    char g[8];
+    if (gy_icon_glyph_has(tools[a].glyph) && gy_icon_glyph_utf8(tools[a].glyph, g)) snprintf(out, 64, "%s %s##t%d", g, tools[a].word, a);
+    else snprintf(out, 64, "%s##t%d", tools[a].word, a);
+    return out;
+}
 static void draw_toolbar(void) {
     static const char *const snaps = "Snap 1\0Snap 2\0Snap 4\0Snap 8\0Snap 16\0";
     static const int snap_v[5] = { 1, 2, 4, 8, 16 };
-    gy_item cells[17];
-    int k, sc;
-    for (k = 0; k < 15; k++) cells[k] = GY_ITEM_FOLD(GY_AUTO, 0, k >= 5 ? 15 - k : 0);
-    cells[15] = GY_ITEM(GY_STRETCH, 1);
-    cells[16] = GY_ITEM(GY_PX, 120);
-    gy_items_begin("toolbar", 17, cells, 0);
-    if (gy_button("New")) act_new();
-    gy_tip("A new layout (Ctrl+N)");
-    if (gy_button("Open")) file_dialog(0);
-    gy_tip("Open a .gyl file (Ctrl+O)");
-    if (gy_button("Save")) act_save(0);
-    gy_tip("Save the .gyl file (Ctrl+S; Ctrl+Shift+S: save as)");
-    if (gy_button_accent("C code")) act_gen();
-    gy_tip("Write <name>.h and <name>.c beside the layout (Ctrl+G)");
-    if (gy_button("Undo")) act_undo(0);
-    gy_tip("Ctrl+Z");
-    if (gy_button("Redo")) act_undo(1);
-    gy_tip("Ctrl+Y or Ctrl+Shift+Z");
-    if (gy_button("Up")) act_move(-1);
-    gy_tip("Move it before the node above (Ctrl+Up)");
-    if (gy_button("Down")) act_move(1);
-    gy_tip("Move it after the node below (Ctrl+Down)");
-    if (gy_button("Into")) act_move(2);
-    gy_tip("Into the node above, as its last child (Ctrl+Right)");
-    if (gy_button("Out")) act_move(-2);
-    gy_tip("Out of its parent, after it (Ctrl+Left)");
-    if (gy_button("Duplicate")) act_dup();
-    gy_tip("Ctrl+D");
-    if (gy_button("Delete")) act_delete();
-    gy_tip("Delete it and what it holds (Delete)");
-    if (gy_button("Smaller")) act_size(-1);
-    gy_tip("Its size one snap step down ([; Shift+[: ten steps)");
-    if (gy_button("Bigger")) act_size(1);
-    gy_tip("Its size one snap step up (]; Shift+]: ten steps)");
-    if (gy_button_toggle("Outlines", &outlines)) {}
-    gy_tip("Dashed outlines of the containers on the canvas (F6)");
+    gy_item cells[A_COUNT + 4];
+    char lb[64];
+    int k, sc, th = ui_theme;
+    for (k = 0; k < A_COUNT; k++) cells[k] = GY_ITEM_FOLD(GY_AUTO, 0, tools[k].fold);
+    cells[A_COUNT] = GY_ITEM_FOLD(GY_AUTO, 0, 1);    /* Outlines */
+    cells[A_COUNT + 1] = GY_ITEM(GY_STRETCH, 1);
+    cells[A_COUNT + 2] = GY_ITEM(GY_PX, 100);         /* the designer's theme */
+    cells[A_COUNT + 3] = GY_ITEM(GY_PX, 100);         /* snap */
+    gy_items_begin("toolbar", A_COUNT + 4, cells, 0);
+    for (k = 0; k < A_COUNT; k++) {
+        if (k == A_GEN ? gy_button_accent(tool_label(k, lb)) : gy_button(tool_label(k, lb))) run_tool(k);
+        gy_tip(tools[k].tip);
+    }
+    gy_button_toggle("Outlines", &outlines);
+    gy_tip("Dashed outlines of the containers and pictures on the canvas (F6)");
     gy_spacer();
+    if (gy_combo("##uitheme", &th, theme_names)) set_ui_theme(th);
+    gy_tip("The designer's colours (F7)");
     for (sc = 0; sc < 4 && snap_v[sc] != snap; sc++) {}
     if (gy_combo("##snap", &sc, snaps)) { snap = snap_v[sc]; say("Snap %d DIPs: [ and ] step sizes by it", snap); }
+    gy_tip("The step of [ and ] (Smaller, Bigger), in DIPs");
     gy_items_end();
 }
 static void hit_test(float x, float y) {
@@ -870,7 +976,7 @@ static void draw_canvas(void) {
         for (i = 0; i < canvas_n && i < doc.count; i++) {
             nrect *q = &canvas_r[i];
             int k = doc.node[i].kind;
-            if (!q->drawn || gl_is_widget(k) || k == GK_COL || q->w <= 0) continue;
+            if (!q->drawn || (gl_is_widget(k) && k != GK_IMAGE) || k == GK_COL || q->w <= 0) continue;
             gy_canvas_dash(r.x + q->x * f, r.y + q->y * f, r.x + (q->x + q->w) * f, r.y + q->y * f, 1, 3, th->text_dim);
             gy_canvas_dash(r.x + q->x * f, r.y + (q->y + q->h) * f, r.x + (q->x + q->w) * f, r.y + (q->y + q->h) * f, 1, 3, th->text_dim);
             gy_canvas_dash(r.x + q->x * f, r.y + q->y * f, r.x + q->x * f, r.y + (q->y + q->h) * f, 1, 3, th->text_dim);
@@ -901,6 +1007,9 @@ static void do_keys(void) {
     if (gy_key_pressed(GY_KEYCODE(C, 'Z'))) act_undo(0);
     if (gy_key_pressed(GY_KEYCODE(C, 'Y')) || gy_key_pressed(GY_KEYCODE(C | S, 'Z'))) act_undo(1);
     if (gy_key_pressed(GY_KEYCODE(C, 'D'))) act_dup();
+    if (gy_key_pressed(GY_KEYCODE(C, 'C'))) act_copy(0);
+    if (gy_key_pressed(GY_KEYCODE(C, 'X'))) act_copy(1);
+    if (gy_key_pressed(GY_KEYCODE(C, 'V'))) act_paste();
     if (gy_key_pressed(GY_KEYCODE(C, GY_KEY_UP))) act_move(-1);
     if (gy_key_pressed(GY_KEYCODE(C, GY_KEY_DOWN))) act_move(1);
     if (gy_key_pressed(GY_KEYCODE(C, GY_KEY_RIGHT))) act_move(2);
@@ -918,6 +1027,7 @@ static void do_keys(void) {
     if (gy_key_pressed(GY_KEY_HOME)) sel = -1;
     if (gy_key_pressed(GY_KEY_F5)) canvas_gen = 0;
     if (gy_key_pressed(GY_KEY_F6)) outlines = !outlines;
+    if (gy_key_pressed(GY_KEY_F7)) set_ui_theme((ui_theme + 1) % 3);
 }
 static void ui(void) {
     static float tb, sb, left = 0, right = 0;
@@ -937,6 +1047,7 @@ static void ui(void) {
     gy_dock_end();
     draw_canvas();
     do_keys();
+    if (!shot_mode) { int nd = gy_dropped_files(); if (nd) open_dropped(nd, gy_dropped_file); }
     /* the canvas follows the document: drawn again 150 ms after the last change (typing stays quick) */
     if (gen != last_gen_seen) { last_gen_seen = gen; changed_at = now; }
     if (canvas_gen != gen) {
@@ -984,6 +1095,120 @@ static void st_key(int key, int mods) {
 static void st_click(float x, float y) {
     gy_input_mouse((int)x, (int)y); st_frames(1);
     gy_input_button(0, 1); st_frames(1); gy_input_button(0, 0); st_frames(1);
+}
+/* the self test's scratch folder: the system's temp folder (the gate points TEMP at work/gylayout/tmp) */
+static int st_temp(const wchar_t *name, wchar_t *out) {
+    DWORD n = GetTempPathW(MAX_PATH, out);
+    if (!n || n + wcslen(name) >= MAX_PATH) return 0;
+    wcscat(out, name);
+    return 1;
+}
+static int st_write(const wchar_t *p, const char *text) { return write_all_w(p, text, strlen(text)); }
+static int st_find(const char *id) { int i; for (i = 0; i < doc.count && strcmp(doc.node[i].id, id); i++) {} return i < doc.count ? i : -1; }
+static int st_use(const char *text) {          /* text as the document, one undo step */
+    if (!st_parses(text)) return 0;
+    memcpy(&doc, &st_doc, sizeof doc); sel = -1; hist_push(); gen++;
+    return 1;
+}
+static const char *st_drops[3];               /* a drop's files, as gy_dropped_file gives them */
+static const char *st_drop_nth(int i) { return i >= 0 && i < 3 ? st_drops[i] : ""; }
+static int st_luma(uint32_t bgra) { return (int)((bgra >> 16 & 255) * 3 + (bgra >> 8 & 255) * 6 + (bgra & 255)) / 10; }
+static void st_new_features(void) {
+    static const char *const full =            /* every 0.9 key once, canonical */
+        "gyl 1\nname full\nsize 400 300\ntheme light\n"
+        "dock bar flags=fixed row_h=2\n  items tools gap=0.5\n    button open label=\"Open\" glyph=\"E8E5\" cell=auto size=0\n"
+        "    toggle grid label=\"##grid\" on=1 glyph=\"E80A\" cell=auto size=0 tip=\"Grid\"\n    icon find cell=auto size=0\n"
+        "panel card pad=1 radius=0\n  image pic path=\"pic.png\" w=32 h=48\n  link more label=\"More\" glyph=\"E71B\"\n"
+        "  accent go label=\"Go\" glyph=\"1F600\" disabled=1\n  icon star glyph=\"E734\" row_h=3\n";
+    char err[256], lb[GL_STR + 8], *t;
+    wchar_t wp[MAX_PATH], wq[MAX_PATH];
+    char up[MAX_PATH * 3];
+    int i, n0, ok;
+    /* the format: canonical, the old files unchanged, the label a glyph makes, the C it makes */
+    st_check(st_parses(full) && (t = doc_text(&st_doc)) != NULL && !strcmp(t, full) && (free(t), 1), "every 0.9 key (theme, glyph, icon, image, the theme sizes) reads and writes back byte for byte");
+    st_check(st_parses(starter) && (t = doc_text(&st_doc)) != NULL && !strcmp(t, starter) && (free(t), 1), "a file without the 0.9 keys writes back unchanged");
+    if (st_parses(full)) {
+        gl_sb h = { 0 }, c = { 0 };
+        int o = st_doc.node[2].kind == GK_BUTTON ? 2 : -1, g = 3;
+        st_check(o >= 0 && !strcmp(gl_label(&st_doc.node[o], lb), "\xEE\xA3\xA5 Open") && !strcmp(gl_label(&st_doc.node[g], lb), "\xEE\xA0\x8A##grid"),
+                 "a glyph goes before the label with a space, and right before a ## label");
+        ok = gl_gen(&st_doc, "full", &h, &c);
+        st_check(ok && strstr(c.p, "gy_theme_mode(GY_THEME_LIGHT);") && strstr(c.p, "gy_push_size(GY_SIZE_ROW_H, 2);") && strstr(c.p, "gy_push_size(GY_SIZE_GAP, 0.5f);")
+                 && strstr(c.p, "gy_pop_size();") && strstr(c.p, "gy_icon_glyph(0xE721);") && strstr(c.p, "gy_icon_glyph(0xE734);")
+                 && strstr(c.p, "s->pic_img = gy_image_load(\"pic.png\");") && strstr(c.p, "gy_image(s->pic_img, 32, 48);") && strstr(h.p, "int pic_img;"),
+                 "the generated C sets the theme, pushes and pops the sizes, draws the glyphs and loads the picture");
+        sb_free(&h); sb_free(&c);
+    } else st_check(0, "the 0.9 layout parses");
+    /* the canvas: a pushed row height, the layout's theme, a picture beside the layout */
+    if (st_use("gyl 1\nname a\nsize 300 200\nbutton a1 label=\"A\"\nbutton a2 label=\"B\" row_h=3\n")) {
+        render_canvas();
+        st_check(canvas_n == 2 && canvas_r[1].h > canvas_r[0].h * 1.5f, "row_h=3 makes that button's row taller on the canvas");
+    }
+    if (st_use("gyl 1\nname a\nsize 200 100\ntext t label=\"x\"\n")) {
+        int dark, light;
+        render_canvas(); dark = st_luma(canvas_corner);
+        doc.theme = GY_THEME_LIGHT; gen++; render_canvas(); light = st_luma(canvas_corner);
+        st_check(dark < 100 && light > 180, "theme light turns the canvas light (and dark is dark)");
+    }
+    ok = st_temp(L"gyl_pic.png", wp) && st_temp(L"gyl_pic.gyl", wq) && WideCharToMultiByte(CP_UTF8, 0, wp, -1, up, (int)sizeof up, NULL, NULL);
+    if (ok) {
+        static uint32_t px[16 * 16];
+        for (i = 0; i < 256; i++) px[i] = 0xFF3462C4u;
+        ok = gyl_write_png(up, px, 16, 16) && st_use("gyl 1\nname a\nsize 300 200\nimage gone path=\"no_such.png\" w=40 h=50\nimage there path=\"gyl_pic.png\" w=40 h=50\n");
+    }
+    if (ok) {
+        set_path(wq);                          /* the layout's folder holds the picture */
+        render_canvas();
+        st_check(canvas_n == 2 && canvas_r[1].drawn && canvas_r[1].h == 50 && canvas_r[0].h != 50, "a picture beside the layout is drawn at its size on the canvas, a missing one is not");
+        path_w[0] = 0; path_u[0] = 0;
+    } else st_check(0, "the picture for the image test was written");
+    /* the clipboard: copy and paste a widget, cut and paste puts the same ids back, a container keeps what it holds */
+    if (st_use("gyl 1\nname a\nsize 400 300\nrow r widths=\"80 -1\"\n  text l label=\"Name\"\n  field f\nbutton b label=\"Go\"\npanel p\n")) {
+        char *before = doc_text(&doc);
+        st_frames(1);
+        sel = st_find("b"); n0 = doc.count;
+        st_key('C', GY_MOD_CTRL); st_key('V', GY_MOD_CTRL);
+        st_check(doc.count == n0 + 1 && sel == st_find("b") + 1 && doc.node[sel].kind == GK_BUTTON && strcmp(doc.node[sel].id, "b") && !strcmp(doc.node[sel].str[0], "Go"),
+                 "Ctrl+C, Ctrl+V pastes a copy after it with an id of its own");
+        st_key('Z', GY_MOD_CTRL);
+        sel = st_find("r");
+        st_key('X', GY_MOD_CTRL);
+        st_check(doc.count == n0 - 3 && st_find("r") < 0 && st_find("f") < 0, "Ctrl+X cuts the row and what it holds");
+        sel = -1; st_key('V', GY_MOD_CTRL);
+        st_check(doc.count == n0 && st_find("r") >= 0 && st_find("l") == st_find("r") + 1 && st_find("f") == st_find("r") + 2 && doc.node[st_find("f")].depth == 1,
+                 "Ctrl+V puts the row back whole, with its own ids (they are free again)");
+        sel = st_find("p"); st_key('V', GY_MOD_CTRL);
+        st_check(doc.count == n0 + 3 && doc.node[sel].kind == GK_ROW && doc.node[sel].depth == 1 && gl_parent(&doc, sel) == st_find("p") && gl_check(&doc, err, sizeof err),
+                 "Ctrl+V on a panel pastes into it, renamed");
+        for (i = 0; i < 3; i++) act_undo(0);
+        t = doc_text(&doc);
+        st_check(t && before && !strcmp(t, before), "three undos give the layout before the cut back");
+        free(t); free(before);
+        sel = st_find("b");
+        clip_n = 0; act_paste();
+        st_check(doc.count == n0 && strstr(status, "Nothing to paste"), "paste with nothing copied changes nothing and says so");
+    } else st_check(0, "the clipboard layout parses");
+    /* the designer's own theme: F7 steps dark, light, system, dark */
+    {   int was = gy_theme_light(), l1, l3;
+        st_key(GY_KEY_F7, 0); l1 = gy_theme_light();
+        st_key(GY_KEY_F7, 0); st_key(GY_KEY_F7, 0); l3 = gy_theme_light();
+        st_check(!was && l1 && !l3 && ui_theme == GY_THEME_DARK, "F7 turns the designer light, then system, then dark again");
+    }
+    /* Open (Ctrl+O, the dialog answered) and a drop: the first .gyl of the dropped files opens */
+    if (st_temp(L"gyl_drop.gyl", wp) && st_write(wp, "gyl 1\nname dropped\nsize 300 200\ntext t label=\"Dropped\"\n")
+        && WideCharToMultiByte(CP_UTF8, 0, wp, -1, up, (int)sizeof up, NULL, NULL)) {
+        st_dialog = up;
+        st_key('O', GY_MOD_CTRL);
+        st_dialog = NULL;
+        st_check(!strcmp(doc.name, "dropped") && !wcscmp(path_w, wp) && !unsaved, "Ctrl+O opens the file the dialog picked");
+        st_use(starter);
+        st_drops[0] = "notes.txt"; st_drops[1] = "picture.PNG"; st_drops[2] = up;
+        st_check(open_dropped(3, st_drop_nth) && !strcmp(doc.name, "dropped"), "a drop opens the first .gyl among the dropped files");
+        st_use(starter);
+        st_check(!open_dropped(2, st_drop_nth) && !strcmp(doc.name, "layout") && strstr(status, "none of them"), "a drop with no .gyl changes nothing and says so");
+        DeleteFileW(wp);
+    } else st_check(0, "the file for the drop test was written");
+    st_temp(L"gyl_pic.png", wp); DeleteFileW(wp);
 }
 static int mode_selftest(void) {
     char err[256], *start, *t;
@@ -1194,7 +1419,7 @@ static int mode_selftest(void) {
         set_path(L"st_a.gyl");
         for (i = 0; i < hist_n; i++) wcscpy(hist[i].path, L"st_a.gyl");
         sel = 0; act_dup();                    /* an edit: a step of st_a.gyl */
-        st_dialog = L"st_no_such_folder\\st_b.gyl";
+        st_dialog = "st_no_such_folder\\st_b.gyl";
         act_save(1);
         st_dialog = NULL;
         for (i = 0; i < hist_n; i++) if (wcscmp(hist[i].path, L"st_a.gyl")) all_a = 0;
@@ -1229,6 +1454,7 @@ static int mode_selftest(void) {
         st_check(f != NULL, "a picture path that is not ASCII gets the right file name");
         if (f) { fclose(f); DeleteFileW(wp); }
     }
+    st_new_features();
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);

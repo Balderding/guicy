@@ -1,0 +1,24 @@
+gyl 1
+name gallery
+size 560 420
+theme light
+dock bar flags=fixed
+  items tools
+    button open label="Open" glyph="E8E5" cell=auto size=0
+    button save label="Save" glyph="E74E" cell=auto size=0
+    toggle grid label="Grid" on=1 glyph="E80A" cell=auto size=0
+    spacer gap
+    icon find cell=auto size=0
+    field search label="##search" hint="Search" flags=search cell=px size=160
+section head label="A light layout with glyphs, a picture and sizes of its own"
+row card widths="96 -1"
+  image badge path="badge.png" tip="badge.png, 16 x 16 pixels, drawn 4x"
+  wrap blurb label="The picture is a file beside the layout. The buttons carry icon glyphs; the panel below has taller rows and rounder corners."
+panel big row_h=2.4 radius=0.6
+  check notify label="Tell me when it is done" on=1
+  slider volume label="Volume" value=0.7
+  accent go label="Start" glyph="E768"
+items tight align=right gap=0.1
+  button a label="One" cell=auto size=0
+  button b label="Two" cell=auto size=0
+  button c label="Three" cell=auto size=0

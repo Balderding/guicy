@@ -711,6 +711,15 @@ and the status bar says why).
   `<name>_state` struct with a field for each value and each click (`ok_clicked`, `volume`,
   `name[64]`, ...), `<name>_setup(&s)` to call once after `gy_open`, and `<name>_frame(&s)` to call every
   frame. It holds exactly the calls you would write by hand, with your ids and labels.
+- **New in 0.9.** A layout can have a theme (`theme light` or `system`: `<name>_setup` calls
+  `gy_theme_mode`), icon glyphs (an `icon` node, or a `glyph` before a button's, toggle's or link's
+  label), pictures (an `image` node: `gy_image_load` in setup, `gy_image` in the frame; the path is
+  relative to the `.gyl` on the canvas and to the app's working folder in the app), and theme sizes for
+  any node and what it holds (`pad`, `gap`, `row_h`, `radius` in em: `gy_push_size` ... `gy_pop_size`).
+  Older `.gyl` files load and save unchanged. The designer opens and saves with Windows' own dialogs
+  (`gy_file_open`, `gy_file_save`), opens a `.gyl` dropped on its window, has cut, copy and paste of a
+  node and what it holds, icons on its toolbar, and its own dark, light or system colours (F7; the
+  canvas keeps the layout's theme).
 - **The gate.** `build.cmd gylayout` builds the designer and, for each sample in
   `tools/gylayout/samples/`, builds a program from the generated C at `-Werror` and checks that its
   picture is byte for byte the designer's canvas. It also checks that bad files are refused, runs the
@@ -728,7 +737,9 @@ Keys (outside text boxes; each action is also a button):
 | L, W, S, Shift+L, . | add text, wrapped text, a section, a link, a spacer |
 | B, A, G, X, C, Q | add a button, accent button, toggle button, switch, check box, radio |
 | M, J, Y, V, D, E | add chips, a slider, a number box, a progress bar, a combo, a field |
+| Shift+I, Shift+P | add an icon glyph, a picture |
 | Delete, Ctrl+D | delete the selection (and what it holds), duplicate it |
+| Ctrl+X, Ctrl+C, Ctrl+V | cut, copy it (and what it holds); paste into the selection, else after it |
 | Ctrl+Up, Ctrl+Down | move it before the node above, after the node below |
 | Ctrl+Right, Ctrl+Left | move it into the node above (as its last child), out of its parent |
 | [ and ] (Shift: ten steps) | its size one snap step smaller or bigger (the snap is 1, 2, 4, 8 or 16 DIPs) |
@@ -736,7 +747,7 @@ Keys (outside text boxes; each action is also a button):
 | Ctrl+Z, Ctrl+Y (Ctrl+Shift+Z) | undo, redo (200 steps; New and Open can be undone too) |
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | new, open, save, save as |
 | Ctrl+G | generate the C |
-| F5, F6 | draw the canvas again; show or hide the containers' outlines |
+| F5, F6, F7 | draw the canvas again; show or hide the outlines; the designer's colours: dark, light, system |
 
 A new node goes into the selection when it can hold it, else after it; a change the checks refuse
 (a pane outside a split, a dock in a scroll region) is not made, and the status bar says why.

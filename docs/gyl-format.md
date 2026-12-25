@@ -1,5 +1,9 @@
 # The .gyl layout file (version 1)
 
+GUICy 0.9 added the `theme` line, the `icon` and `image` kinds, the `glyph` key and the theme size keys.
+A file that uses none of them is the same file as before, byte for byte; a 0.8 gylayout refuses a file
+that uses one (all or nothing, as always).
+
 gylayout saves a layout as a `.gyl` file: plain UTF-8 text, one line per thing. The same layout always
 gives the same bytes, so a `.gyl` file diffs well under version control. gylayout reads it back to
 edit it, and generates C from it (`<name>.h`, `<name>.c`). An app does not read `.gyl` at run time
@@ -53,6 +57,9 @@ items buttons align=right
    another C library such as MSVC's), and a `-D` on its compile line. Such a macro named like a generated
    name breaks the build (or, if it only renames, can make two fields one); change the id in the `.gyl`.
 3. `size <w> <h>`: the app's size in whole DIPs, 64..4096 each way.
+   Then, optionally, `theme light` or `theme system`: `<name>_setup` calls `gy_theme_mode(GY_THEME_LIGHT)`
+   (or `_SYSTEM`). With no theme line (or `theme dark`, which is never written) the app keeps GUICy's dark
+   colours and setup makes no call. The canvas draws the layout in its theme.
 4. Then one line per node, in the order the generated code calls them:
    `<indent><kind> <id> <key>=<value> ...`
    - The indent is two spaces per level. A node one level deeper than the line above it is inside
@@ -95,9 +102,10 @@ Widgets (they hold nothing):
 
 | kind | GUICy call | keys (default) |
 |---|---|---|
-| `text`, `wrap`, `section`, `link` | `gy_text`, `gy_text_wrap`, `gy_section`, `gy_link` | `label` |
-| `button`, `accent` | `gy_button`, `gy_button_accent` | `label` |
-| `toggle`, `switch`, `check` | `gy_button_toggle`, `gy_switch`, `gy_check` | `label`, `on` 0\|1 (0) |
+| `text`, `wrap`, `section` | `gy_text`, `gy_text_wrap`, `gy_section` | `label` |
+| `button`, `accent`, `link` | `gy_button`, `gy_button_accent`, `gy_link` | `label`, `glyph` |
+| `toggle` | `gy_button_toggle` | `label`, `on` 0\|1 (0), `glyph` |
+| `switch`, `check` | `gy_switch`, `gy_check` | `label`, `on` 0\|1 (0) |
 | `radio` | `gy_radio(label, &group, value)` | `label`, `group` (a C name: the field holding the choice), `value` (0), `chosen` 0\|1: the first chosen radio of a group sets its start value |
 | `chips` | `gy_chips` | `items` "a\|b\|c" (1..16), `sel` (0) |
 | `slider` | `gy_slider` | `label`, `value` (0.5), `lo` (0), `hi` (1) |
@@ -106,9 +114,28 @@ Widgets (they hold nothing):
 | `combo` | `gy_combo` | `label`, `items` "a\|b\|c", `sel` (0) |
 | `field` | `gy_field` | `label`, `hint`, `text` (the start text), `cap` 2..1024 (64), `flags` password\|number\|integer\|search\|readonly |
 | `spacer` | `gy_spacer` | none |
+| `icon` | `gy_icon_glyph(cp)` | `glyph` ("E721", Search) |
+| `image` | `gy_image(s-><id>_img, w, h)` | `path` (a picture file; "" loads nothing), `w`, `h` whole DIPs 1..4096 (64) |
+
+`glyph` is a code point as 1..6 hex digits (`E8E5`), U+0020..U+10FFFF and not a surrogate; the private-use
+ones come from Windows' icon fonts (Segoe Fluent Icons, then Segoe MDL2 Assets: guicy.h, `gy_icon_glyph`).
+On a button, toggle or link the glyph goes before the label as UTF-8, then a space (no space when the
+label is only a `##id`): `glyph="E8E5" label="Open"` is `gy_button("\xEE\xA3\xA5 Open")`.
+
+An `image` loads its file once, in `<name>_setup`: `s-><id>_img = gy_image_load("path")` (PNG, JPEG, BMP,
+GIF, ...). The app frees it with `gy_image_free` when it is done. The path is the app's to choose: it is
+relative to the app's working folder in the app, and to the `.gyl` file's folder on gylayout's canvas
+(`--canvas` works from there too). A picture that does not load leaves an empty cell.
 
 Every widget also takes `disabled` 0\|1 (wrapped in `gy_disable_begin` / `gy_disable_end`) and `tip` (a
 `gy_tip` after it).
+
+Every node but a `col` and a `pane` takes the theme size keys `pad`, `gap`, `row_h` and `radius`, in em of
+the theme font (-1, the default: the theme's own; else 0..64, at most 3 decimals). Each one set becomes a
+`gy_push_size(GY_SIZE_PAD, ...)` (`_GAP`, `_ROW_H`, `_RADIUS`) before the node and a `gy_pop_size()` after
+it, so it holds for the node and everything it holds: `panel big row_h=2.4 radius=0.6` gives every
+widget in the panel taller rows and rounder corners. They are pushed in that order, outside the
+`disabled` wrapping.
 
 A child of an `items` row, or a `pane` of a `splitn`, takes the keys of its cell: `cell`
 px\|pct\|stretch\|auto (stretch), `size` (1), `min` (0), `max` (0), and in an items row `fold` 0..255 (0),
@@ -128,8 +155,10 @@ reason, and the layout being edited stays as it was. Besides the limits above:
 - slider and number `lo` below `hi`; `sel` names an item; a field's text is shorter than its `cap`;
   a tile's `tab_of` names another tile and is at most 39 bytes (GUICy keeps 39 bytes of it; a longer
   one is refused, not cut), and tile labels are unique;
-- the generated field names (for example `<id>_clicked`, `<id>_changed`, `<id>_size`, a radio group)
-  never clash.
+- the generated field names (for example `<id>_clicked`, `<id>_changed`, `<id>_size`, `<id>_img`, a
+  radio group) never clash;
+- one `theme` line at most, after `size` and before the nodes; a `glyph` is a valid code point (an
+  `icon` needs one); no size keys on a `col` or a `pane`.
 
 ## The generated C
 
@@ -162,7 +191,7 @@ void settings_frame(settings_state *s);   /* the layout: once a frame, inside th
 
 The fields: buttons and links `<id>_clicked`; toggles, switches, checks, chips, combos, sliders and
 numbers `<id>` (the value) and `<id>_changed`; a radio `<id>_changed` and its group's `<group>`; a
-progress bar `<id>`; a field `char <id>[cap]` and `<id>_flags`; a dock `<id>_size`; a split `<id>_pos`;
+progress bar `<id>`; an image `<id>_img`; a field `char <id>[cap]` and `<id>_flags`; a dock `<id>_size`; a split `<id>_pos`;
 an N-way split `<id>_sizes[n]`; a tile `<id>_shown`; a tree `<id>_open`; a table `<id>` (its
 `gy_table`), `<id>_cols`, `<id>_flags`, and `<id>_text` / `<id>_user`, a callback for the cells' text
 (NULL: "<column> <row>"). A table with the `multi` flag also gets `unsigned char <id>_sel[rows + 1]`

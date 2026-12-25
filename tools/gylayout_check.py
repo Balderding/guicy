@@ -17,7 +17,8 @@ with the generated header, and a generated .c), and gylayout --names must let no
 generated name (docs/gyl-format.md: the names refused). A new header or toolchain that adds a lower-case macro
 fails here until gyl.h's gl_macro_why refuses it. --canvas and --shot must also write a picture whose name is
 not ASCII under that very name.
-Needs the compiler environment (build.cmd sets it). Every program runs hidden (no window)."""
+The generated program runs in the layout's folder (an image's path is relative to it, as on the canvas), and
+every program gets TEMP and TMP in work/gylayout/tmp. Needs the compiler environment (build.cmd sets it). Every program runs hidden (no window)."""
 import os, re, subprocess, sys, glob
 
 NO_WINDOW = 0x08000000
@@ -67,15 +68,44 @@ BAD = {   # name: file text; every one must be refused
     'macro_mixed': 'gyl 1\nname a\nsize 100 100\ncheck LCS_sRGB\n',
     'macro_camel': 'gyl 1\nname a\nsize 100 100\nbutton ExceptionContinueSearch\n',
     'macro_name': 'gyl 1\nname environ\nsize 100 100\n',
+    # 0.9: theme, glyphs, icons, images, theme sizes
+    'theme_word': 'gyl 1\nname a\nsize 100 100\ntheme pink\n',
+    'theme_twice': 'gyl 1\nname a\nsize 100 100\ntheme light\ntheme dark\n',
+    'theme_late': 'gyl 1\nname a\nsize 100 100\ntext t\ntheme light\n',
+    'theme_early': 'gyl 1\nname a\ntheme light\nsize 100 100\n',
+    'glyph_hex': 'gyl 1\nname a\nsize 100 100\nbutton b glyph="E7G1"\n',
+    'glyph_long': 'gyl 1\nname a\nsize 100 100\nicon i glyph="0000E721"\n',
+    'glyph_surrogate': 'gyl 1\nname a\nsize 100 100\nicon i glyph="D800"\n',
+    'glyph_control': 'gyl 1\nname a\nsize 100 100\nicon i glyph="9"\n',
+    'glyph_empty_icon': 'gyl 1\nname a\nsize 100 100\nicon i glyph=""\n',
+    'glyph_on_check': 'gyl 1\nname a\nsize 100 100\ncheck c glyph="E721"\n',
+    'image_whole': 'gyl 1\nname a\nsize 100 100\nimage i w=10.5\n',
+    'image_zero': 'gyl 1\nname a\nsize 100 100\nimage i h=0\n',
+    'image_field': 'gyl 1\nname a\nsize 100 100\nimage i\ncheck i_img\n',
+    'size_col': 'gyl 1\nname a\nsize 100 100\ntable t\n  col c row_h=2\n',
+    'size_pane': 'gyl 1\nname a\nsize 100 100\nsplit s\n  pane p gap=0\n  pane q\n',
+    'size_below': 'gyl 1\nname a\nsize 100 100\nbutton b pad=-0.5\n',
+    'size_big': 'gyl 1\nname a\nsize 100 100\nbutton b radius=65\n',
+    'size_twice': 'gyl 1\nname a\nsize 100 100\nbutton b gap=1 gap=2\n',
 }
 GOOD = {  # name: canonical file text; each goes through the samples' steps (canonical, builds at -Werror, same picture)
     'multi': 'gyl 1\nname multi\nsize 400 300\ntable t rows=30 flags=multi|stripes\n  col c1 label="Name"\n  col c2 label="Size"\n',
     'no_fields': 'gyl 1\nname nofields\nsize 300 200\npanel p\n  text t label="Only text"\n  section sec label="No state"\n',
+    # 0.9: the system theme, sizes on containers of every kind, a glyph on a link and a toggle, an image with no file
+    'sizes': 'gyl 1\nname sizes\nsize 420 300\ntheme system\ndock top_bar flags=fixed row_h=2\n  button b label="Wide" glyph="E710" pad=0.2\n'
+             'split body def=160 gap=0\n  pane l\n    tree t label="Tree" radius=0\n    link k label="A link" glyph="E71B"\n'
+             '  pane r\n    scroll sc pad=1.5\n      toggle g label="##only_the_glyph" glyph="E80A"\n      image none w=40 h=20\n'
+             '    table tb rows=3 row_h=1.2\n      col c1 label="A"\n',
+    'dark_icons': 'gyl 1\nname icons\nsize 300 120\nrow r widths="32 32 32 -1"\n  icon i1\n  icon i2 glyph="E74E"\n  icon i3 glyph="1F600"\n  text t label="Three glyphs"\n',
 }
 
 
-def run(cmd, **kw):
-    return subprocess.run(cmd, cwd=ROOT, creationflags=NO_WINDOW, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
+TMP = os.path.join(OUT, 'tmp')   # the self test's scratch files go here, never to the system's temp folder
+ENV = dict(os.environ, TEMP=TMP, TMP=TMP)
+
+
+def run(cmd, cwd=ROOT, **kw):
+    return subprocess.run(cmd, cwd=cwd, env=ENV, creationflags=NO_WINDOW, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
 
 
 def main():
@@ -84,7 +114,7 @@ def main():
         print('FAIL no build\\gylayout.exe (run build.cmd first)')
         return 1
     flags = os.environ.get('CLANG_FLAGS', '').split()
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(TMP, exist_ok=True)
     samples = sorted(glob.glob(os.path.join(ROOT, 'tools', 'gylayout', 'samples', '*.gyl')))
     if len(samples) < 3:
         print('FAIL fewer than 3 samples')
@@ -126,7 +156,7 @@ def main():
         for f in (a, b):
             if os.path.exists(f):
                 os.remove(f)
-        p1 = run([host, '--shot', a, w, h])
+        p1 = run([host, '--shot', a, w, h], cwd=os.path.dirname(s))   # an image's path is relative to the layout's folder
         p2 = run([EXE, '--canvas', b, w, h, s])
         if p1.returncode or p2.returncode or not os.path.exists(a) or not os.path.exists(b):
             print('FAIL %s: a picture was not written (%d, %d) %s %s' % (base, p1.returncode, p2.returncode, p1.stdout, p2.stdout)); fails += 1; continue
@@ -199,7 +229,7 @@ def macro_check(flags, sample):
     names -= {'gate_setup', 'gate_frame'}   # gate_layout.h's own glue (written above), not the app's
     if len(names) < 1000:
         print('FAIL macro check: only %d macros listed (windows.h was not there?)' % len(names)); return 1
-    p = subprocess.run([EXE, '--names'], cwd=ROOT, creationflags=NO_WINDOW, input='\n'.join(sorted(names)).encode('ascii'),
+    p = subprocess.run([EXE, '--names'], cwd=ROOT, env=ENV, creationflags=NO_WINDOW, input='\n'.join(sorted(names)).encode('ascii'),
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     through = p.stdout.decode('ascii', 'replace').split()
     if p.returncode or through:
