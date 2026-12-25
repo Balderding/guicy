@@ -1,4 +1,6 @@
 """t5_golden_rule.py - T5's rule for goldens that may change (plans/t5.md 4.1): a golden may change only in a test
+
+STATUS: one-off (T5 milestone; done (still runs, for a later golden change in a T5 test)). Not run by tools/gate.py; kept for the record.
 whose closed strip was drawn (a tile was closed by the user's hand). The single source of the list.
 
     python -I tools/t5_golden_rule.py [BASE]     BASE: the commit to compare hashes with (default main)

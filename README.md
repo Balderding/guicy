@@ -786,6 +786,19 @@ A new node goes into the selection when it can hold it, else after it; a change 
   which must agree byte for byte, and compares a hash against `tests/golden/hashes.txt` (PNGs for
   people sit beside it). `gytest --windowed` runs 27 more with real windows on a desktop of its own, so
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
+- **One command for every check: `tools/gate.py`.** `python -I tools\gate.py` (or `all`) runs the release gate:
+  the build, gytest, gytest_full, gytest `--old-theme`, gytest_rgi, the gyicons self test, the NO_OVERLAY build and
+  its two test hosts, the gcc build and gytest_gcc, the examples, the no-CRT scan, the gylayout and gystyler gates and
+  `r1gen --check`. `quick` runs only the build, gytest, gytest_full, gyicons and r1gen. Name steps to run only
+  those (`gate.py gytest_gcc` builds `gcc` first; `--no-deps` skips that). Each step prints one line, PASS or FAIL,
+  its time and its test count; a failure shows its last lines. It stops at the first failure unless you add
+  `--keep-going`. `--jobs N` (default 2) sets crtscan's parallel compiles. The output of each step is in
+  `work\gate\NAME.log`, the summary in `work\gate\summary.txt` and `summary.json`; the exit code is 0 only when
+  every step passed. Everything runs hidden and below normal priority. `--list` shows the steps; `--selftest`
+  tests the runner. In a worktree, set `GUICY_LLVM_ENV` to your `env.cmd` first, as for `build.cmd`.
+  Not in the gate: `build.cmd native` (needs this PC's CPU), `t3cmp` (needs a base commit), and the timing
+  tools (`speed_gate.py`, `speed_rounds.py`, `baseline.py`), whose results depend on how busy the PC is.
+  The helpers the check scripts share (finding the compiler, reading a DLL's exports) are in `tools/gytools.py`.
 
 ## Not in this version
 

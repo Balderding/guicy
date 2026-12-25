@@ -19,9 +19,10 @@ Python standard library only.
 """
 import os, re, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gytools
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NO_WINDOW = 0x08000000
+ROOT, NO_WINDOW = gytools.ROOT, gytools.NO_WINDOW
 
 SETS = {
     'default': [],
@@ -47,47 +48,13 @@ CRT_NAMES = {'strlen', 'strnlen', 'wcslen', 'strcmp', 'strncmp', 'strcpy', 'strn
 
 
 def toolchain():
-    llvm, tools = os.environ.get('LLVM_HOME'), os.environ.get('TOOLS_HOME')
-    if not (llvm and tools):
-        env = os.environ.get('GUICY_LLVM_ENV') or os.path.join(os.path.dirname(ROOT), 'tools', 'llvm', 'env.cmd')
-        if not os.path.exists(env):
-            sys.exit('crtscan: no compiler. Call your LLVM env.cmd first, or set GUICY_LLVM_ENV')
-        llvm = os.path.dirname(os.path.abspath(env))
-        tools = os.path.dirname(llvm)
-    vers = sorted((d for d in os.listdir(llvm) if os.path.exists(os.path.join(llvm, d, 'bin', 'clang.exe'))),
-                  key=lambda v: [int(x) if x.isdigit() else 0 for x in v.split('.')])
-    if not vers:
-        sys.exit('crtscan: no clang.exe under %s\\<version>\\bin' % llvm)
-    b = os.path.join(llvm, vers[-1], 'bin')
-    sysroot = os.path.join(tools, 'gcc', 'mingw64')
-    return {'clang': os.path.join(b, 'clang.exe'), 'nm': os.path.join(b, 'llvm-nm.exe'),
-            'gcc': os.path.join(sysroot, 'bin', 'gcc.exe'), 'sysroot': sysroot.replace('\\', '/')}
+    try:
+        return gytools.toolchain()
+    except gytools.ToolchainError as e:
+        sys.exit('crtscan: %s' % e)
 
 
-def pe_exports(path):
-    with open(path, 'rb') as f:
-        b = f.read()
-    pe = struct.unpack_from('<I', b, 0x3C)[0]
-    nsec = struct.unpack_from('<H', b, pe + 6)[0]
-    optsz = struct.unpack_from('<H', b, pe + 20)[0]
-    opt = pe + 24
-    dd = opt + (112 if struct.unpack_from('<H', b, opt)[0] == 0x20B else 96)
-    erva = struct.unpack_from('<I', b, dd)[0]
-    secs = [struct.unpack_from('<8sIIII', b, pe + 24 + optsz + 40 * i) for i in range(nsec)]
-
-    def off(rva):
-        for _, vs, va, rs, rp in secs:
-            if va <= rva < va + max(vs, rs):
-                return rva - va + rp
-        raise ValueError(rva)
-    e = off(erva)
-    nnames, names_rva = struct.unpack_from('<I', b, e + 24)[0], struct.unpack_from('<I', b, e + 32)[0]
-    no = off(names_rva)
-    out = set()
-    for i in range(nnames):
-        s = off(struct.unpack_from('<I', b, no + 4 * i)[0])
-        out.add(b[s:b.index(b'\0', s)].decode('ascii'))
-    return out
+pe_exports = gytools.pe_exports
 
 
 def win32_names():
