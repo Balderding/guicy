@@ -1012,7 +1012,7 @@ static void load_hashes(const char *path) {
     if (!f) return;
     while (fscanf(f, "%63s %llx", name, &h) == 2) {
         if (g_nh >= GT_MAXGOLD) { printf("FAIL golden table full at %s\n", name); g_gold_full = 1; break; }
-        strncpy(g_names[g_nh], name, 31); g_hash[g_nh++] = h;
+        { size_t n = strlen(name); if (n > 31) n = 31; memcpy(g_names[g_nh], name, n); g_names[g_nh][n] = 0; } g_hash[g_nh++] = h;
     }
     fclose(f);
 }

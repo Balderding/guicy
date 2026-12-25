@@ -1347,7 +1347,9 @@ int  gy_style_save(const char *path);         /* the "gys 1" line, the name, the
 int  gy_style_save_mem(char *buf, int cap);   /* the same text into buf, NUL-ended: its length, or -1 when it does not
                                                  fit (cap bytes, the NUL included) */
 /* The ready styles, built in as .gys text (each loads with gy_style_load_mem, so it replaces the theme,
-   the overrides and the font). Dark is the built-in theme with no overrides: the look with no style.
+   the overrides and the font). Dark is the built-in theme with no overrides, but
+   text_dim and text_off lighter (same hue) so every tab text is 4.5:1 or better (0.9.1). With GUICY_NO_STYLES it
+   is the built-in theme itself.
    Light; high contrast (black and white, a gold focus ring, 2-DIP edges, text at 7:1 or better); amber
    terminal (amber on brown-black, square corners, Cascadia Mono, else Consolas, else Segoe UI); paper
    (ink navy on warm off-white, a navy accent, 1-DIP edges). In every one, text is at 4.5:1 or better on
@@ -4003,7 +4005,9 @@ GY__SMALL int gy_font_face(const char *face) {
 }
 
 /* --- the ready styles (gy_style_ready): .gys text as gystyler saves it (tools/gystyler) ---------- */
-static const char gy__style_dark[] = "gys 1\nname = Dark\n";
+static const char gy__style_dark[] =        /* the built-in theme with text_dim and text_off lifted (same hue) */
+    "gys 1\nname = Dark\n"
+    "theme.text_dim = #B9BDC5\ntheme.text_off = #9A9DA6\n";
 static const char gy__style_light[] =
     "gys 1\nname = Light\n"
     "theme.bg = #E6E8EC\ntheme.panel = #F7F8FA\ntheme.card = #E2E6EC\ntheme.border = #737B89\ntheme.text = #161A22\n"

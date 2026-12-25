@@ -535,7 +535,8 @@ static void act_paste(void) {                  /* a picture first (it is the new
 }
 
 /* --- the glyphs: every private-use character an installed icon font has, with names for the common ones ---- */
-static const struct { uint16_t cp; const char *name; } GNAMES[] = {   /* Microsoft's names (Segoe MDL2 / Fluent) */
+static const struct { uint16_t cp; const char *name; } GNAMES[] = {   /* Microsoft's names (Segoe MDL2 / Fluent);
+   all 171 checked 2026-12-25 against learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font */
     { 0xE700, "GlobalNavButton" }, { 0xE701, "Wifi" }, { 0xE702, "Bluetooth" }, { 0xE703, "Connect" }, { 0xE704, "InternetSharing" },
     { 0xE705, "VPN" }, { 0xE706, "Brightness" }, { 0xE707, "MapPin" }, { 0xE708, "QuietHours" }, { 0xE709, "Airplane" },
     { 0xE70A, "Tablet" }, { 0xE70B, "QuickNote" }, { 0xE70D, "ChevronDown" }, { 0xE70E, "ChevronUp" }, { 0xE70F, "Edit" },
@@ -566,7 +567,7 @@ static const struct { uint16_t cp; const char *name; } GNAMES[] = {   /* Microso
     { 0xE82D, "Dictionary" }, { 0xE890, "View" }, { 0xE895, "Sync" }, { 0xE896, "Download" }, { 0xE897, "Help" },
     { 0xE898, "Upload" }, { 0xE8A3, "ZoomIn" }, { 0xE8A5, "Document" }, { 0xE8A7, "OpenInNewWindow" }, { 0xE8B3, "SelectAll" },
     { 0xE8B7, "Folder" }, { 0xE8B9, "Picture" }, { 0xE8BB, "ChromeClose" }, { 0xE8BD, "Message" }, { 0xE8C6, "Cut" },
-    { 0xE8C8, "Copy" }, { 0xE8C9, "Important" }, { 0xE8CB, "Sort" }, { 0xE8D4, "MoveToFolder" }, { 0xE8D6, "Audio" },
+    { 0xE8C8, "Copy" }, { 0xE8C9, "Important" }, { 0xE8CB, "Sort" }, { 0xE8D6, "Audio" }, { 0xE8DE, "MoveToFolder" },
     { 0xE8E3, "AlignCenter" }, { 0xE8E4, "AlignLeft" }, { 0xE8E5, "OpenFile" }, { 0xE8EC, "Tag" }, { 0xE8EF, "Calculator" },
     { 0xE8F1, "Library" }, { 0xE8F4, "NewFolder" }, { 0xE8FB, "Accept" }, { 0xE921, "ChromeMinimize" }, { 0xE922, "ChromeMaximize" },
     { 0xE923, "ChromeRestore" }, { 0xE943, "Code" }, { 0xE946, "Info" }, { 0xE9CE, "Unknown" }, { 0xE9D9, "Diagnostic" },

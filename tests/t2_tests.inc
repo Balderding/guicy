@@ -1091,7 +1091,7 @@ static int t_t2_line(void) {
         p = t2_root();
         CHECK(gy__act_free(p) >= 0 && !gy__pinned(gy__tn_kid(p, gy__act_free(p))), "the shown child is pinned");
         t2_save(a, sizeof a);
-        {   int af = gy__act_free(p); char st[8]; sprintf(st, "*%d(", af);
+        {   int af = gy__act_free(p); char st[16]; sprintf(st, "*%d(", af);
             CHECK(af ? strstr(a, st) != NULL : strstr(a, "*") == NULL || strstr(a, "*") > strchr(a, '('), "line (%s): the saved * is not %d: %s", i ? "ii" : "i", af, a); }
 #ifndef GUICY_TILING_FULL
         if (i) CHECK(strstr(a, "*1("), "line (ii) in the default build: %s, want *1", a);

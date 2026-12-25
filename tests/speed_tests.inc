@@ -310,7 +310,6 @@ static sd_open sd_opens[8];
 static int sd_nopen;
 static void sd_openers(const struct sd_scene *sc, float factor);
 static int sd_set_w3(void) { if (!open_at(760, 560)) return 0; w3_reset(); gy_input_mouse(-100, -100); frames(w3_scene, 2); return 1; }
-static int sd_fault_on;
 static void sd_fault_ui(void) {                /* the planted fault: the caret phase from the clock, with no gy_animate */
     gy_begin();
     gy_text("fault: %s", ((gy__c.now / 530) & 1) ? "on" : "off");

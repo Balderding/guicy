@@ -334,7 +334,7 @@ static void fh_counts_scene(void) {            /* mode 0: the widgets; mode 1: i
         gy_check("Grid", &P1H.grid);
         gy_slider("Size", &P1H.size, 0, 10);
         gy_edit("Name", P1H.name, sizeof P1H.name);
-    } else { gy_text(""); gy_text(""); gy_text(""); gy_text(""); }
+    } else { gy_text("%s", ""); gy_text("%s", ""); gy_text("%s", ""); gy_text("%s", ""); }
     gy_items_end();
     gy_end();
 }
@@ -461,7 +461,8 @@ static void fm_scene(void) {
     P1M.n0 = gy__c.ninst; if (gy_button("Save")) P1M.save++; P1M.save_r = gy__c.last; P1M.n1 = gy__c.ninst;
     gy_check("Grid", &P1M.grid); P1M.grid_r = gy__c.last;
     gy_slider("Size", &P1M.size, 0, 10); P1M.size_r = gy__c.last;
-    if (gy_button("Close")) P1M.close++; P1M.close_r = gy__c.last;
+    if (gy_button("Close")) P1M.close++;
+    P1M.close_r = gy__c.last;
     gy_items_end();
     gy_text("under the menu");
     gy_combo("Mode", &P1M.combo, "One\0Two\0");
