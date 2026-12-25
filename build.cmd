@@ -19,8 +19,9 @@ rem   build.cmd gylayout the layout designer build\gylayout.exe, then its gate (
 rem                      sample layout the generated C builds at these flags and its picture equals the designer's
 rem                      canvas, the reader refuses bad files, and the designer's own page is drawn off screen
 rem   build.cmd gystyler the style editor build\gystyler.exe, then its --selftest (each ready style round-trips byte for
-rem                      byte, undo all the way, set / unset, no contrast miss in light, high contrast, amber, paper) and
-rem                      its main page drawn off screen
+rem                      byte, undo all the way, set / unset, no contrast miss in light, high contrast, amber, paper,
+rem                      light variants, contrast fixes, dropped files, the gallery) and its main page drawn off
+rem                      screen, dark and with a light variant
 rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
 rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
 rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
@@ -72,7 +73,7 @@ build\gyicons.exe --selftest > work\tmp\gyicons_selftest.txt || (type work\tmp\g
 findstr /b /c:"PASS gyicons self test" work\tmp\gyicons_selftest.txt || exit /b 1
 build\gyicons.exe --sheet work\tmp\gyicons_sheet.png || exit /b 1
 rem the style editor (README "gystyler") and its hidden smoke test, the main page drawn off screen into a PNG
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 -lshell32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lshell32 || exit /b 1
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\benchscene.exe examples\benchscene.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -I. -static -mwindows -o build\demo.exe examples\demo.c -lgdi32 -luser32 || exit /b 1
@@ -153,11 +154,13 @@ exit /b 0
 
 :gystyler
 rem a -mwindows exe has no console: the self test's lines go to a file, shown after (the exit code is the gate)
-clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lcomdlg32 -lshell32 || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lshell32 || exit /b 1
 build\gystyler.exe --selftest > work\tmp\gystyler_selftest.txt
 if errorlevel 1 (type work\tmp\gystyler_selftest.txt & echo the gystyler selftest failed & exit /b 1)
 type work\tmp\gystyler_selftest.txt
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
+rem a style with a light variant, shown light (the tool bar on Light)
+build\gystyler.exe --shot work\tmp\gystyler_light.png 1200 800 paper light || exit /b 1
 rem the build modes: light, high contrast, amber and paper pass the contrast test; amber's exported header compiles
 build\gystyler.exe --check light contrast amber paper > work\tmp\gystyler_check.txt || (type work\tmp\gystyler_check.txt & exit /b 1)
 build\gystyler.exe --header amber work\tmp\gystyler_amber.h || exit /b 1

@@ -681,18 +681,34 @@ Features: `tiling_full`, `gpu`, `no_overlay`, `no_asm`, `use_crt` (the C switche
 its self test). Every kind of control is on one page, in every state, drawn live in the style being
 edited. Click a control to see its props: each colour with a picker, the theme field it falls back to
 and a set / unset box; then the edge width, radius, pad, alignment and the "on" colour. Start from a
-ready style, undo every step, open and save `.gys` files, and export a C header for
-`gy_style_load_mem`. A contrast panel lists every pair the test checks and marks a miss with a "!".
+ready style, undo every step, open and save `.gys` files (Windows' own dialogs, or drop a `.gys` on
+the window), and export a C header for `gy_style_load_mem`. A tool bar holds every file and undo
+action. Below the controls, a gallery shows the other widget families in the style: icon glyphs, an
+image, a table, a tree, switches, a knob and more, with a Compact / Theme / Roomy preview of
+`gy_push_size`. The theme's sizes are sliders, and the page follows them live.
+
+A style can have a light variant, saved beside it as `NAME.light.gys`. The tool bar's Dark, Light and
+System buttons (or F9) choose what the page shows and edits: Light makes the variant from the Light
+ready style the first time; System shows the one Windows asks for and follows it when it changes.
+Opening either file opens both. The export then holds both strings; load the one Windows asks for with
+`gy_style_load_mem(gy_theme_mode(GY_THEME_SYSTEM) ? gy_style_NAME_light : gy_style_NAME, -1)`.
+
+A contrast panel lists every pair the test checks and marks a miss with a "!". Above the table, the
+picked pair (or the weakest one) is shown as it is and as fixed: the fix moves only the front colour's
+lightness, keeps its hue, never makes a red or teal colour, and never breaks another pair that uses
+the same colour. Apply fix (Ctrl+F) or Fix all (Ctrl+Shift+F) is one undo step.
 
 Keys: Ctrl+N new, Ctrl+O open, Ctrl+S save, Ctrl+E export, Ctrl+1 to Ctrl+5 the ready styles, Ctrl+Z /
 Ctrl+Y undo and redo, F8 / F7 the next / previous control (Tab walks the widgets), Delete unsets the
-focused prop, F1 the keys, F2 rename, F5 every state on the page, F6 a magnifier. Undo brings back each
-step's file too, and a ready style (Ctrl+1 to Ctrl+5) starts a new, unsaved file.
+focused prop, Ctrl+F / Ctrl+Shift+F contrast fixes, F1 the keys, F2 rename, F5 every state on the page,
+F6 a magnifier, F9 Dark / Light / System. Undo brings back each step's file too, and a ready style
+(Ctrl+1 to Ctrl+5) starts a new, unsaved file.
 
 Without a window, for builds: `gystyler --sheet OUT.png light` draws a picture sheet of a style,
+`gystyler --shot OUT.png W H paper light` draws the editor with a light variant,
 `gystyler --header in.gys out.h` writes the C header that Ctrl+E exports, and `gystyler --check a.gys
-light ...` runs the contrast test on each style (a file or a ready name), prints every miss and exits 1
-when there is one.
+light ...` runs the contrast test on each style (a file or a ready name; a file's light variant too),
+prints every miss and exits 1 when there is one.
 
 ## gylayout (new in 0.8)
 

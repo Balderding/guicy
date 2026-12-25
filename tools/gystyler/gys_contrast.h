@@ -202,4 +202,108 @@ static int gyc_check_all(double text_limit, int *worst) {
     if (worst) *worst = w;
     return miss;
 }
+
+/* --- fixes: the smallest change of lightness that makes a row pass ------------------------------------
+   Only the front colour moves (the text, the mark, the edge), along its own lightness: its hue and
+   saturation stay, so a fix keeps the style's palette. The house rule stands over that: a colour in the red
+   or teal hues is never suggested; such a front is fixed as a grey of the same lightness instead. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static void gyc_hsl(gy_color c, double *h, double *s, double *l) {
+    double r = ((c >> 16) & 255) / 255.0, g = ((c >> 8) & 255) / 255.0, b = (c & 255) / 255.0;
+    double mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    *l = (mx + mn) / 2;
+    *s = d == 0 ? 0 : d / (1 - fabs(2 * *l - 1));
+    if (d == 0) *h = 0;
+    else if (mx == r) *h = 60 * fmod((g - b) / d + 6, 6);
+    else if (mx == g) *h = 60 * ((b - r) / d + 2);
+    else *h = 60 * ((r - g) / d + 4);
+}
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static gy_color gyc_from_hsl(double h, double s, double l) {
+    double c = (1 - fabs(2 * l - 1)) * s, x = c * (1 - fabs(fmod(h / 60, 2) - 1)), m = l - c / 2, r, g, b;
+    int k = (int)(h / 60) % 6;
+    r = k == 0 || k == 5 ? c : k == 1 || k == 4 ? x : 0;
+    g = k == 1 || k == 2 ? c : k == 0 || k == 3 ? x : 0;
+    b = k == 3 || k == 4 ? c : k == 2 || k == 5 ? x : 0;
+    return 0xFF000000u | (uint32_t)((r + m) * 255 + 0.5) << 16 | (uint32_t)((g + m) * 255 + 0.5) << 8 | (uint32_t)((b + m) * 255 + 0.5);
+}
+/* the house palette: no red (hue under 20 or over 340) and no teal (160 to 200), unless nearly grey */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static int gyc_house_ok(gy_color c) {
+    double h, s, l;
+    gyc_hsl(c, &h, &s, &l);
+    if (s < 0.2 || l < 0.08 || l > 0.95) return 1;
+    return !(h < 20 || h > 340 || (h >= 160 && h <= 200));
+}
+/* row i's ratio with front f (opaque) in place of its front colour */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static double gyc_ratio_with(int i, gy_color f) {
+    const gyc_row *r = &gyc_rows[i];
+    gy_color under = gyc_theme_col(r->under) | 0xFF000000u, base = gyc_col(r->bc, r->bp, r->bf);
+    if ((base >> 24) != 255) base = gyc_over(base, under);
+    if (r->kind == GYC_EDGE) { double e = gyc_ratio(f, under), b = gyc_ratio(base, under); return e > b ? e : b; }
+    return gyc_ratio(f, base);
+}
+/* row j's front is the colour a fix of row i changes: the same control prop, or the same theme field where it
+   falls back to it */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static int gyc_shares(int j, int i) {
+    const gyc_row *a = &gyc_rows[i], *b = &gyc_rows[j];
+    if (a->fc >= 0 && a->fp >= 0) return b->fc == a->fc && b->fp == a->fp;
+    return b->ff == a->ff && (b->fc < 0 || b->fp < 0 || !gy_style_get(b->fc, b->fp, NULL));
+}
+/* front c for row i breaks no other row that passes now and draws the same colour (else two fixes would undo each
+   other: a toggle's down text is on its held fill and on its accent "on" fill) */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static int gyc_keeps(int i, gy_color c, double text_limit) {
+    int j;
+    for (j = 0; j < GYC_NROWS; j++) {
+        gyc_result r;
+        if (j == i || !gyc_shares(j, i)) continue;
+        r = gyc_check(j, text_limit);
+        if (r.limit > 0 && r.pass && gyc_ratio_with(j, c) + 1e-9 < r.limit) return 0;
+    }
+    return 1;
+}
+/* a fix for row i: 1 and *out (opaque) when the row misses and some lightness of its front passes (the nearest
+   one to the colour now); 0 for a row that passes, an info row, or an edge with no width */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static int gyc_fix(int i, double text_limit, gy_color *out) {
+    const gyc_row *r = &gyc_rows[i];
+    gyc_result now = gyc_check(i, text_limit);
+    gy_color front = gyc_col(r->fc, r->fp, r->ff);
+    double h, s, l, dir;
+    int k;
+    if (now.limit <= 0 || now.pass) return 0;
+    if (r->kind == GYC_EDGE) { uint32_t w = 1; if (gy_style_get(r->fc, GY_PROP_BORDER_W, &w) && w == 0) return 0; }
+    if ((front >> 24) != 255) front = gyc_over(front, gyc_theme_col(r->under) | 0xFF000000u);
+    gyc_hsl(front, &h, &s, &l);
+    if (!gyc_house_ok(front)) s = 0;           /* a red or teal front: fixed as a grey */
+    dir = gyc_lum(front) >= gyc_lum(now.bg) ? 1 : -1;   /* a front lighter than its ground goes lighter first */
+    for (k = 1; k <= 100; k++) {               /* 1% steps: the nearest lightness that passes */
+        int side;
+        for (side = 0; side < 2; side++) {
+            double nl = l + (side ? -dir : dir) * k / 100.0;
+            gy_color c;
+            if (nl < 0 || nl > 1) continue;
+            c = gyc_from_hsl(h, s, nl);
+            if (gyc_ratio_with(i, c) + 1e-9 >= now.limit && gyc_house_ok(c) && gyc_keeps(i, c, text_limit)) { *out = c; return 1; }
+        }
+    }
+    return 0;
+}
 #endif
