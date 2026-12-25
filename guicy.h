@@ -176,12 +176,12 @@ int  gy_wants_frame(void);                    /* 1: run gy_begin ... gy_end now 
 int  gy_offscreen(int w, int h);              /* draw into memory; 1 on success */
 void gy_begin(void);                          /* start a frame */
 void gy_end(void);                            /* lay out and draw the frame */
-void gy_clear(void);
-int  gy_width(void);
-int  gy_height(void);
+void gy_clear(void);                          /* fill the whole frame with theme.bg */
+int  gy_width(void);                          /* the frame's width in device pixels */
+int  gy_height(void);                         /* the frame's height in device pixels */
 const uint32_t *gy_pixels(void);              /* the frame, w*h, rows top to bottom */
 int  gy_shot(const char *path);               /* write the frame as a 32-bit BMP; 1 on success */
-void gy_shutdown(void);
+void gy_shutdown(void);                       /* close the window and give back everything GUICy holds */
 
 /* --- file dialogs and dropped files (F1) --------------------------------------------------------
    Windows' own Open, Save and folder dialogs. Each call blocks until the dialog closes and returns
@@ -211,7 +211,7 @@ int  gy_dropped_files(void);
 const char *gy_dropped_file(int i);
 
 /* --- input (a window feeds these itself; tests and scripts call them) ------------------------- */
-void gy_input_mouse(int x, int y);
+void gy_input_mouse(int x, int y);            /* the mouse position in device pixels, from the client area's top-left */
 void gy_input_button(int button, int down);   /* 0 left, 1 right, 2 middle */
 void gy_input_wheel(float notches);           /* + is away from the user (scroll up) */
 void gy_input_wheel_x(float notches);         /* a sideways wheel or touchpad swipe, + to the right (W1: only
@@ -276,7 +276,7 @@ gy_rect gy_avail(void);                       /* what is left of the area below 
 #define GY__PRINTF(f, a)
 #endif
 void gy_text(const char *fmt, ...) GY__PRINTF(1, 2);  /* see GY__PRINTF above for the formats */
-void gy_text_col(gy_color c, const char *fmt, ...) GY__PRINTF(2, 3);
+void gy_text_col(gy_color c, const char *fmt, ...) GY__PRINTF(2, 3); /* gy_text in colour c */
 void gy_text_wrap(const char *text);          /* wrapped to the cell's width; the row grows to fit */
 void gy_section(const char *title);           /* a heading row */
 int  gy_button(const char *label);            /* 1 on the frame it was clicked */
@@ -369,7 +369,7 @@ int  gy_field(const char *label, char *buf, int cap, int flags, const char *hint
 int  gy_field_float(const char *label, float *v, float lo, float hi, const char *fmt);   /* a number typed in a
                                                  field: shown with fmt (NULL: "%.3f"); Enter or leaving takes it
                                                  (clamped), Esc or text that is not a number keeps the old value */
-int  gy_field_int(const char *label, int *v, int lo, int hi);
+int  gy_field_int(const char *label, int *v, int lo, int hi); /* gy_field_float for an int (shown as %d) */
 /* --- the multi-line text box (W3) -------------------------------------------------------------- */
 typedef struct gy_textdoc {                    /* the app keeps it; the text is the app's own memory */
     char *buf;                                 /* UTF-8, always NUL-terminated */
@@ -413,8 +413,8 @@ enum { GY_SIZE_PAD,                            /* theme.pad: the space inside a 
        GY_SIZE_ROW_H,                          /* theme.row_h: the height of one row of widgets */
        GY_SIZE_RADIUS,                         /* theme.radius: the corner radius of buttons and fields */
        GY_SIZE_COUNT };
-void gy_push_size(int which, float em);
-void gy_pop_size(void);
+void gy_push_size(int which, float em);       /* GY_SIZE_* from here on is em font heights */
+void gy_pop_size(void);                       /* the size before the last gy_push_size */
 void gy_error(const char *text);              /* a banner at the bottom of the window ("" clears it) */
 
 /* --- containers ----------------------------------------------------------------------------------- */
@@ -640,8 +640,8 @@ int  gy_menu_item(const char *label);         /* a row: 1 on the frame it is pic
 void gy_context_end(void);
 int  gy_popup_begin(const char *id, gy_rect r);   /* a layer of your own at r, open until gy_popup_close */
 void gy_popup_end(void);
-void gy_popup_open(const char *id);
-void gy_popup_close(void);
+void gy_popup_open(const char *id);           /* open the popup id (it shows from its gy_popup_begin on) */
+void gy_popup_close(void);                    /* close the open popup */
 
 /* --- menus (W2) --------------------------------------------------------------------------------
    A label's shown part (up to "##") may hold:
@@ -692,7 +692,7 @@ enum { GY_PICK_CHANGED = 1, GY_PICK_DONE = 2,
 enum { GY_COLOR_ALPHA = 1,                     /* an alpha bar, and #RRGGBBAA in the hex field */
        GY_COLOR_INLINE = 2,                    /* the picker's body in the layout (about 12 em high), no popup */
        GY_COLOR_NO_HEX = 4 };                  /* no hex field (the value text still shows) */
-int  gy_color_pick(const char *label, uint32_t *argb, int flags);
+int  gy_color_pick(const char *label, uint32_t *argb, int flags); /* a swatch that opens a colour picker; GY_PICK_* */
 void gy_color_swatches(const uint32_t *argb, int n);   /* preset colours for the NEXT gy_color_pick only
                                                  (straight ARGB, n <= 16; the array must live until that call) */
 gy_color gy_premul(uint32_t argb);            /* straight ARGB to a gy_color */
@@ -706,12 +706,12 @@ enum { GY_DATE_SUNDAY = 1,                     /* weeks start on Sunday (default
        GY_DATE_DMY = 2,                        /* the field reads 28.11.2026 (default: 2026-11-28) */
        GY_DATE_MDY = 4,                        /* the field reads 11/28/2026 */
        GY_DATE_INLINE = 8 };                   /* the calendar in the layout, no field and no popup */
-int  gy_date_pick(const char *label, gy_date *d, int flags);
+int  gy_date_pick(const char *label, gy_date *d, int flags); /* a date field with a calendar popup; GY_PICK_* */
 void gy_date_range(gy_date lo, gy_date hi);   /* the limits of the NEXT gy_date_pick only (final: nothing the user
                                                  does passes them); lo after hi: swapped, and gy_last_error says so */
 gy_date gy_today(void);                       /* the local date */
 enum { GY_TIME_SECONDS = 1, GY_TIME_12H = 2 }; /* a seconds part; 1..12 and AM/PM in the field (the struct stays 24-hour) */
-int  gy_time_pick(const char *label, gy_time *t, int flags);
+int  gy_time_pick(const char *label, gy_time *t, int flags); /* a time field (h:m, h:m:s); GY_PICK_* */
 void gy_pick_names(const char *months, const char *days);   /* "January\0...\0" (12) and "Mo\0Tu\0...\0" (7, from
                                                  Monday) for every date picker from now on (an app-wide setting);
                                                  NULL: English. The strings must live while in use */
@@ -781,7 +781,7 @@ int  gy_tile(const char *name);               /* 1 when shown: then put the tile
                                                   error); 64 tiles at most, 16 tabs a stack */
 void gy_tile_open(const char *name);          /* bring it in (beside the focused tile, focus stays) */
 void gy_tile_close(const char *name);
-void gy_tile_focus(const char *name);
+void gy_tile_focus(const char *name);         /* give it the focus (its workspace, float or panel shown first) */
 int  gy_tiles_save(char *buf, int cap);       /* the layout as one line "gy2:v<n>:...", for the app's ini; "" for no
                                                   layout. 0 when the line would pass cap (T4: buf is left as it was,
                                                   gy_last_error names the bytes needed) */
@@ -838,7 +838,7 @@ typedef struct gy_rule {
     const char *region;                        /* T5: the template region it must stay inside (NULL: none). A lock: no
                                                   user action, key, drop or saved line takes it out (copied) */
 } gy_rule;
-void gy_tile_rule(const char *name, gy_rule r);
+void gy_tile_rule(const char *name, gy_rule r); /* where the tile opens and what it must keep (see gy_rule) */
 void gy_layout_lock(int on);                   /* 1: the user can change nothing in the layout (the tiles' own
                                                   locks stay when it goes off) */
 void gy_tiles_reset(void);                     /* back to the code layout (the user's key: Alt+Shift+Backspace) */
@@ -1038,8 +1038,8 @@ void gy_tiles_gaps(float inner, float outer);
 /* --- images and the canvas ---------------------------------------------------------------------- */
 enum { GY_FMT_RGBA, GY_FMT_BGRA, GY_FMT_BGRA_PM };   /* straight RGBA (stb_image), straight BGRA, premultiplied */
 int  gy_image_make(int w, int h, const void *px, int fmt);   /* returns an image id (> 0), 0 on failure */
-int  gy_image_update(int img, const void *px, int fmt);
-void gy_image_free(int img);
+int  gy_image_update(int img, const void *px, int fmt); /* new pixels, same size; 1 on success */
+void gy_image_free(int img);                  /* free the image; its id may come back from gy_image_make */
 /* a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component
    reads on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0
    of a file with several (a GIF's first frame, an ICO's first size), with its alpha, as the file stores it
@@ -1057,11 +1057,11 @@ int  gy_image_pixels(int img, void *out, int fmt);   /* the image's pixels into 
 void gy_image(int img, int w, int h);         /* an image widget, w x h DIPs, scaled nearest (pixel art stays
                                                  sharp); GY_IMG_DEVICE_PX for w and h: the image's own pixels, 1:1 */
 #define GY_IMG_DEVICE_PX (-1)
-void gy_canvas_rect(gy_rect r, gy_color fill, float radius);
-void gy_canvas_box(gy_rect r, gy_color fill, gy_color border, float radius, float border_w);
-void gy_canvas_circle(int cx, int cy, int r, gy_color c);
-void gy_canvas_line(float x0, float y0, float x1, float y1, float width, gy_color c);
-void gy_canvas_dash(float x0, float y0, float x1, float y1, float width, float dash, gy_color c);
+void gy_canvas_rect(gy_rect r, gy_color fill, float radius); /* a filled box; the canvas is in DIPs from the window's top-left */
+void gy_canvas_box(gy_rect r, gy_color fill, gy_color border, float radius, float border_w); /* a box with a border */
+void gy_canvas_circle(int cx, int cy, int r, gy_color c); /* a filled circle */
+void gy_canvas_line(float x0, float y0, float x1, float y1, float width, gy_color c); /* a line width DIPs wide */
+void gy_canvas_dash(float x0, float y0, float x1, float y1, float width, float dash, gy_color c); /* a dashed line, dash DIPs on and off */
 void gy_canvas_text(int x, int y, const char *s, gy_color c);    /* x, y = the top-left of the line */
 void gy_canvas_image(int img, gy_rect r, int smooth);            /* smooth 0: nearest, 1: bilinear */
 /* a filled polygon of n points (x0,y0, x1,y1, ...), any shape: concave, crossing or touching itself;
@@ -1228,7 +1228,7 @@ void  gy_font_size(int px);                  /* the user's font size in DIPs (0:
 void  gy_zoom_set(float z);                  /* 0.75 .. 3.0; Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel step it */
 float gy_zoom(void);
 int   gy_view_save(char *buf, int cap);      /* the zoom and font size as one ini line: "zoom=1.10;font=15" */
-int   gy_view_load(const char *line);
+int   gy_view_load(const char *line);         /* read a gy_view_save line back */
 
 /* --- accessibility basics (no UI Automation): on by default, each part can be switched off --------
    GY_A11Y_TEXT_SIZE    Windows' Settings > Accessibility > Text size (100..225 %) multiplies the font
@@ -1245,8 +1245,8 @@ int   gy_text_size(void);                    /* Windows' Text size in effect, pe
 /* --- fonts, theme, kernels, stats, errors ------------------------------------------------------ */
 int  gy_font_add(const char *face, int px, int bold);   /* returns its index; 0 is the theme's font */
 void gy_font(int i);                                  /* text from here on uses font i */
-const gy_theme *gy_theme_get(void);
-void gy_theme_set(const gy_theme *t);
+const gy_theme *gy_theme_get(void);           /* the theme in use (read only) */
+void gy_theme_set(const gy_theme *t);         /* use a copy of t as the theme */
 void gy_theme_default(void);                  /* the theme back to the built-in one (the light one in the light mode);
                                                  style overrides are left alone */
 /* The built-in colours, dark or light. DARK is the default. LIGHT puts the light palette (the Light ready
@@ -1379,7 +1379,7 @@ typedef struct gy_stats {
     int gpu_mode;                             /* 0 no device, 'P' (the GPU presents) or 'C' (GDI presents) */
     int gpu_lost;                             /* since start: device losses survived */
 } gy_stats;
-gy_stats gy_get_stats(void);
+gy_stats gy_get_stats(void);                  /* the counters above, now */
 /* X-ray: the tile renderer made visible (a debugging aid; off by default, switch it at any time, also inside a
    frame). GY_XRAY_TILES: every 64 x 64 tile a frame drew again gets a gold wash that fades out over about half a
    second. GY_XRAY_HUD: a small panel in the bottom-right corner: the last 120 frames' time (gold) and redrawn

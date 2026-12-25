@@ -39,8 +39,11 @@ Version 0.9.0. `examples/demo.c` shows every feature in one window: `build\demo.
 `guicy-demo-0.9.0.exe` from the release.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
-[docs/cheatsheet.html](docs/cheatsheet.html) (open it in a browser; `python -I tools/cheatsheet.py` makes it again from
-guicy.h).
+[docs/cheatsheet.html](docs/cheatsheet.html). Open it in a browser; it is one file and works offline. Each function
+shows its signature and its note from guicy.h, a "new in 0.9" mark where it fits, and a link to the README section
+that explains it; each area has a picture. Press `/` to search; the "Look" button switches light and dark.
+`python -I tools/cheatsheet.py` makes it again from guicy.h, and `python -I tools/cheatsheet.py --check` (run by
+`build.cmd`) fails when a public function has no note or the page is out of date.
 
 **What changed:** [CHANGELOG.md](CHANGELOG.md) lists what is new and fixed in each version, and
 [UPGRADING.md](UPGRADING.md) says what to change in an app built against an older version.
