@@ -458,12 +458,25 @@ Santamaria (raysan5), under the zlib/libpng licence (see [LICENSE-raygui-icons.t
 taken from raygui 5.0 and included only until GUICy has its own set. Only the data is used: the `GY_PIX_*` names
 are GUICy's, and raygui's icon numbers are not part of the API. A build without the switch holds none of it.
 
-**gyicons** (`tools/gyicons.c`, built by `build.cmd` as `build\gyicons.exe`) is the icon editor, made with GUICy:
-a 16 x 16 grid, a preview at 100, 200 and 300 % and beside a text label, the names with a search, and each icon
-marked `raygui`, `raygui-changed` or `own`, with a count of how many still come from raygui. It loads and saves
-`.gyi` files, exports a C table, and its About box carries raygui's credit. One paint stroke is one undo step.
-Without a window: `gyicons.exe --shot OUT.png W H` draws its main page, and `gyicons.exe --export [IN.gyi] OUT.h`
-writes the C table (the built-in set, then IN), so a build can make the table from a `.gyi`.
+**gyicons** (`tools/gyicons.c`, built by `build.cmd` as `build\gyicons.exe`) is the icon workshop, made with
+GUICy. It has three pages:
+
+- **Pixel icons**: a 16 x 16 grid with pen, line, box, filled box and fill tools (left button draws, right
+  erases), a left-right mirror, turn, flip, invert and move, and undo for every step (one paint stroke is one
+  step). A preview shows the icon at 100, 200 and 300 % on a dark and a light card and beside a label. A picture
+  becomes an icon from a file (Ctrl+I), a file dropped on the window or a picture pasted from the clipboard
+  (Ctrl+V), with a live threshold and invert. Each icon is marked `raygui`, `raygui-changed` or `own`, with a
+  count of how many still come from raygui.
+- **Glyphs**: every icon glyph of Windows' installed icon fonts (Segoe Fluent Icons, Segoe MDL2 Assets),
+  searchable by name or code point, copied as `U+E721`, a UTF-8 C string or a `gy_icon_glyph(0xE721)` call.
+  Only the installed fonts are read; an app must not ship them.
+- **Compare**: GUICy's line icons (`GY_ICON_*`), the pixel icons and the glyphs side by side for the same idea.
+
+It loads and saves `.gyi` files, exports a C table and a picture sheet, switches light and dark (F2), and its
+About box carries raygui's credit. Without a window: `gyicons.exe --shot OUT.png W H [pixels|glyphs|compare]
+[light]` draws a page, `gyicons.exe --export [IN.gyi] OUT.h` writes the C table (the built-in set, then IN), so a
+build can make the table from a `.gyi`, `gyicons.exe --sheet [IN.gyi] OUT.png` writes every icon as one picture,
+and `gyicons.exe --selftest` proves the tools, the import and the glyph browser off screen.
 
 ![gyicons, the pixel icon editor](docs/img/gyicons.png)
 
@@ -473,18 +486,25 @@ Every action is one click or one key away. The keys work outside the text fields
 
 | Key | Action |
 |---|---|
-| Up / Down | the previous / next icon in the list |
-| Left mouse button | paint pixels (a drag paints the opposite of the first pixel's value) |
-| Right mouse button | clear pixels |
+| 1 / 2 / 3 | the pages: pixel icons, glyphs, compare |
+| Up / Down | the previous / next icon (or glyph) in the list |
+| P / L / B / G / F | the tools: pen, line, box, filled box, fill |
+| M | mirror left-right while drawing |
+| Left mouse button | draw with the tool (the pen paints the opposite of the first pixel's value) |
+| Right mouse button | erase with the tool |
 | Delete | clear the icon |
 | I | invert |
 | H / V | flip left-right / top-bottom |
+| T | turn a quarter to the right |
 | Shift + arrows | move the picture one pixel |
 | R | put raygui's picture back |
 | O | mark the icon as your own |
 | Ctrl+Z / Ctrl+Y | undo / redo |
+| Ctrl+C / Ctrl+V | copy the icon's rows (or the glyph in the chosen form) / paste rows or a picture |
+| Ctrl+I | make a picture file into the icon (or drop a file on the window) |
 | Ctrl+O / Ctrl+S | load / save the `.gyi` file |
-| Ctrl+E | export the C table |
+| Ctrl+E / Ctrl+Shift+E | export the C table / the picture sheet |
+| F2 | light or dark |
 | F1 | about: the keys and raygui's credit |
 
 ## Accessibility basics
