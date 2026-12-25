@@ -37,6 +37,21 @@
 //! let gui = guicy::Gui::offscreen(64, 64).unwrap();
 //! send(gui.waker());
 //! ```
+//!
+//! Typed ids and flags where C has a plain int: [`Pix`] icons (every one in [`pix`]), [`ThemeMode`], [`A11y`],
+//! [`Size`]; file dialogs give `Result<Option<String>, Error>`; loaded pictures are owned [`Image`]s:
+//! ```
+//! let mut gui = guicy::Gui::offscreen(200, 80).unwrap();
+//! gui.theme_mode(guicy::ThemeMode::Light);
+//! let rows = [0x8001u16; 16];
+//! gui.icon_set(guicy::pix::FILE_OPEN, Some((&rows, guicy::PixSrc::Own)));
+//! gui.draw(|ui| {
+//!     ui.label_icon(guicy::pix::FILE_OPEN, "Open");
+//!     let h = ui.anim("h", 1.0, 200); // eases when the target changes
+//!     ui.size(guicy::Size::RowH, 2.0 * h, |ui| ui.button("Tall"));
+//! });
+//! assert_eq!(guicy::Pix::find("file_open"), Some(guicy::pix::FILE_OPEN));
+//! ```
 #![allow(clippy::too_many_arguments, clippy::new_without_default)]
 
 #[path = "sys.rs"]
@@ -49,9 +64,14 @@ pub mod sys {
 }
 
 mod callback;
+mod icons;
+/// every pixel icon as a [Pix] constant (pix::FILE_OPEN), generated from guicy.h's `GY_PIX_*`; [pix::all] walks them
+pub mod pix;
 mod text;
 mod ui_canvas;
 mod ui_layout;
+mod ui_look;
+mod ui_media;
 #[cfg(not(feature = "no_overlay"))]
 mod ui_overlay;
 mod ui_pickers;
@@ -59,7 +79,9 @@ mod ui_tables;
 mod ui_tiles;
 mod ui_widgets;
 
+pub use icons::{icon_glyph_str, Pix, PixRows, PixSrc};
 pub use text::{Label, TextBuf};
+pub use ui_look::{A11y, Size, ThemeMode};
 pub use ui_tables::{Column, Table, TextDoc};
 pub use ui_pickers::{color_hex, color_parse, font_count, font_name, key_clash, key_name, key_parse, premul, today};
 pub use ui_tiles::Rule;
@@ -528,6 +550,17 @@ impl Drop for Image {
         if image_live(self.gen) {
             unsafe { sys::gy_image_free(self.id) }
         }
+    }
+}
+impl Image {
+    /// an id GUICy just made (0: it failed, `gy_last_error` says why)
+    pub(crate) fn from_id(gen: u64, id: c_int) -> Result<Image, Error> {
+        if id <= 0 {
+            return Err(Error::OpenFailed(last_error()));
+        }
+        let (mut w, mut h) = (0, 0);
+        unsafe { sys::gy_image_size(id, &mut w, &mut h) };
+        Ok(Image { id, w, h, gen, _not_send: PhantomData })
     }
 }
 fn make_image(gen: u64, w: i32, h: i32, px: &[u8], fmt: Fmt) -> Result<Image, Error> {

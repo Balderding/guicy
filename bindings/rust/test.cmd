@@ -71,6 +71,10 @@ echo R1 step hello --shot: r1_hello !WANT! ok
 set RC=!errorlevel!
 type "%LOGS%\orbit.txt"
 if not "!RC!"=="0" (echo FAIL R1 step orbit --shot: exit !RC! & exit /b 1)
+"%EX%\viewer.exe" --shot "%ROOT%\work\out\rust\viewer.bmp" > "%LOGS%\viewer.txt" 2>&1
+set RC=!errorlevel!
+type "%LOGS%\viewer.txt"
+if not "!RC!"=="0" (echo FAIL R1 step viewer --shot: exit !RC! & exit /b 1)
 "%EX%\panic_edge.exe" > "%LOGS%\panic_edge.txt" 2>&1
 set RC=!errorlevel!
 type "%LOGS%\panic_edge.txt"
