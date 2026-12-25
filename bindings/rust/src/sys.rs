@@ -824,10 +824,16 @@ extern "C" {
     ///
     /// the frame without a window (tests, pictures)
     pub fn gy_end();
+    /// fill the whole frame with theme.bg
+    ///
     /// the frame without a window (tests, pictures)
     pub fn gy_clear();
+    /// the frame's width in device pixels
+    ///
     /// the frame without a window (tests, pictures)
     pub fn gy_width() -> c_int;
+    /// the frame's height in device pixels
+    ///
     /// the frame without a window (tests, pictures)
     pub fn gy_height() -> c_int;
     /// the frame, w\*h, rows top to bottom
@@ -838,6 +844,8 @@ extern "C" {
     ///
     /// the frame without a window (tests, pictures)
     pub fn gy_shot(path: *const c_char) -> c_int;
+    /// close the window and give back everything GUICy holds
+    ///
     /// the frame without a window (tests, pictures)
     pub fn gy_shutdown();
     /// file dialogs and dropped files (F1) Windows' own Open, Save and folder dialogs. Each call blocks until the
@@ -899,6 +907,8 @@ extern "C" {
     /// WM_DROPFILES of an attached window stays the app's. Windows brings no drop from Explorer to a program that
     /// runs as administrator.
     pub fn gy_dropped_file(i: c_int) -> *const c_char;
+    /// the mouse position in device pixels, from the client area's top-left
+    ///
     /// input (a window feeds these itself; tests and scripts call them)
     pub fn gy_input_mouse(x: c_int, y: c_int);
     /// 0 left, 1 right, 2 middle
@@ -974,6 +984,7 @@ extern "C" {
     pub fn gy_avail() -> gy_rect;
     /// see `GY__PRINTF` above for the formats
     pub fn gy_text(fmt: *const c_char, ...);
+    /// `gy_text` in colour c
     pub fn gy_text_col(c: u32, fmt: *const c_char, ...);
     /// wrapped to the cell's width; the row grows to fit
     pub fn gy_text_wrap(text: *const c_char);
@@ -1084,6 +1095,7 @@ extern "C" {
     /// a number typed in a field: shown with fmt (NULL: "%.3f"); Enter or leaving takes it (clamped), Esc or text
     /// that is not a number keeps the old value
     pub fn gy_field_float(label: *const c_char, v: *mut f32, lo: f32, hi: f32, fmt: *const c_char) -> c_int;
+    /// `gy_field_float` for an int (shown as %d)
     pub fn gy_field_int(label: *const c_char, v: *mut c_int, lo: c_int, hi: c_int) -> c_int;
     /// a box h DIPs tall (\<= 0: the rest of the area). Enter types a new line, Ctrl+Enter returns `GY_EDIT_ENTER`.
     /// Returns `GY_EDIT_*`. One IME commit adds at most 64 code points; undo keeps up to 4 MB a box (a change
@@ -1104,7 +1116,9 @@ extern "C" {
     /// change one theme colour (`GY_COL_*`) until `gy_pop_col`
     pub fn gy_push_col(which: c_int, c: u32);
     pub fn gy_pop_col();
+    /// `GY_SIZE_*` from here on is em font heights
     pub fn gy_push_size(which: c_int, em: f32);
+    /// the size before the last `gy_push_size`
     pub fn gy_pop_size();
     /// a banner at the bottom of the window ("" clears it)
     pub fn gy_error(text: *const c_char);
@@ -1353,8 +1367,12 @@ extern "C" {
     pub fn gy_popup_begin(id: *const c_char, r: gy_rect) -> c_int;
     /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_end();
+    /// open the popup id (it shows from its `gy_popup_begin` on)
+    ///
     /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_open(id: *const c_char);
+    /// close the open popup
+    ///
     /// popups and menus (they sit on a layer above everything)
     pub fn gy_popup_close();
     /// the menu bar. Called at the root before any widget or tile, it is the window's top strip and the tiles start
@@ -1385,6 +1403,7 @@ extern "C" {
     /// 1 while a menu of the bar or a right-click menu is open, or the bar has the keys (after F10 or an Alt tap).
     /// For apps that want to hold their own plain-key shortcuts meanwhile.
     pub fn gy_menu_active() -> c_int;
+    /// a swatch that opens a colour picker; `GY_PICK_*`
     pub fn gy_color_pick(label: *const c_char, argb: *mut u32, flags: c_int) -> c_int;
     /// preset colours for the NEXT `gy_color_pick` only (straight ARGB, n \<= 16; the array must live until that
     /// call)
@@ -1396,12 +1415,14 @@ extern "C" {
     /// "#RGB", "#RRGGBB", "#RRGGBBAA", '#' optional, any case, spaces around ignored; 1 when it parsed (#RGB,
     /// \#RRGGBB: alpha FF)
     pub fn gy_color_parse(s: *const c_char, argb: *mut u32) -> c_int;
+    /// a date field with a calendar popup; `GY_PICK_*`
     pub fn gy_date_pick(label: *const c_char, d: *mut gy_date, flags: c_int) -> c_int;
     /// the limits of the NEXT `gy_date_pick` only (final: nothing the user does passes them); lo after hi: swapped,
     /// and `gy_last_error` says so
     pub fn gy_date_range(lo: gy_date, hi: gy_date);
     /// the local date
     pub fn gy_today() -> gy_date;
+    /// a time field (h:m, h:m:s); `GY_PICK_*`
     pub fn gy_time_pick(label: *const c_char, t: *mut gy_time, flags: c_int) -> c_int;
     /// "January\\0...\\0" (12) and "Mo\\0Tu\\0...\\0" (7, from Monday) for every date picker from now on (an
     /// app-wide setting); NULL: English. The strings must live while in use
@@ -1555,6 +1576,8 @@ extern "C" {
     pub fn gy_tile_open(name: *const c_char);
     /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile_close(name: *const c_char);
+    /// give it the focus (its workspace, float or panel shown first)
+    ///
     /// tiling: each part of a tool in its own tile; the tiles always fill the window
     pub fn gy_tile_focus(name: *const c_char);
     /// the layout as one line "gy2:v\<n\>:...", for the app's ini; "" for no layout. 0 when the line would pass cap
@@ -1615,6 +1638,7 @@ extern "C" {
     /// defaults. Two tile actions given one key: the later one in the table is turned off, with a banner. Give it
     /// 1024 bytes
     pub fn gy_keys_owned(keys: *const c_int, n: c_int);
+    /// where the tile opens and what it must keep (see `gy_rule`)
     pub fn gy_tile_rule(name: *const c_char, r: gy_rule);
     /// 1: the user can change nothing in the layout (the tiles' own locks stay when it goes off)
     pub fn gy_layout_lock(on: c_int);
@@ -1704,7 +1728,9 @@ extern "C" {
     pub fn gy_tiles_gaps(inner: f32, outer: f32);
     /// returns an image id (\> 0), 0 on failure
     pub fn gy_image_make(w: c_int, h: c_int, px: *const c_void, fmt: c_int) -> c_int;
+    /// new pixels, same size; 1 on success
     pub fn gy_image_update(img: c_int, px: *const c_void, fmt: c_int) -> c_int;
+    /// free the image; its id may come back from `gy_image_make`
     pub fn gy_image_free(img: c_int);
     /// a picture file as an image: PNG, JPEG, BMP, GIF, ICO, TIFF and whatever else Windows Imaging Component reads
     /// on this PC. path is UTF-8; _mem reads n bytes at p (they are not needed after the call). Frame 0 of a file
@@ -1759,10 +1785,15 @@ extern "C" {
     /// it) and `gy_shutdown` on that thread gives it back; an app that started COM itself, in either mode, is left
     /// exactly as it was
     pub fn gy_image(img: c_int, w: c_int, h: c_int);
+    /// a filled box; the canvas is in DIPs from the window's top-left
     pub fn gy_canvas_rect(r: gy_rect, fill: u32, radius: f32);
+    /// a box with a border
     pub fn gy_canvas_box(r: gy_rect, fill: u32, border: u32, radius: f32, border_w: f32);
+    /// a filled circle
     pub fn gy_canvas_circle(cx: c_int, cy: c_int, r: c_int, c: u32);
+    /// a line width DIPs wide
     pub fn gy_canvas_line(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: u32);
+    /// a dashed line, dash DIPs on and off
     pub fn gy_canvas_dash(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, dash: f32, c: u32);
     /// x, y = the top-left of the line
     pub fn gy_canvas_text(x: c_int, y: c_int, s: *const c_char, c: u32);
@@ -1996,6 +2027,7 @@ extern "C" {
     pub fn gy_zoom() -> f32;
     /// the zoom and font size as one ini line: "zoom=1.10;font=15"
     pub fn gy_view_save(buf: *mut c_char, cap: c_int) -> c_int;
+    /// read a `gy_view_save` line back
     pub fn gy_view_load(line: *const c_char) -> c_int;
     /// which parts are on (the default: `GY_A11Y_ALL`; 0: none)
     pub fn gy_a11y(flags: c_int);
@@ -2009,8 +2041,12 @@ extern "C" {
     ///
     /// fonts, theme, kernels, stats, errors
     pub fn gy_font(i: c_int);
+    /// the theme in use (read only)
+    ///
     /// fonts, theme, kernels, stats, errors
     pub fn gy_theme_get() -> *const gy_theme;
+    /// use a copy of t as the theme
+    ///
     /// fonts, theme, kernels, stats, errors
     pub fn gy_theme_set(t: *const gy_theme);
     /// the theme back to the built-in one (the light one in the light mode); style overrides are left alone
@@ -2118,6 +2154,7 @@ extern "C" {
     /// returns the one in use (lower if the CPU can't)
     pub fn gy_isa_set(isa: c_int) -> c_int;
     pub fn gy_isa_name() -> *const c_char;
+    /// the counters above, now
     pub fn gy_get_stats() -> gy_stats;
     /// 0: off; `GY_XRAY_ALL`: the wash and the HUD; 1 alone: the wash
     pub fn gy_debug_xray(flags: c_int);
