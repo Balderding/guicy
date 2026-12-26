@@ -198,6 +198,18 @@ float gy_spring(const char *id, float target, int period_ms, float zeta, int *do
 int  gy_anim_busy(void);                      /* (new in 0.10) 1 when anything moved in the last frame (a tween,
                                                  spring, tile flight or fade): for tests, which step the clock until
                                                  it is 0, after which no frame is asked for */
+/* P4 (new in 0.10): focus, tabs and shared moves. With gy_motion at FULL: the keyboard focus ring glides
+   to the next control (150 ms); a tile strip's shown-tab fill slides to the new tab (200 ms) and the new page
+   fades in (150 ms, also at REDUCED); a light/dark switch fades the colours (250 ms, also at REDUCED); a
+   floating tile's dragged tab card flies home on Esc, and a tab dropped into a float flies in. gy_motion(0)
+   or Windows' animation effects off: all instant, exactly as in 0.9 */
+gy_rect gy_connect(const char *key, gy_rect r);   /* (new in 0.10) a shared-element move: draw the thing at
+                                                 the rect this returns. When key was drawn somewhere else (even
+                                                 frames or pages ago), it flies from there to r (250 ms,
+                                                 decelerate); else, and once there, r exactly. A move: instant
+                                                 unless FULL */
+void gy_caret_glide(int on);                  /* (new in 0.10) 1: an edit box's caret glides 60 ms along its line
+                                                 (off by default; a move to another line is instant) */
 void gy_wake(void);                          /* from any thread: run a frame soon. It posts a message of
                                                  its own (RegisterWindowMessageW "GUICy.wake"), so WM_APP and
                                                  WM_USER and up stay all the app's: GUICy never takes them */
@@ -1737,6 +1749,12 @@ typedef struct gy__fade {
     gy__fade_fn draw;
     unsigned char data[GY__FADE_DATA];         /* the caller's own copy of what it needs (text, colours) */
 } gy__fade;
+/* P4 (0.10, plans/plan-animation.md items 8, 22, 23, 27, 33): focus, tabs and shared moves. The bodies sit
+   after the motion core (search "P4 focus, tabs and shared moves"); these are the calls from earlier code */
+static gy__ir gy__p4_ring(uint32_t id, gy__ir r);
+static int gy__p4_caret_x(int x, int y, int h);
+static void gy__p4_theme_from(const gy_color *old);
+static void gy__p4_theme_stop(void);
 
 /* --- 0.10 P3: scrolling and lists in motion: the helpers, after the motion core (search "0.10 P3") -- */
 static double gy__p3_target(uint32_t id, gy__st *st);
@@ -3518,6 +3536,7 @@ const gy_theme *gy_theme_get(void) { gy__init(); return &gy__c.theme; }
 void gy_theme_set(const gy_theme *t) {
     if (!t) { gy__set_error("gy_theme_set", "the theme is NULL"); return; }
     if (!gy__init()) return;
+    gy__p4_theme_stop();                       /* P4: a theme fade in flight gives way */
     gy__c.theme = *t;
     gy__c.scale = -1;                          /* sizes and fonts are made again even at the same scale */
     gy__scale_apply();
@@ -4008,6 +4027,7 @@ static void gy__caret(int x, int y, int h, gy_color col, unsigned t) {
     unsigned b = (unsigned)gy__c.blink_ms;
     int w = GY__S.line * gy__c.caret_w;
     gy__c.car_seen = 1; gy__c.car_x = x; gy__c.car_y = y; gy__c.car_w = w; gy__c.car_h = h;
+    x = gy__p4_caret_x(x, y, h);               /* P4: the caret glide (off by default: x as it is) */
     if (!b || (t / b) % 2 == 0) gy__rectf((gy__ir){ x, y, w, h }, col, 0);
     if (b) gy_animate((int)(b - t % b));
 }
@@ -4047,10 +4067,13 @@ static const WCHAR gy__area_colours[] = L"ImmersiveColorSet";
    they wait in app_theme (the system's stay). 1: they changed */
 GY__SMALL static int gy__theme_mode_put(void) {
     int light = gy__c.th_mode == GY_THEME_LIGHT || (gy__c.th_mode == GY_THEME_SYSTEM && gy__os_th.sys_light());
+    gy_color old[GY_COL_COUNT];
     if (light == gy__c.th_light) return 0;
     gy__c.th_light = light;
+    gy__memcpy(old, &gy__c.theme, sizeof old);   /* P4: the colours shown now, for the fade */
     gy__memcpy(gy__c.high_contrast ? &gy__c.app_theme : &gy__c.theme, light ? gy__light_cols : &gy__theme_builtin()->bg,
                sizeof(gy_color) * GY_COL_COUNT);   /* the colours come first in gy_theme */
+    if (!gy__c.high_contrast) gy__p4_theme_from(old);   /* P4: the colours fade there (when colour may move) */
     gy__att_ring_set();                        /* T5: the colours changed with no resolve */
     gy__title_sync();
     gy__c.want_full = 1;
@@ -4068,6 +4091,7 @@ GY__SMALL int gy_theme_mode(int mode) {
 int gy_theme_light(void) { return gy__c.th_light; }
 /* a whole theme in: while high contrast is on, its colours wait in app_theme (the system's stay) */
 GY__SMALL static void gy__theme_put(const gy_theme *t) {
+    gy__p4_theme_stop();                       /* P4: a theme fade in flight gives way */
     if (gy__c.high_contrast) {
         gy_theme keep = gy__c.theme;
         gy__c.app_theme = *t;
@@ -5446,6 +5470,7 @@ static int gy__kfocus_walk(uint32_t id, gy__ir r) {
     if (gy__c.pressed[0] && gy__mouse_in(r)) { gy__c.kfocus = id; gy__c.kvis = 0; }
     if (id != gy__c.kfocus || !gy__c.kvis) return 0;
     g = 2 * GY__S.line;
+    r = gy__p4_ring(id, r);                    /* P4: the ring glides from the last focused control */
     gy__box((gy__ir){ r.x - g, r.y - g, r.w + 2 * g, r.h + 2 * g }, 0, GY__SB(ctl, GY_STATE_FOCUS, GY__T.accent), (float)(GY__SRAD(ctl) + g), (float)GY__S.line);
     return 1;
 }
@@ -13150,11 +13175,14 @@ typedef struct gy__strip_t {
     int more_hit;                              /* out: 1 when » was clicked, or Enter / Space on it with the focus */
     int lo, hi;                                /* out: the tabs shown */
     gy__ir more;                               /* out: the » button, w 0 when every tab fits */
+    int switched;                              /* out (P4): 1 when the shown tab is another than last frame's */
 #ifdef GUICY_TILING_FULL
     int rtab;                                  /* out (full): the shown tab a right button was released over, -1 */
     gy__ir rtab_r;                             /* and its rect */
 #endif
 } gy__strip_t;
+static gy__ir gy__p4_tab(gy__strip_t *s, uint32_t tid, gy__ir tab, int *slid);
+static void gy__p4_page(uint32_t key, gy__ir body);
 /* draws the tabs that fit and, when not all do, the » button; returns the tab clicked this frame, -1 */
 static int gy__strip(gy__strip_t *s) {
     static const char lockch[] = "\xf0\x9f\x94\x92";   /* a padlock after a locked tile's name */
@@ -13162,6 +13190,7 @@ static int gy__strip(gy__strip_t *s) {
     unsigned char at[GY__TILEMAX];             /* T5: tab i has a dot */
     int i, ln = GY__S.line, x0 = s->bar.x + GY__S.inset, right = s->bar.x + s->bar.w - GY__S.inset, x, ret = -1, cut = 0, room = 0;
     int lw = gy__text_w(lockch, NULL) + GY__S.gap, a = gy__clampi(*s->active, 0, gy__maxi(0, s->n - 1)), n = gy__mini(s->n, GY__TILEMAX);
+    gy__ir slide;
     s->drag = -1; s->more_hit = 0; s->more = (gy__ir){ 0, 0, 0, 0 }; s->lo = 0; s->hi = n - 1;
 #ifdef GUICY_TILING_FULL
     s->rtab = -1;
@@ -13197,6 +13226,14 @@ static int gy__strip(gy__strip_t *s) {
         s->lo = lo; s->hi = hi; *s->sfirst = lo;
         GY__MORE_COUNT();
     }
+    {   int ax = x0, slid;                     /* P4: the active tab's fill slides from the last active tab */
+        gy__ir at_r;
+        for (i = s->lo; i < a; i++) ax += tw[i] + 2 * ln;
+        at_r = (gy__ir){ ax, s->bar.y + 2 * ln, cut ? room : (a <= s->hi ? tw[a] : 0), s->bar.h - 3 * ln };
+        slide = gy__p4_tab(s, a >= s->lo && a <= s->hi && n > 0 ? s->tid(s->u, a) : 0, at_r, &slid);
+        if (slid && s->n > 1) gy__rectf(slide, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+        else slide.w = 0;                      /* at rest: the fill is drawn with its tab, as before */
+    }
     x = x0;
     for (i = s->lo; i <= s->hi; i++) {
         int dummy, th, tdn, w = cut ? room : tw[i], ty = s->bar.y + (s->bar.h - gy__lineh()) / 2;
@@ -13212,7 +13249,7 @@ static int gy__strip(gy__strip_t *s) {
 #ifdef GUICY_TILING_FULL
         if (gy__c.released[1] && gy__mouse_in(tab)) { s->rtab = i; s->rtab_r = tab; }   /* the title menu opens on it */
         if (lk[i] == 1) gy__textxy(x + w - GY__S.pad - lw + GY__S.gap, ty, lockch, GY__T.text_dim);
-        if (i == a && s->n > 1) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+        if (i == a && s->n > 1) { if (!slide.w) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln))); }
         else if (i != a) gy__box(tab, GY__SF(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0), GY__SB(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0),
                                  gy__srf(GY_CTL_TABS, (float)(3 * ln)), (float)gy__sz(GY_CTL_TABS, GY_PROP_BORDER_W, 0));   /* S1: a style's own look (none by default) */
         if (cut) gy__label_cut(x + GY__S.pad, ty, w - 2 * GY__S.pad - (lk[i] == 2 ? lw + 2 * ln : lk[i] ? lw : 0), lab, e, col, tab, id);
@@ -13224,7 +13261,7 @@ static int gy__strip(gy__strip_t *s) {
         }
 #else
         if (lk[i]) gy__textxy(x + w - GY__S.pad - lw + GY__S.gap, ty, lockch, GY__T.text_dim);
-        if (i == a && s->n > 1) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln)));
+        if (i == a && s->n > 1) { if (!slide.w) gy__rectf(tab, gy__sc(GY_CTL_TABS, GY_PROP_ON, GY__T.button), gy__srf(GY_CTL_TABS, (float)(3 * ln))); }
         else if (i != a) gy__box(tab, GY__SF(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0), GY__SB(GY_CTL_TABS, th ? GY_STATE_HOT : GY_STATE_NORMAL, 0),
                                  gy__srf(GY_CTL_TABS, (float)(3 * ln)), (float)gy__sz(GY_CTL_TABS, GY_PROP_BORDER_W, 0));   /* S1: a style's own look (none by default) */
         if (cut) gy__label_cut(x + GY__S.pad, ty, w - 2 * GY__S.pad - (lk[i] ? lw : 0), lab, e, col, tab, id);
@@ -14937,6 +14974,127 @@ void gy_list_key_end(void) {
     gy__lk_close();
 }
 
+/* --- P4 focus, tabs and shared moves (0.10; plans/plan-animation.md items 8, 22, 23, 27, 33). All on the
+   motion core: the focus ring, the tab fill, gy_connect and the caret are MOVE tweens (instant unless FULL);
+   the page and theme fades are FADE / COLOUR (they run at REDUCED too). At rest each returns its target
+   exactly, so motion off or settled draws what 0.9 drew. Salts: 0x5034xxxx ("P4") */
+#define GY__P4_RING 0x50345231u                /* the focus ring's tween; its record is RING ^ 1 */
+#define GY__P4_CARET 0x50344331u
+#define GY__P4_THEME 0x50345448u               /* the theme fade's closing-list key */
+#define GY__P4_THEME_MS 250
+static int gy__p4_glide;                       /* gy_caret_glide: one setting for the process, off by default */
+void gy_caret_glide(int on) { gy__p4_glide = on != 0; }
+/* a glide between a.tid and b.tid of one record: i0 the last id, i1 1 while it moved. ms when the id changed
+   or it still moves, else 0 (a scroll or a resize under the same id stays 1:1) */
+static int gy__p4_ms(gy__st *m, uint32_t id, int ms) {
+    int r = ((m->i0 && (uint32_t)m->i0 != id) || m->i1) ? ms : 0;
+    if ((uint32_t)m->i0 != id) m->i0 = (int)id;
+    return r;
+}
+/* item 8: the keyboard focus ring (r: the control) glides 150 ms from the control that had it */
+static gy__ir gy__p4_ring(uint32_t id, gy__ir r) {
+    gy__st *m;
+    int done, ms;
+    if (!gy__motion_ok(GY__MC_MOVE)) return r;
+    m = gy__state(GY__P4_RING ^ 1u);
+    ms = gy__p4_ms(m, id, 150);
+    r = gy__tw_rect(GY__P4_RING, r, ms, GY_EASE_OUT, &done);
+    if (m->i1 != !done) m->i1 = !done;
+    return r;
+}
+/* items 22 and 23: the shown tab's fill (tab, px) slides 200 ms from the tab shown before, as an offset in
+   the strip (the strip itself moving is 1:1); s->switched says the shown tab changed (the page fades in) */
+static gy__ir gy__p4_tab(gy__strip_t *s, uint32_t tid, gy__ir tab, int *slid) {
+    gy__st *m;
+    float v[2], o[2];
+    int done, ms;
+    *slid = 0;
+    if (!tid || gy_motion_level() == GY_MOTION_OFF) return tab;   /* off: no record, no page fade */
+    m = gy__state(s->id ^ 0x50345462u);
+    if (m->i0 && (uint32_t)m->i0 != tid) s->switched = 1;
+    ms = gy__p4_ms(m, tid, 200);
+    if (!gy__motion_ok(GY__MC_MOVE)) { if (m->i1) m->i1 = 0; return tab; }
+    v[0] = (float)(tab.x - s->bar.x); v[1] = (float)tab.w;
+    done = gy__tw_run(s->id ^ 0x50345463u, 2, v, ms, GY_EASE_DECEL, GY__MC_MOVE, o);
+    if (m->i1 != !done) m->i1 = !done;
+    if (done) return tab;
+    *slid = 1;
+    tab.x = s->bar.x + gy__rnd(o[0]); tab.w = gy__rnd(o[0] + o[1]) - gy__rnd(o[0]);
+    return tab;
+}
+static void gy__p4_page_draw(const gy__fade *f, float alpha) {   /* the page's own colour, fading off the new page */
+    gy_color c;
+    gy__memcpy(&c, f->data, sizeof c);
+    gy__rectf(f->r, gy__tint(c, (uint32_t)gy__rnd(alpha * 255.0f)), 0);
+}
+static void gy__p4_page(uint32_t key, gy__ir body) {
+    gy_color c = GY__T.panel;
+    if (body.w <= 0 || body.h <= 0) return;
+    gy__fade_add(key ^ 0x50345067u, body, 150, gy__c.layer, gy__p4_page_draw, &c, (int)sizeof c);
+}
+/* item 27: gy_connect. Where r was last drawn under key is kept (an st record: f0 f1 f2 d0, i0 1 when known,
+   i1 the frame); when the key comes back after a frame or more away, somewhere else, it flies from there */
+gy_rect gy_connect(const char *key, gy_rect r) {
+    uint32_t h = gy__id(key) ^ 0x50344331u;
+    gy__st *m = gy__state(h ^ 0x9E3779B9u);
+    float v[4], o[4];
+    int d;
+    v[0] = r.x; v[1] = r.y; v[2] = r.x + r.w; v[3] = r.y + r.h;
+    if (m->i0 && m->i1 != gy__c.frames && m->i1 != gy__c.frames - 1) {   /* back after a gap: from its last place */
+        float w0[4];
+        w0[0] = m->f0; w0[1] = m->f1; w0[2] = m->f2; w0[3] = (float)m->d0;
+        (void)gy__tw_run(h, 4, w0, 0, GY_EASE_DECEL, GY__MC_MOVE, o);
+    }
+    d = gy__tw_run(h, 4, v, 250, GY_EASE_DECEL, GY__MC_MOVE, o);
+    m->i0 = 1; m->i1 = gy__c.frames;
+    m->f0 = o[0]; m->f1 = o[1]; m->f2 = o[2]; m->d0 = o[3];
+    if (d) return r;
+    r.x = o[0]; r.y = o[1]; r.w = o[2] - o[0]; r.h = o[3] - o[1];
+    return r;
+}
+/* item 33: the caret glides 60 ms along its line (gy_caret_glide); a jump to another line, or over 2 lines'
+   height, is instant */
+static int gy__p4_caret_x(int x, int y, int h) {
+    gy__st *m;
+    float v, o;
+    int ms;
+    if (!gy__p4_glide || !gy__motion_ok(GY__MC_MOVE)) return x;
+    m = gy__state(GY__P4_CARET ^ 1u);
+    ms = m->i0 && m->i1 == y && m->i2 >= x - 2 * h && m->i2 <= x + 2 * h ? 60 : 0;
+    m->i0 = 1; m->i1 = y; m->i2 = x;
+    v = (float)x;
+    if (gy__tw_run(GY__P4_CARET, 1, &v, ms, GY_EASE_OUT, GY__MC_MOVE, &o)) return x;
+    return gy__rnd(o);
+}
+/* the theme fade (light <-> dark): the old colours ride the closing list (24 colours: its 96 bytes). Each
+   gy_end the theme is set between them and the mode's own; at the end exactly the mode's own */
+static void gy__p4_theme_step(const gy__fade *f, float alpha) {
+    const gy_color *old = (const gy_color *)f->data, *to = gy__c.th_light ? gy__light_cols : &gy__theme_builtin()->bg;
+    gy_color *th = &gy__c.theme.bg;
+    unsigned el = gy__c.now - f->t0;
+    float e;
+    int i, k;
+    (void)alpha;
+    if (el >= GY__P4_THEME_MS || gy__c.high_contrast) {   /* there: the mode's own colours, the record goes */
+        if (!gy__c.high_contrast) gy__memcpy(th, to, sizeof(gy_color) * GY_COL_COUNT);
+        gy__fade_drop(GY__P4_THEME);
+    } else {
+        e = gy_ease(GY_EASE_STANDARD, (float)el / (float)GY__P4_THEME_MS);
+        for (i = 0; i < GY_COL_COUNT; i++) {
+            gy_color c = 0;
+            for (k = 0; k < 32; k += 8) c |= (gy_color)gy__clampi(gy__lerpi((int)(old[i] >> k & 255), (int)(to[i] >> k & 255), e), 0, 255) << k;
+            th[i] = c;
+        }
+    }
+    gy__att_ring_set();
+    gy__c.want_full = 1;
+}
+static void gy__p4_theme_from(const gy_color *old) {
+    if (!gy__motion_ok(GY__MC_COLOUR) || !gy__memcmp(old, &gy__c.theme.bg, sizeof(gy_color) * GY_COL_COUNT)) return;
+    gy__fade_add(GY__P4_THEME, (gy__ir){ 0, 0, 0, 0 }, GY__P4_THEME_MS + 60000, GY__LAY_TIP, gy__p4_theme_step, old, (int)(sizeof(gy_color) * GY_COL_COUNT));
+    gy__memcpy(&gy__c.theme.bg, old, sizeof(gy_color) * GY_COL_COUNT);   /* this frame still the old colours */
+}
+static void gy__p4_theme_stop(void) { gy__fade_drop(GY__P4_THEME); }
 static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -15020,13 +15178,34 @@ GY__SMALL static void gy__ghost_home(void) {
     gy__c.gf_ms = gy__clampi(150 + dist / 8, 150, 250); gy__c.gf_t0 = gy__c.now;
     gy_animate(0);
 }
+/* P4: where the card lands: t's tree leaf (gy__tm_leaf), or the leaf of the shown floating tile t is a tab
+   of (any of its tabs: the float's card is home); -1 none */
+static int gy__gf_home(int t) {
+    int l = gy__tm_leaf(t);
+#ifndef GUICY_NO_OVERLAY
+    int o;
+    if (l < 0 && gy__c.tzoom < 0 && !gy__c.tl[t].hidden && (l = gy__tile_leaf(t)) >= 0) {
+        o = gy__in_tree(l) ? -1 : gy__root_ovl(l);
+        if (o < 0 || gy__c.ovl[o].kind != GY__O_FLOAT || !gy__c.ovl[o].shown) l = -1;
+    }
+#endif
+    return l;
+}
+/* P4: the card flies from g into tile t's floating tile (a drop into a float's middle) */
+GY__SMALL static void gy__ghost_into(int t, gy__ir g) {
+    int l;
+    if (!gy__motion_ok(GY__MC_MOVE) || gy__tm_leaf(t) >= 0 || (l = gy__gf_home(t)) < 0) return;
+    gy__c.gf_from = g; gy__c.gf_to = gy__c.tn[l].r; gy__c.gf_tile = t;
+    gy__c.gf_ms = 180; gy__c.gf_t0 = gy__c.now;
+    gy_animate(0);
+}
 GY__SMALL static void gy__ghost_fly(void) {     /* the card on its way home, each frame until it lands */
     unsigned el;
     int l;
     if (!gy__c.gf_ms) return;
     el = gy__c.now - gy__c.gf_t0;
     if (el >= (unsigned)gy__c.gf_ms || gy__c.gf_tile >= gy__c.ntl || !gy__motion_ok(GY__MC_MOVE)
-        || (l = gy__tm_leaf(gy__c.gf_tile)) < 0) { gy__c.gf_ms = 0; return; }   /* review: no home any more (a load, a zoom) */
+        || (l = gy__gf_home(gy__c.gf_tile)) < 0) { gy__c.gf_ms = 0; return; }   /* review: no home any more (a load, a zoom) */
     gy__c.gf_to = gy__c.tn[l].r;               /* review: home as laid out this frame (a resize or a DPI change mid-flight) */
     gy__ghost_draw(gy__lerpr(gy__c.gf_from, gy__c.gf_to, gy__ease(el, gy__c.gf_ms, 0)), gy__c.gf_tile);
     gy_animate(16);
@@ -15292,6 +15471,7 @@ GY__SMALL static void gy__drop_frame(void) {
             if (gy__c.troot >= 0) gy__tlayout_all();   /* (it lays out the band too) */
             gy__tm_start(180, 0, t, &g);
             gy__tm_apply();                    /* review: this frame's apply has run: the bodies draw at the card, not the end */
+            gy__ghost_into(t, g);              /* P4: into a floating tile: the card flies there */
         } else gy__ghost_home();               /* nothing landed: the card goes home */
         gy__drop_cancel();
         return;
@@ -16336,6 +16516,7 @@ GY__SMALL static void gy__hider_chrome(int n) {
             s.id = gy__id3(GY__K_TSTRIP, n, 0); s.more_id = gy__id3(GY__K_MORE, n, 1); s.tid = gy__hider_tid; s.bar = bar;
             s.n = t->nkids; s.active = &t->active; s.sfirst = &t->sfirst; s.label = gy__hider_label; s.u = (void *)(intptr_t)n; s.focused = focused;
             k = gy__strip(&s);
+            if (s.switched) gy__p4_page(s.id, (gy__ir){ r.x + GY__S.line, r.y + GY__TITLE_H, r.w - 2 * GY__S.line, r.h - GY__TITLE_H - GY__S.line });   /* P4 */
             if (k >= 0) gy__hider_pick(n, k);
             if (s.more_hit) { gy__c.tmore_leaf = -1; gy__c.tmore_from = n; gy__more_toggle(s.more_id, &gy__c.tmore_sel, t->active); }
             m.id = s.more_id; m.n = t->nkids; m.label = gy__hider_row; m.u = (void *)(intptr_t)n; m.sel = &gy__c.tmore_sel;
@@ -16545,6 +16726,7 @@ static int gy__leaf_draw(int n, gy__ir r, int o) {
 #endif
     s.n = t->ntabs; s.active = &t->active; s.sfirst = &t->sfirst; s.label = gy__leaf_label; s.u = (void *)(intptr_t)n; s.focused = n == gy__c.tfocus;
     k = gy__strip(&s);
+    if (s.switched) gy__p4_page(s.id, (gy__ir){ r.x + GY__S.line, r.y + GY__TITLE_H, r.w - 2 * GY__S.line, r.h - GY__TITLE_H - GY__S.line });   /* P4: the page fades in */
     if (k >= 0) { t->active = k; gy__c.tfocus = n; GY__LD_FOCUS(o); }
 #ifdef GUICY_TILING_FULL
     if (s.rtab >= 0 && !gy__udrag() && !gy__c.disabled) { gy__c.umenu = t->tabs[s.rtab] + 1; gy__c.umenu_r = s.rtab_r; }   /* the title menu */

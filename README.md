@@ -714,6 +714,34 @@ gy_list_key_end();
 - **Turning it off**: all of this is movement, so `gy_motion(GY_MOTION_REDUCED)` or `GY_MOTION_OFF` (or
   Windows' "Animation effects" off) makes every change instant, exactly as in 0.9.
 
+### Focus, tabs and shared moves (new in 0.10)
+
+These need no code; they follow `gy_motion` like the rest:
+
+- **Focus ring**: after Tab, the keyboard focus ring glides from the last control to the next (150 ms).
+  A scroll or a resize under the same control moves it 1:1.
+- **Tabs**: in a tile stack, the shown tab's fill slides to the new tab (200 ms), and the new page fades
+  in (150 ms).
+- **Light and dark**: `gy_theme_mode` fades the colours to the other mode (250 ms). A `gy_theme_set`,
+  `gy_theme_default` or style load mid-way stops the fade.
+- **Floating tiles**: a tab dragged out of a floating tile flies home to it on Esc or a drop on nothing,
+  and a tile dropped into a floating tile flies in, as docked tiles do.
+
+Fades (the page and the colours) still run at `GY_MOTION_REDUCED`; the moves run only at `GY_MOTION_FULL`.
+
+Two calls are new:
+
+```c
+gy_rect at = gy_connect("photo", r);   /* a shared-element move */
+gy_caret_glide(1);                     /* off by default */
+```
+
+- `gy_connect(key, r)` returns the rect to draw at. When the same key was drawn somewhere else, even many
+  frames or a page ago, it flies from there to `r` (250 ms, decelerate). For a list item that opens as a
+  detail view, call it with the same key in both places.
+- `gy_caret_glide(1)` lets an edit box's caret glide along its line (60 ms). A jump to another line, or
+  further than two lines' height, is instant.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that

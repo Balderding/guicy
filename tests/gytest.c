@@ -245,6 +245,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "pacing_tests.inc"
 #include "anim_tests.inc"                      /* 0.10: the motion core */
 #include "p3_tests.inc"                        /* 0.10 P3: scrolling and lists in motion */
+#include "p4_tests.inc"                        /* 0.10 P4: focus, tabs and shared moves */
 #include "a11y_tests.inc"
 #include "sizes_tests.inc"
 
@@ -900,6 +901,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q3_null", t_q3_null, 1 },
     ANIM_TEST_ROWS                                      /* anim_tests.inc: the motion core (0.10) */
     P3_TEST_ROWS                                        /* p3_tests.inc: scrolling and lists in motion (0.10) */
+    P4_TEST_ROWS                                        /* p4_tests.inc: focus, tabs and shared moves (0.10) */
     PACING_TEST_ROWS                                    /* pacing_tests.inc: the frame wait's timer, gy_anim */
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
