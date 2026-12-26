@@ -742,6 +742,39 @@ gy_caret_glide(1);                     /* off by default */
 - `gy_caret_glide(1)` lets an edit box's caret glide along its line (60 ms). A jump to another line, or
   further than two lines' height, is instant.
 
+### Controls feedback (new in 0.10)
+
+The controls use these tweens themselves, with no change to your code. With motion off, and once a
+change has settled, every control draws exactly what 0.9 drew.
+
+- **Buttons** (all kinds, and chips): hover eases in and out over 100 ms; a press goes down at once and
+  eases back up when you let go. A toggle button eases between off and on.
+- **Check box**: the box eases to the accent colour, the tick draws on from the left, and an unticked
+  mark fades out.
+- **Switch**: the knob slides across on a spring (no overshoot); the track colour eases.
+- **Radio**: the dot grows from nothing (a move: full motion only).
+- **Slider**: arrow keys, Page Up/Down, Home/End, the wheel and a new value from the app make the knob
+  glide. A mouse drag stays exactly under the mouse.
+- **Progress bar**: a jump in `gy_progress` glides over 200 ms.
+
+New calls:
+
+```c
+gy_progress_busy();               /* work of unknown length: a segment runs along the bar */
+gy_spinner("Loading");            /* a ring of dots stepping round, then the label (NULL: none) */
+gy_skeleton(200, 12);             /* a loading placeholder 200 x 12 DIPs with a light band sweeping across */
+gy_text("%d files", gy_count("files", nfiles, GY_MS_SLOW));   /* a number that counts up to its value */
+
+if (bad_input) gy_shake("Name");  /* three small swings over 300 ms */
+gy_shake_begin("Name");
+gy_edit("Name", name, sizeof name);   /* anything drawn between begin and end moves with the shake */
+gy_shake_end();
+```
+
+The spinner, skeleton and busy bar ask for frames only while you draw them (the spinner 8 a second).
+At `GY_MOTION_REDUCED` colours, the spinner and the skeleton run, but knobs, dots, bars and shakes
+jump; at `GY_MOTION_OFF` everything is still.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
