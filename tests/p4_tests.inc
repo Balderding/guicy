@@ -143,6 +143,23 @@ static int t_p4_theme(void) {
     return 1;
 }
 
+/* motion switched off mid-fade: the next gy_begin snaps the colours to the mode's own, then idle */
+static int t_p4_theme_off_mid(void) {
+    if (!open_at(240, 120)) return 0;
+    an_off(); gy_theme_mode(GY_THEME_DARK); frames(p4_theme_scene, 2);
+    an_on(GY_MOTION_FULL);
+    gy_theme_mode(GY_THEME_LIGHT);
+    p4_theme_scene(); tick(100); p4_theme_scene();
+    CHECK(p4_fade(GY__P4_THEME) && gy__c.theme.bg != gy__light_cols[GY_COL_BG], "no fade in flight");
+    an_off();
+    p4_theme_scene();
+    CHECK(!memcmp(&gy__c.theme.bg, gy__light_cols, sizeof gy__light_cols) && !p4_fade(GY__P4_THEME), "stuck part-way: %08X", gy__c.theme.bg);
+    CHECK(p4_idle(p4_theme_scene), "a frame asked for after the snap");
+    gy_theme_default();
+    LOG("snaps to the light colours at once; ");
+    return 1;
+}
+
 #ifndef GUICY_NO_OVERLAY
 /* items 22 and 23: a tile stack's tab switch: the fill slides 200 ms, the new page fades in 150 ms */
 static int t_p4_tabs(void) {
@@ -229,4 +246,5 @@ static int t_p4_float_card(void) {
     { "p4_connect", t_p4_connect, 1 }, \
     { "p4_caret", t_p4_caret, 1 }, \
     { "p4_theme", t_p4_theme, 1 }, \
+    { "p4_theme_off_mid", t_p4_theme_off_mid, 1 }, \
     P4_TILE_ROWS

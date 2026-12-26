@@ -1755,6 +1755,7 @@ static gy__ir gy__p4_ring(uint32_t id, gy__ir r);
 static int gy__p4_caret_x(int x, int y, int h);
 static void gy__p4_theme_from(const gy_color *old);
 static void gy__p4_theme_stop(void);
+static void gy__p4_theme_settle(void);
 
 /* --- 0.10 P3: scrolling and lists in motion: the helpers, after the motion core (search "0.10 P3") -- */
 static double gy__p3_target(uint32_t id, gy__st *st);
@@ -15095,6 +15096,17 @@ static void gy__p4_theme_from(const gy_color *old) {
     gy__memcpy(&gy__c.theme.bg, old, sizeof(gy_color) * GY_COL_COUNT);   /* this frame still the old colours */
 }
 static void gy__p4_theme_stop(void) { gy__fade_drop(GY__P4_THEME); }
+static void gy__p4_theme_settle(void) {      /* gy_begin: colour motion switched off mid-fade snaps to the end */
+    int i;
+    if (gy__motion_ok(GY__MC_COLOUR)) return;
+    for (i = 0; i < GY__FADES; i++) if (gy__c.fades[i].key == GY__P4_THEME) {
+        if (!gy__c.high_contrast) gy__memcpy(&gy__c.theme.bg, gy__c.th_light ? gy__light_cols : &gy__theme_builtin()->bg, sizeof(gy_color) * GY_COL_COUNT);
+        gy__fade_drop(GY__P4_THEME);
+        gy__att_ring_set();
+        gy__c.want_full = 1;
+        return;
+    }
+}
 static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -21375,6 +21387,7 @@ void gy_begin(void) {
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
     gy__x->tw_moved = 0;                       /* 0.10 motion core: gy_anim_busy counts this frame's moves */
     gy__x->mo_at = 0;                          /* and Windows' setting is read afresh, once, in this frame */
+    gy__p4_theme_settle();                     /* P4: a theme fade whose colour motion was switched off ends now */
 #ifdef GY__XRAY
     if (gy__x->xr.on) { LARGE_INTEGER q; QueryPerformanceCounter(&q); gy__x->xr.t0 = q.QuadPart; }   /* the HUD's frame time */
 #endif
