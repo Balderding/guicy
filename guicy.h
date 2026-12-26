@@ -865,6 +865,16 @@ void gy_modal_end(void);
 void gy_modal_close(void);                 /* close the top modal (your OK / Cancel buttons) */
 #endif
 
+/* --- menus and popups in motion, and toasts (new in 0.10, P2) ----------------------------------------
+   With motion on (gy_motion), menus, combo lists and gy_popup layers open with a reveal and a fade and
+   close with a fade; submenus and tooltips fade in and out; gy_window_begin windows fade and grow in;
+   a modal's dim and card fade in and out. Nothing to call: it follows gy_motion and Windows' setting. */
+void gy_toast(const char *text, int ms);      /* (new in 0.10) a short note at the bottom right for ms (<= 0: 4000).
+                                                  It never takes the focus or a click; up to 6 stack, newest at the
+                                                  bottom; it slides and fades in, fades out. While it waits, no frames:
+                                                  one timer wake at its end. The text is copied (127 bytes) */
+int  gy_toast_count(void);                    /* (new in 0.10) the toasts shown or fading now */
+
 /* --- tiling: each part of a tool in its own tile; the tiles always fill the window -------------- */
 int  gy_tile(const char *name);               /* 1 when shown: then put the tile's widgets here. The whole label
                                                   ("##" part too) is the tile, 63 bytes at most (longer: 0 and an
@@ -6543,6 +6553,14 @@ int gy_edit(const char *label, char *buf, int cap) { return gy_field(label, buf,
 
 void gy_unfocus(void) { gy__c.focus = 0; gy__ask(1); }
 
+/* --- P2 (0.10): popups in motion; the code is after the motion core (gy__p2_rec) ------------------- */
+enum { GY__P2_POP, GY__P2_POP_UP, GY__P2_SUB, GY__P2_TIP, GY__P2_WIN, GY__P2_MODAL };
+static void gy__p2_rec(uint32_t key, gy__ir r, int layer, int mode, int i0);   /* what key drew since i0 on layer */
+static void gy__p2_beg(uint32_t key, gy__ir r, int layer, int mode);           /* the same, ended by the lay's end */
+static void gy__p2_pop(int nlay);              /* the lay nlay (a count) ends: its record is made */
+static void gy__p2_frame_end(void);            /* in gy_end: toasts; things closed this frame start to fade */
+static int gy__p2_up;                          /* 1: the next popup opens upward (a combo list above its box) */
+
 /* --- tooltips ----------------------------------------------------------------------------------------- */
 GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
     int w, h, x, y, pad = gy__sz(GY_CTL_TIP, GY_PROP_PAD, GY__S.inset);
@@ -6554,10 +6572,12 @@ GY__SMALL static void gy__tip_draw(uint32_t id, const char *text) {
     if (y + h > gy__c.h) y = gy__myr() - h - GY__S.radius;
     {
         int saved_layer = gy__c.layer, saved_clip = GY__L.clip;
+        int i0 = gy__c.ninst;
         gy__c.layer = GY__LAY_TIP; GY__L.clip = 0;
         gy__box((gy__ir){ x + 2 * GY__S.line, y + 3 * GY__S.line, w, h }, GY__T.shadow, 0, (float)GY__SRAD(GY_CTL_TIP), 0);
         gy__box((gy__ir){ x, y, w, h }, GY__SF(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.tip), GY__SB(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.border), (float)GY__SRAD(GY_CTL_TIP), (float)GY__SLINE(GY_CTL_TIP));
         gy__textxy(x + pad, y + pad, text, GY__STX(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.text));
+        gy__p2_rec(id ^ 0x50325450u, (gy__ir){ x, y, w, h }, GY__LAY_TIP, GY__P2_TIP, i0);   /* P2: fades in and out */
         gy__c.layer = saved_layer; GY__L.clip = saved_clip;
     }
 }
@@ -6606,6 +6626,10 @@ static int gy__pk_keys(void) { return gy__c.pk.id && gy__c.popup_id == gy__c.pk.
 static gy__lay *gy__popup_lay_at(gy__ir r, int layer, int menu) {
     gy__lay *l;
     int from = gy__c.layer, pc = menu ? GY_CTL_MENU : GY_CTL_TIP;   /* S1: a menu's or a popup's style */
+    int d = layer - GY__LAY_POP;
+    gy__p2_beg((menu && d >= 0 && d < GY__MENU_DEPTH ? gy__c.mlev[d].id : gy__c.popup_id) ^ (uint32_t)layer * 0x01000193u ^ 0x50325030u, r, layer,
+               menu && d > 0 ? GY__P2_SUB : gy__p2_up ? GY__P2_POP_UP : GY__P2_POP);   /* P2: reveal and fade */
+    gy__p2_up = 0;
     gy__c.layer = layer;
     gy__block_own(r, GY__OWN_MENU(layer - GY__LAY_POP));
     if (menu) {
@@ -6624,7 +6648,7 @@ static gy__lay *gy__popup_lay_at(gy__ir r, int layer, int menu) {
 static gy__lay *gy__popup_lay(gy__ir r) { return gy__popup_lay_at(r, GY__LAY_POP, 0); }
 
 static void gy__popup_lay_end(void) {
-    if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) { gy__c.layer = GY__L.prev_layer; gy__c.nlay--; }
+    if (gy__c.nlay > 1 && GY__L.kind == GY__L_POPUP) { gy__p2_pop(gy__c.nlay); gy__c.layer = GY__L.prev_layer; gy__c.nlay--; }
     else gy__c.layer = GY__LAY_WIN;
 }
 
@@ -6683,6 +6707,7 @@ static int gy__combo_body(const char *label, int *sel, const char *items) {
         int saved_row = GY__L.row_h;
         list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = (n > 0 ? n * rowh + (n - 1) * GY__S.gap : 0) + 2 * GY__S.radius;   /* no items: no -gap */
         if (list.y + list.h > gy__c.h) list.y = gy__maxi(0, r.y - list.h - 2 * GY__S.line);
+        gy__p2_up = list.y < r.y;              /* P2: a list above its box opens upward */
         gy__popup_lay(list);
         GY__L.row_h = rowh;
         (void)saved_row;
@@ -7178,6 +7203,7 @@ GY__SMALL int gy_window_begin(const char *title, int *open, gy_rect *r, int flag
     if (gy__ovl_drag(o, &r->x, R, closable ? GY__S.title : 0, (autoh ? 3 : 15) & ((lk & GY_LOCK_MOVE) ? 10 : 15))) R = gy__win_rect(v, r, autoh);   /* MOVE: the place never changes, so only the right and bottom edges size it */
     v->x = r->x; v->y = r->y; v->w = r->w; v->h = r->h;
     v->r = R; v->body = gy__ovl_body(R);
+    gy__p2_beg(v->id ^ 0x50325731u, R, gy__c.layer, GY__P2_WIN);   /* P2: fades and grows in, fades out */
     l = gy__win_lay(o, R, from);
     if (gy__ovl_card(o, R, GY__T.text, closable) && gy__ovl_may(o, GY_LOCK_CLOSE)) { *open = 0; gy__ask(1); }
     gy__block_own(R, o);
@@ -7189,6 +7215,7 @@ void gy_window_end(void) {
     if (w < 0) { gy__set_error("GUICy: gy_window_end without gy_window_begin", NULL); return; }
     o = gy__c.lay[w].tail;
     if (gy__c.ovl[o].kind == GY__O_WIN && gy__c.ovl[o].id == gy__c.lay[w].id && (gy__c.ovl[o].flags & GY_WIN_AUTO_H)) gy__ovl_measure(o, w);
+    gy__p2_pop(w + 1);
     gy__win_pop(w);
 }
 void gy_window_raise(const char *title) {
@@ -7283,6 +7310,7 @@ GY__SMALL int gy_modal_begin(const char *id, const char *title, float w, int fla
     R = gy__ovl_px(R4[0], R4[1], R4[2], R4[3], 0);
     if (gy__ovl_drag(o, R4, R, (v->lock & GY_LOCK_CLOSE) ? 0 : GY__S.title, 0)) { v->x = R4[0]; v->y = R4[1]; R = gy__ovl_px(R4[0], R4[1], R4[2], R4[3], 0); }
     v->w = R4[2]; v->h = R4[3]; v->r = R; v->body = gy__ovl_body(R);
+    gy__p2_beg(v->id ^ 0x5032570Du, R, gy__c.layer, GY__P2_MODAL);   /* P2: the dim and the card fade in and out */
     {   int keep = GY__L.clip;                 /* the scrim: one box over the whole window, on the modal's layer */
         gy_color s = gy__scrim();
         GY__L.clip = 0;
@@ -7291,6 +7319,7 @@ GY__SMALL int gy_modal_begin(const char *id, const char *title, float w, int fla
     }
     l = gy__win_lay(o, R, from);
     if (gy__ovl_card(o, R, GY__T.heading, !(v->lock & GY_LOCK_CLOSE)) && i == gy__c.nmodal - 1) {   /* its close button */
+        gy__p2_pop(gy__c.nlay);
         gy__win_pop(gy__c.nlay - 1);
         gy__modal_pop();
         return 0;
@@ -7310,6 +7339,7 @@ void gy_modal_end(void) {
             if (gy__take_key(GY_KEY_ENTER, 0)) { gy__c.modal_enter = gy__c.modal_accent; gy__ask(1); }
         }
     }
+    gy__p2_pop(w + 1);
     gy__win_pop(w);
     if (close) gy__modal_pop();
 }
@@ -7836,6 +7866,7 @@ GY__SMALL int gy_button_split(const char *label, int *choice, const char *items)
     if (gy__c.popup_id == aid) {               /* the open list, laid out as gy_combo's */
         list.x = r.x; list.y = r.y + r.h + 2 * GY__S.line; list.w = r.w; list.h = (n > 0 ? n * rowh + (n - 1) * GY__S.gap : 0) + 2 * GY__S.radius;   /* no items: no -gap */
         if (list.y + list.h > gy__c.h) list.y = gy__maxi(0, r.y - list.h - 2 * GY__S.line);
+        gy__p2_up = list.y < r.y;              /* P2: a list above its box opens upward */
         gy__popup_lay(list);
         GY__L.row_h = rowh;
         for (it = items, i = 0; *it; it += gy__strlen(it) + 1, i++) {
@@ -15342,6 +15373,230 @@ static void gy__p4_theme_settle(void) {      /* gy_begin: colour motion switched
         return;
     }
 }
+/* --- P2 (0.10): popups and overlays in motion (plans/plan-animation.md items 3-5, 20, 21, 29, 30, 37) ---
+   Each open thing (a popup layer, a menu level, a tooltip, an inner window, a modal) is a record: the draw
+   commands it put on its own layer this frame. On the frame it opens a FADE tween (0 to 1) starts; while it
+   runs the commands are tinted and (MOVE allowed) clipped to a reveal: from the top (a list below its box),
+   from the bottom (above), or a slight grow from the middle (a window). A copy of the last frame's commands
+   is kept; on the frame a thing is not drawn any more gy__p2_frame_end hands that copy to the closing list,
+   which fades it out. At rest nothing is tinted or clipped: the frame is the one 0.9 drew. */
+#define GY__P2_SLOTS 8                          /* things in motion or kept for a fade out at once */
+#define GY__P2_INST 4096                       /* the most commands a copy keeps */
+#define GY__P2_CLIPS 32                        /* the most clip rects a copy keeps (more: the window's) */
+typedef struct gy__p2s {
+    uint32_t key; int seen, fading, layer, mode, n, cap, nc; unsigned gen;
+    gy__ir r; gy__ir clip[GY__P2_CLIPS]; gy__inst *in;
+} gy__p2s;
+static gy__p2s gy__p2_s[GY__P2_SLOTS];
+static unsigned gy__p2_gen;
+static struct { uint32_t key; int i0, nlay, layer, mode; gy__ir r; } gy__p2_stk[8];
+static int gy__p2_n;
+static gy_color gy__p2_mul(gy_color c, uint32_t a) {   /* a premultiplied colour at a/255 */
+    return gy__div255((c & 255) * a) | gy__div255(((c >> 8) & 255) * a) << 8 | gy__div255(((c >> 16) & 255) * a) << 16 | gy__div255((c >> 24) * a) << 24;
+}
+static int gy__p2_clip(gy__ir r) {             /* a clip rect against the window's (clip 0); -1 when the table is full */
+    gy__ir p = gy__c.clips[0], q;
+    if (gy__c.nclips >= 256) return -1;
+    q.x = gy__maxi(p.x, r.x); q.y = gy__maxi(p.y, r.y);
+    q.w = gy__maxi(0, gy__mini(p.x + p.w, r.x + r.w) - q.x); q.h = gy__maxi(0, gy__mini(p.y + p.h, r.y + r.h) - q.y);
+    gy__c.clips[gy__c.nclips] = q;
+    return gy__c.nclips++;
+}
+static gy__ir gy__p2_and(gy__ir a, gy__ir b) {
+    gy__ir q;
+    q.x = gy__maxi(a.x, b.x); q.y = gy__maxi(a.y, b.y);
+    q.w = gy__maxi(0, gy__mini(a.x + a.w, b.x + b.w) - q.x); q.h = gy__maxi(0, gy__mini(a.y + a.h, b.y + b.h) - q.y);
+    return q;
+}
+static int gy__p2_ms_in(int mode) { return mode == GY__P2_SUB || mode == GY__P2_TIP ? 83 : 150; }
+static int gy__p2_ms_out(int mode) { return mode == GY__P2_SUB || mode == GY__P2_TIP ? 83 : GY_MS_FAST; }
+static gy__p2s *gy__p2_slot(uint32_t key) {    /* key's slot; a free one; NULL when every slot is busy */
+    gy__p2s *s, *fr = NULL;
+    int i;
+    for (i = 0; i < GY__P2_SLOTS; i++) {
+        s = &gy__p2_s[i];
+        if (s->key == key) return s;
+        if (!fr && (!s->key || s->seen > gy__c.frames || (gy__c.frames - s->seen >= 2 && (!s->fading || gy__c.now - (unsigned)s->fading > 1000u)))) fr = s;
+    }
+    if (fr) { fr->key = key; fr->seen = gy__c.frames - 9; fr->fading = 0; fr->n = 0; fr->nc = 0; }
+    return fr;
+}
+/* the commands of layer from i0 on are key's this frame: tween them in, keep a copy for the fade out */
+static void gy__p2_rec(uint32_t key, gy__ir r, int layer, int mode, int i0) {
+    gy__p2s *s;
+    float zero = 0, one = 1, t;
+    uint32_t tk;
+    int i, n, edge;
+    if (!key || i0 < 0 || i0 >= gy__c.ninst || !gy__motion_ok(GY__MC_FADE) || !(s = gy__p2_slot(key))) return;
+    edge = gy__c.frames - s->seen > 1 || s->seen > gy__c.frames;   /* not drawn last frame (or another context's): it opens now */
+    if (edge) { s->gen = ++gy__p2_gen; gy__fade_drop(key ^ 0x50324F55u); }
+    s->seen = gy__c.frames; s->fading = 0; s->layer = layer; s->mode = mode; s->r = r;
+    tk = key ^ 0x50325431u ^ s->gen * 0x9E3779B9u;   /* a new slot for each opening: it starts from 0 */
+    if (edge) (void)gy__tw_run(tk, 1, &zero, 0, GY_EASE_LINEAR, GY__MC_FADE, &t);
+    (void)gy__tw_run(tk, 1, &one, gy__p2_ms_in(mode), GY_EASE_DECEL, GY__MC_FADE, &t);
+    /* the copy, as drawn at rest (before the tint) */
+    for (n = 0, i = i0; i < gy__c.ninst; i++) if ((int)(gy__c.inst[i].c >> 24) == layer) n++;
+    if (n > GY__P2_INST) n = GY__P2_INST;
+    if (n > s->cap) {
+        void *p = s->in ? HeapReAlloc(GetProcessHeap(), 0, s->in, sizeof(gy__inst) * (size_t)n) : HeapAlloc(GetProcessHeap(), 0, sizeof(gy__inst) * (size_t)n);
+        if (p) { s->in = (gy__inst *)p; s->cap = n; } else n = s->cap;
+    }
+    {   int from[GY__P2_CLIPS], k, j;
+        s->n = 0; s->nc = 0;
+        for (i = i0; i < gy__c.ninst && s->n < n; i++) {
+            gy__inst *in = &gy__c.inst[i];
+            if ((int)(in->c >> 24) != layer) continue;
+            for (k = 0; k < s->nc && from[k] != in->clip; k++) {}
+            if (k == s->nc) {
+                if (s->nc < GY__P2_CLIPS) { from[k] = in->clip; s->clip[k] = gy__c.clips[in->clip]; s->nc++; }
+                else k = -1;
+            }
+            s->in[s->n] = *in;
+            s->in[s->n++].clip = (uint16_t)(k < 0 ? 0xFFFF : k);
+        }
+        (void)j;
+    }
+    if (t >= 1.0f) return;                     /* at rest: drawn as it is */
+    {   uint32_t a = (uint32_t)gy__clampi((int)(t * 255.0f + 0.5f), 0, 255);
+        int rev = mode != GY__P2_SUB && mode != GY__P2_TIP && mode != GY__P2_MODAL && gy__motion_ok(GY__MC_MOVE);
+        int ofrom[16], oto[16], no = 0, k;
+        gy__ir R = { -16000, -16000, 32000, 32000 };
+        if (rev && mode == GY__P2_POP) R.h = r.y + gy__rnd((float)r.h * t) + 4 * GY__S.line - R.y;
+        else if (rev && mode == GY__P2_POP_UP) { R.y = r.y + r.h - gy__rnd((float)r.h * t); R.h = 16000 - R.y; }
+        else if (rev) {                         /* a window: grows from 92 % about its middle */
+            int dx = gy__rnd((float)r.w * 0.04f * (1.0f - t)), dy = gy__rnd((float)r.h * 0.04f * (1.0f - t));
+            R = (gy__ir){ r.x + dx, r.y + dy, r.w - 2 * dx, r.h - 2 * dy + 4 * GY__S.line };
+        }
+        for (i = i0; i < gy__c.ninst; i++) {
+            gy__inst *in = &gy__c.inst[i];
+            if ((int)(in->c >> 24) != layer) continue;
+            if (in->kind == GY__K_BOX || in->kind == GY__K_GLYPH || in->kind == GY__K_LINE) { in->col0 = gy__p2_mul(in->col0, a); in->col1 = gy__p2_mul(in->col1, a); }
+            if (!rev) continue;
+            for (k = 0; k < no && ofrom[k] != in->clip; k++) {}
+            if (k == no) {
+                int c = gy__p2_clip(gy__p2_and(gy__c.clips[in->clip], R));
+                if (c < 0) continue;
+                if (no < 16) { ofrom[no] = in->clip; oto[no++] = c; }
+                in->clip = (uint16_t)c;
+            } else in->clip = (uint16_t)oto[k];
+        }
+    }
+}
+static void gy__p2_beg(uint32_t key, gy__ir r, int layer, int mode) {
+    if (gy__p2_n >= 8) return;
+    gy__p2_stk[gy__p2_n].key = key; gy__p2_stk[gy__p2_n].i0 = gy__c.ninst; gy__p2_stk[gy__p2_n].nlay = gy__c.nlay + 1;
+    gy__p2_stk[gy__p2_n].layer = layer; gy__p2_stk[gy__p2_n].mode = mode; gy__p2_stk[gy__p2_n].r = r;
+    gy__p2_n++;
+}
+static void gy__p2_pop(int nlay) {
+    while (gy__p2_n > 0 && gy__p2_stk[gy__p2_n - 1].nlay > nlay) gy__p2_n--;   /* a lay left open: its record goes */
+    if (gy__p2_n > 0 && gy__p2_stk[gy__p2_n - 1].nlay == nlay) {
+        gy__p2_n--;
+        gy__p2_rec(gy__p2_stk[gy__p2_n].key, gy__p2_stk[gy__p2_n].r, gy__p2_stk[gy__p2_n].layer, gy__p2_stk[gy__p2_n].mode, gy__p2_stk[gy__p2_n].i0);
+    }
+}
+typedef struct { int slot; unsigned gen; } gy__p2g;
+static void gy__p2_ghost(const gy__fade *f, float alpha) {   /* the closing list draws a closed thing's last copy */
+    gy__p2g g;
+    gy__p2s *s;
+    int map[GY__P2_CLIPS], i;
+    uint32_t a = (uint32_t)gy__clampi((int)(alpha * 255.0f + 0.5f), 0, 255);
+    gy__memcpy(&g, f->data, sizeof g);
+    if (g.slot < 0 || g.slot >= GY__P2_SLOTS) return;
+    s = &gy__p2_s[g.slot];
+    if (s->gen != g.gen || !s->fading || !s->in) return;
+    for (i = 0; i < s->nc; i++) map[i] = gy__p2_clip(s->clip[i]);
+    for (i = 0; i < s->n; i++) {
+        const gy__inst *o = &s->in[i];
+        gy__inst *d;
+        int c = o->clip == 0xFFFF ? 0 : map[o->clip];
+        if (c < 0 || (o->kind != GY__K_BOX && o->kind != GY__K_GLYPH && o->kind != GY__K_LINE)) continue;
+        d = gy__push(o->kind, o->x0, o->y0, o->x1, o->y1);
+        if (!d || d == &gy__c.cull_scratch) continue;
+        *d = *o; d->clip = (uint16_t)c;
+        d->col0 = gy__p2_mul(o->col0, a); d->col1 = gy__p2_mul(o->col1, a);
+    }
+}
+
+/* toasts: drawn by gy_end (gy__p2_frame_end) on the tip layer; no hit test, no block, no focus */
+#define GY__TOASTS 6
+static struct { uint32_t id; unsigned t0; int ms, shown; char text[128]; } gy__toast_q[GY__TOASTS];
+static int gy__ntoast;
+static uint32_t gy__toast_serial;
+void gy_toast(const char *text, int ms) {
+    int n = 0, i;
+    if (!text) { gy__set_error("gy_toast", "the text is NULL"); return; }
+    if (gy__ntoast == GY__TOASTS) {            /* full: the oldest goes */
+        for (i = 1; i < GY__TOASTS; i++) gy__toast_q[i - 1] = gy__toast_q[i];
+        gy__ntoast--;
+    }
+    while (text[n] && n < 127) n++;
+    while (n > 0 && text[n] && ((unsigned char)text[n] & 0xC0) == 0x80) n--;   /* cut at a character's start */
+    i = gy__ntoast++;
+    gy__memcpy(gy__toast_q[i].text, text, (size_t)n); gy__toast_q[i].text[n] = 0;
+    gy__toast_q[i].id = ++gy__toast_serial; gy__toast_q[i].t0 = gy__c.now; gy__toast_q[i].ms = ms > 0 ? ms : 4000; gy__toast_q[i].shown = 0;
+    gy_animate(0);
+}
+int gy_toast_count(void) { return gy__ntoast; }
+GY__SMALL static void gy__toasts_draw(void) {
+    int i, k, y, pad = GY__S.pad, sl = gy__c.layer, sc = gy__c.nlay ? GY__L.clip : 0;
+    if (!gy__ntoast) return;
+    gy__c.layer = GY__LAY_TIP;
+    if (gy__c.nlay) GY__L.clip = 0;
+    y = gy__c.h - pad;
+    for (i = gy__ntoast - 1; i >= 0; i--) {    /* the newest at the bottom */
+        uint32_t key = 0x54535430u ^ gy__toast_q[i].id * 0x9E3779B9u;
+        int w = gy__mini(gy__text_w(gy__toast_q[i].text, NULL) + 2 * pad, gy__maxi(1, gy__c.w - 2 * pad)), h = gy__lineh() + 2 * GY__S.inset, done;
+        int left = (int)((unsigned)gy__toast_q[i].ms - (gy__c.now - gy__toast_q[i].t0)), gone = (int)(gy__c.now - gy__toast_q[i].t0) >= gy__toast_q[i].ms;
+        float zero = 0, one = 1, al;
+        uint32_t a;
+        gy__ir T, R;
+        y -= h;
+        T = (gy__ir){ gy__c.w - pad - w, y, w, h };
+        if (!gy__toast_q[i].shown) {           /* its first frame: from 8 px lower, from clear */
+            (void)gy__tw_rect(key, (gy__ir){ T.x, T.y + gy__px(8.0f / 15), T.w, T.h }, 0, GY_EASE_DECEL, NULL);
+            (void)gy__tw_run(key ^ 0xA1u, 1, &zero, 0, GY_EASE_LINEAR, GY__MC_FADE, &al);
+            gy__toast_q[i].shown = 1;
+        }
+        R = gy__tw_rect(key, T, GY_MS_NORMAL, GY_EASE_DECEL, NULL);
+        done = gy__tw_run(key ^ 0xA1u, 1, gone ? &zero : &one, gone ? GY_MS_NORMAL : 150, GY_EASE_DECEL, GY__MC_FADE, &al);
+        if (gone && done) {                    /* faded out: it goes, the ones above move down */
+            for (k = i + 1; k < gy__ntoast; k++) gy__toast_q[k - 1] = gy__toast_q[k];
+            gy__ntoast--; y += h; gy_animate(0);
+            continue;
+        }
+        if (!gone) gy_animate(left);           /* one wake at its end; no frames while it waits */
+        a = (uint32_t)gy__clampi((int)(al * 255.0f + 0.5f), 0, 255);
+        gy__box((gy__ir){ R.x + 2 * GY__S.line, R.y + 3 * GY__S.line, R.w, R.h }, a < 255 ? gy__p2_mul(GY__T.shadow, a) : GY__T.shadow, 0, (float)GY__SRAD(GY_CTL_TIP), 0);
+        gy__box(R, gy__p2_mul(GY__SF(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.tip), a), gy__p2_mul(GY__SB(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.border), a), (float)GY__SRAD(GY_CTL_TIP), (float)GY__SLINE(GY_CTL_TIP));
+        {   gy__ir in = { R.x + pad, R.y, R.w - 2 * pad, R.h };
+            int c = gy__p2_clip(in);           /* a long text is cut at the card */
+            int i0 = gy__c.ninst, j;
+            gy__textxy(R.x + pad, R.y + GY__S.inset, gy__toast_q[i].text, gy__p2_mul(GY__STX(GY_CTL_TIP, GY_STATE_NORMAL, GY__T.text), a));
+            if (c >= 0) for (j = i0; j < gy__c.ninst; j++) gy__c.inst[j].clip = (uint16_t)c;
+        }
+        y -= GY__S.gap;
+    }
+    gy__c.layer = sl;
+    if (gy__c.nlay) GY__L.clip = sc;
+}
+/* in gy_end, before the closing list draws: toasts; the things drawn last frame and not this one fade out */
+static void gy__p2_frame_end(void) {
+    int i;
+    gy__p2_n = 0; gy__p2_up = 0;
+    gy__toasts_draw();
+    for (i = 0; i < GY__P2_SLOTS; i++) {
+        gy__p2s *s = &gy__p2_s[i];
+        if (!s->key || s->fading || s->seen != gy__c.frames - 1) continue;
+        if (s->n > 0 && gy__motion_ok(GY__MC_FADE)) {
+            gy__p2g g;
+            g.slot = i; g.gen = s->gen;
+            s->fading = (int)(gy__c.now | 1u);
+            gy__fade_add(s->key ^ 0x50324F55u, s->r, gy__p2_ms_out(s->mode), s->layer, gy__p2_ghost, &g, (int)sizeof g);
+        }
+    }
+}
+
 static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -22312,6 +22567,7 @@ void gy_end(void) {
         gy__textxy(GY__S.pad, gy__x->h - h + GY__S.inset, gy__x->banner, GY__T.warn);
         gy__x->layer = sl;
     }
+    gy__p2_frame_end();                        /* P2 (0.10): toasts; popups closed this frame start to fade */
     gy__fades_draw();                          /* 0.10 motion core: closed things fading out */
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__x->popup_id && gy__x->pressed[0] | gy__x->pressed[1]) {

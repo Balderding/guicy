@@ -775,6 +775,27 @@ The spinner, skeleton and busy bar ask for frames only while you draw them (the 
 At `GY_MOTION_REDUCED` colours, the spinner and the skeleton run, but knobs, dots, bars and shakes
 jump; at `GY_MOTION_OFF` everything is still.
 
+### Popups, menus and toasts in motion (new in 0.10)
+
+Nothing to call: with motion on, the library's own popups move by themselves.
+
+- **Menus, combo lists, context menus and `gy_popup_begin` layers** open with a reveal (the list grows
+  down from its top edge, or up when it opens above its box) and a fade, over 150 ms. They close with a
+  100 ms fade: the last picture of the list fades out after your code stops drawing it.
+- **Submenus** keep their open delay and fade in and out over 83 ms. **Tooltips** keep their 500 ms delay,
+  then fade in and out over 83 ms.
+- **Inner windows** (`gy_window_begin`) fade in and grow from 92 % about their middle when they open, and
+  fade out when they close. **Modals** fade in with their dim background, and fade out.
+- **Toasts**: `gy_toast("Saved", 3000)` shows a short note at the bottom right for 3 s (0 or less: 4 s).
+  It slides up and fades in, then fades out; newer ones stack below, and the rest move to make room.
+  A toast never takes the keys or a click. Up to 6 at once (a 7th pushes out the oldest).
+  `gy_toast_count()` says how many are shown. While a toast waits, GUICy draws no frames: it sets one
+  timer for the toast's end.
+- **Turning it off**: `gy_motion(GY_MOTION_REDUCED)` keeps the fades but drops the reveal and the grow and
+  the toast's slide; `gy_motion(GY_MOTION_OFF)` (or Windows' "Animation effects" off) makes all of it
+  instant, and the pictures are exactly those of 0.9.
+- Images inside a popup do not fade (they show at full strength while the rest fades).
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
