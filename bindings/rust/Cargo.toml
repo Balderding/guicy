@@ -24,6 +24,7 @@ gpu = []           # GUICY_GPU: the hybrid D3D11 renderer (no API change)
 no_overlay = []    # GUICY_NO_OVERLAY: no inner windows, modals, floating tiles (subtractive: see README)
 no_asm = []        # GUICY_NO_ASM
 use_crt = []       # GUICY_USE_CRT: the C library's memset / memcpy (for bisecting)
+plot = []          # GUICY_PLOT: the charts (new in 1.0): lines, areas, bars, scatter, zoom and pan
 
 [[example]]
 name = "hello"

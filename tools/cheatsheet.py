@@ -31,11 +31,12 @@ BOX = [
     ('Containers', ['containers']),
     ('Docks, item rows, N-way splits', ['docks', 'row items', 'N-way splits']),
     ('Lists and tables', ['lists and tables']),
-    ('Popups and menus', ['popups and menus', 'menus']),
+    ('Popups and menus', ['popups and menus', 'menus', 'commands']),
     ('Pickers', ['pickers']),
     ('Tiling', ['tiling']),
     ('Images and the canvas', ['images and the canvas']),
     ('Pixel icons', ['pixel icons']),
+    ('Charts (GUICY_PLOT)', ['charts']),   # 1.0 p5
     ('Scale and accessibility', ['scale', 'accessibility basics']),
     ('Fonts, theme, styles, stats, errors', ['fonts, theme', 'styles']),
     ('Version and saved state', ['version and saved state']),   # 1.0   # styles: its header sits before stats, X-ray, errors
@@ -46,6 +47,7 @@ BOX = [
 README_OF = {
     'Window and frame': 'Speed and size', 'File dialogs and dropped files': 'File dialogs and dropped files (new in 0.9)',
     'Tiling': 'How the tiles move', 'Pixel icons': 'Icons (new in 0.8)',
+    'Charts (GUICY_PLOT)': 'Charts (new in 1.0)',
     'Scale and accessibility': 'Accessibility basics (new in 0.9)',
     'Fonts, theme, styles, stats, errors': 'Styles (new in 0.8)', 'Widgets': 'Sizes for a few widgets (new in 0.9)',
 }
@@ -62,6 +64,7 @@ PICTURE = {
     'Tiling': ('docs/img/drop-zones.png', 'A title drag held over a drop zone'),
     'Images and the canvas': ('docs/img/shapes.png', 'Polygons and ellipses'),
     'Pixel icons': ('docs/img/gyicons.png', 'gyicons, the pixel icon editor'),
+    'Charts (GUICY_PLOT)': ('tests/golden/p5_hover.png', 'A chart with two y axes, the legend and the hover readout'),
     'Scale and accessibility': ('docs/img/widgets-125.png', 'The same widgets at 125 %'),
     'Fonts, theme, styles, stats, errors': ('tests/golden/light_table.png', 'The light mode'),
 }
@@ -467,7 +470,11 @@ def build(version, fns, intro, fragment):
     <p class="lede">Every public function in <code>guicy.h</code>, an immediate-mode GUI library for Windows in one C header.
     Each line is the function as declared, with the header's own note under it; README links go to the part of the
     <a href="%(readme)s">README</a> that explains it. %(nnew)d functions are new in 0.9
-    (<a href="../CHANGELOG.md">CHANGELOG</a>, <a href="../UPGRADING.md">UPGRADING</a>).</p>
+    (<a href="../CHANGELOG.md">CHANGELOG</a>, <a href="../UPGRADING.md">UPGRADING</a>).
+    Docs, a page per area: <a href="index.md">all pages</a>, <a href="getting-started.md">getting started</a>,
+    <a href="widgets.md">widgets</a>, <a href="layout.md">layout</a>, <a href="motion.md">motion</a>,
+    <a href="looks.md">looks</a>, <a href="files.md">files</a>, <a href="tools.md">tools</a>,
+    <a href="testing.md">testing</a>, <a href="rust.md">Rust</a>.</p>
   </div>
   <div class="find">
     <label for="find">Find a function (press /)</label>

@@ -590,6 +590,55 @@ for (int i = 0; i < gy_dropped_files(); i++) load(gy_dropped_file(i));   /* file
 - The dialogs need an apartment-threaded thread (the usual UI thread); on a thread the app made
   multithreaded they return -1. One file per dialog; `gy_file_save` offers the text already in the buffer as the file name; no start folder yet.
 
+## Charts (new in 1.0)
+
+![A chart with two y axes, the legend and the hover readout](tests/golden/p5_hover.png)
+
+Charts are built in only when you write `#define GUICY_PLOT` before `#include "guicy.h"` (where
+`GUICY_IMPLEMENTATION` is defined, too). Without it the library is byte for byte what it was.
+
+```c
+#define GUICY_PLOT
+#define GUICY_IMPLEMENTATION
+#include "guicy.h"
+...
+gy_plot_begin("load", 240, 0);                 /* 240 DIPs high, across the row (0: the rest of the area) */
+gy_plot_axes("time (s)", "load", "MB");        /* axis names; NULL for none */
+gy_plot_area("cpu", t, cpu, n, 0);             /* x NULL: x is the index */
+gy_plot_line("disk", t, disk, n, 0);
+gy_plot_scatter("errors", t, err, n, 0);
+gy_plot_line("memory", t, mem, n, GY_PLOT_Y2); /* on the right-hand axis */
+gy_plot_end();                                 /* fits, lays out and draws everything */
+```
+
+- Kinds: `gy_plot_line`, `gy_plot_area` (filled down to 0), `gy_plot_scatter` and `gy_plot_bars` (bars of
+  several series stand side by side), or `gy_plot_series(name, GY_PLOT_LINE, ...)`. A NaN in y breaks a line.
+- The arrays are read in `gy_plot_end`, not copied: keep them alive until then.
+- Axes get "nice" ticks (1, 2 or 5 times a power of ten) and a light grid. `gy_plot_limits` and
+  `gy_plot_y2_limits` set the whole view; a pair with low >= high is fitted to the data (with 5 % room above
+  and below; bars and areas always show 0).
+- The mouse: the wheel zooms about the mouse, a drag pans, a double-click goes back to the whole data. The
+  zoom and the double-click glide through the motion core (`gy_motion` off: they jump; a drag is always 1:1).
+  `GY_PLOT_LOCK_Y` keeps y still (for a time series), `GY_PLOT_NO_ZOOM` turns the mouse off.
+- The hover readout: a guide line at the mouse, a dot on the nearest point of each series and their values
+  in a box. `GY_PLOT_NO_HOVER` turns it off; `gy_plot_hover(&x, &y)` gives the mouse in data units.
+- The legend (top right; `GY_PLOT_NO_LEGEND` hides it): a click on an entry hides or shows that series, and
+  the fit leaves hidden series out.
+- Big data: a line or area whose x only goes up (or is NULL) is cut down to the first, lowest, highest and
+  last point of each pixel column. A 1,000,000-point line is about 3,000 draw commands and a few
+  milliseconds a frame, also while zoomed. Scatter draws at most one dot per 2 x 2 pixels.
+- Live data: `gy_plot_ring` keeps the newest points in your buffers. `gy_plot_ring_init(&r, xbuf, ybuf, cap)`,
+  `gy_plot_ring_push(&r, x, y)` each time a value comes, and `gy_plot_ring_series("name", GY_PLOT_LINE, &r, 0)`
+  in the chart. The zoom is kept as a place in the whole data, so a growing series keeps its zoom.
+- Colours come from the theme: accent (green), warn (gold), bad (violet), dim text, then blends of them.
+  No red, no teal. `gy_plot_color(c)` sets the next series' colour.
+- `gy_plot_view(&x0, &x1, &y0, &y1)` gives the last chart's view as drawn.
+- Rust: the `plot` feature; `ui.plot("id", 240.0, 0)` returns a `Plot` that borrows the data until it is
+  dropped, and `PlotRing` owns a ring's buffers.
+- `examples/charts.c` shows a live area chart with two y axes, bars and a 1,000,000-point line.
+  `build.cmd plot` builds it, the `GUICY_PLOT` objects and `build\gytest_plot.exe` (every test plus the
+  `p5_*` charts against the same goldens); `tools/gate.py` runs both as the `plot` and `gytest_plot` steps.
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)
@@ -796,6 +845,138 @@ Nothing to call: with motion on, the library's own popups move by themselves.
   instant, and the pictures are exactly those of 0.9.
 - Images inside a popup do not fade (they show at full strength while the rest fades).
 
+## Log view and debug inspector (new in 1.0)
+
+```c
+static gy_log lg;                              /* zeroed: made on first use */
+gy_log_init(&lg, 0);                           /* optional; needed before other threads add (0: 1,000,000 lines) */
+gy_log_add(&lg, GY_LOG_INFO, "started");
+gy_log_addf(&lg, GY_LOG_WARN, "disk %d%% full", 93);
+gy_log_add_mt(&lg, GY_LOG_ERROR, "from a worker thread");   /* any thread */
+gy_log_view("log", &lg, 0, 0);                 /* in the frame: the bar and the lines */
+```
+
+- `gy_log_view` draws a bar (Info, Warnings, Errors and Debug toggles, a search box, Copy, Follow) and the
+  lines. Warnings are gold, errors violet, debug lines dim. `GY_LOG_NOBAR` shows only the lines.
+- The search is a piece of text, case-blind for ASCII. `gy_log_filter` sets the kinds and the search
+  from code; `gy_log_shown` and `gy_log_shown_line` read the result.
+- Follow keeps the newest line in sight. Scrolling up stops it; scrolling back to the end, or the Follow
+  box, starts it again (`gy_log_follow`).
+- Copy (or `gy_log_copy`) puts the shown lines on the clipboard; Ctrl+C in the list copies the cursor line.
+- Other threads call `gy_log_add_mt`. The line waits in a queue under a lock, and `gy_wake` asks for a
+  frame once per burst; the UI thread takes the queue in `gy_log_view`, `gy_log_drain` or `gy_log_add`.
+- When the log is full, the oldest eighth goes. A million lines cost one pass to search, and a frame
+  draws only the rows on screen (in the test: 1,000,000 lines added in about 0.25 s, a search in about
+  50 ms, a scroll frame under 1 ms). Nothing runs while no line comes.
+- Build with `GUICY_DEBUG` for two checks. Every frame, two focusable widgets with one id (one label used
+  twice, without `##`) are caught: the first such id goes to `gy_last_error` and `OutputDebugString`
+  once. `gy_debug_inspect(1)` frames the widget under the mouse in gold, with a note: its id, rect,
+  hot, active and focus; duplicates get a violet frame. Without `GUICY_DEBUG` none of this is built.
+- `gy_debug_stats()` returns frames, tweens (in use and moving), fades, state slots, the frame size, the
+  draw list and memory, and with `GUICY_DEBUG` the duplicate counts.
+
+## Tree view, drag and drop, property grid (new in 1.0)
+
+**`gy_treeview`** draws a whole tree in one call. You keep the nodes in one array, in order: each node's
+children come right after it, one `depth` deeper. Only the rows on screen are drawn, so a tree of 100,000
+nodes still takes well under a millisecond a frame.
+
+```c
+static gy_tnode nodes[] = {
+    { "Animals", 0, GY_TNODE_OPEN }, { "Cats", 1 }, { "Dogs", 1 },
+    { "Rocks", 0, GY_TNODE_KIDS },             /* children not loaded yet */
+};
+static gy_treestate tv = { GY_TREEVIEW_MULTI };
+int r = gy_treeview("files", nodes, 4, 300, &tv);
+if (r & GY_TREEVIEW_LOAD) { /* add the children of node tv.load right after it, then draw again */ }
+if (r & GY_TREEVIEW_ACTIVATE) open_file(tv.activate);
+```
+
+- **Choosing rows**: a click chooses a row. With `GY_TREEVIEW_MULTI`, Ctrl+click adds or removes a row,
+  Shift+click chooses a range, and dragging from beside the labels draws a box that chooses the rows it
+  touches. GUICy sets `GY_TNODE_SEL` on the chosen nodes and `GY_TNODE_OPEN` on the open ones.
+- **Keys** (after a click or Tab): Up / Down, PgUp / PgDn, Home / End. Left folds a node, or goes to its
+  parent. Right opens a node, or goes to its first child. Enter activates, Space chooses. Typing jumps to the
+  next row that starts with what you typed. With `GY_TREEVIEW_MULTI`: Shift with the keys chooses a range,
+  Ctrl+Up / Down moves without choosing, Ctrl+Space adds or removes, Ctrl+A chooses every row shown.
+- **Children on demand**: a node with `GY_TNODE_KIDS` shows an arrow before it has children. When it opens,
+  `tv.load` names it and the result has `GY_TREEVIEW_LOAD`.
+- **Motion**: opened children grow in and the rows below slide (`gy_list_key`), and the arrow turns.
+  Give each node its own `key` so the slides stay right when you add nodes.
+
+**Drag and drop** inside the app. Mark a widget as a source and another as a target, with a type name so
+only the right things land:
+
+```c
+gy_button("Apple");
+gy_drag_source("fruit", &apple_id, sizeof apple_id, "Apple");   /* the text on the floating copy */
+gy_button("Basket");
+const int *got = gy_drop_target("fruit", GY_DROP_INTO, NULL);
+if (got) put_in_basket(*got);
+```
+
+- A drag starts once the mouse moves 4 pixels with the button held. A copy of the source floats after the
+  mouse on a soft spring. Let go on a target and the copy settles into it; let go anywhere else, or press
+  Esc, and it flies back home as it fades.
+- `sides` (`GY_DROP_BEFORE`, `GY_DROP_INTO`, `GY_DROP_AFTER`) picks an insert line above or below the target,
+  or a box around it. The marker glides from one target to the next. `*where` says which side was used.
+- `gy_drag_active(type)`, `gy_drag_data(&size)` and `gy_drag_cancel()` help you show where things may go.
+- In a tree, `GY_TREEVIEW_DRAG` lets rows drag onto rows. On the drop the result has `GY_TREEVIEW_DROP`
+  and `tv.drop_from`, `tv.drop_to` and `tv.drop_where` say what to move. A node never drops into itself.
+  Dragging near the top or bottom edge scrolls the tree.
+
+**Box select in your own lists**: call `gy_box_select(id, NULL)` after a region's widgets. Then, after each
+item, `gy_box_hit()` is 1 when the band covers it, 0 when not, and -1 when no band is drawn:
+
+```c
+for (i = 0; i < n; i++) {
+    if (gy_select(items[i].name, items[i].sel)) items[i].sel = !items[i].sel;
+    int h = gy_box_hit(); if (h >= 0) items[i].sel = h;
+}
+gy_box_select("items", NULL);
+```
+
+**`gy_propgrid`** is a two-column property editor made of the usual fields: names on the left, editors on
+the right, and folding groups.
+
+```c
+gy_propgrid_begin("light", 0.4f);              /* the names take 40 % of the width */
+gy_prop_text("Name", name, sizeof name);
+if (gy_prop_group("Shape")) {                  /* starts folded; a click opens it */
+    gy_prop_float("Size", &size, 0.1f, 0, 10);
+    gy_prop_int("Count", &count, 0, 9);
+    gy_prop_group_end();
+}
+gy_prop_bool("Visible", &visible);
+gy_prop_enum("Kind", &kind, "Point\0Spot\0Sun\0");
+gy_prop_color("Colour", &argb);
+gy_propgrid_end();
+```
+
+`gy_motion(GY_MOTION_OFF)` (or Windows' "Animation effects" off) makes all of this instant: the floating copy
+sits on the mouse and nothing flies back. `GY_MOTION_REDUCED` keeps only the fades.
+
+### Commands, the command palette and info bars (new in 1.0)
+
+- **Commands**: `if (gy_command("File: Save", GY_KEYCODE(GY_MOD_CTRL, 'S'))) save();` names a command
+  and its key (0 for none). It returns 1 on the frame the command runs: its key was pressed, it was
+  picked in the palette, or the app called `gy_command_run("File: Save")`. A plain key (no Ctrl or Alt)
+  does not fire while an edit box has the keys. Up to 128 commands.
+- **The palette** is opt-in: call `gy_command_palette()` once a frame, first after `gy_begin`. Then
+  Ctrl+Shift+P (or `gy_command_palette_open()`) opens a box with a search field and the list. The search
+  is fuzzy: type the letters in order ("fs" finds "File: Save"); word starts and runs of letters rank
+  first. Each row shows its key at the right. With nothing typed, the commands you ran last come first.
+  Up/Down and PgUp/PgDn choose, Enter or a click runs, Esc or Ctrl+Shift+P closes. It works by keys alone.
+- Menu rows with a shortcut (`"&Open\tCtrl+O"`) join the list as "File: Open" once their menu has been
+  drawn while the palette is on, and the tile actions that have a key join as "Tile: focus left" and so
+  on. Picking one presses its key on the next frame, so your own key check runs it.
+- **Info bars**: `gy_infobar("Saved##save", GY_INFO_SUCCESS, &show)` draws a bar across the layout with
+  a coloured stripe and border (`GY_INFO_INFO`, `_SUCCESS`, `_WARNING`, `_ERROR`: the theme's dim text,
+  good, warn and bad colours, never red) and a close button. The button sets `show = 0`, and the call
+  returns 1 on that frame. Call it every frame: it slides open and shut through the motion core; closed
+  and at rest it takes no space. With `gy_motion(GY_MOTION_REDUCED)` or `GY_MOTION_OFF` it appears and
+  goes at once.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
@@ -952,6 +1133,26 @@ Keys (outside text boxes; each action is also a button):
 A new node goes into the selection when it can hold it, else after it; a change the checks refuse
 (a pane outside a split, a dock in a scroll region) is not made, and the status bar says why.
 
+## Examples, tools and docs (new in 1.0)
+
+- **Docs:** [docs/index.md](docs/index.md) has a page per area: getting started, widgets, layout and tiles,
+  motion, looks, files, tools, testing and Rust. The [cheat sheet](docs/cheatsheet.html) links to them.
+- **Examples:** eight small, commented programs in `examples/`: `hello`, `form`, `table`, `ide` (a dock
+  IDE with tiles), `anim` (an animation tour with a motion level switch), `toasts` (toasts, a popup, a
+  modal), `files` (file dialogs, dropped files) and `docks`, plus the Rust `hello.rs` in `bindings/rust`.
+  Each builds alone and has a `--render OUT.bmp [light]` run (`examples/example_shot.h`) that draws it
+  off screen. `python -I tools/examples_check.py` builds each with clang and gcc and checks its dark and
+  light pictures against `examples/golden.txt` (`--update` writes it, `--png DIR` makes PNGs).
+- **gylayout:** nodes for the 0.10 widgets (`spinner`, `skeleton`, `toast`, `connect`, `header`,
+  `listkey`), and a preview grid at 100, 150 and 225 %, dark and light (F8, or `--grid OUT.png file.gyl`).
+- **gystyler:** the 0.10 widgets in the gallery; a colour-blind preview (protan, deutan, tritan) and
+  `--cvd style...`, which flags colour pairs that merge, and `--cvd-shot`; `--diff A.gys B.gys`.
+- **gyicons:** undo and redo over every edit; 16, 20 and 24 px with a hand fix per size (kept in
+  `FILE.gyi.sizes`, so the `.gyi` format is unchanged) and `--export-sizes`; `--used DIR` lists the icons
+  your code uses and the ones it does not.
+- **gate.py:** new steps `gyshader` (its self test), `examples_render`, `rust_hello` (skipped without
+  cargo) and `gate_selftest`.
+
 ## Building and testing
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
@@ -969,8 +1170,8 @@ A new node goes into the selection when it can hold it, else after it; a change 
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
 - **One command for every check: `tools/gate.py`.** `python -I tools\gate.py` (or `all`) runs the release gate:
   the build, gytest, gytest_full, gytest `--old-theme`, gytest_rgi, the gyicons self test, the NO_OVERLAY build and
-  its two test hosts, the gcc build and gytest_gcc, the examples, the no-CRT scan, the gylayout and gystyler gates and
-  `r1gen --check`. `quick` runs only the build, gytest, gytest_full, gyicons and r1gen. Name steps to run only
+  its two test hosts, the gcc build and gytest_gcc, the examples, the no-CRT scan, the gylayout and gystyler gates, the gyshader self test, the examples'
+  pictures, the Rust hello and `r1gen --check`. `quick` runs only the build, gytest, gytest_full, gyicons and r1gen. Name steps to run only
   those (`gate.py gytest_gcc` builds `gcc` first; `--no-deps` skips that). Each step prints one line, PASS or FAIL,
   its time and its test count; a failure shows its last lines. It stops at the first failure unless you add
   `--keep-going`. `--jobs N` (default 2) sets crtscan's parallel compiles. The output of each step is in

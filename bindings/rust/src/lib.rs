@@ -70,21 +70,29 @@ pub mod pix;
 mod text;
 mod ui_canvas;
 mod ui_layout;
+mod ui_log;
 mod ui_look;
 mod ui_media;
 #[cfg(not(feature = "no_overlay"))]
 mod ui_overlay;
 mod ui_pickers;
+#[cfg(feature = "plot")]
+mod ui_plot;
 mod ui_tables;
 mod ui_tiles;
+mod ui_tree;
 mod ui_widgets;
 
 pub use icons::{icon_glyph_str, Pix, PixRows, PixSrc};
 pub use text::{Label, TextBuf};
 pub use ui_look::{A11y, Size, ThemeMode};
 pub use ui_tables::{Column, Table, TextDoc};
+pub use ui_log::{Log, LogSender};
 pub use ui_pickers::{color_hex, color_parse, font_count, font_name, key_clash, key_name, key_parse, premul, today};
 pub use ui_tiles::Rule;
+#[cfg(feature = "plot")]
+pub use ui_plot::{Plot, PlotRing};
+pub use ui_tree::{TreeNode, TreeState};
 
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;
@@ -98,6 +106,8 @@ pub type Rect = sys::gy_rect;
 pub type Theme = sys::gy_theme;
 /// GUICy's counters (`gy_stats_get`)
 pub type Stats = sys::gy_stats;
+/// the debug numbers (`gy_debug_stats`, new in 1.0)
+pub type DebugInfo = sys::gy_debug_info;
 /// one cell of an items row or a pane of `splitn` (build with `sys::GY_ITEM*`)
 pub type Item = sys::gy_item;
 /// what a drag area saw this frame
@@ -475,6 +485,14 @@ impl Gui {
     }
     pub fn debug_xray_get(&self) -> i32 {
         unsafe { sys::gy_debug_xray_get() }
+    }
+    /// GUICY_DEBUG's inspector on or off (new in 1.0; without GUICY_DEBUG it only sets the last error)
+    pub fn debug_inspect(&mut self, on: bool) {
+        unsafe { sys::gy_debug_inspect(on as c_int) }
+    }
+    /// frames, tweens, sizes, and with GUICY_DEBUG the duplicate ids (new in 1.0)
+    pub fn debug_stats(&self) -> DebugInfo {
+        unsafe { sys::gy_debug_stats() }
     }
     /// month and day names for every date picker from now on (12 and 7, from Monday); `None`: English.
     /// The `Gui` keeps the strings while GUICy uses them.

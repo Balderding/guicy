@@ -1,0 +1,18 @@
+# examples/golden.txt: NAME MODE HASH, the FNV-1a 64 of each example's --render frame
+# (example_shot.h). Written by python -I tools/examples_check.py --update
+anim dark 636ba48f179981a4
+anim light 8df172ad02670011
+docks dark 9b1f82938308e60a
+docks light c300a92ac3a01c0f
+files dark 3f6d22cd39cba107
+files light 8a46d51a9dc5d881
+form dark 1ad310da8da94a06
+form light af574bb4acbc1930
+hello dark 29452a6a9284742c
+hello light 21e627e306d09728
+ide dark 563911de1b46797e
+ide light 95c8e745ffcfcc27
+table dark 52d562939dbeb8b6
+table light 9c447ebc50af74db
+toasts dark 65b1441c29ed2358
+toasts light 544b4cf532bc5734
