@@ -722,6 +722,69 @@ int  gy_table_save(const gy_table *t, char *buf, int cap);
    sized bit; a width under its column's min loads as the min */
 int  gy_table_load(gy_table *t, const char *line);
 
+/* --- lists and tables: tree view, drag and drop, box select, property grid (new in 1.0; 1.0 T7) ------ */
+/* gy_treeview: a whole tree in one call, from the app's flat array of nodes in order (each node's children
+   follow it, one depth deeper). Only the rows on screen are drawn, so 100,000 nodes stay fast. Keys (once
+   clicked or Tabbed to): Up / Down, PgUp / PgDn, Home / End, Left shuts or goes to the parent, Right opens
+   or goes to the first child, Enter activates, Space selects, typing jumps to the next row that starts with
+   what was typed. With GY_TREEVIEW_MULTI also Ctrl+click, Shift+click, Shift+keys, Ctrl+Up/Down (move
+   without choosing), Ctrl+Space, Ctrl+A and box select (drag from beside the labels). Rows grow in and
+   slide as nodes open and shut (gy_list_key); gy_motion turns that off */
+typedef struct gy_tnode {
+    const char *label;                         /* the row's text ("##" hides the rest, as in labels) */
+    int depth;                                 /* 0 at the top; a child is one deeper than its parent */
+    int flags;                                 /* GY_TNODE_*: GUICy sets and clears OPEN and SEL */
+    int key;                                   /* the node's own number for the slides, stable when nodes are
+                                                  added (0: the node's index + 1) */
+} gy_tnode;
+enum { GY_TNODE_OPEN = 1,                      /* its children show */
+       GY_TNODE_SEL = 2,                       /* chosen */
+       GY_TNODE_KIDS = 4 };                    /* it has children not loaded yet: it shows an arrow, and opening it
+                                                  sets the tree's load (then add the children after it) */
+enum { GY_TREEVIEW_MULTI = 1,                  /* many rows may be chosen */
+       GY_TREEVIEW_DRAG = 2 };                 /* rows drag onto other rows (drop_from, drop_to, drop_where) */
+enum { GY_TREEVIEW_SEL = 1, GY_TREEVIEW_OPEN = 2, GY_TREEVIEW_LOAD = 4, GY_TREEVIEW_ACTIVATE = 8,
+       GY_TREEVIEW_DROP = 16 };                /* gy_treeview's result: what happened this frame */
+typedef struct gy_treestate {                  /* the app keeps it (zeroed is fine) */
+    int flags;                                 /* GY_TREEVIEW_MULTI, GY_TREEVIEW_DRAG */
+    int cursor, anchor;                        /* the focused node; where a Shift range starts */
+    int load;                                  /* out: a GY_TNODE_KIDS node that opened with no children (-1 none) */
+    int activate;                              /* out: the node Enter or a double-click chose (-1 none) */
+    int drop_from, drop_to, drop_where;        /* out: node drop_from was dropped on drop_to, at GY_DROP_* (-1 none) */
+} gy_treestate;
+int  gy_treeview(const char *id, gy_tnode *nodes, int n, float h, gy_treestate *tv);   /* h DIPs (<= 0: the rest);
+                                                 returns GY_TREEVIEW_* flags */
+/* drag and drop inside the app. A drag starts when the mouse moves 4 px with the button held on the source.
+   A copy of the source (the ghost) floats after the mouse; dropped on nothing or Esc, it flies back home;
+   dropped on a target, it settles into it. gy_motion turns the motion off (the ghost then sits on the mouse) */
+enum { GY_DROP_BEFORE = 1, GY_DROP_INTO = 2, GY_DROP_AFTER = 4 };   /* where on a target (an insert line or a box) */
+int  gy_drag_source(const char *type, const void *data, int size, const char *ghost);   /* after a widget: it can be
+                                                 dragged, carrying size bytes of data (copied, at most 256) of
+                                                 type; ghost: the text on the floating copy (NULL: none). 1 while
+                                                 it is dragged */
+const void *gy_drop_target(const char *type, int sides, int *where);   /* after a widget: it takes drags of type;
+                                                 sides: the GY_DROP_* allowed (0: INTO). While a drag is over it
+                                                 a marker shows (it glides); on the drop frame it returns the
+                                                 data and *where the side, else NULL */
+int  gy_drag_active(const char *type);        /* a drag of type (NULL: any) is on */
+const void *gy_drag_data(int *size);          /* the data of the drag that is on (NULL: none) */
+void gy_drag_cancel(void);                    /* end the drag as Esc does */
+int  gy_box_select(const char *id, gy_rect *box);   /* after a region's widgets: a press on no widget, dragged,
+                                                 draws a band. 1 while it is drawn (2 with Ctrl or Shift: add to
+                                                 the selection); *box the band in DIPs */
+int  gy_box_hit(void);                        /* after a widget: 1 under the band, 0 not, -1 no band (a frame late) */
+/* gy_propgrid: a two-column property editor, names at the left, the usual fields at the right */
+void gy_propgrid_begin(const char *id, float name_w);   /* name_w: the names' share (0..1) or width (> 1); 0: 0.4 */
+void gy_propgrid_end(void);
+int  gy_prop_group(const char *name);         /* a folding group (gy_header): 1 when open, then gy_prop_group_end */
+void gy_prop_group_end(void);
+int  gy_prop_text(const char *name, char *buf, int cap);   /* each: 1 when the value changed */
+int  gy_prop_float(const char *name, float *v, float step, float lo, float hi);
+int  gy_prop_int(const char *name, int *v, int lo, int hi);
+int  gy_prop_bool(const char *name, int *on);
+int  gy_prop_color(const char *name, uint32_t *argb);
+int  gy_prop_enum(const char *name, int *sel, const char *items);   /* items "a\0b\0c\0" */
+
 /* --- popups and menus (they sit on a layer above everything) ------------------------------------ */
 int  gy_context_begin(void);                  /* after a widget: 1 while its right-click menu is open */
 int  gy_menu_item(const char *label);         /* a row: 1 on the frame it is picked (the mouse, Enter or Space,
@@ -10323,6 +10386,7 @@ static void gy__fold_end(const char *who) {
 void gy_tree_end(void) { gy__fold_end("gy_tree_end"); }
 void gy_header_end(void) { gy__fold_end("gy_header_end"); }
 
+
 void gy_panel_begin(void) {
     gy__lay *p, *l;
     int y;
@@ -15352,6 +15416,466 @@ void gy_list_key_end(void) {
     if (gy__c.ir_open) gy__items_close("gy_list_key_end");
     gy__lk_close();
 }
+
+/* ---------------------------------------------------------------------------------------------- */
+/* 1.0 T7: gy_treeview, drag and drop (gy_drag_source / gy_drop_target), box select, gy_propgrid.
+   All motion goes through the core: the drag ghost floats after the mouse on a spring (MOVE), a drop
+   or a cancel goes on the closing list (FADE: the ghost flies home or into the target as it fades;
+   under REDUCED it only fades), the insert marker glides (MOVE), the tree's rows grow in and slide
+   with p3's gy_list_key, and an arrow turns with p3's fold. Salts 0x5437xxxx ("T7") */
+#define GY__T7_DRAG 0x54374447u                /* gy__c.active while a drag is on */
+#define GY__T7_MARK 0x5437444Du                /* the insert marker's glide */
+#define GY__T7_GHOST 0x54374748u               /* the ghost's spring */
+#define GY__T7_FLY 0x54374659u                 /* the closing list's key for a dropped or cancelled ghost */
+#define GY__T7_BOX 0x54374258u                 /* box select */
+#define GY__T7_TV 0x54375456u                  /* tree view rows */
+#define GY__T7_NODE "\001gy_tnode"            /* a tree view's own drag type */
+static void gy__fade_add(uint32_t key, gy__ir r, int ms, int layer, gy__fade_fn fn, const void *data, int n);
+static gy__ir gy__tw_rect(uint32_t h, gy__ir t, int ms, int ease, int *done);
+static gy_rect gy__to_dip(gy__ir r);
+static int gy__lerpi(int a, int b, float e);
+static int gy__t7_iabs(int v) { return v < 0 ? -v : v; }
+static int gy__t7_meet(gy__ir a, gy__ir b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
+
+typedef struct gy__dnd_t {
+    uint32_t src, type;                        /* the source widget's id; the payload's type (a hash) */
+    int state;                                 /* 0 none, 1 pressed on src (not moved far yet), 2 dragging */
+    int px, py, gx, gy;                        /* the press point; the grab point inside the source's rect */
+    gy__ir home, at, drop_r;                   /* the source's rect, the ghost drawn now, the target it landed on */
+    int size, taken, cancel, end_frame, ghost_frame;
+    unsigned char data[256];
+    char label[56];
+} gy__dnd_t;
+static gy__dnd_t gy__dd;
+typedef struct gy__dnd_fly { gy__ir from, to; int move; char label[56]; } gy__dnd_fly;   /* fits GY__FADE_DATA */
+typedef char gy__dnd_fly_fits[sizeof(gy__dnd_fly) <= GY__FADE_DATA ? 1 : -1];
+
+static uint32_t gy__dnd_type(const char *type) { return gy__hash(type ? type : "", GY__T7_DRAG); }
+/* the ghost: a card with the source's text, on the tooltip layer, at alpha a */
+GY__SMALL static void gy__dnd_card(gy__ir r, const char *label, float a) {
+    int sl = gy__c.layer, sc = GY__L.clip, pad = GY__S.inset;
+    uint32_t al = (uint32_t)gy__rnd(a * 255.0f);
+    gy__c.layer = GY__LAY_TIP; GY__L.clip = 0;
+    gy__box((gy__ir){ r.x + 2 * GY__S.line, r.y + 3 * GY__S.line, r.w, r.h }, gy__tint(GY__T.shadow, al), 0, (float)GY__S.radius, 0);
+    gy__box(r, gy__tint(GY__T.button_hot, (uint32_t)gy__rnd(a * 230.0f)), gy__tint(GY__T.accent, al), (float)GY__S.radius, (float)GY__S.line);
+    if (label[0]) {
+        GY__L.clip = gy__clip_push(r);
+        gy__textxy(r.x + pad, gy__text_y(r), label, gy__tint(GY__T.text, al));
+    }
+    gy__c.layer = sl; GY__L.clip = sc;
+}
+static void gy__dnd_fly_draw(const gy__fade *f, float a) {
+    gy__dnd_fly d;
+    gy__memcpy(&d, f->data, sizeof d);
+    gy__dnd_card(gy__lerpr(d.to, d.from, d.move ? a : 1.0f), d.label, a * 0.85f);
+}
+/* the drag ends: the ghost flies home (cancelled or dropped nowhere) or into its target, fading */
+static void gy__dnd_finish(void) {
+    gy__dnd_t *d = &gy__dd;
+    gy__dnd_fly fl;
+    int landed = d->taken && !d->cancel;
+    gy__memset(&fl, 0, sizeof fl);
+    fl.from = d->at; fl.to = landed ? d->drop_r : d->home;
+    if (landed) { fl.to.w = gy__mini(fl.to.w, d->at.w); fl.to.h = gy__mini(fl.to.h, d->at.h); }
+    fl.move = gy__motion_ok(GY__MC_MOVE);
+    gy__memcpy(fl.label, d->label, sizeof fl.label);
+    gy__fade_add(GY__T7_FLY, d->at, landed ? GY_MS_FAST : GY_MS_SLOW, GY__LAY_TIP, gy__dnd_fly_draw, &fl, (int)sizeof fl);
+    if (gy__c.active == GY__T7_DRAG) gy__c.active = 0;
+    d->state = 0; d->src = 0;
+}
+/* every drag call starts here: the frame after the release ends the drag; Esc or a lost hold cancels it */
+static void gy__dnd_tick(void) {
+    gy__dnd_t *d = &gy__dd;
+    if (d->state == 1 && !gy__c.down[0] && !gy__c.released[0]) d->state = 0;
+    if (d->state != 2) return;
+    if (d->end_frame >= 0) { if (d->end_frame != gy__c.frames) gy__dnd_finish(); return; }
+    if (gy__c.released[0] || !gy__c.down[0]) { d->end_frame = gy__c.frames; gy_animate(0); return; }
+    if (gy__c.active != GY__T7_DRAG || gy__take_key(GY_KEY_ESC, 0)) { d->cancel = 1; gy__dnd_finish(); }
+}
+static void gy__dnd_ghost(void) {
+    gy__dnd_t *d = &gy__dd;
+    float g[2], o[2];
+    if (d->state != 2 || d->cancel || d->ghost_frame == gy__c.frames) return;
+    d->ghost_frame = gy__c.frames;
+    g[0] = (float)(gy__mxr() - d->gx); g[1] = (float)(gy__myr() - d->gy);
+    (void)gy__sp_run(GY__T7_GHOST, 2, g, 120, 1.0f, o);   /* it floats after the mouse; with motion off, on it */
+    d->at = (gy__ir){ gy__rnd(o[0]), gy__rnd(o[1]), d->home.w, d->home.h };
+    gy__dnd_card(d->at, d->label, 0.85f);
+}
+/* id/r: the source widget; 1 while it is dragged */
+static int gy__dnd_source(uint32_t id, gy__ir r, const char *type, const void *data, int size, const char *ghost) {
+    gy__dnd_t *d = &gy__dd;
+    gy__dnd_tick();
+    if (!id || gy__c.disabled || gy__c.fold_hide) return 0;
+    if (d->state == 0 && gy__c.pressed[0] && gy__c.active == id) {
+        d->state = 1; d->src = id; d->px = gy__mxr(); d->py = gy__myr(); d->home = r;
+    }
+    if (d->state == 1 && d->src == id && gy__c.down[0] && gy__c.active == id
+        && gy__t7_iabs(gy__mxr() - d->px) + gy__t7_iabs(gy__myr() - d->py) >= 4 * GY__S.line) {
+        int n = 0;
+        const char *e;
+        d->state = 2; d->type = gy__dnd_type(type);
+        d->size = data ? gy__clampi(size, 0, (int)sizeof d->data) : 0;
+        if (d->size) gy__memcpy(d->data, data, (size_t)d->size);
+        if (ghost) for (e = gy__label_end(ghost); ghost + n < e && n < (int)sizeof d->label - 1; n++) d->label[n] = ghost[n];
+        d->label[n] = 0;
+        d->gx = d->px - d->home.x; d->gy = d->py - d->home.y;
+        d->at = d->home; d->taken = d->cancel = 0; d->end_frame = -1; d->ghost_frame = -1;
+        gy__c.active = GY__T7_DRAG;            /* the source does not click on the drop; nothing else lights up */
+        gy__ask(1);
+    }
+    if (d->state == 2 && d->src == id) { gy__dnd_ghost(); return 1; }
+    return 0;
+}
+/* hit: where the mouse counts; mark: where the marker goes. The payload on the drop frame, else NULL */
+static const void *gy__dnd_target(gy__ir hit, gy__ir mark, const char *type, int sides, int *where) {
+    gy__dnd_t *d = &gy__dd;
+    int s, y, h3;
+    gy__ir m;
+    if (where) *where = 0;
+    gy__dnd_tick();
+    if (d->state != 2 || d->cancel || d->taken || d->type != gy__dnd_type(type) || gy__c.disabled || !gy__mouse_in(hit)) return NULL;
+    sides &= GY_DROP_BEFORE | GY_DROP_INTO | GY_DROP_AFTER;
+    if (!sides) sides = GY_DROP_INTO;
+    y = gy__myr() - hit.y; h3 = hit.h / ((sides & GY_DROP_INTO) ? 4 : 2);
+    if ((sides & GY_DROP_BEFORE) && (y < h3 || !(sides & (GY_DROP_INTO | GY_DROP_AFTER)))) s = GY_DROP_BEFORE;
+    else if ((sides & GY_DROP_AFTER) && (y >= hit.h - h3 || !(sides & GY_DROP_INTO))) s = GY_DROP_AFTER;
+    else s = (sides & GY_DROP_INTO) ? GY_DROP_INTO : (sides & GY_DROP_BEFORE) ? GY_DROP_BEFORE : GY_DROP_AFTER;
+    if (s == GY_DROP_INTO) m = mark;
+    else m = (gy__ir){ mark.x, (s == GY_DROP_BEFORE ? mark.y : mark.y + mark.h) - GY__S.line, mark.w, 2 * GY__S.line };
+    m = gy__tw_rect(GY__T7_MARK, m, GY_MS_FAST, GY_EASE_OUT, NULL);   /* the marker glides from the last one */
+    if (s == GY_DROP_INTO) gy__box(m, gy__tint(GY__T.accent, 40), GY__T.accent, (float)GY__S.radius, (float)(2 * GY__S.line));
+    else gy__rectf(m, GY__T.accent, (float)GY__S.line);
+    gy__dnd_ghost();
+    if (where) *where = s;
+    if (d->end_frame != gy__c.frames) return NULL;
+    d->taken = 1; d->drop_r = mark;
+    return d->data;
+}
+int gy_drag_source(const char *type, const void *data, int size, const char *ghost) {
+    if (!gy__init()) return 0;
+    return gy__dnd_source(gy__c.last_id, gy__c.last, type, data, size, ghost);
+}
+const void *gy_drop_target(const char *type, int sides, int *where) {
+    if (where) *where = 0;
+    if (!gy__init()) return NULL;
+    return gy__dnd_target(gy__c.last, gy__c.last, type, sides, where);
+}
+int gy_drag_active(const char *type) {
+    if (!gy__init()) return 0;
+    gy__dnd_tick();
+    if (gy__dd.state != 2 || gy__dd.cancel || (type && gy__dd.type != gy__dnd_type(type))) return 0;
+    gy__dnd_ghost();
+    return 1;
+}
+const void *gy_drag_data(int *size) {
+    if (size) *size = gy__dd.state == 2 ? gy__dd.size : 0;
+    return gy__dd.state == 2 ? gy__dd.data : NULL;
+}
+void gy_drag_cancel(void) { if (gy__dd.state == 2 && gy__dd.end_frame < 0) { gy__dd.cancel = 1; gy__dnd_finish(); } else if (gy__dd.state == 1) gy__dd.state = 0; }
+
+/* box select: a press on no widget inside area, dragged, draws a band; on is 1 (2 with Ctrl or Shift: add)
+   while it is drawn. The box is kept for gy_box_hit in this frame and the next */
+typedef struct gy__box_t { uint32_t id; int on, add, x0, y0, frame; gy__ir r; } gy__box_t;
+static gy__box_t gy__bx;
+static int gy__box_logic(uint32_t id, gy__ir area) {
+    gy__box_t *b = &gy__bx;
+    if (gy__c.pressed[0] && !gy__c.active && !gy__c.disabled && !gy__c.fold_hide && gy__mouse_in(area)) {
+        gy__c.active = id;
+        b->id = id; b->on = 0; b->x0 = gy__mxr(); b->y0 = gy__myr();
+        b->add = (gy__c.mods & (GY_MOD_CTRL | GY_MOD_SHIFT)) != 0;
+    }
+    if (b->id != id) return 0;
+    if (gy__c.active != id) { b->on = 0; return 0; }
+    if (!b->on && gy__t7_iabs(gy__mxr() - b->x0) + gy__t7_iabs(gy__myr() - b->y0) >= 4 * GY__S.line) b->on = 1;
+    if (!b->on) return 0;
+    {
+        int x0 = gy__mini(b->x0, gy__mxr()), y0 = gy__mini(b->y0, gy__myr()), x1 = gy__maxi(b->x0, gy__mxr()), y1 = gy__maxi(b->y0, gy__myr());
+        x0 = gy__maxi(x0, area.x); y0 = gy__maxi(y0, area.y); x1 = gy__mini(x1, area.x + area.w); y1 = gy__mini(y1, area.y + area.h);
+        b->r = (gy__ir){ x0, y0, gy__maxi(1, x1 - x0), gy__maxi(1, y1 - y0) };
+    }
+    b->frame = gy__c.frames;
+    gy__box(b->r, gy__tint(GY__T.accent, 48), GY__T.accent, 0, (float)GY__S.line);
+    return 1 + b->add;
+}
+int gy_box_select(const char *idl, gy_rect *box) {
+    int on;
+    if (!gy__init()) return 0;
+    on = gy__box_logic(gy__id(idl) ^ GY__T7_BOX, gy__c.clips[GY__L.clip]);
+    if (box) *box = on ? gy__to_dip(gy__bx.r) : (gy_rect){ 0, 0, 0, 0 };
+    return on;
+}
+int gy_box_hit(void) {
+    if (!gy__bx.on || gy__c.frames - gy__bx.frame > 1) return -1;
+    return gy__t7_meet(gy__c.last, gy__bx.r);
+}
+
+/* --- gy_treeview ---------------------------------------------------------------------------- */
+static int gy__tv_end(const gy_tnode *t, int n, int i) { int d = t[i].depth, j = i + 1; while (j < n && t[j].depth > d) j++; return j; }
+static int gy__tv_kids(const gy_tnode *t, int n, int i) { return i + 1 < n && t[i + 1].depth > t[i].depth; }
+static int gy__tv_next(const gy_tnode *t, int n, int i) { return (t[i].flags & GY_TNODE_OPEN) ? i + 1 : gy__tv_end(t, n, i); }
+static int gy__tv_ord(const gy_tnode *t, int n, int i) { int j = 0, k = 0; while (j < n && j < i) { k++; j = gy__tv_next(t, n, j); } return k; }
+static int gy__tv_at(const gy_tnode *t, int n, int k) { int j = 0, p = 0; while (j < n && k-- > 0) { p = j; j = gy__tv_next(t, n, j); } return j < n ? j : p; }
+static int gy__tv_parent(const gy_tnode *t, int i) { int d = t[i].depth, j = i - 1; while (j >= 0 && t[j].depth >= d) j--; return j; }
+static int gy__tv_last(const gy_tnode *t, int n) { int j = 0, p = 0; while (j < n) { p = j; j = gy__tv_next(t, n, j); } return p; }
+static void gy__tv_only(gy_tnode *t, int n, int i) { int j; for (j = 0; j < n; j++) t[j].flags &= ~GY_TNODE_SEL; if (i >= 0 && i < n) t[i].flags |= GY_TNODE_SEL; }
+/* the visible nodes between a and b (either order) chosen; the rest too unless add */
+static void gy__tv_range(gy_tnode *t, int n, int a, int b, int add) {
+    int j = 0, in = 0;
+    if (!add) gy__tv_only(t, n, -1);
+    while (j < n) {
+        int edge = j == a || j == b;
+        if (edge && !in) { in = 1; t[j].flags |= GY_TNODE_SEL; if (a == b) return; }
+        else if (in) { t[j].flags |= GY_TNODE_SEL; if (edge) return; }
+        j = gy__tv_next(t, n, j);
+    }
+}
+/* the arrows turning: the last few nodes opened or shut (their keys), each for one fold */
+static struct { uint32_t h; unsigned t; } gy__tv_turn[8];
+static void gy__tv_toggle(gy_tnode *t, int n, int i, gy_treestate *tv, uint32_t h, int *res) {
+    int k, old = (t[i].flags & GY_TNODE_OPEN) != 0, o = 0;
+    float f;
+    if (!old && !gy__tv_kids(t, n, i) && !(t[i].flags & GY_TNODE_KIDS)) return;
+    (void)gy__p3_fold(h, old, &f);             /* the fold's slot at the old state, so the new one moves */
+    for (k = 1; k < 8; k++) if (gy__tv_turn[k].h == h || gy__c.now - gy__tv_turn[k].t > gy__c.now - gy__tv_turn[o].t) o = k;
+    for (k = 0; k < 8; k++) if (gy__tv_turn[k].h == h) o = k;
+    gy__tv_turn[o].h = h; gy__tv_turn[o].t = gy__c.now;
+    t[i].flags ^= GY_TNODE_OPEN;
+    *res |= GY_TREEVIEW_OPEN;
+    if (old) { if (tv->cursor > i && tv->cursor < gy__tv_end(t, n, i)) tv->cursor = i; }
+    else if (!gy__tv_kids(t, n, i)) { tv->load = i; *res |= GY_TREEVIEW_LOAD; }
+}
+static int gy__tv_turning(uint32_t h) {
+    int k;
+    for (k = 0; k < 8; k++) if (gy__tv_turn[k].h == h && gy__c.now - gy__tv_turn[k].t < 2 * GY_MS_NORMAL) return 1;
+    return 0;
+}
+static uint32_t gy__tv_key(const gy_tnode *t, uint32_t id, int i) { return gy__hash2(id, (uint32_t)(t[i].key ? t[i].key : i + 1), GY__T7_TV); }
+static int gy__tv_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int gy__tv_find(const gy_tnode *t, int n, int from, const char *s, int len) {
+    int pass, j;
+    for (pass = 0; pass < 2; pass++)
+        for (j = pass ? 0 : from; j < n && (pass == 0 || j < from); j = gy__tv_next(t, n, j)) {
+            const char *l = t[j].label ? t[j].label : "";
+            int k = 0;
+            while (k < len && l[k] && gy__tv_lower((unsigned char)l[k]) == gy__tv_lower((unsigned char)s[k])) k++;
+            if (k == len) return j;
+            if (pass == 0 && j < from) break;
+        }
+    return -1;
+}
+typedef struct gy__tv_pl { uint32_t tree; int node; } gy__tv_pl;
+
+GY__SMALL int gy_treeview(const char *idl, gy_tnode *t, int n, float h, gy_treestate *tv) {
+    uint32_t id, kid;
+    int res = 0, multi, focused, nv = 0, first, last, k, i, pitch, ind, moved = 0, c, mods;
+    int64_t top;
+    gy__ir view;
+    gy__lay *l;
+    if (!gy__init()) return 0;
+    if (!tv) { gy__set_error("gy_treeview", "tv is NULL"); return 0; }
+    if (!t || n < 0) n = 0;
+    id = gy__id(idl); kid = id ^ GY__T7_TV;
+    tv->load = tv->activate = tv->drop_from = tv->drop_to = -1; tv->drop_where = 0;
+    tv->cursor = n ? gy__clampi(tv->cursor, 0, n - 1) : -1;
+    tv->anchor = n ? gy__clampi(tv->anchor, 0, n - 1) : -1;
+    multi = (tv->flags & GY_TREEVIEW_MULTI) != 0;
+    mods = gy__c.mods;
+    gy_scroll_begin(idl, (int)h);
+    l = &GY__L;
+    view = gy__c.clips[l->clip];
+    pitch = gy__maxi(1, gy__rowh(l) + GY__S.gap);
+    ind = GY__S.check + 2 * GY__S.line;
+    for (i = 0; i < n; ) {                     /* count the rows; a cursor under a shut node moves up to it */
+        int nx = gy__tv_next(t, n, i);
+        if (tv->cursor > i && tv->cursor < nx) tv->cursor = i;
+        if (tv->anchor > i && tv->anchor < nx) tv->anchor = i;
+        nv++; i = nx;
+    }
+    focused = n && gy__c.kfocus == kid && !gy__c.focus && !gy__c.disabled && !gy__c.fold_hide;
+    if (focused) {                             /* the keys */
+        int page = gy__maxi(1, view.h / pitch - 1), dir = 0, to = -1, cmd = 0;
+        c = tv->cursor;
+        if (gy__take_key(GY_KEY_UP, 0) || (multi && (gy__take_key(GY_KEY_UP, GY_MOD_SHIFT) || gy__take_key(GY_KEY_UP, GY_MOD_CTRL)))) dir = -1;
+        else if (gy__take_key(GY_KEY_DOWN, 0) || (multi && (gy__take_key(GY_KEY_DOWN, GY_MOD_SHIFT) || gy__take_key(GY_KEY_DOWN, GY_MOD_CTRL)))) dir = 1;
+        else if (gy__take_key(GY_KEY_PGUP, 0) || (multi && gy__take_key(GY_KEY_PGUP, GY_MOD_SHIFT))) dir = -page;
+        else if (gy__take_key(GY_KEY_PGDN, 0) || (multi && gy__take_key(GY_KEY_PGDN, GY_MOD_SHIFT))) dir = page;
+        else if (gy__take_key(GY_KEY_HOME, 0) || (multi && gy__take_key(GY_KEY_HOME, GY_MOD_SHIFT))) to = 0;
+        else if (gy__take_key(GY_KEY_END, 0) || (multi && gy__take_key(GY_KEY_END, GY_MOD_SHIFT))) to = gy__tv_last(t, n);
+        else if (gy__take_key(GY_KEY_LEFT, 0)) {
+            if ((t[c].flags & GY_TNODE_OPEN) && (gy__tv_kids(t, n, c) || (t[c].flags & GY_TNODE_KIDS))) gy__tv_toggle(t, n, c, tv, gy__tv_key(t, id, c), &res);
+            else if (gy__tv_parent(t, c) >= 0) to = gy__tv_parent(t, c);
+        } else if (gy__take_key(GY_KEY_RIGHT, 0)) {
+            if (!(t[c].flags & GY_TNODE_OPEN)) gy__tv_toggle(t, n, c, tv, gy__tv_key(t, id, c), &res);
+            else if (gy__tv_kids(t, n, c)) to = c + 1;
+        } else if (gy__take_key(GY_KEY_ENTER, 0)) { tv->activate = c; res |= GY_TREEVIEW_ACTIVATE; }
+        else if (gy__take_key(GY_KEY_SPACE, 0)) { gy__tv_only(t, n, c); tv->anchor = c; res |= GY_TREEVIEW_SEL; }
+        else if (multi && gy__take_key(GY_KEY_SPACE, GY_MOD_CTRL)) { t[c].flags ^= GY_TNODE_SEL; tv->anchor = c; res |= GY_TREEVIEW_SEL; }
+        else if (multi && gy__take_key('A', GY_MOD_CTRL)) { gy__tv_range(t, n, 0, gy__tv_last(t, n), 0); res |= GY_TREEVIEW_SEL; }
+        if (dir) {
+            int o = gy__tv_ord(t, n, c) + dir;
+            to = gy__tv_at(t, n, gy__clampi(o, 0, nv - 1));
+        }
+        if (gy__c.nchars) {                    /* type-ahead (kept in the tree's state: i0 the length, i1 the time, d0 d1 the text) */
+            gy__st *ts = gy__state(kid);
+            char s[16];
+            int q;
+            gy__memcpy(s, &ts->d0, 8); gy__memcpy(s + 8, &ts->d1, 8);
+            if (ts->i0 < 0 || ts->i0 > 15 || gy__c.now - (unsigned)ts->i1 > 1000) ts->i0 = 0;
+            ts->i1 = (int)gy__c.now;
+            for (q = 0; q < gy__c.nchars; q++) if (gy__c.chars[q] < 128 && ts->i0 < 15) s[ts->i0++] = (char)gy__c.chars[q];
+            gy__memcpy(&ts->d0, s, 8); gy__memcpy(&ts->d1, s + 8, 8);
+            gy__c.nchars = 0;
+            q = gy__tv_find(t, n, ts->i0 == 1 ? gy__tv_next(t, n, c) : c, s, ts->i0);
+            if (q >= 0) to = q;
+            cmd = 1;
+        }
+        if (to >= 0) {
+            int sh = multi && (mods & GY_MOD_SHIFT) && !cmd, ct = multi && (mods & GY_MOD_CTRL) && !sh;
+            tv->cursor = to; moved = 1;
+            if (sh) { gy__tv_range(t, n, tv->anchor, to, 0); res |= GY_TREEVIEW_SEL; }
+            else if (!ct) { gy__tv_only(t, n, to); tv->anchor = to; res |= GY_TREEVIEW_SEL; }
+            nv = 0;                            /* (a recount only if a fold changed) */
+        }
+        if (res & GY_TREEVIEW_OPEN) moved = 1;
+        if (to >= 0 || res) gy__c.kvis = 1;    /* a key shows the cursor's outline */
+        if (nv == 0 || (res & GY_TREEVIEW_OPEN)) for (nv = 0, i = 0; i < n; i = gy__tv_next(t, n, i)) nv++;
+    }
+    gy_scroll_rows(nv, &first, &last);
+    top = (int64_t)l->cur_y - (int64_t)first * pitch;
+    if (moved && tv->cursor >= 0) {           /* bring the cursor's row into view */
+        int64_t y = top + (int64_t)gy__tv_ord(t, n, tv->cursor) * pitch;
+        float s = gy__c.scale > 0 ? gy__c.scale : 1.0f;
+        if (y < view.y) gy_scroll_set(gy_scroll_get() - (int)((float)(view.y - y) / s + 0.999f));
+        else if (y + gy__rowh(l) > view.y + view.h) gy_scroll_set(gy_scroll_get() + (int)((float)(y + gy__rowh(l) - view.y - view.h) / s + 0.999f));
+    }
+    {                                          /* the rows on screen */
+        int drag = (tv->flags & GY_TREEVIEW_DRAG) != 0, motion = gy__motion_ok(GY__MC_MOVE);
+        int from = -1, from_end = -1;
+        if (drag && gy__dd.state == 2 && gy__dd.type == gy__dnd_type(GY__T7_NODE)) {
+            gy__tv_pl pl;
+            gy__memcpy(&pl, gy__dd.data, sizeof pl);
+            if (pl.tree == id && pl.node >= 0 && pl.node < n) { from = pl.node; from_end = gy__tv_end(t, n, from); }
+        }
+        for (k = 0, i = 0; i < n && k <= last; k++, i = gy__tv_next(t, n, i)) {
+            uint32_t rh;
+            gy__ir r, hit, arrow;
+            const char *lab, *end;
+            int d, x0, has, hot, held, sel, tw, clicked;
+            if (k < first) continue;
+            rh = gy__tv_key(t, id, i);
+            if (motion) gy_list_key(t[i].key ? t[i].key : i + 1);
+            r = gy__next();
+            lab = t[i].label ? t[i].label : "";
+            end = gy__label_end(lab);
+            d = gy__maxi(0, t[i].depth);
+            x0 = r.x + d * ind;
+            has = gy__tv_kids(t, n, i) || (t[i].flags & GY_TNODE_KIDS);
+            tw = gy__text_w(lab, end);
+            arrow = (gy__ir){ x0, r.y, GY__S.check + GY__S.radius, r.h };
+            hit = (gy__ir){ x0, r.y, gy__mini(GY__S.check + 2 * GY__S.radius + tw, r.x + r.w - x0), r.h };
+            clicked = gy__button_logic(rh, hit, &hot, &held);
+            if (hot && gy__c.pressed[0]) {
+                gy__c.kfocus = kid; gy__c.kvis = 0;
+                if (has && gy__at(arrow)) { gy__tv_toggle(t, n, i, tv, rh, &res); gy__c.active = 0; hot = 0; }
+                else {
+                    if (multi && (mods & GY_MOD_CTRL)) { t[i].flags ^= GY_TNODE_SEL; tv->anchor = i; }
+                    else if (multi && (mods & GY_MOD_SHIFT)) gy__tv_range(t, n, tv->anchor, i, 0);
+                    else if (!(multi && (t[i].flags & GY_TNODE_SEL))) { gy__tv_only(t, n, i); tv->anchor = i; }
+                    tv->cursor = i; res |= GY_TREEVIEW_SEL;
+                    if (gy__c.dbl[0]) { gy__tv_toggle(t, n, i, tv, rh, &res); tv->activate = i; res |= GY_TREEVIEW_ACTIVATE; }
+                }
+            }
+            if (clicked && multi && !(mods & (GY_MOD_CTRL | GY_MOD_SHIFT)) && gy__dd.state != 2) { gy__tv_only(t, n, i); tv->anchor = i; res |= GY_TREEVIEW_SEL; }
+            sel = (t[i].flags & GY_TNODE_SEL) != 0;
+            if (sel) gy__rectf(r, gy__sc(GY_CTL_LIST, GY_PROP_ON, GY__T.select), 0);
+            else if (hot) gy__rectf(r, GY__SF(GY_CTL_LIST, GY_STATE_HOT, GY__T.button_hot), 0);
+            if (i == tv->cursor && focused && gy__c.kvis)
+                gy__box(r, 0, GY__SB(GY_CTL_LIST, GY_STATE_FOCUS, sel ? (gy__c.high_contrast ? GY__T.accent_text : GY__T.text) : GY__T.accent), 0, (float)GY__S.line);
+            if (has) {
+                gy_color ic = gy__c.disabled ? GY__T.text_off : GY__T.text_dim;
+                int open = (t[i].flags & GY_TNODE_OPEN) != 0, iy = r.y + (r.h - GY__S.check) / 2;
+                float f = open ? 1.0f : 0.0f;
+                if (gy__tv_turning(rh) && !gy__p3_fold(rh, open, &f)) {
+                    gy__draw_icon(GY__I_RIGHT, x0, iy, GY__S.check, gy__tint(ic, (uint32_t)gy__rnd((1.0f - f) * 255.0f)));
+                    gy__draw_icon(GY__I_DOWN, x0, iy, GY__S.check, gy__tint(ic, (uint32_t)gy__rnd(f * 255.0f)));
+                } else gy__draw_icon(open ? GY__I_DOWN : GY__I_RIGHT, x0, iy, GY__S.check, ic);
+            }
+            gy__label_cut(x0 + GY__S.check + GY__S.radius, gy__text_y(r), r.x + r.w - x0 - GY__S.check - GY__S.radius, lab, end,
+                          GY__STX(GY_CTL_LIST, sel ? GY_STATE_DOWN : hot ? GY_STATE_HOT : GY_STATE_NORMAL, sel && gy__c.high_contrast ? GY__T.accent_text : GY__T.text), r, rh);
+            if (drag) {
+                gy__tv_pl pl;
+                const void *got;
+                int where;
+                pl.tree = id; pl.node = i;
+                (void)gy__dnd_source(rh, hit, GY__T7_NODE, &pl, (int)sizeof pl, lab);
+                if (from >= 0 && !(i >= from && i < from_end)
+                    && (got = gy__dnd_target(r, (gy__ir){ x0, r.y, r.x + r.w - x0, r.h }, GY__T7_NODE, GY_DROP_BEFORE | GY_DROP_INTO | GY_DROP_AFTER, &where)) != NULL) {
+                    gy__memcpy(&pl, got, sizeof pl);
+                    tv->drop_from = pl.node; tv->drop_to = i; tv->drop_where = where; res |= GY_TREEVIEW_DROP;
+                }
+            }
+        }
+        if (motion) gy_list_key_end();
+        if (drag && from >= 0) {               /* a drag near the top or bottom edge scrolls the tree */
+            gy__dnd_ghost();
+            if (gy__at(view) && gy__dd.end_frame < 0) {
+                int e = gy__maxi(1, view.h / 8), sy = gy__myr() < view.y + e ? -1 : gy__myr() >= view.y + view.h - e ? 1 : 0;
+                if (sy) { gy_scroll_set(gy_scroll_get() + sy * gy__maxi(1, (int)((float)pitch / gy__c.scale / 2))); gy_animate(16); }
+            }
+        }
+    }
+    if (multi) {                               /* box select: a press beside the labels, dragged */
+        int on = gy__box_logic(kid ^ GY__T7_BOX, (gy__ir){ view.x, view.y, gy__mini(view.w, l->area.x + l->area.w - view.x), view.h });   /* not the bar */
+        if (on) {
+            int64_t a = ((int64_t)gy__bx.r.y - top) / pitch, b = ((int64_t)gy__bx.r.y + gy__bx.r.h - 1 - top) / pitch;
+            if (on == 1) gy__tv_only(t, n, -1);
+            for (k = 0, i = 0; i < n; k++, i = gy__tv_next(t, n, i)) if (k >= a && k <= b) t[i].flags |= GY_TNODE_SEL;
+            res |= GY_TREEVIEW_SEL;
+        }
+        if (gy__c.active == (kid ^ GY__T7_BOX)) gy__c.kfocus = kid;
+    }
+    gy_scroll_end();
+    (void)gy__kfocus_walk(kid, view);         /* in the Tab order; the ring round the view */
+    return res;
+}
+
+/* --- gy_propgrid: a name column and an editor column, from the usual fields ---------------------- */
+static float gy__pg_w = 0.4f;
+static int gy__pg_depth;
+void gy_propgrid_begin(const char *id, float name_w) {
+    if (!gy__init()) return;
+    gy__pg_w = name_w > 0 ? name_w : 0.4f;
+    gy_id_push((int)gy__id(id ? id : "gy_propgrid"));
+    gy__pg_depth++;
+}
+void gy_propgrid_end(void) {
+    if (!gy__pg_depth) { gy__set_error("gy_propgrid_end", "without gy_propgrid_begin"); return; }
+    gy__pg_depth--;
+    gy_row(0, NULL);
+    gy_id_pop();
+}
+/* the name cell; the editor's cell is next */
+static void gy__pg_name(const char *name) {
+    float w[2];
+    gy__ir r;
+    const char *end = gy__label_end(name ? name : "");
+    w[0] = gy__pg_w; w[1] = 0;
+    gy_row(2, w);
+    r = gy__next();
+    gy__label_cut(r.x, gy__text_y(r), r.w, name ? name : "", end, gy__c.disabled ? GY__T.text_off : GY__T.text_dim, r, gy__id(name ? name : "") ^ 0x5437504Eu);
+}
+int gy_prop_group(const char *name) { gy_row(0, NULL); return gy_header(name); }
+void gy_prop_group_end(void) { gy_header_end(); }
+/* each editor's id: its name's, under the grid's */
+#define GY__PG(call) do { gy_id_push((int)gy__hash(name ? name : "", 0x54375047u)); r = (call); gy_id_pop(); } while (0)
+int gy_prop_text(const char *name, char *buf, int cap) { int r; gy__pg_name(name); GY__PG((gy_field("##v", buf, cap, 0, NULL) & GY_EDIT_CHANGED) != 0); return r; }
+int gy_prop_float(const char *name, float *v, float step, float lo, float hi) { int r; gy__pg_name(name); GY__PG(gy_number("##v", v, step, lo, hi)); return r; }
+int gy_prop_int(const char *name, int *v, int lo, int hi) { int r; gy__pg_name(name); GY__PG(gy_number_i("##v", v, lo, hi)); return r; }
+int gy_prop_bool(const char *name, int *on) { int r; gy__pg_name(name); GY__PG(gy_check("##v", on)); return r; }
+int gy_prop_color(const char *name, uint32_t *argb) { int r; gy__pg_name(name); GY__PG(gy_color_pick("##v", argb, 0)); return r; }
+int gy_prop_enum(const char *name, int *sel, const char *items) { int r; gy__pg_name(name); GY__PG(gy_combo("##v", sel, items)); return r; }
+#undef GY__PG
 
 /* --- P4 focus, tabs and shared moves (0.10; plans/plan-animation.md items 8, 22, 23, 27, 33). All on the
    motion core: the focus ring, the tab fill, gy_connect and the caret are MOVE tweens (instant unless FULL);

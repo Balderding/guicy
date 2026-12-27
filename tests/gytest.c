@@ -250,6 +250,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "p2_tests.inc"                        /* 0.10 P2: popups and overlays in motion */
 #include "p5_tests.inc"                        /* 1.0 p5: charts (GUICY_PLOT builds only) */
 #include "l2_tests.inc"                        /* 1.0 L2: the log view and the debug inspector */
+#include "t7_tests.inc"                        /* 1.0 T7: tree view, drag and drop, property grid */
 #include "a11y_tests.inc"
 #include "sizes_tests.inc"
 
@@ -905,6 +906,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "q3_null", t_q3_null, 1 },
     ANIM_TEST_ROWS                                      /* anim_tests.inc: the motion core (0.10) */
     P3_TEST_ROWS                                        /* p3_tests.inc: scrolling and lists in motion (0.10) */
+    T7_TEST_ROWS                                        /* t7_tests.inc: tree view, drag and drop, property grid (1.0) */
     P4_TEST_ROWS                                        /* p4_tests.inc: focus, tabs and shared moves (0.10) */
     ANP1_TEST_ROWS                                      /* anp1_tests.inc: controls feedback (0.10 P1) */
     P2_TEST_ROWS                                        /* p2_tests.inc: popups and overlays in motion (0.10) */

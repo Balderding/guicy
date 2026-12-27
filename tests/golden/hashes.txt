@@ -229,3 +229,6 @@ p5_bars 5e4770017e824803
 p5_hover d8b577a1a9659a8b
 p5_million 05194822df584f6b
 p5_legend 4d0629d3d3439112
+t7_tree_pic 0f7a5711c26b51ff
+t7_propgrid_pic 19389bb8533c3721
+t7_drag_pic e3b99dc1df948e21

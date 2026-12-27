@@ -80,6 +80,7 @@ mod ui_pickers;
 mod ui_plot;
 mod ui_tables;
 mod ui_tiles;
+mod ui_tree;
 mod ui_widgets;
 
 pub use icons::{icon_glyph_str, Pix, PixRows, PixSrc};
@@ -91,6 +92,7 @@ pub use ui_pickers::{color_hex, color_parse, font_count, font_name, key_clash, k
 pub use ui_tiles::Rule;
 #[cfg(feature = "plot")]
 pub use ui_plot::{Plot, PlotRing};
+pub use ui_tree::{TreeNode, TreeState};
 
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;

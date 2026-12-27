@@ -875,6 +875,87 @@ gy_log_view("log", &lg, 0, 0);                 /* in the frame: the bar and the 
 - `gy_debug_stats()` returns frames, tweens (in use and moving), fades, state slots, the frame size, the
   draw list and memory, and with `GUICY_DEBUG` the duplicate counts.
 
+## Tree view, drag and drop, property grid (new in 1.0)
+
+**`gy_treeview`** draws a whole tree in one call. You keep the nodes in one array, in order: each node's
+children come right after it, one `depth` deeper. Only the rows on screen are drawn, so a tree of 100,000
+nodes still takes well under a millisecond a frame.
+
+```c
+static gy_tnode nodes[] = {
+    { "Animals", 0, GY_TNODE_OPEN }, { "Cats", 1 }, { "Dogs", 1 },
+    { "Rocks", 0, GY_TNODE_KIDS },             /* children not loaded yet */
+};
+static gy_treestate tv = { GY_TREEVIEW_MULTI };
+int r = gy_treeview("files", nodes, 4, 300, &tv);
+if (r & GY_TREEVIEW_LOAD) { /* add the children of node tv.load right after it, then draw again */ }
+if (r & GY_TREEVIEW_ACTIVATE) open_file(tv.activate);
+```
+
+- **Choosing rows**: a click chooses a row. With `GY_TREEVIEW_MULTI`, Ctrl+click adds or removes a row,
+  Shift+click chooses a range, and dragging from beside the labels draws a box that chooses the rows it
+  touches. GUICy sets `GY_TNODE_SEL` on the chosen nodes and `GY_TNODE_OPEN` on the open ones.
+- **Keys** (after a click or Tab): Up / Down, PgUp / PgDn, Home / End. Left folds a node, or goes to its
+  parent. Right opens a node, or goes to its first child. Enter activates, Space chooses. Typing jumps to the
+  next row that starts with what you typed. With `GY_TREEVIEW_MULTI`: Shift with the keys chooses a range,
+  Ctrl+Up / Down moves without choosing, Ctrl+Space adds or removes, Ctrl+A chooses every row shown.
+- **Children on demand**: a node with `GY_TNODE_KIDS` shows an arrow before it has children. When it opens,
+  `tv.load` names it and the result has `GY_TREEVIEW_LOAD`.
+- **Motion**: opened children grow in and the rows below slide (`gy_list_key`), and the arrow turns.
+  Give each node its own `key` so the slides stay right when you add nodes.
+
+**Drag and drop** inside the app. Mark a widget as a source and another as a target, with a type name so
+only the right things land:
+
+```c
+gy_button("Apple");
+gy_drag_source("fruit", &apple_id, sizeof apple_id, "Apple");   /* the text on the floating copy */
+gy_button("Basket");
+const int *got = gy_drop_target("fruit", GY_DROP_INTO, NULL);
+if (got) put_in_basket(*got);
+```
+
+- A drag starts once the mouse moves 4 pixels with the button held. A copy of the source floats after the
+  mouse on a soft spring. Let go on a target and the copy settles into it; let go anywhere else, or press
+  Esc, and it flies back home as it fades.
+- `sides` (`GY_DROP_BEFORE`, `GY_DROP_INTO`, `GY_DROP_AFTER`) picks an insert line above or below the target,
+  or a box around it. The marker glides from one target to the next. `*where` says which side was used.
+- `gy_drag_active(type)`, `gy_drag_data(&size)` and `gy_drag_cancel()` help you show where things may go.
+- In a tree, `GY_TREEVIEW_DRAG` lets rows drag onto rows. On the drop the result has `GY_TREEVIEW_DROP`
+  and `tv.drop_from`, `tv.drop_to` and `tv.drop_where` say what to move. A node never drops into itself.
+  Dragging near the top or bottom edge scrolls the tree.
+
+**Box select in your own lists**: call `gy_box_select(id, NULL)` after a region's widgets. Then, after each
+item, `gy_box_hit()` is 1 when the band covers it, 0 when not, and -1 when no band is drawn:
+
+```c
+for (i = 0; i < n; i++) {
+    if (gy_select(items[i].name, items[i].sel)) items[i].sel = !items[i].sel;
+    int h = gy_box_hit(); if (h >= 0) items[i].sel = h;
+}
+gy_box_select("items", NULL);
+```
+
+**`gy_propgrid`** is a two-column property editor made of the usual fields: names on the left, editors on
+the right, and folding groups.
+
+```c
+gy_propgrid_begin("light", 0.4f);              /* the names take 40 % of the width */
+gy_prop_text("Name", name, sizeof name);
+if (gy_prop_group("Shape")) {                  /* starts folded; a click opens it */
+    gy_prop_float("Size", &size, 0.1f, 0, 10);
+    gy_prop_int("Count", &count, 0, 9);
+    gy_prop_group_end();
+}
+gy_prop_bool("Visible", &visible);
+gy_prop_enum("Kind", &kind, "Point\0Spot\0Sun\0");
+gy_prop_color("Colour", &argb);
+gy_propgrid_end();
+```
+
+`gy_motion(GY_MOTION_OFF)` (or Windows' "Animation effects" off) makes all of this instant: the floating copy
+sits on the mouse and nothing flies back. `GY_MOTION_REDUCED` keeps only the fades.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that

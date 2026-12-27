@@ -207,3 +207,6 @@ s1c_pix_200 f91d41e64d0d0cea
 z1_sizes 3b310f55ecc104c5
 z1_icon_glyph 3157bb3f73a3fcf4
 light_table 61ce80d6866a759a
+t7_tree_pic 93a407f365264d65
+t7_propgrid_pic e94938139451df9f
+t7_drag_pic d3d9ed8b2afa1052
