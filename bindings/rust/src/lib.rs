@@ -75,6 +75,8 @@ mod ui_media;
 #[cfg(not(feature = "no_overlay"))]
 mod ui_overlay;
 mod ui_pickers;
+#[cfg(feature = "plot")]
+mod ui_plot;
 mod ui_tables;
 mod ui_tiles;
 mod ui_widgets;
@@ -85,6 +87,8 @@ pub use ui_look::{A11y, Size, ThemeMode};
 pub use ui_tables::{Column, Table, TextDoc};
 pub use ui_pickers::{color_hex, color_parse, font_count, font_name, key_clash, key_name, key_parse, premul, today};
 pub use ui_tiles::Rule;
+#[cfg(feature = "plot")]
+pub use ui_plot::{Plot, PlotRing};
 
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;

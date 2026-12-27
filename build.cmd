@@ -22,6 +22,9 @@ rem   build.cmd gystyler the style editor build\gystyler.exe, then its --selftes
 rem                      byte, undo all the way, set / unset, no contrast miss in light, high contrast, amber, paper,
 rem                      light variants, contrast fixes, dropped files, the gallery) and its main page drawn off
 rem                      screen, dark and with a light variant
+rem   build.cmd plot     (1.0 p5) the charts: GUICY_PLOT objects (clang, MinGW gcc, with FULL and GPU), gytest_plot.exe
+rem                      (every test plus the p5_* charts, against the same goldens) and examples\charts.c alone
+rem                      (clang, gcc, C99, GPU)
 rem   build.cmd nocrt    the no-CRT gate: tools\crtscan.py compiles guicy.h with clang and MinGW gcc at -O1/-O2/-O3/-Os
 rem                      for every switch set (default, FULL, NO_OVERLAY, both, GPU, GPU + FULL), each plain, GUICY_NO_CRT
 rem                      and GUICY_USE_CRT, and fails on any undefined symbol that is not a Win32 import, memcpy / memset /
@@ -46,6 +49,7 @@ if /i "%1"=="nocrt" goto nocrt
 if /i "%1"=="t3cmp" goto t3cmp
 if /i "%1"=="gylayout" goto gylayout
 if /i "%1"=="gystyler" goto gystyler
+if /i "%1"=="plot" goto plot
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
@@ -119,6 +123,26 @@ clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_OVERLAY -DGUICY_T
 clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_NO_OVERLAY -static -o build\gytest_noovl.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_NO_OVERLAY -DGUICY_TILING_FULL -static -o build\gytest_full_noovl.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 echo built build\guicy_noovl.o build\guicy_full_noovl.o build\gytest_noovl.exe build\gytest_full_noovl.exe (and gcc's two .o in work\tmp)
+exit /b 0
+
+:plot
+rem 1.0 p5: the charts are in only with GUICY_PLOT; without it the library is byte for byte as before (t3cmp)
+clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_PLOT -c -o build\guicy_plot.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_PLOT -DGUICY_TILING_FULL -c -o build\guicy_plot_full.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -x c -DGUICY_IMPLEMENTATION -DGUICY_PLOT -DGUICY_GPU -c -o build\guicy_plot_gpu.o guicy.h || exit /b 1
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -x c -DGUICY_IMPLEMENTATION -DGUICY_PLOT -c -o work\tmp\guicy_plot_gcc.o guicy.h || exit /b 1
+clang %CLANG_FLAGS% %W% -DGUICY_TESTS -DGUICY_PLOT -static -o build\gytest_plot.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
+if exist work\exbuild\plot rmdir /s /q work\exbuild\plot
+mkdir work\exbuild\plot
+copy /y guicy.h work\exbuild\plot\ >nul
+copy /y examples\charts.c work\exbuild\plot\ >nul
+pushd work\exbuild\plot
+clang %CLANG_FLAGS% %W% -static -mwindows -o charts.exe charts.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -std=c99 -static -mwindows -o charts_c99.exe charts.c -lgdi32 -luser32 || (popd & exit /b 1)
+clang %CLANG_FLAGS% %W% -DGUICY_GPU -static -mwindows -o charts_gpu.exe charts.c -lgdi32 -luser32 || (popd & exit /b 1)
+"%TOOLS_HOME%\gcc\mingw64\bin\gcc.exe" -std=c11 -O2 -Wall -Wextra -Werror -static -mwindows -o charts_gcc.exe charts.c -lgdi32 -luser32 || (popd & exit /b 1)
+popd
+echo built build\guicy_plot.o build\guicy_plot_full.o build\guicy_plot_gpu.o build\gytest_plot.exe, work\exbuild\plot\charts*.exe (and gcc's .o in work\tmp)
 exit /b 0
 
 :gcc

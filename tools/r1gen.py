@@ -30,19 +30,21 @@ MARK = 'int r1__mark__;'
 
 # the four cells the cfg patterns are made of (full, noovl); gpu is asserted to change nothing
 CELLS = {'default': [], 'full': ['-DGUICY_TILING_FULL'], 'noovl': ['-DGUICY_NO_OVERLAY'],
-         'full_noovl': ['-DGUICY_TILING_FULL', '-DGUICY_NO_OVERLAY']}
+         'full_noovl': ['-DGUICY_TILING_FULL', '-DGUICY_NO_OVERLAY'],
+         'plot': ['-DGUICY_PLOT']}   # 1.0 p5: the default build plus the charts (an additive switch)
 GPU_SETS = {'gpu': (['-DGUICY_GPU'], 'default'), 'gpu_full': (['-DGUICY_GPU', '-DGUICY_TILING_FULL'], 'full')}
 SIG_SETS = dict(CELLS, gpu=['-DGUICY_GPU'], gpu_full=['-DGUICY_GPU', '-DGUICY_TILING_FULL'])
 # a set of cells -> (Rust cfg, C #if); any other pattern is an error (a new switch needs a deliberate rule)
 PATTERNS = {
     frozenset(CELLS): (None, None),
     frozenset(['full', 'full_noovl']): ('feature = "tiling_full"', 'defined(GUICY_TILING_FULL)'),
-    frozenset(['default', 'full']): ('not(feature = "no_overlay")', '!defined(GUICY_NO_OVERLAY)'),
-    frozenset(['default', 'noovl']): ('not(feature = "tiling_full")', '!defined(GUICY_TILING_FULL)'),
+    frozenset(['default', 'full', 'plot']): ('not(feature = "no_overlay")', '!defined(GUICY_NO_OVERLAY)'),
+    frozenset(['default', 'noovl', 'plot']): ('not(feature = "tiling_full")', '!defined(GUICY_TILING_FULL)'),
+    frozenset(['plot']): ('feature = "plot"', 'defined(GUICY_PLOT)'),
     frozenset(['full']): ('all(feature = "tiling_full", not(feature = "no_overlay"))', 'defined(GUICY_TILING_FULL) && !defined(GUICY_NO_OVERLAY)'),
     frozenset(['full_noovl']): ('all(feature = "tiling_full", feature = "no_overlay")', 'defined(GUICY_TILING_FULL) && defined(GUICY_NO_OVERLAY)'),
 }
-FEATURE_MACROS = {'GUICY_H', 'GUICY_TILING_FULL', 'GUICY_NO_OVERLAY', 'GUICY_GPU', 'GUICY_NO_GPU', 'GUICY_NO_ASM',
+FEATURE_MACROS = {'GUICY_H', 'GUICY_TILING_FULL', 'GUICY_PLOT', 'GUICY_NO_OVERLAY', 'GUICY_GPU', 'GUICY_NO_GPU', 'GUICY_NO_ASM',
                   'GUICY_USE_CRT', 'GUICY_NO_CRT', 'GUICY_TESTS', 'GUICY_IMPLEMENTATION'}
 # function-like macros, written by hand in src/sys_hand.rs (an unknown one is an error)
 FN_MACROS = {'GY_RGB', 'GY_KEYCODE', 'GY_ITEM_ALL', 'GY_ITEM', 'GY_ITEM_MM', 'GY_ITEM_FOLD', 'GY_PROP_BORDER', 'GY_PROP_BASE', 'GY_PROP_TEXT'}
@@ -51,10 +53,11 @@ LEFT_OUT = {'gy_test_text', 'gy_test_texts', 'gy_test_text_bg', 'gy__test_key_us
 
 BASE = {'int': 'c_int', 'signed int': 'c_int', 'unsigned': 'c_uint', 'unsigned int': 'c_uint', 'float': 'f32',
         'void': '()', 'uint32_t': 'u32', 'gy_color': 'u32', 'uintptr_t': 'usize', 'intptr_t': 'isize', 'char': 'c_char',
-        'unsigned char': 'u8', 'unsigned long long': 'u64', 'uint16_t': 'u16'}
+        'unsigned char': 'u8', 'unsigned long long': 'u64', 'uint16_t': 'u16',
+        'double': 'f64'}
 # the reverse map, written separately (sigcheck.c builds the C type back from the Rust one)
 REV = {'c_int': 'int', 'c_uint': 'unsigned', 'f32': 'float', 'u32': 'uint32_t', 'usize': 'uintptr_t', 'isize': 'intptr_t',
-       'c_char': 'char', 'u8': 'unsigned char', 'u16': 'uint16_t', 'u64': 'unsigned long long', 'c_void': 'void', '()': 'void'}
+       'c_char': 'char', 'u8': 'unsigned char', 'u16': 'uint16_t', 'u64': 'unsigned long long', 'c_void': 'void', '()': 'void', 'f64': 'double'}
 # CRT things that must never cross the boundary (Master Control's CRT rule): any of these words in the public API fails
 CRT_WORDS = {'FILE', 'fpos_t', 'va_list', '__builtin_va_list', '__gnuc_va_list', 'locale_t', '_locale_t', 'errno',
              'errno_t', 'time_t', 'clock_t', 'jmp_buf', 'div_t', 'ldiv_t', 'mbstate_t', 'wint_t', 'wchar_t', 'size_t',

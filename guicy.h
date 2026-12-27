@@ -1310,6 +1310,45 @@ int  gy_icon_find(const char *name);          /* the id of a name (with or witho
 int  gy_icons_builtin(void);                  /* how many icons are built in: GY_PIX_COUNT with GUICY_RAYGUI_ICONS,
                                                  else 0 */
 
+/* --- charts (new in 1.0), only with #define GUICY_PLOT (where guicy.h is included; plans/plan-1.0.md 3) ----
+   A chart is one block: gy_plot_begin, then any number of series, then gy_plot_end, which lays out the axes
+   and draws everything. The series' arrays are read in gy_plot_end: keep them alive until then. Lines and
+   areas with x ascending (or x NULL: x is the index) are decimated to a min and max per pixel column, so
+   a 1,000,000-point line costs a few thousand draw commands. With the mouse: the wheel zooms about the
+   mouse, a drag pans, a double-click goes back to the whole data (a glide through the motion core; with
+   gy_motion off it jumps), a click on a legend entry hides or shows that series. Colours come from the
+   theme (accent, warn, bad, ...): never red or teal. */
+#ifdef GUICY_PLOT
+enum { GY_PLOT_LINE, GY_PLOT_AREA, GY_PLOT_SCATTER, GY_PLOT_BARS };   /* series kinds */
+enum { GY_PLOT_NO_LEGEND = 1, GY_PLOT_NO_HOVER = 2, GY_PLOT_NO_ZOOM = 4,   /* gy_plot_begin flags */
+       GY_PLOT_LOCK_Y = 8 };                  /* zoom and pan move x only (a time series) */
+enum { GY_PLOT_Y2 = 1 };                      /* series flag: on the right-hand y axis */
+typedef struct gy_plot_ring {                 /* live data: the newest cap points, oldest first */
+    float *x, *y;                             /* the app's buffers of cap floats (x NULL: x is the index) */
+    int cap, count, next;                     /* points held, and where the next one goes */
+} gy_plot_ring;
+int  gy_plot_begin(const char *id, float h, int flags);   /* a chart h DIPs high (0: the rest of the area) across the
+                                                 row; 1 when any of it shows. Always call gy_plot_end */
+void gy_plot_axes(const char *x_label, const char *y_label, const char *y2_label);   /* axis names (NULL: none) */
+void gy_plot_limits(double x0, double x1, double y0, double y1);   /* the whole view (a double-click's goal);
+                                                 a pair with x0 >= x1 (or y0 >= y1) is fitted to the data */
+void gy_plot_y2_limits(double y0, double y1);  /* the same for the right-hand axis */
+void gy_plot_color(gy_color c);               /* the next series' colour (0: the theme palette) */
+void gy_plot_series(const char *name, int kind, const float *x, const float *y, int n, int flags);   /* a series of
+                                                 a GY_PLOT_* kind: n points (x NULL: x is the index); flags GY_PLOT_Y2 */
+void gy_plot_line(const char *name, const float *x, const float *y, int n, int flags);      /* a line (NaN: a gap) */
+void gy_plot_area(const char *name, const float *x, const float *y, int n, int flags);      /* a line filled to 0 */
+void gy_plot_scatter(const char *name, const float *x, const float *y, int n, int flags);   /* a dot per point */
+void gy_plot_bars(const char *name, const float *x, const float *y, int n, int flags);      /* bars from 0, side by
+                                                 side with the chart's other bar series */
+void gy_plot_ring_series(const char *name, int kind, const gy_plot_ring *r, int flags);   /* a ring as a series */
+void gy_plot_end(void);                       /* fit, lay out, take the mouse and draw */
+void gy_plot_ring_init(gy_plot_ring *r, float *x, float *y, int cap);   /* empty, over the app's buffers */
+void gy_plot_ring_push(gy_plot_ring *r, float x, float y);   /* add a point; when full the oldest goes */
+void gy_plot_view(double *x0, double *x1, double *y0, double *y1);   /* the last chart's view as drawn (any NULL) */
+int  gy_plot_hover(double *x, double *y);     /* 1 when the mouse was over the last chart: its place in data units */
+#endif
+
 /* --- test builds only (GUICY_TESTS): every text drawn in the last frame, for contrast checks ----- */
 #ifdef GUICY_TESTS
 typedef struct gy_test_text { gy_rect r; gy_color fg; int inst; char s[48]; } gy_test_text;
@@ -27983,6 +28022,611 @@ GY__SMALL int gy_table_load(gy_table *t, const char *line) {
     t->sort_col = (int)sc; t->sort_desc = (int)de; t->coloff = (int)co; t->sized = sz;
     return 1;
 }
+
+#ifdef GUICY_PLOT
+/* ================================================================================================
+   1.0 p5: charts (GUICY_PLOT; plans/plan-1.0.md 3). Series are kept as pointers until gy_plot_end, which
+   fits the view, lays out the axes, takes the mouse and draws. The view is kept as a place in the whole
+   data (0..1 on each axis), so live data that grows keeps the same zoom; the motion core glides it.
+   ================================================================================================ */
+#define GY__PL_MAX 16                          /* series in one chart */
+#define GY__PL_SALT 0x70356c76u                /* the chart's state: the view it goes to, hidden series, the drag */
+#define GY__PL_DRAG 0x70356472u                /* the view and mouse where a drag started */
+#define GY__PL_TW 0x70357477u                  /* the glide of the view */
+typedef struct gy__pls {
+    const char *name;
+    const float *x, *y;
+    int kind, flags, n, cap, start;            /* point i is at (start + i) mod cap */
+    int sorted, ok;                            /* x never falls; any finite point */
+    gy_color col;
+    double x0, x1, y0, y1;                     /* the finite points' bounds */
+} gy__pls;
+static struct {
+    int open, flags, ns, hov;
+    uint32_t id;
+    gy__ir r, area;                            /* the chart, and its plot inside the axes (last drawn) */
+    const char *xl, *yl, *y2l;
+    double lim[6];                             /* x0 x1 y0 y1 y2_0 y2_1 from the app (lo >= hi: fit) */
+    double view[6], hx, hy;                    /* the last chart as drawn, and the mouse in data units */
+    gy_color next_col;
+    gy__pls s[GY__PL_MAX];
+} gy__pl;
+
+static float gy__pl_x(const gy__pls *s, int i) { int k = s->start + i; if (k >= s->cap) k -= s->cap; return s->x ? s->x[k] : (float)i; }
+static float gy__pl_y(const gy__pls *s, int i) { int k = s->start + i; if (k >= s->cap) k -= s->cap; return s->y[k]; }
+static int gy__pl_fin(float v) { return v == v && v - v == 0; }   /* not NaN, not an infinity */
+static double gy__pl_floor(double v) { long long i; if (!(v > -9e18 && v < 9e18)) return v; i = (long long)v; return (double)(i - (v < (double)i)); }
+static gy_color gy__pl_mix(gy_color a, gy_color b) {   /* half of each, opaque */
+    return GY_RGB((((a >> 16) & 255) + ((b >> 16) & 255) + 1) / 2, (((a >> 8) & 255) + ((b >> 8) & 255) + 1) / 2, ((a & 255) + (b & 255) + 1) / 2);
+}
+/* the theme palette: accent (green), warn (gold), bad (violet), dim text, then their blends. No red, no teal */
+static gy_color gy__pl_pal(int i) {
+    switch (i % 6) {
+    case 0: return GY__T.accent;
+    case 1: return GY__T.warn;
+    case 2: return GY__T.bad;
+    case 3: return GY__T.text_dim;
+    case 4: return gy__pl_mix(GY__T.warn, GY__T.bad);
+    default: return gy__pl_mix(GY__T.accent, GY__T.warn);
+    }
+}
+/* a nice tick step (1, 2 or 5 times a power of ten) for about want ticks over span; *dec the decimals it needs */
+static double gy__pl_step(double span, int want, int *dec) {
+    double raw = span / (want < 1 ? 1 : want), p = 1, s;
+    int e = 0;
+    if (!(raw > 0) || raw > 1e300) { *dec = 0; return raw > 0 ? raw : 1; }
+    while (p * 10 <= raw) { p *= 10; e++; }
+    while (p > raw) { p /= 10; e--; }
+    s = raw <= p * 1.0000001 ? p : raw <= 2 * p ? 2 * p : raw <= 5 * p ? 5 * p : 10 * p;
+    if (s >= 10 * p * 0.9999999) e++;
+    *dec = e < 0 ? (-e > 12 ? 12 : -e) : 0;
+    return s;
+}
+static void gy__pl_num(char *b, int cap, double v, double step, int dec) {
+    if (v < 0 ? -v < step * 1e-6 : v < step * 1e-6) v = 0;   /* no "-0.0" */
+    gy__fmt(b, cap, "%.*f", dec, v);
+}
+
+GY__SMALL int gy_plot_begin(const char *id, float h, int flags) {
+    gy__ir cl;
+    int i;
+    if (!gy__init()) return 0;
+    if (gy__pl.open) gy__set_error("gy_plot_begin", "a chart is still open: each gy_plot_begin needs its gy_plot_end");
+    gy__pl.open = 1; gy__pl.flags = flags; gy__pl.ns = 0; gy__pl.next_col = 0;
+    gy__pl.xl = gy__pl.yl = gy__pl.y2l = NULL;
+    for (i = 0; i < 6; i++) gy__pl.lim[i] = 0;
+    gy__pl.id = gy__id(id);
+    gy__pl.r = gy__take_rows(h > 0 ? gy__dip(h) : 0);
+    cl = gy__c.clips[gy__c.nlay ? GY__L.clip : 0];
+    return gy__pl.r.x < cl.x + cl.w && gy__pl.r.y < cl.y + cl.h && gy__pl.r.x + gy__pl.r.w > cl.x && gy__pl.r.y + gy__pl.r.h > cl.y;
+}
+void gy_plot_axes(const char *x_label, const char *y_label, const char *y2_label) { gy__pl.xl = x_label; gy__pl.yl = y_label; gy__pl.y2l = y2_label; }
+void gy_plot_limits(double x0, double x1, double y0, double y1) { gy__pl.lim[0] = x0; gy__pl.lim[1] = x1; gy__pl.lim[2] = y0; gy__pl.lim[3] = y1; }
+void gy_plot_y2_limits(double y0, double y1) { gy__pl.lim[4] = y0; gy__pl.lim[5] = y1; }
+void gy_plot_color(gy_color c) { gy__pl.next_col = c; }
+
+static void gy__pl_add(const char *name, int kind, const float *x, const float *y, int n, int cap, int start, int flags) {
+    gy__pls *s;
+    if (!gy__pl.open || gy__pl.ns >= GY__PL_MAX) { gy__pl.next_col = 0; return; }
+    s = &gy__pl.s[gy__pl.ns];
+    s->name = name ? name : ""; s->kind = kind < GY_PLOT_LINE || kind > GY_PLOT_BARS ? GY_PLOT_LINE : kind; s->flags = flags;
+    s->x = x; s->y = y; s->n = y && n > 0 ? n : 0; s->cap = cap > 0 ? cap : 1; s->start = start;
+    s->col = gy__pl.next_col ? gy__pl.next_col : gy__pl_pal(gy__pl.ns);
+    gy__pl.next_col = 0;
+    gy__pl.ns++;
+}
+void gy_plot_series(const char *name, int kind, const float *x, const float *y, int n, int flags) { gy__pl_add(name, kind, x, y, n, n, 0, flags); }
+void gy_plot_line(const char *name, const float *x, const float *y, int n, int flags) { gy__pl_add(name, GY_PLOT_LINE, x, y, n, n, 0, flags); }
+void gy_plot_area(const char *name, const float *x, const float *y, int n, int flags) { gy__pl_add(name, GY_PLOT_AREA, x, y, n, n, 0, flags); }
+void gy_plot_scatter(const char *name, const float *x, const float *y, int n, int flags) { gy__pl_add(name, GY_PLOT_SCATTER, x, y, n, n, 0, flags); }
+void gy_plot_bars(const char *name, const float *x, const float *y, int n, int flags) { gy__pl_add(name, GY_PLOT_BARS, x, y, n, n, 0, flags); }
+void gy_plot_ring_series(const char *name, int kind, const gy_plot_ring *r, int flags) {
+    int c;
+    if (!r || r->cap <= 0) { gy__pl_add(name, kind, NULL, NULL, 0, 1, 0, flags); return; }
+    c = gy__clampi(r->count, 0, r->cap);
+    gy__pl_add(name, kind, r->x, r->y, c, r->cap, c < r->cap ? 0 : gy__clampi(r->next, 0, r->cap - 1), flags);
+}
+void gy_plot_ring_init(gy_plot_ring *r, float *x, float *y, int cap) { if (r) { r->x = x; r->y = y; r->cap = cap > 0 ? cap : 0; r->count = r->next = 0; } }
+void gy_plot_ring_push(gy_plot_ring *r, float x, float y) {
+    if (!r || r->cap <= 0 || !r->y) return;
+    if (r->next < 0 || r->next >= r->cap) r->next = 0;
+    if (r->x) r->x[r->next] = x;
+    r->y[r->next] = y;
+    r->next = r->next + 1 == r->cap ? 0 : r->next + 1;
+    if (r->count < r->cap) r->count++;
+}
+void gy_plot_view(double *x0, double *x1, double *y0, double *y1) {
+    if (x0) *x0 = gy__pl.view[0];
+    if (x1) *x1 = gy__pl.view[1];
+    if (y0) *y0 = gy__pl.view[2];
+    if (y1) *y1 = gy__pl.view[3];
+}
+int gy_plot_hover(double *x, double *y) { if (x) *x = gy__pl.hx; if (y) *y = gy__pl.hy; return gy__pl.hov; }
+
+/* a run of points [i0, i1) as at most two runs in the app's arrays (a ring wraps): *k0 its first slot, the
+   length of the first part returned (the second starts at slot 0) */
+static int gy__pl_seg(const gy__pls *s, int i0, int i1, int *k0) {
+    int k = s->start + i0;
+    if (k >= s->cap) k -= s->cap;
+    *k0 = k;
+    return gy__mini(i1 - i0, s->cap - k);
+}
+/* the bounds and order of one series (one pass, straight over the arrays) */
+static void gy__pl_scan(gy__pls *s) {
+    int part, i = 0, k0, m = gy__pl_seg(s, 0, s->n, &k0), j;
+    float px = -3.4e38f, x0 = 3.4e38f, x1 = -3.4e38f, y0 = 3.4e38f, y1 = -3.4e38f;
+    int sorted = 1, ok = 0;
+    for (part = 0; part < 2; part++) {
+        const float *ys = s->y ? s->y + k0 : NULL, *xs = s->x ? s->x + k0 : NULL;
+        if (m <= 0 || !ys) break;
+        if (!xs) {                             /* x is the index: only y to read */
+            for (j = 0; j < m; j++) {
+                float y = ys[j];
+                if (!(y - y == 0)) continue;
+                if (!ok) { ok = 1; x0 = (float)(i + j); }
+                x1 = (float)(i + j);
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        } else {
+            for (j = 0; j < m; j++) {
+                float x = xs[j], y = ys[j];
+                if (!(x - x == 0)) { sorted = 0; continue; }
+                if (x < px) sorted = 0;
+                px = x;
+                if (!(y - y == 0)) continue;
+                ok = 1;
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+        i += m; k0 = 0; m = s->n - i;
+    }
+    s->sorted = sorted; s->ok = ok;
+    s->x0 = x0; s->x1 = x1; s->y0 = y0; s->y1 = y1;
+}
+/* the first and last finite y of points [i0, i1), their lowest and highest; which of those two comes first */
+static int gy__pl_mm(const gy__pls *s, int i0, int i1, float *mm, int *lo_first) {
+    int part, i = i0, k0, m = gy__pl_seg(s, i0, i1, &k0), j, ok = 0, li = 0, hi = 0;
+    float f = 0, l = 0, lo = 3.4e38f, hh = -3.4e38f;
+    for (part = 0; part < 2 && m > 0; part++) {
+        const float *ys = s->y + k0;
+        for (j = 0; j < m; j++) {
+            float y = ys[j];
+            if (!(y - y == 0)) continue;
+            if (!ok) { ok = 1; f = y; }
+            l = y;
+            if (y < lo) { lo = y; li = i + j; }
+            if (y > hh) { hh = y; hi = i + j; }
+        }
+        i += m; k0 = 0; m = i1 - i;
+    }
+    mm[0] = f; mm[1] = l; mm[2] = lo; mm[3] = hh;
+    *lo_first = li < hi;
+    return ok;
+}
+/* the first index with x >= v (sorted series) */
+static int gy__pl_lower(const gy__pls *s, double v) {
+    int lo = 0, hi = s->n;
+    while (lo < hi) { int m = lo + (hi - lo) / 2; if ((double)gy__pl_x(s, m) < v) lo = m + 1; else hi = m; }
+    return lo;
+}
+/* Liang-Barsky: the part of a segment inside the box; 0 when none */
+static int gy__pl_clip(float *p, float bx0, float by0, float bx1, float by1) {
+    float t0 = 0, t1 = 1, dx = p[2] - p[0], dy = p[3] - p[1];
+    float q[4], d[4];
+    int i;
+    d[0] = -dx; q[0] = p[0] - bx0; d[1] = dx; q[1] = bx1 - p[0];
+    d[2] = -dy; q[2] = p[1] - by0; d[3] = dy; q[3] = by1 - p[1];
+    for (i = 0; i < 4; i++) {
+        if (d[i] == 0) { if (q[i] < 0) return 0; continue; }
+        {   float t = q[i] / d[i];
+            if (d[i] < 0) { if (t > t1) return 0; if (t > t0) t0 = t; }
+            else { if (t < t0) return 0; if (t < t1) t1 = t; }
+        }
+    }
+    {   float x0 = p[0], y0 = p[1];
+        p[0] = x0 + t0 * dx; p[1] = y0 + t0 * dy; p[2] = x0 + t1 * dx; p[3] = y0 + t1 * dy;
+    }
+    return 1;
+}
+
+typedef struct { double x0, sx, y0, sy; float ax, ay; } gy__plmap;   /* data to device px */
+static float gy__pl_px(const gy__plmap *m, double x) { return m->ax + (float)((x - m->x0) * m->sx); }
+static float gy__pl_py(const gy__plmap *m, double y) { return m->ay - (float)((y - m->y0) * m->sy); }
+
+/* a line or area series as device-px points (NaN pairs break it); decimated to first, min, max, last per pixel
+   column when it is sorted and dense. Returns the number of points */
+static int gy__pl_pts(const gy__pls *s, const gy__plmap *m, double vx0, double vx1, gy__ir a, float **out) {
+    int i0 = 0, i1 = s->n - 1, k = 0, i;
+    float *p;
+    if (s->n <= 0) return 0;
+    if (s->sorted) {
+        i0 = gy__pl_lower(s, vx0) - 1; if (i0 < 0) i0 = 0;
+        i1 = gy__pl_lower(s, vx1); if (i1 > s->n - 1) i1 = s->n - 1;
+    }
+    if (i1 < i0) return 0;
+#define GY__PL_PUT(X, Y) do { p[2 * k] = (X); p[2 * k + 1] = (Y); k++; } while (0)
+    if (s->sorted && i1 - i0 + 1 > 4 * a.w + 8) {   /* min / max per pixel column; the two end points as they are */
+        int c, j = i0 + 1, lf;
+        float mm[4];
+        p = (float *)gy__arena_push(&gy__c.frame, sizeof(float) * 2 * (size_t)(a.w * 4 + 8));
+        if (!p) return 0;
+        if (gy__pl_fin(gy__pl_y(s, i0))) GY__PL_PUT(gy__pl_px(m, gy__pl_x(s, i0)), gy__pl_py(m, gy__pl_y(s, i0)));
+        for (c = 0; c < a.w && j < i1; c++) {
+            int je = c == a.w - 1 ? i1 : gy__mini(i1, gy__pl_lower(s, vx0 + (double)(c + 1) / m->sx));
+            if (je > j && gy__pl_mm(s, j, je, mm, &lf)) {
+                float cx = (float)(a.x + c) + 0.5f;
+                GY__PL_PUT(cx, gy__pl_py(m, mm[0]));
+                GY__PL_PUT(cx, gy__pl_py(m, mm[lf ? 2 : 3]));
+                GY__PL_PUT(cx, gy__pl_py(m, mm[lf ? 3 : 2]));
+                GY__PL_PUT(cx, gy__pl_py(m, mm[1]));
+            }
+            if (je > j) j = je;
+        }
+        if (i1 > i0 && gy__pl_fin(gy__pl_y(s, i1))) GY__PL_PUT(gy__pl_px(m, gy__pl_x(s, i1)), gy__pl_py(m, gy__pl_y(s, i1)));
+        *out = p;
+        return k;
+    }
+    p = (float *)gy__arena_push(&gy__c.frame, sizeof(float) * 2 * (size_t)(i1 - i0 + 1));
+    if (!p) return 0;
+    for (i = i0; i <= i1; i++) {
+        float x = gy__pl_x(s, i), y = gy__pl_y(s, i);
+        if (!gy__pl_fin(x) || !gy__pl_fin(y)) { float nan = __builtin_nanf(""); GY__PL_PUT(nan, nan); continue; }
+        GY__PL_PUT(gy__pl_px(m, x), gy__pl_py(m, y));
+    }
+#undef GY__PL_PUT
+    *out = p;
+    return k;
+}
+
+static void gy__pl_text_r(int x, int y, const char *s, gy_color c) { gy__textxy(x - gy__text_w(s, NULL), y, s, c); }
+
+/* the ticks of one axis: grid lines, labels; vert 0: x (labels under a), 1: y left, 2: y right */
+static int gy__pl_ticks(double lo, double hi, int len, int want_px, int *dec, double *st, double *k0) {
+    double span = hi - lo, s;
+    int n;
+    s = gy__pl_step(span, gy__maxi(1, len / gy__maxi(1, want_px)), dec);
+    *st = s;
+    *k0 = -gy__pl_floor(-lo / s);
+    n = (int)(gy__pl_floor(hi / s) - *k0) + 1;
+    return gy__clampi(n, 0, 200);
+}
+static int gy__pl_label_w(double lo, double hi, int len, int want_px) {
+    int dec, n, i, w = 0;
+    double st, k0;
+    char b[48];
+    n = gy__pl_ticks(lo, hi, len, want_px, &dec, &st, &k0);
+    for (i = 0; i < n; i++) { gy__pl_num(b, sizeof b, (k0 + i) * st, st, dec); w = gy__maxi(w, gy__text_w(b, NULL)); }
+    return w;
+}
+
+GY__SMALL void gy_plot_end(void) {
+    gy__ctx *const gy__x = &gy__c;
+    gy__ir r = gy__pl.r, a, leg = { 0, 0, 0, 0 };
+    gy__st *st, *sd;
+    double home[6], v[6];
+    float tgt[4], cur[4];
+    int i, fh, pad, has2 = 0, nb = 0, bi = 0, hot = 0, held = 0, ywant, lw, rw, oldclip, hidden;
+    int leg_hit = -1, lr = 0;
+    gy__plmap m1, m2;
+    if (!gy__pl.open) return;
+    gy__pl.open = 0;
+    gy__pl.hov = 0;
+    if (r.w <= 0 || r.h <= 0 || !gy__init()) return;
+    st = gy__state(gy__pl.id ^ GY__PL_SALT);
+    sd = gy__state(gy__pl.id ^ GY__PL_DRAG);
+    hidden = st->i0;
+    /* the whole data: the view a double-click goes back to */
+    for (i = 0; i < 4; i++) { home[i] = i & 1 ? -1e300 : 1e300; }
+    home[4] = 1e300; home[5] = -1e300;
+    {   int zero = 0, zero2 = 0;
+        for (i = 0; i < gy__pl.ns; i++) {
+            gy__pls *s = &gy__pl.s[i];
+            int y2 = (s->flags & GY_PLOT_Y2) != 0;
+            gy__pl_scan(s);
+            if (y2) has2 = 1;
+            if (s->kind == GY_PLOT_BARS) nb++;
+            if (!s->ok || (hidden >> i & 1)) continue;
+            {   double x0 = s->x0, x1 = s->x1;
+                if (s->kind == GY_PLOT_BARS) { double h = s->n > 1 && s->x1 > s->x0 ? (s->x1 - s->x0) / (s->n - 1) / 2 : 0.5; x0 -= h; x1 += h; }
+                if (x0 < home[0]) home[0] = x0;
+                if (x1 > home[1]) home[1] = x1;
+            }
+            if (s->y0 < home[2 + 2 * y2]) home[2 + 2 * y2] = s->y0;
+            if (s->y1 > home[3 + 2 * y2]) home[3 + 2 * y2] = s->y1;
+            if (s->kind == GY_PLOT_BARS || s->kind == GY_PLOT_AREA) { if (y2) zero2 = 1; else zero = 1; }
+        }
+        for (i = 0; i < 3; i++) {
+            double *lo = &home[2 * i], *hi = &home[2 * i + 1];
+            int z = i == 1 ? zero : i == 2 ? zero2 : 0;
+            if (*lo > *hi) { *lo = 0; *hi = 1; }
+            if (z) { if (*lo > 0) *lo = 0; if (*hi < 0) *hi = 0; }
+            if (*hi - *lo <= 0) { double d = *lo < 0 ? -*lo : *lo; d = d > 0 ? d * 0.1 : 0.5; *lo -= d; *hi += d; }
+            if (i) {                            /* y: 5 % of room above and below (not under a bar's 0) */
+                double d = (*hi - *lo) * 0.05;
+                if (!(z && *lo == 0)) *lo -= d;
+                if (!(z && *hi == 0)) *hi += d;
+            }
+            if (gy__pl.lim[2 * i] < gy__pl.lim[2 * i + 1]) { *lo = gy__pl.lim[2 * i]; *hi = gy__pl.lim[2 * i + 1]; }
+        }
+    }
+    /* the view it goes to, as a place in the whole data (a fresh slot is all zero: the whole data) */
+    tgt[0] = st->f0; tgt[1] = st->f1 + 1; tgt[2] = st->f2; tgt[3] = (float)st->d0 + 1;
+    /* the layout: labels measured on the target view */
+    fh = gy__x->fonts[gy__x->font].height;
+    pad = GY__S.pad;
+    ywant = fh * 2;
+    a.y = r.y + pad + (gy__pl.yl || gy__pl.y2l ? fh + pad / 2 : 0);
+    a.h = r.y + r.h - pad - fh - pad / 2 - (gy__pl.xl ? fh : 0) - a.y;
+    lw = gy__pl_label_w(home[2] + tgt[2] * (home[3] - home[2]), home[2] + tgt[3] * (home[3] - home[2]), a.h, ywant);
+    rw = has2 ? gy__pl_label_w(home[4] + tgt[2] * (home[5] - home[4]), home[4] + tgt[3] * (home[5] - home[4]), a.h, ywant) : 0;
+    a.x = r.x + pad + lw + pad / 2;
+    a.w = r.x + r.w - (has2 ? pad + rw + pad / 2 : pad) - a.x;
+    if (a.w < 8 || a.h < 8) return;
+    /* the legend's place: top right inside the plot */
+    if (!(gy__pl.flags & GY_PLOT_NO_LEGEND) && gy__pl.ns) {
+        int w = 0;
+        for (i = 0; i < gy__pl.ns; i++) w = gy__maxi(w, gy__text_w(gy__pl.s[i].name, NULL));
+        lr = fh;
+        leg.w = GY__S.inset * 3 + fh + w; leg.h = GY__S.inset * 2 + lr * gy__pl.ns;
+        leg.x = a.x + a.w - leg.w - pad / 2; leg.y = a.y + pad / 2;
+        if (gy__at(leg) && !gy__x->disabled && (!gy__x->active || gy__x->active == gy__pl.id)) {
+            leg_hit = gy__clampi((gy__myr() - leg.y - GY__S.inset) / gy__maxi(1, lr), 0, gy__pl.ns - 1);
+            if (gy__x->pressed[0]) { hidden ^= 1 << leg_hit; st->i0 = hidden; }
+        }
+    }
+    /* the mouse: drag to pan, the wheel to zoom about the mouse, a double-click for the whole data */
+    {   gy__ir hr = a;
+        if (leg_hit >= 0) hr.w = hr.h = 0;
+        (void)gy__button_logic(gy__pl.id, hr, &hot, &held);
+    }
+    if (!(gy__pl.flags & GY_PLOT_NO_ZOOM)) {
+        int ly = (gy__pl.flags & GY_PLOT_LOCK_Y) != 0;
+        if (held) {
+            int mx = gy__mxr(), my = gy__myr();
+            if (!st->i2) { sd->f0 = tgt[0]; sd->f1 = tgt[1]; sd->f2 = tgt[2]; sd->d0 = tgt[3]; sd->i0 = mx; sd->i1 = my; st->i2 = 1; }
+            {   float du = (float)(mx - sd->i0) / (float)a.w * (sd->f1 - sd->f0), dv = ly ? 0 : (float)(my - sd->i1) / (float)a.h * ((float)sd->d0 - sd->f2);
+                if (mx != sd->i0 || my != sd->i1) {
+                    tgt[0] = sd->f0 - du; tgt[1] = sd->f1 - du; tgt[2] = sd->f2 + dv; tgt[3] = (float)sd->d0 + dv; st->i1 = 0;
+                }
+            }
+        } else st->i2 = 0;
+        if (hot && gy__x->dbl[0]) {
+            tgt[0] = 0; tgt[1] = 1; tgt[2] = 0; tgt[3] = 1; st->i1 = GY_MS_SLOW;
+            sd->f0 = 0; sd->f1 = 1; sd->f2 = 0; sd->d0 = 1;
+        }
+        if (hot && gy__x->wheel != 0 && gy__wheel_ok(gy__pl.id)) {
+            float f = gy__exp2f(-gy__x->wheel * 0.3219281f), ax, ay;
+            int mx = gy__mxr(), my = gy__myr();
+            ax = tgt[0] + (float)(mx - a.x) / (float)a.w * (tgt[1] - tgt[0]);
+            ay = tgt[2] + (float)(a.y + a.h - my) / (float)a.h * (tgt[3] - tgt[2]);
+            if ((tgt[1] - tgt[0]) * f > 1e-6f && (tgt[1] - tgt[0]) * f < 1e4f) {
+                tgt[0] = ax + (tgt[0] - ax) * f; tgt[1] = ax + (tgt[1] - ax) * f;
+                if (!ly) { tgt[2] = ay + (tgt[2] - ay) * f; tgt[3] = ay + (tgt[3] - ay) * f; }
+            }
+            gy__x->wheel = 0;
+            st->i1 = GY_MS_NORMAL;
+        }
+        st->f0 = tgt[0]; st->f1 = tgt[1] - 1; st->f2 = tgt[2]; st->d0 = (double)tgt[3] - 1;
+    }
+    (void)gy__tw_run(gy__pl.id ^ GY__PL_TW, 4, tgt, st->i1, GY_EASE_OUT, GY__MC_MOVE, cur);
+    for (i = 0; i < 3; i++) {
+        double lo = home[2 * i], sp = home[2 * i + 1] - lo;
+        v[2 * i] = lo + (double)cur[i ? 2 : 0] * sp;
+        v[2 * i + 1] = lo + (double)cur[i ? 3 : 1] * sp;
+        if (!(v[2 * i + 1] > v[2 * i])) v[2 * i + 1] = v[2 * i] + 1e-9;
+    }
+    for (i = 0; i < 6; i++) gy__pl.view[i] = v[i];
+    gy__pl.area = a;
+    m1.x0 = m2.x0 = v[0]; m1.sx = m2.sx = (double)a.w / (v[1] - v[0]);
+    m1.y0 = v[2]; m1.sy = (double)a.h / (v[3] - v[2]);
+    m2.y0 = v[4]; m2.sy = (double)a.h / (v[5] - v[4]);
+    m1.ax = m2.ax = (float)a.x; m1.ay = m2.ay = (float)(a.y + a.h);
+    /* the frame, the grid and the tick labels */
+    {   gy_color grid = gy__pl_mix(GY__T.field, GY__T.border), lab = GY__T.text_dim;
+        int dec, n, k, ln = GY__S.line;
+        double stp, k0;
+        char b[48];
+        gy__box(a, GY__T.field, 0, 0, 0);
+        n = gy__pl_ticks(v[2], v[3], a.h, ywant, &dec, &stp, &k0);
+        for (k = 0; k < n; k++) {
+            double t = (k0 + k) * stp;
+            int y = gy__rnd(gy__pl_py(&m1, t));
+            gy__ir g; g.x = a.x; g.y = y; g.w = a.w; g.h = ln;
+            if (y < a.y || y > a.y + a.h) continue;
+            if (y < a.y + a.h) gy__rectf(g, grid, 0);
+            gy__pl_num(b, sizeof b, t, stp, dec);
+            gy__pl_text_r(a.x - pad / 2, y - fh / 2, b, lab);
+        }
+        if (has2) {
+            n = gy__pl_ticks(v[4], v[5], a.h, ywant, &dec, &stp, &k0);
+            for (k = 0; k < n; k++) {
+                double t = (k0 + k) * stp;
+                int y = gy__rnd(gy__pl_py(&m2, t));
+                if (y < a.y || y > a.y + a.h) continue;
+                gy__pl_num(b, sizeof b, t, stp, dec);
+                gy__textxy(a.x + a.w + pad / 2, y - fh / 2, b, lab);
+            }
+        }
+        {   int xw = gy__maxi(gy__pl_label_w(v[0], v[1], a.w, fh * 6), fh) + 2 * pad;
+            n = gy__pl_ticks(v[0], v[1], a.w, xw, &dec, &stp, &k0);
+            for (k = 0; k < n; k++) {
+                double t = (k0 + k) * stp;
+                int x = gy__rnd(gy__pl_px(&m1, t));
+                gy__ir g; g.x = x; g.y = a.y; g.w = ln; g.h = a.h;
+                if (x < a.x || x > a.x + a.w) continue;
+                if (x < a.x + a.w) gy__rectf(g, grid, 0);
+                gy__pl_num(b, sizeof b, t, stp, dec);
+                gy__textxy(x - gy__text_w(b, NULL) / 2, a.y + a.h + pad / 2, b, lab);
+            }
+        }
+        gy__box(a, 0, GY__T.border, 0, (float)ln);
+        if (gy__pl.xl) gy__pl_text_r(a.x + a.w, a.y + a.h + pad / 2 + fh, gy__pl.xl, GY__T.text_dim);
+        if (gy__pl.yl) gy__textxy(a.x, r.y + pad, gy__pl.yl, GY__T.text_dim);
+        if (gy__pl.y2l) gy__pl_text_r(a.x + a.w, r.y + pad, gy__pl.y2l, GY__T.text_dim);
+    }
+    /* the series, clipped to the plot */
+    oldclip = GY__L.clip;
+    GY__L.clip = gy__clip_push(a);
+    {   float lw_px = 1.5f * (float)GY__S.line, bx0 = (float)a.x - 2, by0 = (float)a.y - 2, bx1 = (float)(a.x + a.w) + 2, by1 = (float)(a.y + a.h) + 2;
+        for (i = 0; i < gy__pl.ns; i++) {
+            gy__pls *s = &gy__pl.s[i];
+            const gy__plmap *m = s->flags & GY_PLOT_Y2 ? &m2 : &m1;
+            float *p = NULL;
+            int n, k;
+            if (hidden >> i & 1) { if (s->kind == GY_PLOT_BARS) bi++; continue; }
+            if (s->kind == GY_PLOT_LINE || s->kind == GY_PLOT_AREA) {
+                n = gy__pl_pts(s, m, v[0], v[1], a, &p);
+                if (s->kind == GY_PLOT_AREA) {   /* each unbroken run, down to the 0 line (held to the plot) */
+                    float base = gy__clampf(gy__pl_py(m, 0), by0, by1);
+                    gy_color fc = gy__tint(s->col, 72);
+                    int j0 = 0;
+                    for (k = 0; k <= n; k++) {
+                        if (k < n && p[2 * k] == p[2 * k]) continue;
+                        if (k - j0 >= 2) {
+                            float *q = (float *)gy__arena_push(&gy__x->frame, sizeof(float) * 2 * (size_t)(k - j0 + 2));
+                            int j, c;
+                            if (q) {
+                                for (j = j0; j < k; j++) { q[2 * (j - j0)] = p[2 * j]; q[2 * (j - j0) + 1] = gy__clampf(p[2 * j + 1], by0, by1); }
+                                j = k - j0;
+                                q[2 * j] = p[2 * (k - 1)]; q[2 * j + 1] = base; q[2 * j + 2] = p[2 * j0]; q[2 * j + 3] = base;
+                                c = j + 2;
+                                gy__fill_path(q, &c, 1, fc);
+                            }
+                        }
+                        j0 = k + 1;
+                    }
+                }
+                for (k = 0; k + 1 < n; k++) {
+                    float seg[4];
+                    seg[0] = p[2 * k]; seg[1] = p[2 * k + 1]; seg[2] = p[2 * k + 2]; seg[3] = p[2 * k + 3];
+                    if (seg[0] != seg[0] || seg[2] != seg[2]) continue;
+                    if (gy__pl_clip(seg, bx0, by0, bx1, by1)) gy__line(seg[0], seg[1], seg[2], seg[3], lw_px, s->col);
+                }
+            } else if (s->kind == GY_PLOT_SCATTER) {   /* a dot per point, at most one per 2 x 2 px cell */
+                int cw = (a.w + 9) / 2, chh = (a.h + 9) / 2, rad = gy__maxi(2, gy__rnd(2.5f * (float)GY__S.line));
+                unsigned char *seen = (unsigned char *)gy__arena_push(&gy__x->frame, (size_t)cw * (size_t)chh / 8 + 8);
+                if (seen) gy__memset(seen, 0, (size_t)cw * (size_t)chh / 8 + 8);
+                for (k = 0; k < s->n; k++) {
+                    float x = gy__pl_x(s, k), y = gy__pl_y(s, k), px, py;
+                    int cx, cy, c;
+                    gy__ir d;
+                    if (!gy__pl_fin(x) || !gy__pl_fin(y)) continue;
+                    px = gy__pl_px(m, x); py = gy__pl_py(m, y);
+                    if (px < bx0 - rad || px > bx1 + rad || py < by0 - rad || py > by1 + rad) continue;
+                    cx = gy__clampi((int)(px - bx0 + 2) / 2, 0, cw - 1); cy = gy__clampi((int)(py - by0 + 2) / 2, 0, chh - 1);
+                    c = cy * cw + cx;
+                    if (seen) { if (seen[c >> 3] >> (c & 7) & 1) continue; seen[c >> 3] |= (unsigned char)(1 << (c & 7)); }
+                    d.x = gy__rnd(px) - rad; d.y = gy__rnd(py) - rad; d.w = d.h = 2 * rad;
+                    gy__rectf(d, s->col, (float)rad);
+                }
+            } else {                            /* bars: grouped side by side; dense ones as one column per pixel */
+                double sp = s->n > 1 && s->x1 > s->x0 ? (s->x1 - s->x0) / (s->n - 1) : 1;
+                float bw = (float)(sp * m->sx) * 0.8f / (float)gy__maxi(1, nb), off = ((float)bi - (float)(nb - 1) / 2) * bw;
+                float base = gy__clampf(gy__pl_py(m, 0), by0, by1);
+                int i0 = 0, i1 = s->n - 1;
+                if (s->sorted && s->n) { i0 = gy__maxi(0, gy__pl_lower(s, v[0] - sp) - 1); i1 = gy__mini(s->n - 1, gy__pl_lower(s, v[1] + sp)); }
+                if (bw < 1) bw = 1;
+                for (k = i0; k <= i1; k++) {
+                    float x = gy__pl_x(s, k), y = gy__pl_y(s, k), cx, top;
+                    gy__ir d;
+                    if (!gy__pl_fin(x) || !gy__pl_fin(y)) continue;
+                    cx = gy__pl_px(m, x) + off;
+                    if (cx + bw < bx0 || cx - bw > bx1) continue;
+                    top = gy__clampf(gy__pl_py(m, y), by0, by1);
+                    d.x = gy__rnd(cx - bw / 2); d.w = gy__maxi(1, gy__rnd(cx + bw / 2) - d.x);
+                    d.y = gy__rnd(gy__minf(top, base)); d.h = gy__rnd(gy__maxf(top, base)) - d.y;
+                    if (d.h > 0) gy__rectf(d, s->col, 0);
+                }
+                bi++;
+            }
+        }
+    }
+    /* the hover readout: a guide at the mouse, the nearest point of each series, their values in a box */
+    if (hot && !held && !(gy__pl.flags & GY_PLOT_NO_HOVER) && leg_hit < 0) {
+        int mx = gy__mxr(), my = gy__myr(), nl = 1, k, bw0 = 0, dx, dy;
+        double hx = v[0] + (double)(mx - a.x) / m1.sx, hy = v[2] + (double)(a.y + a.h - my) / m1.sy;
+        char lines[GY__PL_MAX + 1][64];
+        gy_color lc[GY__PL_MAX + 1];
+        int xs_dec, ys_dec;
+        double xs, ys;
+        gy__ir g, bx;
+        gy__pl.hov = 1; gy__pl.hx = hx; gy__pl.hy = hy;
+        (void)gy__pl_step(v[1] - v[0], gy__maxi(1, a.w / 4), &xs_dec); xs = 0;
+        gy__pl_num(lines[0], 64, hx, xs, gy__mini(12, xs_dec));
+        lc[0] = 0;
+        g.x = mx; g.y = a.y; g.w = GY__S.line; g.h = a.h;
+        gy__rectf(g, gy__pl_mix(GY__T.field, GY__T.text_dim), 0);
+        for (i = 0; i < gy__pl.ns && nl <= GY__PL_MAX; i++) {
+            gy__pls *s = &gy__pl.s[i];
+            const gy__plmap *m = s->flags & GY_PLOT_Y2 ? &m2 : &m1;
+            int best = -1;
+            if ((hidden >> i & 1) || !s->n) continue;
+            if (s->sorted) {
+                int j = gy__pl_lower(s, hx), c;
+                for (c = j - 1; c <= j; c++) {
+                    if (c < 0 || c >= s->n || !gy__pl_fin(gy__pl_y(s, c))) continue;
+                    if (best < 0 || gy__absf(gy__pl_x(s, c) - (float)hx) < gy__absf(gy__pl_x(s, best) - (float)hx)) best = c;
+                }
+            } else if (s->n <= 100000) {           /* not sorted: the nearest on screen */
+                float bd = 1e30f;
+                for (k = 0; k < s->n; k++) {
+                    float x = gy__pl_x(s, k), y = gy__pl_y(s, k), ddx, ddy;
+                    if (!gy__pl_fin(x) || !gy__pl_fin(y)) continue;
+                    ddx = gy__pl_px(m, x) - (float)mx; ddy = gy__pl_py(m, y) - (float)my;
+                    if (ddx * ddx + ddy * ddy < bd) { bd = ddx * ddx + ddy * ddy; best = k; }
+                }
+            }
+            if (best < 0) continue;
+            {   float x = gy__pl_x(s, best), y = gy__pl_y(s, best);
+                double ysp = s->flags & GY_PLOT_Y2 ? v[5] - v[4] : v[3] - v[2];
+                int rad = gy__maxi(3, gy__rnd(3.5f * (float)GY__S.line));
+                gy__ir d;
+                d.x = gy__rnd(gy__pl_px(m, x)) - rad; d.y = gy__rnd(gy__pl_py(m, y)) - rad; d.w = d.h = 2 * rad;
+                gy__box(d, s->col, GY__T.field, (float)rad, (float)GY__S.line);
+                (void)gy__pl_step(ysp, gy__maxi(1, a.h / 4), &ys_dec); ys = 0;
+                {   char nb2[40];
+                    gy__pl_num(nb2, sizeof nb2, y, ys, gy__mini(12, ys_dec));
+                    gy__fmt(lines[nl], 64, "%.40s %s", s->name, nb2);
+                }
+                lc[nl++] = s->col;
+            }
+        }
+        for (k = 0; k < nl; k++) bw0 = gy__maxi(bw0, gy__text_w(lines[k], NULL) + (k ? fh : 0));
+        bx.w = bw0 + 2 * GY__S.inset; bx.h = nl * fh + 2 * GY__S.inset;
+        dx = mx + fh; dy = my + fh;
+        if (dx + bx.w > a.x + a.w) dx = mx - fh - bx.w;
+        if (dy + bx.h > a.y + a.h) dy = my - fh - bx.h;
+        bx.x = gy__maxi(a.x, dx); bx.y = gy__maxi(a.y, dy);
+        gy__box(bx, GY__T.tip, GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        for (k = 0; k < nl; k++) {
+            int ty = bx.y + GY__S.inset + k * fh, tx = bx.x + GY__S.inset;
+            if (k) {
+                gy__ir sw; sw.x = tx; sw.y = ty + fh / 4; sw.w = sw.h = fh / 2;
+                gy__rectf(sw, lc[k], 0);
+                tx += fh;
+            }
+            gy__textxy(tx, ty, lines[k], k ? GY__T.text : GY__T.text_dim);
+        }
+    }
+    /* the legend */
+    if (leg.w > 0) {
+        gy__box(leg, gy__tint(GY__T.tip, 230), GY__T.border, (float)GY__S.radius, (float)GY__S.line);
+        for (i = 0; i < gy__pl.ns; i++) {
+            int y = leg.y + GY__S.inset + i * lr, off = hidden >> i & 1;
+            gy__ir sw; sw.x = leg.x + GY__S.inset; sw.y = y + fh / 4; sw.w = fh; sw.h = fh / 2;
+            if (gy__pl.s[i].kind == GY_PLOT_LINE) { sw.y = y + fh / 2 - GY__S.line; sw.h = 2 * GY__S.line; }
+            if (gy__pl.s[i].kind == GY_PLOT_SCATTER) { sw.w = sw.h = fh / 2; sw.x += fh / 4; }
+            gy__rectf(sw, off ? GY__T.text_off : gy__pl.s[i].col, gy__pl.s[i].kind == GY_PLOT_SCATTER ? (float)(fh / 4) : 0);
+            gy__textxy(leg.x + GY__S.inset * 2 + fh, y, gy__pl.s[i].name, off ? GY__T.text_off : leg_hit == i ? GY__T.text : GY__T.text_dim);
+        }
+    }
+    GY__L.clip = oldclip;
+}
+#endif /* GUICY_PLOT */
 
 #if defined(__clang__)
 #pragma float_control(pop)

@@ -36,6 +36,7 @@ BOX = [
     ('Tiling', ['tiling']),
     ('Images and the canvas', ['images and the canvas']),
     ('Pixel icons', ['pixel icons']),
+    ('Charts (GUICY_PLOT)', ['charts']),   # 1.0 p5
     ('Scale and accessibility', ['scale', 'accessibility basics']),
     ('Fonts, theme, styles, stats, errors', ['fonts, theme', 'styles']),   # styles: its header sits before stats, X-ray, errors
 ]
@@ -45,6 +46,7 @@ BOX = [
 README_OF = {
     'Window and frame': 'Speed and size', 'File dialogs and dropped files': 'File dialogs and dropped files (new in 0.9)',
     'Tiling': 'How the tiles move', 'Pixel icons': 'Icons (new in 0.8)',
+    'Charts (GUICY_PLOT)': 'Charts (new in 1.0)',
     'Scale and accessibility': 'Accessibility basics (new in 0.9)',
     'Fonts, theme, styles, stats, errors': 'Styles (new in 0.8)', 'Widgets': 'Sizes for a few widgets (new in 0.9)',
 }
@@ -61,6 +63,7 @@ PICTURE = {
     'Tiling': ('docs/img/drop-zones.png', 'A title drag held over a drop zone'),
     'Images and the canvas': ('docs/img/shapes.png', 'Polygons and ellipses'),
     'Pixel icons': ('docs/img/gyicons.png', 'gyicons, the pixel icon editor'),
+    'Charts (GUICY_PLOT)': ('tests/golden/p5_hover.png', 'A chart with two y axes, the legend and the hover readout'),
     'Scale and accessibility': ('docs/img/widgets-125.png', 'The same widgets at 125 %'),
     'Fonts, theme, styles, stats, errors': ('tests/golden/light_table.png', 'The light mode'),
 }

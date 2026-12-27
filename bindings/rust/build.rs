@@ -94,7 +94,7 @@ fn main() {
     if tests {
         flags.push("-Werror".into()); // our matrix only: a newer compiler's new warning never breaks a user's build
     }
-    for (feat, def) in [("TILING_FULL", "GUICY_TILING_FULL"), ("GPU", "GUICY_GPU"), ("NO_OVERLAY", "GUICY_NO_OVERLAY"), ("NO_ASM", "GUICY_NO_ASM"), ("USE_CRT", "GUICY_USE_CRT")] {
+    for (feat, def) in [("TILING_FULL", "GUICY_TILING_FULL"), ("GPU", "GUICY_GPU"), ("NO_OVERLAY", "GUICY_NO_OVERLAY"), ("NO_ASM", "GUICY_NO_ASM"), ("USE_CRT", "GUICY_USE_CRT"), ("PLOT", "GUICY_PLOT")] {
         if env::var_os(format!("CARGO_FEATURE_{feat}")).is_some() {
             flags.push(format!("-D{def}"));
         }

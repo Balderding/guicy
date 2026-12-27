@@ -590,6 +590,55 @@ for (int i = 0; i < gy_dropped_files(); i++) load(gy_dropped_file(i));   /* file
 - The dialogs need an apartment-threaded thread (the usual UI thread); on a thread the app made
   multithreaded they return -1. One file per dialog; `gy_file_save` offers the text already in the buffer as the file name; no start folder yet.
 
+## Charts (new in 1.0)
+
+![A chart with two y axes, the legend and the hover readout](tests/golden/p5_hover.png)
+
+Charts are built in only when you write `#define GUICY_PLOT` before `#include "guicy.h"` (where
+`GUICY_IMPLEMENTATION` is defined, too). Without it the library is byte for byte what it was.
+
+```c
+#define GUICY_PLOT
+#define GUICY_IMPLEMENTATION
+#include "guicy.h"
+...
+gy_plot_begin("load", 240, 0);                 /* 240 DIPs high, across the row (0: the rest of the area) */
+gy_plot_axes("time (s)", "load", "MB");        /* axis names; NULL for none */
+gy_plot_area("cpu", t, cpu, n, 0);             /* x NULL: x is the index */
+gy_plot_line("disk", t, disk, n, 0);
+gy_plot_scatter("errors", t, err, n, 0);
+gy_plot_line("memory", t, mem, n, GY_PLOT_Y2); /* on the right-hand axis */
+gy_plot_end();                                 /* fits, lays out and draws everything */
+```
+
+- Kinds: `gy_plot_line`, `gy_plot_area` (filled down to 0), `gy_plot_scatter` and `gy_plot_bars` (bars of
+  several series stand side by side), or `gy_plot_series(name, GY_PLOT_LINE, ...)`. A NaN in y breaks a line.
+- The arrays are read in `gy_plot_end`, not copied: keep them alive until then.
+- Axes get "nice" ticks (1, 2 or 5 times a power of ten) and a light grid. `gy_plot_limits` and
+  `gy_plot_y2_limits` set the whole view; a pair with low >= high is fitted to the data (with 5 % room above
+  and below; bars and areas always show 0).
+- The mouse: the wheel zooms about the mouse, a drag pans, a double-click goes back to the whole data. The
+  zoom and the double-click glide through the motion core (`gy_motion` off: they jump; a drag is always 1:1).
+  `GY_PLOT_LOCK_Y` keeps y still (for a time series), `GY_PLOT_NO_ZOOM` turns the mouse off.
+- The hover readout: a guide line at the mouse, a dot on the nearest point of each series and their values
+  in a box. `GY_PLOT_NO_HOVER` turns it off; `gy_plot_hover(&x, &y)` gives the mouse in data units.
+- The legend (top right; `GY_PLOT_NO_LEGEND` hides it): a click on an entry hides or shows that series, and
+  the fit leaves hidden series out.
+- Big data: a line or area whose x only goes up (or is NULL) is cut down to the first, lowest, highest and
+  last point of each pixel column. A 1,000,000-point line is about 3,000 draw commands and a few
+  milliseconds a frame, also while zoomed. Scatter draws at most one dot per 2 x 2 pixels.
+- Live data: `gy_plot_ring` keeps the newest points in your buffers. `gy_plot_ring_init(&r, xbuf, ybuf, cap)`,
+  `gy_plot_ring_push(&r, x, y)` each time a value comes, and `gy_plot_ring_series("name", GY_PLOT_LINE, &r, 0)`
+  in the chart. The zoom is kept as a place in the whole data, so a growing series keeps its zoom.
+- Colours come from the theme: accent (green), warn (gold), bad (violet), dim text, then blends of them.
+  No red, no teal. `gy_plot_color(c)` sets the next series' colour.
+- `gy_plot_view(&x0, &x1, &y0, &y1)` gives the last chart's view as drawn.
+- Rust: the `plot` feature; `ui.plot("id", 240.0, 0)` returns a `Plot` that borrows the data until it is
+  dropped, and `PlotRing` owns a ring's buffers.
+- `examples/charts.c` shows a live area chart with two y axes, bars and a 1,000,000-point line.
+  `build.cmd plot` builds it, the `GUICY_PLOT` objects and `build\gytest_plot.exe` (every test plus the
+  `p5_*` charts against the same goldens); `tools/gate.py` runs both as the `plot` and `gytest_plot` steps.
+
 ## Speed and size
 
 ![GUICy beside other GUI libraries](docs/img/speed.png)

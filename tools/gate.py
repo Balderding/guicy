@@ -51,6 +51,8 @@ def steps(jobs):
         Step('nooverlay', bcmd('nooverlay'), (), 'build.cmd nooverlay: the GUICY_NO_OVERLAY objects and tests'),
         Step('gytest_noovl', exe('gytest_noovl'), ['nooverlay'], 'gytest without the overlay'),
         Step('gytest_full_noovl', exe('gytest_full_noovl'), ['nooverlay'], 'gytest_full without the overlay'),
+        Step('plot', bcmd('plot'), (), 'build.cmd plot: the GUICY_PLOT objects, gytest_plot.exe and examples\\charts.c (1.0 p5)'),
+        Step('gytest_plot', exe('gytest_plot'), ['plot'], 'gytest with the charts built in: every golden plus the p5_* charts'),
         Step('gcc', bcmd('gcc'), (), 'build.cmd gcc: the gccavx scan and the gcc test host'),
         Step('gytest_gcc', exe('gytest_gcc'), ['gcc'], 'gytest built with MinGW gcc -O2'),
         Step('examples', bcmd('examples'), (), 'build.cmd examples: each example alone, clang and gcc, C99, GPU'),

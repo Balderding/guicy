@@ -248,6 +248,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "p4_tests.inc"                        /* 0.10 P4: focus, tabs and shared moves */
 #include "anp1_tests.inc"                      /* 0.10 P1: controls feedback */
 #include "p2_tests.inc"                        /* 0.10 P2: popups and overlays in motion */
+#include "p5_tests.inc"                        /* 1.0 p5: charts (GUICY_PLOT builds only) */
 #include "a11y_tests.inc"
 #include "sizes_tests.inc"
 
@@ -906,6 +907,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     P4_TEST_ROWS                                        /* p4_tests.inc: focus, tabs and shared moves (0.10) */
     ANP1_TEST_ROWS                                      /* anp1_tests.inc: controls feedback (0.10 P1) */
     P2_TEST_ROWS                                        /* p2_tests.inc: popups and overlays in motion (0.10) */
+    P5_TEST_ROWS                                        /* p5_tests.inc: charts (1.0, GUICY_PLOT builds only) */
     PACING_TEST_ROWS                                    /* pacing_tests.inc: the frame wait's timer, gy_anim */
 #ifdef GUICY_GPU                               /* plans/g1.md 4.1 */
     { "g1_shader_bytes", t_g1_shader_bytes, 1 },
