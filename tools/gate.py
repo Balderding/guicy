@@ -58,6 +58,12 @@ def steps(jobs):
              'crtscan gate: no C library call in any build of guicy.h'),
         Step('gylayout', bcmd('gylayout'), (), 'build.cmd gylayout: the designer, its self test and its gate'),
         Step('gystyler', bcmd('gystyler'), (), 'build.cmd gystyler: the style editor, its self test and its gate'),
+        Step('gyshader', exe('gyshader', '--self-test'), ['build'], 'the shader tool\'s self test (new in 1.0 as its own step)'),
+        Step('examples_render', PY + [os.path.join(ROOT, 'tools', 'examples_check.py'), '--jobs', str(jobs)], (),
+             'every example alone, clang and gcc: its --render picture, dark and light, against examples/golden.txt'),
+        Step('rust_hello', PY + [os.path.join(ROOT, 'tools', 'examples_check.py'), '--rust-only'], (),
+             'the Rust hello example (release): its --shot hash against r1_hello (SKIP without cargo)'),
+        Step('gate_selftest', PY + [os.path.join(ROOT, 'tools', 'gate.py'), '--selftest'], (), 'gate.py\'s own self test'),
         Step('r1gen', PY + [os.path.join(ROOT, 'tools', 'r1gen.py'), '--check'], (),
              'r1gen --check: the Rust bindings equal a fresh generate'),
     ]

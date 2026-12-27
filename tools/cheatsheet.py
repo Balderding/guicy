@@ -466,7 +466,11 @@ def build(version, fns, intro, fragment):
     <p class="lede">Every public function in <code>guicy.h</code>, an immediate-mode GUI library for Windows in one C header.
     Each line is the function as declared, with the header's own note under it; README links go to the part of the
     <a href="%(readme)s">README</a> that explains it. %(nnew)d functions are new in 0.9
-    (<a href="../CHANGELOG.md">CHANGELOG</a>, <a href="../UPGRADING.md">UPGRADING</a>).</p>
+    (<a href="../CHANGELOG.md">CHANGELOG</a>, <a href="../UPGRADING.md">UPGRADING</a>).
+    Docs, a page per area: <a href="index.md">all pages</a>, <a href="getting-started.md">getting started</a>,
+    <a href="widgets.md">widgets</a>, <a href="layout.md">layout</a>, <a href="motion.md">motion</a>,
+    <a href="looks.md">looks</a>, <a href="files.md">files</a>, <a href="tools.md">tools</a>,
+    <a href="testing.md">testing</a>, <a href="rust.md">Rust</a>.</p>
   </div>
   <div class="find">
     <label for="find">Find a function (press /)</label>

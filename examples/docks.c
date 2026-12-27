@@ -2,15 +2,17 @@
    in one small program.
 
    Build:   clang -O2 docks.c -lgdi32 -luser32        (or gcc)
-   Run:     docks.exe      narrow the window: Export, then Settings, go into the » menu */
+   Run:     docks.exe      narrow the window: Export, then Settings, go into the » menu
+            docks.exe --render out.bmp   the frame off screen (example_shot.h) */
 #define GUICY_IMPLEMENTATION
 #include "guicy.h"
+#include "example_shot.h"
 
-int main(void) {
-    static float tb = 0, sb = 0, sizes[3];
-    int saves = 0;
-    if (!gy_open(&(gy_desc){ .title = "GUICy docks", .w = 900, .h = 560 })) return 1;
-    while (gy_frame()) {
+static float tb = 0, sb = 0, sizes[3];
+static int saves = 0;
+
+static void ui(void) {
+    {
         const gy_item tools[5] = { GY_ITEM(GY_AUTO, 0), GY_ITEM(GY_AUTO, 0), GY_ITEM_FOLD(GY_AUTO, 0, 2),
                                    GY_ITEM(GY_STRETCH, 1), GY_ITEM_FOLD(GY_AUTO, 0, 1) };
         const gy_item panes[3] = { GY_ITEM_MM(GY_PX, 220, 120, 400), GY_ITEM(GY_STRETCH, 1),
@@ -35,6 +37,13 @@ int main(void) {
         gy_text("Properties");
         gy_split_end();
     }
+}
+
+int main(int argc, char **argv) {
+    int r = ex_render(argc, argv, 900, 560, ui);
+    if (r >= 0) return r;
+    if (!gy_open(&(gy_desc){ .title = "GUICy docks", .w = 900, .h = 560 })) return 1;
+    while (gy_frame()) ui();
     gy_shutdown();
     return 0;
 }

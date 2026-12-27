@@ -187,6 +187,7 @@ for %%C in (clang gcc) do (
   if exist work\exbuild\%%C rmdir /s /q work\exbuild\%%C
   mkdir work\exbuild\%%C
   copy /y guicy.h work\exbuild\%%C\ >nul
+  copy /y examples\example_shot.h work\exbuild\%%C\ >nul
   copy /y examples\hello.c work\exbuild\%%C\ >nul
   copy /y examples\fifteen.c work\exbuild\%%C\ >nul
   copy /y examples\docks.c work\exbuild\%%C\ >nul
