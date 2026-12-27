@@ -48,6 +48,8 @@ if /i "%1"=="gylayout" goto gylayout
 if /i "%1"=="gystyler" goto gystyler
 rem the library alone, so its imports and size can be read
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -c -o build\guicy.o guicy.h || exit /b 1
+rem L2 (1.0): the library with GUICY_DEBUG (the inspector and the duplicate-id check) must build too
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_DEBUG -c -o build\guicy_debug.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -static -o build\gytest.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 rem the GUICY_TILING_FULL build (plans/full.md 4): user locks, layout undo, the title menu
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_TILING_FULL -c -o build\guicy_full.o guicy.h || exit /b 1

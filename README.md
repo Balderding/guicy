@@ -796,6 +796,36 @@ Nothing to call: with motion on, the library's own popups move by themselves.
   instant, and the pictures are exactly those of 0.9.
 - Images inside a popup do not fade (they show at full strength while the rest fades).
 
+## Log view and debug inspector (new in 1.0)
+
+```c
+static gy_log lg;                              /* zeroed: made on first use */
+gy_log_init(&lg, 0);                           /* optional; needed before other threads add (0: 1,000,000 lines) */
+gy_log_add(&lg, GY_LOG_INFO, "started");
+gy_log_addf(&lg, GY_LOG_WARN, "disk %d%% full", 93);
+gy_log_add_mt(&lg, GY_LOG_ERROR, "from a worker thread");   /* any thread */
+gy_log_view("log", &lg, 0, 0);                 /* in the frame: the bar and the lines */
+```
+
+- `gy_log_view` draws a bar (Info, Warnings, Errors and Debug toggles, a search box, Copy, Follow) and the
+  lines. Warnings are gold, errors violet, debug lines dim. `GY_LOG_NOBAR` shows only the lines.
+- The search is a piece of text, case-blind for ASCII. `gy_log_filter` sets the kinds and the search
+  from code; `gy_log_shown` and `gy_log_shown_line` read the result.
+- Follow keeps the newest line in sight. Scrolling up stops it; scrolling back to the end, or the Follow
+  box, starts it again (`gy_log_follow`).
+- Copy (or `gy_log_copy`) puts the shown lines on the clipboard; Ctrl+C in the list copies the cursor line.
+- Other threads call `gy_log_add_mt`. The line waits in a queue under a lock, and `gy_wake` asks for a
+  frame once per burst; the UI thread takes the queue in `gy_log_view`, `gy_log_drain` or `gy_log_add`.
+- When the log is full, the oldest eighth goes. A million lines cost one pass to search, and a frame
+  draws only the rows on screen (in the test: 1,000,000 lines added in about 0.25 s, a search in about
+  50 ms, a scroll frame under 1 ms). Nothing runs while no line comes.
+- Build with `GUICY_DEBUG` for two checks. Every frame, two focusable widgets with one id (one label used
+  twice, without `##`) are caught: the first such id goes to `gy_last_error` and `OutputDebugString`
+  once. `gy_debug_inspect(1)` frames the widget under the mouse in gold, with a note: its id, rect,
+  hot, active and focus; duplicates get a violet frame. Without `GUICY_DEBUG` none of this is built.
+- `gy_debug_stats()` returns frames, tweens (in use and moving), fades, state slots, the frame size, the
+  draw list and memory, and with `GUICY_DEBUG` the duplicate counts.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that
