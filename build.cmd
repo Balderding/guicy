@@ -59,6 +59,8 @@ rem the GUICY_TILING_FULL build (plans/full.md 4): user locks, layout undo, the 
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_TILING_FULL -c -o build\guicy_full.o guicy.h || exit /b 1
 rem 1.0: the library and the header without the old names (GUICY_NO_COMPAT): nothing inside uses them
 clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_COMPAT -DGUICY_TILING_FULL -c -o build\guicy_nocompat.o guicy.h || exit /b 1
+rem 1.0: the smallest build, without styles and without the overlay
+clang %CLANG_FLAGS% %W% %D% -x c -DGUICY_IMPLEMENTATION -DGUICY_NO_STYLES -DGUICY_NO_OVERLAY -c -o build\guicy_nostyles_noovl.o guicy.h || exit /b 1
 clang %CLANG_FLAGS% %W% %D% -DGUICY_TESTS -DGUICY_TILING_FULL -static -o build\gytest_full.exe tests\gytest.c -lgdi32 -luser32 || exit /b 1
 clang %CLANG_FLAGS% %W% -static -o build\probe_dwrite.exe tests\probe_dwrite.c || exit /b 1
 rem pixel icons: raygui's notice stands above its icon data (the gate); a library and a test host with that data built

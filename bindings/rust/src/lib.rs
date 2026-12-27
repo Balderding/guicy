@@ -451,13 +451,13 @@ impl Gui {
     /// where GUICy's log lines go (None: back to OutputDebugStringA). Called on this thread only. A GPU build
     /// logs the renderer's pick while the `Gui` starts: use `offscreen_with_log` / `open_with_log` for that line
     pub fn on_log(&mut self, f: Option<Box<dyn FnMut(&str)>>) {
-        unsafe { sys::gy_on_log(None, core::ptr::null_mut()) }; // out of C before the old closure goes
+        unsafe { sys::gy_log_hook(None, core::ptr::null_mut()) }; // out of C before the old closure goes
         self.log = None;
         if let Some(f) = f {
             let mut b: Box<callback::LogFn> = Box::new(f);
             let u = &mut *b as *mut callback::LogFn as *mut c_void;
             self.log = Some(b);
-            unsafe { sys::gy_on_log(Some(callback::log_tramp), u) };
+            unsafe { sys::gy_log_hook(Some(callback::log_tramp), u) };
         }
     }
     /// GUICy's counters
@@ -516,7 +516,7 @@ impl Gui {
 impl Drop for Gui {
     fn drop(&mut self) {
         unsafe {
-            sys::gy_on_log(None, core::ptr::null_mut());
+            sys::gy_log_hook(None, core::ptr::null_mut());
             sys::gy_pick_names(core::ptr::null(), core::ptr::null());
             sys::gy_shutdown();
         }

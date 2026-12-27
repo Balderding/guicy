@@ -51,7 +51,26 @@ FN_MACROS = {'GY_RGB', 'GY_KEYCODE', 'GY_ITEM_ALL', 'GY_ITEM', 'GY_ITEM_MM', 'GY
 ALIASES = {'gy_draw_box': 'gy_canvas_box', 'gy_draw_text': 'gy_canvas_text',
            # 1.0 renames (the API review), kept for 1.0 only; GUICY_NO_COMPAT drops them
            'gy_get_stats': 'gy_stats_get', 'gy_allow_user_lock': 'gy_tile_user_lock_allow', 'gy_splitn': 'gy_split_n',
-           'gy_keys_owned': 'gy_keys_own', 'gy_font_size': 'gy_font_size_set', 'gy_render_set': 'gy_renderer_set'}   # old names: pub use
+           'gy_keys_owned': 'gy_keys_own', 'gy_font_size': 'gy_font_size_set', 'gy_render_set': 'gy_renderer_set',
+           'gy_push_col': 'gy_col_push',
+           'gy_pop_col': 'gy_col_pop',
+           'gy_push_size': 'gy_size_push',
+           'gy_pop_size': 'gy_size_pop',
+           'gy_menubar_begin': 'gy_menu_bar_begin',
+           'gy_menubar_end': 'gy_menu_bar_end',
+           'gy_check3': 'gy_check_tri',
+           'gy_field_int': 'gy_field_i',
+           'gy_field_float': 'gy_field_f',
+           'gy_count': 'gy_anim_count',
+           'gy_on_log': 'gy_log_hook',
+           'gy_error': 'gy_error_show',
+           'gy_today': 'gy_date_today',
+           'gy_premul': 'gy_color_premul',
+           'gy_tile_layouts': 'gy_tiles_layouts',
+           'gy_propgrid_begin': 'gy_prop_grid_begin',
+           'gy_propgrid_end': 'gy_prop_grid_end',
+           'gy_treeview': 'gy_tree_view',
+           'gy_infobar': 'gy_info_bar'}   # old names: pub use
 LEFT_OUT = {'gy_test_text', 'gy_test_texts', 'gy_test_text_bg', 'gy__test_key_used'}   # GUICY_TESTS only
 
 BASE = {'int': 'c_int', 'signed int': 'c_int', 'unsigned': 'c_uint', 'unsigned int': 'c_uint', 'float': 'f32',
@@ -570,8 +589,9 @@ def generate(tc):
         rs += doc_lines(docs.get(n, []), '    ')
         rs.append('%s    pub fn %s(%s)%s;' % (cfg_rs(pat, '    '), n, a, '' if ret == '()' else ' -> ' + ret))
     rs.append('}')
-    for old, new in sorted(aliases.items()):
-        rs.append('pub use self::%s as %s;   // the old name' % (new, old))
+    fpat = {n: pat for n, _, pat in fns}
+    for old, new in sorted(aliases.items()):   # 1.0: an alias has its function's switches (a FULL-only one too)
+        rs.append('%spub use self::%s as %s;   // the old name' % (cfg_rs(fpat.get(new)) if fpat.get(new) else '', new, old))
     sys_rs = '\n'.join(rs) + '\n'
     # tests/abi_table.c
     c = [head(version, hashes, '/*') + ' */',

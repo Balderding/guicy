@@ -6,7 +6,7 @@ use core::ffi::{c_char, c_int, c_void};
 
 /// straight ARGB to a premultiplied `Color`
 pub fn premul(argb: u32) -> Color {
-    unsafe { sys::gy_premul(argb) }
+    unsafe { sys::gy_color_premul(argb) }
 }
 /// "#68C470" or "#68C470FF"
 pub fn color_hex(argb: u32, alpha: bool) -> String {
@@ -20,7 +20,7 @@ pub fn color_parse(s: &str) -> Option<u32> {
 }
 /// the local date
 pub fn today() -> Date {
-    unsafe { sys::gy_today() }
+    unsafe { sys::gy_date_today() }
 }
 /// "Ctrl+Shift+K", "none"
 pub fn key_name(key: i32) -> String {

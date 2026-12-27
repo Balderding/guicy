@@ -4,34 +4,75 @@ What changed in each GUICy version, for people who use the library. Function and
 exactly as in `guicy.h`. How to move an app from 0.5 to today is in [UPGRADING.md](UPGRADING.md).
 GUICy's own step-by-step numbers (sizes, timings, tests) are in [BENCH.md](BENCH.md).
 
-## 1.0.0 (draft, not released yet)
+## 1.0.0 (2026-12-27)
 
-1.0 freezes the API and every saved format. Apps built against 0.9 or 0.10 build unchanged; see
-[UPGRADING.md](UPGRADING.md).
+1.0 freezes the API and every saved format for all of 1.x. Apps built against 0.9 or 0.10 build
+unchanged; see [UPGRADING.md](UPGRADING.md). It also has everything listed under 0.10 below,
+which was never released on its own.
 
 ### Added
+- **Charts** behind `GUICY_PLOT` (`gy_plot_*`): lines, scatter, bars, areas, two y axes, ring
+  buffers for live data, hover and zoom.
+- **Log view and debug inspector:** `gy_log_*` (a log other threads can add to, with filter and
+  follow), `gy_debug_inspect` and `gy_debug_stats`.
+- **Tree view, drag and drop, property grid:** `gy_tree_view`, `gy_drag_source`, `gy_drop_target`,
+  `gy_drag_*`, and `gy_prop_grid_begin` with the `gy_prop_*` rows.
+- **Command palette and info bars:** `gy_command`, `gy_command_palette`, `gy_command_run`,
+  `gy_info_bar`; box selection with `gy_box_select`.
+- **Examples, tools and docs** for each of these (see the README).
 - **Version numbers:** `GUICY_VERSION_MAJOR`, `GUICY_VERSION_MINOR`, `GUICY_VERSION_PATCH`,
   `GUICY_VERSION_NUM` and `gy_version()`.
 - **One call for the whole state:** `gy_state_save` and `gy_state_load` write and read the view,
-  the tile layout, the tile keys, the app's tables and the style as one `gystate 1` text.
-- **Format documents:** `docs/gys-format.md`, `gyi-format.md`, `tiles-format.md`,
-  `table-format.md`, `view-format.md`, `keys-format.md` and `state-format.md`, beside the
-  existing `gyl-format.md`.
+  the tile layout, the tile keys, the app's tables and the style as one `gystate 1` text. In Rust:
+  `Gui::state_save`, `Gui::state_load` and `Gui::version`.
+- **Format documents:** `docs/gys-format.md`, `gyi-format.md`, `gyl-format.md`, `tiles-format.md`,
+  `table-format.md`, `view-format.md`, `keys-format.md` and `state-format.md`.
 - **Budgets:** the size and speed budgets are written in BENCH.md and checked by
   `gate.py budgets`.
 
 ### Changed
-- **Names (the 1.0 API review):** `gy_get_stats` is now `gy_stats_get`, `gy_allow_user_lock`
-  `gy_tile_user_lock_allow`, `gy_splitn` `gy_split_n`, `gy_keys_owned` `gy_keys_own`,
-  `gy_font_size` `gy_font_size_set`, and `gy_render_set` `gy_renderer_set`. The old names stay
-  as macros for 1.0; `GUICY_NO_COMPAT` hides them.
+- **25 names (the 1.0 API review):** the old names stay as macros for 1.0 and go in 1.1;
+  `GUICY_NO_COMPAT` hides them. The Rust crate has the old names as `pub use` aliases.
+
+| 0.10 name | 1.0 name |
+|---|---|
+| `gy_get_stats` | `gy_stats_get` |
+| `gy_allow_user_lock` | `gy_tile_user_lock_allow` |
+| `gy_splitn` | `gy_split_n` |
+| `gy_keys_owned` | `gy_keys_own` |
+| `gy_font_size` | `gy_font_size_set` |
+| `gy_render_set` | `gy_renderer_set` |
+| `gy_push_col` | `gy_col_push` |
+| `gy_pop_col` | `gy_col_pop` |
+| `gy_push_size` | `gy_size_push` |
+| `gy_pop_size` | `gy_size_pop` |
+| `gy_menubar_begin` | `gy_menu_bar_begin` |
+| `gy_menubar_end` | `gy_menu_bar_end` |
+| `gy_check3` | `gy_check_tri` |
+| `gy_field_int` | `gy_field_i` |
+| `gy_field_float` | `gy_field_f` |
+| `gy_count` | `gy_anim_count` |
+| `gy_on_log` | `gy_log_hook` |
+| `gy_error` | `gy_error_show` |
+| `gy_today` | `gy_date_today` |
+| `gy_premul` | `gy_color_premul` |
+| `gy_tile_layouts` | `gy_tiles_layouts` |
+| `gy_propgrid_begin` | `gy_prop_grid_begin` |
+| `gy_propgrid_end` | `gy_prop_grid_end` |
+| `gy_treeview` | `gy_tree_view` |
+| `gy_infobar` | `gy_info_bar` |
+
 - **Saved lines:** the view line starts with `gyv1;` and the tile keys line with `gyk1;`. Both
   readers still take the 0.9 / 0.10 lines; a later version number is refused and changes nothing.
-- **Frozen:** every `GY_*` enum and flag keeps its 0.10 value (a test checks a sample of each).
+- **Frozen:** every `GY_*` enum and flag keeps its value (a test checks a sample of each).
+
+### Fixed
+- A build with both `GUICY_NO_STYLES` and `GUICY_NO_OVERLAY` failed on an unused function.
+  build.cmd now builds that combination, and one with `GUICY_NO_COMPAT`.
 
 ### Tests
-- Every reader (`.gys`, `.gyi`, tile, table, view, keys and state lines) is fed 5,000
-  deterministic mutations of a valid text, and loads 0.9 fixtures. A refused text must leave
+- Every reader (`.gys`, `.gyi`, `.gyl`, tile, table, view, keys and state lines) is fed 5,000
+  deterministic mutations of a valid text and loads 0.9 fixtures. A refused text must leave
   everything as it was.
 
 ## 0.10 (not released yet)

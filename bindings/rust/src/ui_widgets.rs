@@ -90,7 +90,7 @@ impl<'g> Ui<'g> {
     /// a three-state check (0 off, 1 on, 2 mixed)
     pub fn check3<L: Label + ?Sized>(&mut self, label: &L, state: &mut i32) -> bool {
         let p = self.gui.s.p(0, label);
-        unsafe { sys::gy_check3(p, state) != 0 }
+        unsafe { sys::gy_check_tri(p, state) != 0 }
     }
     pub fn switch<L: Label + ?Sized>(&mut self, label: &L, on: &mut bool) -> bool {
         let p = self.gui.s.p(0, label);
@@ -191,11 +191,11 @@ impl<'g> Ui<'g> {
     pub fn field_float<L: Label + ?Sized>(&mut self, label: &L, v: &mut f32, lo: f32, hi: f32, fmt: Option<&str>) -> bool {
         let p = self.gui.s.p(0, label);
         let f = self.gui.s.value_fmt(1, fmt);
-        unsafe { sys::gy_field_float(p, v, lo, hi, f) != 0 }
+        unsafe { sys::gy_field_f(p, v, lo, hi, f) != 0 }
     }
     pub fn field_int<L: Label + ?Sized>(&mut self, label: &L, v: &mut i32, lo: i32, hi: i32) -> bool {
         let p = self.gui.s.p(0, label);
-        unsafe { sys::gy_field_int(p, v, lo, hi) != 0 }
+        unsafe { sys::gy_field_i(p, v, lo, hi) != 0 }
     }
     /// let the focused edit box go
     pub fn unfocus(&mut self) {
@@ -221,7 +221,7 @@ impl<'g> Ui<'g> {
     /// a number counting from the one shown toward target over ms (new in 0.10)
     pub fn count<L: Label + ?Sized>(&mut self, id: &L, target: i32, ms: i32) -> i32 {
         let p = self.gui.s.p(0, id);
-        unsafe { sys::gy_count(p, target, ms) }
+        unsafe { sys::gy_anim_count(p, target, ms) }
     }
     /// start a shake of the widgets between shake_begin and shake_end with this label (new in 0.10)
     pub fn shake<L: Label + ?Sized>(&mut self, label: &L) {
@@ -245,7 +245,7 @@ impl<'g> Ui<'g> {
     /// a banner at the bottom of the window ("" clears it)
     pub fn error<L: Label + ?Sized>(&mut self, text: &L) {
         let p = self.gui.s.p(0, text);
-        unsafe { sys::gy_error(p) }
+        unsafe { sys::gy_error_show(p) }
     }
     /// the mouse is over the last widget
     pub fn hovered(&self) -> bool {

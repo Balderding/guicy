@@ -162,9 +162,9 @@ impl<'g> Ui<'g> {
     }
     /// one theme colour (`col::*`) changed for the closure
     pub fn color<R>(&mut self, which: i32, c: Color, f: impl FnOnce(&mut Ui) -> R) -> R {
-        unsafe { sys::gy_push_col(which, c) };
+        unsafe { sys::gy_col_push(which, c) };
         let r = f(self);
-        unsafe { sys::gy_pop_col() };
+        unsafe { sys::gy_col_pop() };
         r
     }
     /// after a widget: its right-click menu; the closure runs while it is open
@@ -185,11 +185,11 @@ impl<'g> Ui<'g> {
     /// W2: the menu bar (at the root before any tile: the window's top strip); the closure puts its menus.
     /// `false` (the closure not run) outside a frame or for a second bar in one frame
     pub fn menubar(&mut self, f: impl FnOnce(&mut Ui)) -> bool {
-        if unsafe { sys::gy_menubar_begin() } == 0 {
+        if unsafe { sys::gy_menu_bar_begin() } == 0 {
             return false;
         }
         f(self);
-        unsafe { sys::gy_menubar_end() };
+        unsafe { sys::gy_menu_bar_end() };
         true
     }
     /// W2: a top menu in the bar, or a row that opens a submenu inside a menu; the closure runs while it is open
@@ -275,7 +275,7 @@ impl<'g> Ui<'g> {
     pub fn infobar<L: Label + ?Sized>(&mut self, label: &L, kind: i32, open: &mut bool) -> bool {
         let p = self.gui.s.p(0, label);
         let mut i: c_int = *open as c_int;
-        let r = unsafe { sys::gy_infobar(p, kind, &mut i) };
+        let r = unsafe { sys::gy_info_bar(p, kind, &mut i) };
         *open = i != 0;
         r != 0
     }

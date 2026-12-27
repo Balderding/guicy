@@ -35,7 +35,7 @@ impl<'g> Ui<'g> {
             .zip(at.iter())
             .map(|(n, a)| sys::gy_tnode { label: text[*a..].as_ptr() as *const c_char, depth: n.depth, flags: n.flags, key: n.key })
             .collect();
-        let r = unsafe { sys::gy_treeview(p, raw.as_mut_ptr(), raw.len() as c_int, h, st) };
+        let r = unsafe { sys::gy_tree_view(p, raw.as_mut_ptr(), raw.len() as c_int, h, st) };
         for (n, w) in nodes.iter_mut().zip(raw.iter()) {
             n.flags = w.flags;
         }
@@ -94,9 +94,9 @@ impl<'g> Ui<'g> {
     /// a property grid: the closure's `prop_*` rows get a name column (`name_w` a share or a width; 0: 0.4)
     pub fn propgrid<L: Label + ?Sized, R>(&mut self, id: &L, name_w: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
         let p = self.gui.s.p(0, id);
-        unsafe { sys::gy_propgrid_begin(p, name_w) };
+        unsafe { sys::gy_prop_grid_begin(p, name_w) };
         let r = f(self);
-        unsafe { sys::gy_propgrid_end() };
+        unsafe { sys::gy_prop_grid_end() };
         r
     }
     /// a folding group of properties; the closure runs while it is open. `true` then

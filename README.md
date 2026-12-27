@@ -35,8 +35,14 @@ gcc -std=c11 -O2 -static -o hello.exe hello.c -lgdi32 -luser32
 
 clang needs a MinGW-w64 sysroot (add `--sysroot=...` when it does not find one); gcc is MinGW-w64 gcc.
 
-Version 0.9.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
-`guicy-demo-0.9.0.exe` from the release.
+Version 1.0.0. `examples/demo.c` shows every feature in one window: `build\demo.exe`, or download
+`guicy-demo-1.0.0.exe` from the release.
+
+**1.0 is a promise:** every public name, every `GY_*` value and every saved format (`.gys`, `.gyi`, `.gyl`, the
+tile, table, view, keys and state lines) stays as it is for all of 1.x. Each format is written down in
+`docs/<format>-format.md`, and each reader is fuzz-tested. `gy_state_save` and `gy_state_load` keep everything the
+user changes in one text. 25 functions got clearer names in 1.0; the old names still work until 1.1 (see
+[UPGRADING.md](UPGRADING.md)), and `GUICY_NO_COMPAT` hides them.
 
 **Cheat sheet:** every public function on one page, grouped by area, with a search box:
 [docs/cheatsheet.html](docs/cheatsheet.html). Open it in a browser; it is one file and works offline. Each function
@@ -111,7 +117,7 @@ program runs. Your app's own locks are never broken.
   tile, a pane or the window, with a handle the user drags or moves with the arrow keys; it can be locked
   or fixed. `gy_items_begin` is a toolbar row where each widget gets a width in pixels, a percentage, a
   stretch share or its own natural width, with a min and a max; when the row is too narrow, widgets fold
-  away from the end into a » menu and still work there by mouse and keys. `gy_splitn` is 2 to 16 panes in
+  away from the end into a » menu and still work there by mouse and keys. `gy_split_n` is 2 to 16 panes in
   one split, each in pixels, a percentage or a stretch share, with lockable panes. With GUICY_TILING_FULL:
   strict rows, wrapping rows and sticky section headings in scroll regions. `examples/docks.c` shows them.
 
@@ -127,7 +133,7 @@ program runs. Your app's own locks are never broken.
   from other programs work). Ctrl+C on a table or list copies the selected rows as tab-separated text, the
   columns shown, ready for a spreadsheet.
 
-- **Menus (new in 0.7):** `gy_menubar_begin` / `gy_menubar_end` at the root, before any tile, is the
+- **Menus (new in 0.7):** `gy_menu_bar_begin` / `gy_menu_bar_end` at the root, before any tile, is the
   window's top strip and the tiles start under it (anywhere else it is one row of the layout);
   `gy_menu_begin` / `gy_menu_end` are a top menu in the bar and a submenu row inside a menu (6 levels);
   `gy_menu_item`, `gy_menu_check`, `gy_menu_radio` and `gy_menu_divider` are its rows, and
@@ -148,7 +154,7 @@ program runs. Your app's own locks are never broken.
   and the focus stays; with an edit box's caret the Ctrl keys are dropped too. Ctrl keys (with no caret) and
   the other Alt keys (Alt+arrows, Alt+F4) still reach `gy_key_pressed`, and no tile key runs. A mouse press
   outside the bar, a window focus change, a modal, or a frame that draws no bar end menu mode.
-  The menu letters go through the clash check with the tile keys: a letter your app owns (`gy_keys_owned`)
+  The menu letters go through the clash check with the tile keys: a letter your app owns (`gy_keys_own`)
   is off (said in `gy_last_error`, no banner); owning F10 or the Alt key turns that way into the bar off (both:
   F10 stays the bar's); owning `GY_KEY_APPS` or Shift+F10 keeps that key yours. No default tile key is a
   plain Alt+letter, so a menu letter only meets a key the user wrote in the ini: the letter wins, the tile key
@@ -185,7 +191,7 @@ program runs. Your app's own locks are never broken.
   same with keys: arrows pick the tile, Tab the zone, Enter drops, Esc cancels; while it is on every
   key is GUICy's (a key you poll with `gy_key_down` still reads as held). With GUICY_TILING_FULL: the
   window's edges take drops too, Alt+drag moves a tile by its body and Alt+right-drag resizes it
-  (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_owned` give those gestures to your app),
+  (`GY_KEY_MOUSE_L` / `GY_KEY_MOUSE_R` in `gy_keys_own` give those gestures to your app),
   Ctrl+Alt+Shift+arrows mark where the next tile opens (`gy_tile_presel`), a right-click on a divider opens
   Equal sizes, Swap sides, Join as tabs and Turn, and Alt+Shift+E (`equal`) is Equal sizes by key.
 
@@ -218,7 +224,7 @@ program runs. Your app's own locks are never broken.
 
 - **Layout types (new in 0.7):** Alt+Shift+Period, the > key (key name `layout`), gives the focused
   tile's container the next arrangement, Alt+Shift+Comma, the < key (`layout_back`), the one before;
-  arrangements the locks refuse are skipped (`gy_tile_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
+  arrangements the locks refuse are skipped (`gy_tiles_layouts` picks which ones it visits). With GUICY_TILING_FULL there are five
   automatic ones (`GY_ARR_MASTER`, `GRID`, `SPIRAL`, `CENTRED`, `MONOCLE`): master and stack, a grid,
   a spiral, a centred master and one tile at a time (Alt+Shift+N steps it). Alt+Enter (`master`) makes the
   focused tile the master, Alt+Period / Alt+Comma (`master_more`, `master_less`) add or remove one,
@@ -231,7 +237,7 @@ program runs. Your app's own locks are never broken.
   count ("3 or more: master and stack"); a container with rules gathers the tiles opened into it, and
   a user's own change turns its rules off until the layout reset. A line saved by the full build loads
   in any build (the default build lays an automatic container out side by side and keeps it). Alt+Enter
-  is a common app key (full screen): list it in `gy_keys_owned` and the tile key turns off with a banner.
+  is a common app key (full screen): list it in `gy_keys_own` and the tile key turns off with a banner.
   No default key is one Windows keeps (Alt+F4, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Esc, F10, the Win keys):
   Alt+Space always opens the window's own menu (Move, Size, Minimize, Close), as in any program.
   Give `gy_tile_keys_save` 2048 bytes (with GUICY_TILING_FULL the line is about 1,150); the `,` and `.` keys
@@ -246,14 +252,14 @@ program runs. Your app's own locks are never broken.
   ![Locked side panel with a padlock](docs/img/tiles-locked.png)
 
 - **The user's own locks and layout undo (`#define GUICY_TILING_FULL`):** with GUICY_TILING_FULL the
-  user may add locks of their own (`gy_allow_user_lock(1)`); they never weaken yours. Alt+Shift+L (default)
+  user may add locks of their own (`gy_tile_user_lock_allow(1)`); they never weaken yours. Alt+Shift+L (default)
   pins the focused tile: it can't be moved, resized, closed or stacked onto until Alt+Shift+L again, and its
   title shows a green padlock. Every layout change the user makes can be stepped back with
   Alt+Backspace (default; 16 steps). A right-click on a tile's title opens a menu: Lock or Unlock,
   Close, Undo layout. Rows your locks forbid are greyed and say Locked by the app. Both keys can be
   rebound (`lock=` and `undo=` in the keys line); the reset key clears the user's pins (one undo brings
   them back). With GUICY_TILING_FULL save into a buffer of `GY_TILES_LINE` bytes; a smaller one can
-  return 0 once the user has locked tiles. Call `gy_allow_user_lock(1)` before `gy_tiles_load`, or the
+  return 0 once the user has locked tiles. Call `gy_tile_user_lock_allow(1)` before `gy_tiles_load`, or the
   line's user locks are dropped. A keys line saved by a GUICY_TILING_FULL build holds `lock=` and
   `undo=`; a build without the switch applies every other key in it and returns 0 for those two names.
   A line with user locks loads only in a GUICY_TILING_FULL build.
@@ -411,16 +417,16 @@ field.text.off = #6a5a3a
 
 ## Sizes for a few widgets (new in 0.9)
 
-`gy_push_size` changes one of the theme's sizes for the widgets until `gy_pop_size`, the way `gy_push_col`
+`gy_size_push` changes one of the theme's sizes for the widgets until `gy_size_pop`, the way `gy_col_push`
 changes a colour: the pad inside a panel, the gap between widgets, the row height, the corner radius.
 
 ```c
-gy_push_size(GY_SIZE_RADIUS, 0.8f);            /* em of the theme font, like gy_theme's sizes */
+gy_size_push(GY_SIZE_RADIUS, 0.8f);            /* em of the theme font, like gy_theme's sizes */
 gy_button("Round");
-gy_pop_size();
-gy_push_size(GY_SIZE_ROW_H, 2.8f);             /* a tall row; push before the row starts */
+gy_size_pop();
+gy_size_push(GY_SIZE_ROW_H, 2.8f);             /* a tall row; push before the row starts */
 gy_button("Tall");
-gy_pop_size();
+gy_size_pop();
 ```
 
 The em value becomes whole pixels at the push by the theme's own rule, floor(em x font_px x scale + 0.5), so a
@@ -551,7 +557,7 @@ Every action is one click or one key away. The keys work outside the text fields
 No UI Automation yet, but three things Windows' own edit controls do are in, on by default:
 
 - **Text size.** Settings > Accessibility > Text size (100 to 225 %) multiplies the font ratio of GUICy's
-  scale, so the whole UI grows with it, as with `gy_font_size`. It is read again when Windows says a setting
+  scale, so the whole UI grows with it, as with `gy_font_size_set`. It is read again when Windows says a setting
   changed. `gy_text_size()` returns the percent in effect.
 - **A hidden system caret** sits at the caret of the field or text box that has the keys, so Windows
   Magnifier, the text cursor indicator and IMEs follow it. It is moved only when the caret's place changes and
@@ -812,7 +818,7 @@ New calls:
 gy_progress_busy();               /* work of unknown length: a segment runs along the bar */
 gy_spinner("Loading");            /* a ring of dots stepping round, then the label (NULL: none) */
 gy_skeleton(200, 12);             /* a loading placeholder 200 x 12 DIPs with a light band sweeping across */
-gy_text("%d files", gy_count("files", nfiles, GY_MS_SLOW));   /* a number that counts up to its value */
+gy_text("%d files", gy_anim_count("files", nfiles, GY_MS_SLOW));   /* a number that counts up to its value */
 
 if (bad_input) gy_shake("Name");  /* three small swings over 300 ms */
 gy_shake_begin("Name");
@@ -877,7 +883,7 @@ gy_log_view("log", &lg, 0, 0);                 /* in the frame: the bar and the 
 
 ## Tree view, drag and drop, property grid (new in 1.0)
 
-**`gy_treeview`** draws a whole tree in one call. You keep the nodes in one array, in order: each node's
+**`gy_tree_view`** draws a whole tree in one call. You keep the nodes in one array, in order: each node's
 children come right after it, one `depth` deeper. Only the rows on screen are drawn, so a tree of 100,000
 nodes still takes well under a millisecond a frame.
 
@@ -887,7 +893,7 @@ static gy_tnode nodes[] = {
     { "Rocks", 0, GY_TNODE_KIDS },             /* children not loaded yet */
 };
 static gy_treestate tv = { GY_TREEVIEW_MULTI };
-int r = gy_treeview("files", nodes, 4, 300, &tv);
+int r = gy_tree_view("files", nodes, 4, 300, &tv);
 if (r & GY_TREEVIEW_LOAD) { /* add the children of node tv.load right after it, then draw again */ }
 if (r & GY_TREEVIEW_ACTIVATE) open_file(tv.activate);
 ```
@@ -940,7 +946,7 @@ gy_box_select("items", NULL);
 the right, and folding groups.
 
 ```c
-gy_propgrid_begin("light", 0.4f);              /* the names take 40 % of the width */
+gy_prop_grid_begin("light", 0.4f);              /* the names take 40 % of the width */
 gy_prop_text("Name", name, sizeof name);
 if (gy_prop_group("Shape")) {                  /* starts folded; a click opens it */
     gy_prop_float("Size", &size, 0.1f, 0, 10);
@@ -950,7 +956,7 @@ if (gy_prop_group("Shape")) {                  /* starts folded; a click opens i
 gy_prop_bool("Visible", &visible);
 gy_prop_enum("Kind", &kind, "Point\0Spot\0Sun\0");
 gy_prop_color("Colour", &argb);
-gy_propgrid_end();
+gy_prop_grid_end();
 ```
 
 `gy_motion(GY_MOTION_OFF)` (or Windows' "Animation effects" off) makes all of this instant: the floating copy
@@ -970,7 +976,7 @@ sits on the mouse and nothing flies back. `GY_MOTION_REDUCED` keeps only the fad
 - Menu rows with a shortcut (`"&Open\tCtrl+O"`) join the list as "File: Open" once their menu has been
   drawn while the palette is on, and the tile actions that have a key join as "Tile: focus left" and so
   on. Picking one presses its key on the next frame, so your own key check runs it.
-- **Info bars**: `gy_infobar("Saved##save", GY_INFO_SUCCESS, &show)` draws a bar across the layout with
+- **Info bars**: `gy_info_bar("Saved##save", GY_INFO_SUCCESS, &show)` draws a bar across the layout with
   a coloured stripe and border (`GY_INFO_INFO`, `_SUCCESS`, `_WARNING`, `_ERROR`: the theme's dim text,
   good, warn and bad colours, never red) and a close button. The button sets `show = 0`, and the call
   returns 1 on that frame. Call it every frame: it slides open and shut through the motion core; closed
@@ -984,9 +990,9 @@ build (`gy_desc.render` = 0 = `GY_RENDER_AUTO`), with no other change to the app
 loaded at run time (only `d3d11.dll`; the import table stays kernel32, user32, gdi32). Each kind of
 changed frame (small, big, an image job) goes to whichever of the CPU and the GPU measured faster on
 that machine, and a live race picks who presents (GDI, or a flip swap chain on a child window). Ties
-go to the CPU. `gy_renderer_name()` says what draws and why; `gy_on_log` gets the same lines.
+go to the CPU. `gy_renderer_name()` says what draws and why; `gy_log_hook` gets the same lines.
 
-- `GUICY_RENDER=cpu` in the environment, or `gy_render_set(GY_RENDER_CPU)`, always gives today's CPU
+- `GUICY_RENDER=cpu` in the environment, or `gy_renderer_set(GY_RENDER_CPU)`, always gives today's CPU
   renderer back. `GUICY_NO_GPU` drops the GPU part even where `GUICY_GPU` is defined.
 - The implementation must be compiled as C (the D3D calls use the C interfaces).
 - **The pixels are the CPU's.** The shaders redo the CPU's maths exactly; division and square root are
@@ -1050,7 +1056,7 @@ ready style, undo every step, open and save `.gys` files (Windows' own dialogs, 
 the window), and export a C header for `gy_style_load_mem`. A tool bar holds every file and undo
 action. Below the controls, a gallery shows the other widget families in the style: icon glyphs, an
 image, a table, a tree, switches, a knob and more, with a Compact / Theme / Roomy preview of
-`gy_push_size`. The theme's sizes are sliders, and the page follows them live.
+`gy_size_push`. The theme's sizes are sliders, and the page follows them live.
 
 A style can have a light variant, saved beside it as `NAME.light.gys`. The tool bar's Dark, Light and
 System buttons (or F9) choose what the page shows and edits: Light makes the variant from the Light
@@ -1096,7 +1102,7 @@ and the status bar says why).
   `gy_theme_mode`), icon glyphs (an `icon` node, or a `glyph` before a button's, toggle's or link's
   label), pictures (an `image` node: `gy_image_load` in setup, `gy_image` in the frame; the path is
   relative to the `.gyl` on the canvas and to the app's working folder in the app), and theme sizes for
-  any node and what it holds (`pad`, `gap`, `row_h`, `radius` in em: `gy_push_size` ... `gy_pop_size`).
+  any node and what it holds (`pad`, `gap`, `row_h`, `radius` in em: `gy_size_push` ... `gy_size_pop`).
   Older `.gyl` files load and save unchanged. The designer opens and saves with Windows' own dialogs
   (`gy_file_open`, `gy_file_save`), opens a `.gyl` dropped on its window, has cut, copy and paste of a
   node and what it holds, icons on its toolbar, and its own dark, light or system colours (F7; the

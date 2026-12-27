@@ -1316,6 +1316,40 @@ static void st_new_features(void) {
     } else st_check(0, "the file for the drop test was written");
     st_temp(L"gyl_pic.png", wp); DeleteFileW(wp);
 }
+/* 1.0: the .gyl reader fuzzed: 5,000 deterministic mutations of the starter. Each parse returns 0 or 1; a text that
+   parses saves, and that save parses back to the same bytes (the reader and the writer agree) */
+static void st_fuzz_gyl(void) {
+    static const char spice[] = "= \n\"#-0123456789abcgyl";
+    static gl_doc fd;
+    static char in[1 << 16];
+    char err[256];
+    unsigned x = 0x5EED0101u;
+    int n0 = (int)strlen(starter), i, k, ok = 1, parsed = 0, bad01 = 0;
+    for (i = 0; i < 5000 && ok; i++) {
+        int n = n0 < (int)sizeof in / 2 ? n0 : (int)sizeof in / 2, edits;
+        memcpy(in, starter, (size_t)n);
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5; edits = 1 + (int)(x % 4);
+        for (k = 0; k < edits && n; k++) {
+            int at, op, len;
+            x ^= x << 13; x ^= x >> 17; x ^= x << 5; at = (int)(x % (unsigned)n); op = (int)((x >> 8) % 4); len = 1 + (int)((x >> 16) % 8);
+            if (op == 0) in[at] = spice[(x >> 20) % (sizeof spice - 1)];
+            else if (op == 1) { if (at + len > n) len = n - at; memmove(in + at, in + at + len, (size_t)(n - at - len)); n -= len; }
+            else if (op == 2) { memmove(in + at + 1, in + at, (size_t)(n - at)); in[at] = spice[(x >> 20) % (sizeof spice - 1)]; n++; }
+            else n = at;
+        }
+        in[n] = 0;
+        k = gl_parse(in, (size_t)n, &fd, err, sizeof err);
+        if (k != 0 && k != 1) bad01++;
+        if (k == 1) {
+            char *a = doc_text(&fd), *b = NULL;
+            parsed++;
+            if (!a || gl_parse(a, strlen(a), &fd, err, sizeof err) != 1 || !(b = doc_text(&fd)) || strcmp(a, b)) ok = 0;
+            free(a); free(b);
+        }
+    }
+    st_check(ok && !bad01, "the .gyl reader: 5,000 fuzzed texts, each parsed text saves and parses back to the same bytes");
+    printf("gylayout selftest: .gyl fuzz %d rounds, %d parsed\n", i, parsed);
+}
 static int mode_selftest(void) {
     char err[256], *start, *t;
     int i, n0, k, added = 0, fresh;
@@ -1561,6 +1595,7 @@ static int mode_selftest(void) {
         if (f) { fclose(f); DeleteFileW(wp); }
     }
     st_new_features();
+    st_fuzz_gyl();
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gylayout selftest: %d failed\n", st_fails);

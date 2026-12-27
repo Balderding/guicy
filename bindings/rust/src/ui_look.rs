@@ -100,9 +100,9 @@ impl<'g> Ui<'g> {
     /// one theme size for the closure's widgets, `em` in em of the theme font (0 ..= 64), as `color` does for a
     /// colour (32 deep at most)
     pub fn size<R>(&mut self, which: Size, em: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
-        unsafe { sys::gy_push_size(which.raw(), em) };
+        unsafe { sys::gy_size_push(which.raw(), em) };
         let r = f(self);
-        unsafe { sys::gy_pop_size() };
+        unsafe { sys::gy_size_pop() };
         r
     }
     /// a value that follows `target`: the first call for an id gives `target`; when `target` changes, the value

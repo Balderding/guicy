@@ -218,3 +218,9 @@ int main(void) {
     return 0;
 }
 ```
+
+## Tests
+
+gylayout's `--selftest` (the gylayout gate step) feeds the reader 5,000 deterministic mutations of the
+starter layout. Each parse must return 0 or 1, and a text that parses must save and parse back to the
+same bytes. The samples in tools/gylayout/samples are the 0.9 fixtures.

@@ -54,9 +54,9 @@
 extern "C" {
 #endif
 
-#define GUICY_VERSION "0.9.0"
-#define GUICY_VERSION_MAJOR 0                  /* the same version as numbers, for #if checks */
-#define GUICY_VERSION_MINOR 9
+#define GUICY_VERSION "1.0.0"
+#define GUICY_VERSION_MAJOR 1                  /* the same version as numbers, for #if checks */
+#define GUICY_VERSION_MINOR 0
 #define GUICY_VERSION_PATCH 0
 #define GUICY_VERSION_NUM (GUICY_VERSION_MAJOR * 10000 + GUICY_VERSION_MINOR * 100 + GUICY_VERSION_PATCH)
 
@@ -135,7 +135,7 @@ int gy_renderer_set(int render);                /* choose the renderer now; retu
                                                  (GY_RENDER_CPU without GUICY_GPU, with no usable GPU, or
                                                  after two device losses). GUICY_RENDER still wins */
 const char *gy_renderer_name(void);           /* one plain line about what draws; never NULL */
-void gy_on_log(void (*fn)(const char *line, void *user), void *user);   /* where GUICy's log lines go
+void gy_log_hook(void (*fn)(const char *line, void *user), void *user);   /* where GUICy's log lines go
                                                  (the renderer's pick and why); default OutputDebugStringA */
 int  gy_open(const gy_desc *d);               /* make the window; 1 on success */
 int  gy_frame(void);                          /* draw the last frame, sleep until something happens,
@@ -358,7 +358,7 @@ enum { GY_ICON_CHECK, GY_ICON_DOWN, GY_ICON_RIGHT, GY_ICON_MINUS, GY_ICON_PLUS, 
        GY_ICON_UP, GY_ICON_LEFT, GY_ICON_SEARCH, GY_ICON_COUNT };   /* GUICy's own line icons */
 enum { GY_CHECK_OFF, GY_CHECK_ON, GY_CHECK_MIXED };
 int  gy_switch(const char *label, int *on);   /* a sliding switch, then the label; 1 when it changed *on */
-int  gy_check3(const char *label, int *state);   /* GY_CHECK_*: a click on MIXED or OFF gives ON, on ON gives
+int  gy_check_tri(const char *label, int *state);   /* GY_CHECK_*: a click on MIXED or OFF gives ON, on ON gives
                                                  OFF. Only the app sets MIXED (a "some of them" parent) */
 int  gy_radio(const char *label, int *sel, int value);   /* a round button, chosen when *sel == value; a
                                                  click sets *sel = value; 1 when it changed *sel */
@@ -434,10 +434,10 @@ int  gy_field(const char *label, char *buf, int cap, int flags, const char *hint
                                                  paste or IME commit adds at most 255 bytes; undo keeps copies only
                                                  while the text is at most 255 bytes; an IME commit is at most 64
                                                  code points. For long text use gy_textbox */
-int  gy_field_float(const char *label, float *v, float lo, float hi, const char *fmt);   /* a number typed in a
+int  gy_field_f(const char *label, float *v, float lo, float hi, const char *fmt);   /* a number typed in a
                                                  field: shown with fmt (NULL: "%.3f"); Enter or leaving takes it
                                                  (clamped), Esc or text that is not a number keeps the old value */
-int  gy_field_int(const char *label, int *v, int lo, int hi); /* gy_field_float for an int (shown as %d) */
+int  gy_field_i(const char *label, int *v, int lo, int hi); /* gy_field_f for an int (shown as %d) */
 /* --- the multi-line text box (W3) -------------------------------------------------------------- */
 typedef struct gy_textdoc {                    /* the app keeps it; the text is the app's own memory */
     char *buf;                                 /* UTF-8, always NUL-terminated */
@@ -467,9 +467,9 @@ void gy_spinner(const char *label);           /* (new in 0.10) a busy spinner, t
                                                  for frames only while drawn (8 a second); motion off: still */
 void gy_skeleton(float w, float h);           /* (new in 0.10) a loading placeholder w x h DIPs (0: the cell's
                                                  width, the row's height) with a light band sweeping across */
-int  gy_count(const char *id, int target, int ms);   /* (new in 0.10) a number that counts from the one shown to
+int  gy_anim_count(const char *id, int target, int ms);   /* (new in 0.10) a number that counts from the one shown to
                                                  target over ms (ease-out); target exactly at rest and with
-                                                 motion off. For numbers in labels: "%d files", gy_count(...) */
+                                                 motion off. For numbers in labels: "%d files", gy_anim_count(...) */
 void gy_shake(const char *label);             /* (new in 0.10) start a shake (bad input): 3 damped swings, 300 ms,
                                                  4 DIPs. A move, so only at GY_MOTION_FULL */
 void gy_shake_begin(const char *label);       /* (new in 0.10) the widgets drawn until gy_shake_end move with
@@ -480,9 +480,9 @@ void gy_disable_begin(void);                  /* the widgets until _end are grey
 void gy_disable_end(void);
 void gy_id_push(int i);                       /* labels repeat in loops: push the index */
 void gy_id_pop(void);
-void gy_push_col(int which, gy_color c);      /* change one theme colour (GY_COL_*) until gy_pop_col */
-void gy_pop_col(void);
-/* one theme size for the widgets until gy_pop_size, the size counterpart of gy_push_col. em is in em of the
+void gy_col_push(int which, gy_color c);      /* change one theme colour (GY_COL_*) until gy_col_pop */
+void gy_col_pop(void);
+/* one theme size for the widgets until gy_size_pop, the size counterpart of gy_col_push. em is in em of the
    theme font, as gy_theme's sizes are, and becomes whole pixels at the push by the same rule:
    floor(em x font_px x scale + 0.5) (a row at least 1 px). A NaN or negative em is 0, more than 64 is 64. A
    control whose style (gy_style_set) sets its own radius or pad keeps that. A new GY_SIZE_ROW_H ends the row
@@ -495,9 +495,9 @@ enum { GY_SIZE_PAD,                            /* theme.pad: the space inside a 
        GY_SIZE_ROW_H,                          /* theme.row_h: the height of one row of widgets */
        GY_SIZE_RADIUS,                         /* theme.radius: the corner radius of buttons and fields */
        GY_SIZE_COUNT };
-void gy_push_size(int which, float em);       /* GY_SIZE_* from here on is em font heights */
-void gy_pop_size(void);                       /* the size before the last gy_push_size */
-void gy_error(const char *text);              /* a banner at the bottom of the window ("" clears it) */
+void gy_size_push(int which, float em);       /* GY_SIZE_* from here on is em font heights */
+void gy_size_pop(void);                       /* the size before the last gy_size_push */
+void gy_error_show(const char *text);              /* a banner at the bottom of the window ("" clears it) */
 
 /* --- containers ----------------------------------------------------------------------------------- */
 void gy_scroll_begin(const char *id, int h);  /* a scrolled region h px high (h <= 0: the rest) */
@@ -727,7 +727,7 @@ int  gy_table_save(const gy_table *t, char *buf, int cap);
 int  gy_table_load(gy_table *t, const char *line);
 
 /* --- lists and tables: tree view, drag and drop, box select, property grid (new in 1.0; 1.0 T7) ------ */
-/* gy_treeview: a whole tree in one call, from the app's flat array of nodes in order (each node's children
+/* gy_tree_view: a whole tree in one call, from the app's flat array of nodes in order (each node's children
    follow it, one depth deeper). Only the rows on screen are drawn, so 100,000 nodes stay fast. Keys (once
    clicked or Tabbed to): Up / Down, PgUp / PgDn, Home / End, Left shuts or goes to the parent, Right opens
    or goes to the first child, Enter activates, Space selects, typing jumps to the next row that starts with
@@ -748,7 +748,7 @@ enum { GY_TNODE_OPEN = 1,                      /* its children show */
 enum { GY_TREEVIEW_MULTI = 1,                  /* many rows may be chosen */
        GY_TREEVIEW_DRAG = 2 };                 /* rows drag onto other rows (drop_from, drop_to, drop_where) */
 enum { GY_TREEVIEW_SEL = 1, GY_TREEVIEW_OPEN = 2, GY_TREEVIEW_LOAD = 4, GY_TREEVIEW_ACTIVATE = 8,
-       GY_TREEVIEW_DROP = 16 };                /* gy_treeview's result: what happened this frame */
+       GY_TREEVIEW_DROP = 16 };                /* gy_tree_view's result: what happened this frame */
 typedef struct gy_treestate {                  /* the app keeps it (zeroed is fine) */
     int flags;                                 /* GY_TREEVIEW_MULTI, GY_TREEVIEW_DRAG */
     int cursor, anchor;                        /* the focused node; where a Shift range starts */
@@ -756,7 +756,7 @@ typedef struct gy_treestate {                  /* the app keeps it (zeroed is fi
     int activate;                              /* out: the node Enter or a double-click chose (-1 none) */
     int drop_from, drop_to, drop_where;        /* out: node drop_from was dropped on drop_to, at GY_DROP_* (-1 none) */
 } gy_treestate;
-int  gy_treeview(const char *id, gy_tnode *nodes, int n, float h, gy_treestate *tv);   /* h DIPs (<= 0: the rest);
+int  gy_tree_view(const char *id, gy_tnode *nodes, int n, float h, gy_treestate *tv);   /* h DIPs (<= 0: the rest);
                                                  returns GY_TREEVIEW_* flags */
 /* drag and drop inside the app. A drag starts when the mouse moves 4 px with the button held on the source.
    A copy of the source (the ghost) floats after the mouse; dropped on nothing or Esc, it flies back home;
@@ -778,8 +778,8 @@ int  gy_box_select(const char *id, gy_rect *box);   /* after a region's widgets:
                                                  the selection); *box the band in DIPs */
 int  gy_box_hit(void);                        /* after a widget: 1 under the band, 0 not, -1 no band (a frame late) */
 /* gy_propgrid: a two-column property editor, names at the left, the usual fields at the right */
-void gy_propgrid_begin(const char *id, float name_w);   /* name_w: the names' share (0..1) or width (> 1); 0: 0.4 */
-void gy_propgrid_end(void);
+void gy_prop_grid_begin(const char *id, float name_w);   /* name_w: the names' share (0..1) or width (> 1); 0: 0.4 */
+void gy_prop_grid_end(void);
 int  gy_prop_group(const char *name);         /* a folding group (gy_header): 1 when open, then gy_prop_group_end */
 void gy_prop_group_end(void);
 int  gy_prop_text(const char *name, char *buf, int cap);   /* each: 1 when the value changed */
@@ -818,10 +818,10 @@ void gy_popup_close(void);                    /* close the open popup */
 
 /* the menu bar. Called at the root before any widget or tile, it is the window's top strip and the
    tiles start under it. Called anywhere else, it is one row of the current layout. Returns 1 when
-   drawn; 0 (draw nothing, call no gy_menubar_end) outside a frame or for a second bar in one frame
-   (gy_last_error: "gy_menubar_begin: one menu bar a frame"). */
-int  gy_menubar_begin(void);
-void gy_menubar_end(void);
+   drawn; 0 (draw nothing, call no gy_menu_bar_end) outside a frame or for a second bar in one frame
+   (gy_last_error: "gy_menu_bar_begin: one menu bar a frame"). */
+int  gy_menu_bar_begin(void);
+void gy_menu_bar_end(void);
 /* in a menu bar: a top menu. In an open menu or a right-click menu: a row that opens a submenu.
    1 while it is open: then put its rows and call gy_menu_end. 0: call nothing. Deeper than 6
    levels: 0, and gy_last_error "gy_menu_begin: 6 levels at most". */
@@ -852,7 +852,7 @@ enum { GY_COLOR_ALPHA = 1,                     /* an alpha bar, and #RRGGBBAA in
 int  gy_color_pick(const char *label, uint32_t *argb, int flags); /* a swatch that opens a colour picker; GY_PICK_* */
 void gy_color_swatches(const uint32_t *argb, int n);   /* preset colours for the NEXT gy_color_pick only
                                                  (straight ARGB, n <= 16; the array must live until that call) */
-gy_color gy_premul(uint32_t argb);            /* straight ARGB to a gy_color */
+gy_color gy_color_premul(uint32_t argb);            /* straight ARGB to a gy_color */
 int  gy_color_hex(uint32_t argb, int alpha, char *buf, int cap);   /* "#68C470" or "#68C470FF"; the length */
 int  gy_color_parse(const char *s, uint32_t *argb);   /* "#RGB", "#RRGGBB", "#RRGGBBAA", '#' optional, any case,
                                                  spaces around ignored; 1 when it parsed (#RGB, #RRGGBB: alpha FF) */
@@ -866,7 +866,7 @@ enum { GY_DATE_SUNDAY = 1,                     /* weeks start on Sunday (default
 int  gy_date_pick(const char *label, gy_date *d, int flags); /* a date field with a calendar popup; GY_PICK_* */
 void gy_date_range(gy_date lo, gy_date hi);   /* the limits of the NEXT gy_date_pick only (final: nothing the user
                                                  does passes them); lo after hi: swapped, and gy_last_error says so */
-gy_date gy_today(void);                       /* the local date */
+gy_date gy_date_today(void);                       /* the local date */
 enum { GY_TIME_SECONDS = 1, GY_TIME_12H = 2 }; /* a seconds part; 1..12 and AM/PM in the field (the struct stays 24-hour) */
 int  gy_time_pick(const char *label, gy_time *t, int flags); /* a time field (h:m, h:m:s); GY_PICK_* */
 void gy_pick_names(const char *months, const char *days);   /* "January\0...\0" (12) and "Mo\0Tu\0...\0" (7, from
@@ -962,7 +962,7 @@ int  gy_command_count(void);                  /* (new in 1.0) the commands known
    at rest it takes no space). The close button sets *open = 0; then it returns 1 (that frame). The
    label's "##" part is its id; the text is cut at the bar's end. */
 enum { GY_INFO_INFO = 0, GY_INFO_SUCCESS = 1, GY_INFO_WARNING = 2, GY_INFO_ERROR = 3 };
-int  gy_infobar(const char *label, int kind, int *open);   /* (new in 1.0) */
+int  gy_info_bar(const char *label, int kind, int *open);   /* (new in 1.0) */
 
 /* --- tiling: each part of a tool in its own tile; the tiles always fill the window -------------- */
 int  gy_tile(const char *name);               /* 1 when shown: then put the tile's widgets here. The whole label
@@ -1152,7 +1152,7 @@ enum { GY_ARR_H = GY_H, GY_ARR_V = GY_V, GY_ARR_TABBED = 2, GY_ARR_STACKED = 3 }
    arrangement this build has (H, V, TABBED, STACKED; with GUICY_TILING_FULL also MASTER..MONOCLE).
    Bits for arrangements the build lacks are ignored. With fewer than 2 bits left the two keys do
    nothing and are not taken, so they reach the app. Not saved in the layout line. */
-void gy_tile_layouts(unsigned mask);
+void gy_tiles_layouts(unsigned mask);
 #define GY_LAYOUTS_ALL 0x1FFu
 #ifdef GUICY_TILING_FULL
 /* T2: automatic arrangements, each a pure function of the count, the area and the parameters:
@@ -1510,7 +1510,7 @@ enum { GY_CTL_DEFAULT,      /* gy_text, gy_text_col, gy_text_wrap, gy_section (i
                                on: gy_link's colour and an open split arrow */
        GY_CTL_ACCENT,       /* gy_button_accent */
        GY_CTL_TOGGLE,       /* gy_button_toggle, gy_switch, gy_select, gy_chips, the rows of a drop-down list */
-       GY_CTL_CHECK,        /* gy_check, gy_check3, gy_radio, gy_radios (on: the ticked box, the dot) */
+       GY_CTL_CHECK,        /* gy_check, gy_check_tri, gy_radio, gy_radios (on: the ticked box, the dot) */
        GY_CTL_SLIDER,       /* gy_slider, _i, _ex, gy_vslider, gy_range, _i, gy_knob: base the knob, border its edge,
                                text the label and value, on the filled part (the track stays theme.field) */
        GY_CTL_PROGRESS,     /* gy_progress: base the track, on the filled part */
@@ -1527,7 +1527,7 @@ enum { GY_CTL_DEFAULT,      /* gy_text, gy_text_col, gy_text_wrap, gy_section (i
        GY_CTL_TIP,          /* gy_tip, gy_popup_*, a combo's open list */
        GY_CTL_TILE,         /* tiles, inner windows, modals: base the title bar, border the edge (focus: the focused
                                one), text the title; on the shown row of a stacked tile */
-       GY_CTL_STATUS,       /* docks (border: the edge and the handle) and gy_error's banner */
+       GY_CTL_STATUS,       /* docks (border: the edge and the handle) and gy_error_show's banner */
        GY_CTL_COUNT };
 enum { GY_STATE_NORMAL, GY_STATE_HOT, GY_STATE_DOWN, GY_STATE_OFF, GY_STATE_FOCUS };   /* OFF: disabled */
 #define GY_PROP_BORDER(state) (0 + (state))   /* colours: the edge, */
@@ -1692,6 +1692,25 @@ int gy_state_load(const char *text, gy_table *const *tables, int ntables);
 #define gy_keys_owned gy_keys_own
 #define gy_font_size gy_font_size_set
 #define gy_render_set gy_renderer_set
+#define gy_push_col gy_col_push
+#define gy_pop_col gy_col_pop
+#define gy_push_size gy_size_push
+#define gy_pop_size gy_size_pop
+#define gy_menubar_begin gy_menu_bar_begin
+#define gy_menubar_end gy_menu_bar_end
+#define gy_check3 gy_check_tri
+#define gy_field_int gy_field_i
+#define gy_field_float gy_field_f
+#define gy_count gy_anim_count
+#define gy_on_log gy_log_hook
+#define gy_error gy_error_show
+#define gy_today gy_date_today
+#define gy_premul gy_color_premul
+#define gy_tile_layouts gy_tiles_layouts
+#define gy_propgrid_begin gy_prop_grid_begin
+#define gy_propgrid_end gy_prop_grid_end
+#define gy_treeview gy_tree_view
+#define gy_infobar gy_info_bar
 #endif
 
 #ifdef __cplusplus
@@ -2432,7 +2451,7 @@ typedef struct gy__os_t {
     HANDLE (WINAPI *clip_get)(UINT); HANDLE (WINAPI *clip_set)(UINT, HANDLE);
     DWORD (WINAPI *sys_color)(int);            /* W1: GetSysColor (a test gives High Contrast Black's) */
     int (WINAPI *enum_fonts)(HDC, LPLOGFONTW, FONTENUMPROCW, LPARAM, DWORD);   /* W4: EnumFontFamiliesExW (the font picker's list) */
-    void (WINAPI *local_time)(LPSYSTEMTIME);   /* W4: GetLocalTime (gy_today) */
+    void (WINAPI *local_time)(LPSYSTEMTIME);   /* W4: GetLocalTime (gy_date_today) */
     LPVOID (WINAPI *glock)(HGLOBAL); BOOL (WINAPI *gunlock)(HGLOBAL);   /* the clipboard's block: GlobalLock, GlobalUnlock, */
     SIZE_T (WINAPI *gsize)(HGLOBAL);                                     /* GlobalSize (a test gives a block before a guard page) */
     /* accessibility basics: Windows' Text size (the registry, advapi32 loaded at run time), GetCaretBlinkTime,
@@ -2850,7 +2869,7 @@ typedef struct gy__ctx {
     gy__st states[GY__STATES];
     struct { int which; gy_color old; } colstack[32];
     int ncolstack;
-    struct { int which; float em; } szstack[32];   /* gy_push_size: the pushed sizes, in em (px again at a resolve) */
+    struct { int which; float em; } szstack[32];   /* gy_size_push: the pushed sizes, in em (px again at a resolve) */
     int nszstack;
 
     /* layers: open popups and the rects that block the window under them */
@@ -2964,7 +2983,7 @@ typedef struct gy__ctx {
     int focus_kind, focus_kind_prev;           /* what has the keys: 0 a normal box, 1 IME off (password, read-only),
                                                   2 a text box with GY_TEXT_TABS */
     int rclick_taken;                          /* a built-in edit menu opened on this frame's right-click */
-    char numtype[2][64]; uint32_t numtype_id[2];   /* the typed text of gy_spin / gy_field_float / gy_field_int */
+    char numtype[2][64]; uint32_t numtype_id[2];   /* the typed text of gy_spin / gy_field_f / gy_field_i */
     int numtype_seen[2];                       /* the frame each slot's field last drew (a field gone while typing: its slot goes first) */
     struct gy__tx *tx; int ntx;                /* the text boxes' caches: ntx slots, HeapAlloc, grown */
 #ifdef GUICY_TESTS
@@ -3016,7 +3035,7 @@ typedef struct gy__ctx {
                                                   (-1: none); the highlighted row */
     int tkeys[GY__TA_COUNT];
     int layout_lock, lmin_w, lmin_h;           /* locks: the whole layout; the window's smallest for the locked sizes */
-    unsigned lay_mask;                         /* T2: the arrangements Alt+Shift+Period visits (gy_tile_layouts), bit per GY_ARR_* */
+    unsigned lay_mask;                         /* T2: the arrangements Alt+Shift+Period visits (gy_tiles_layouts), bit per GY_ARR_* */
     int tunlink_prop;                          /* T2: the loader is taking locked tiles out (an automatic parent spreads their share) */
     float tins_w;                              /* T2: the share the loader's re-placed tile had (insert (a) gives it back; 0: none) */
     int ncrules;                               /* T2: count rule sets in use (always 0 without GUICY_TILING_FULL) */
@@ -3183,7 +3202,7 @@ void gy__s0_go(void *c) { gy__cp = c ? (gy__ctx *)c : &gy__c0; }
 static gy__ctx gy__c;
 #endif
 #ifdef GUICY_GPU
-static void (*gy__log_fn)(const char *line, void *user);   /* gy_on_log: where log lines go */
+static void (*gy__log_fn)(const char *line, void *user);   /* gy_log_hook: where log lines go */
 static void *gy__log_user;
 static int gy__g1_env(int r);
 static void gy__g1_reset_uploads(void);
@@ -3365,7 +3384,7 @@ GY__SMALL static void gy__att_ring_set(void) {
     for (i = 0; i < 6; i++) if (!gy__contrast_ge3(t->warn, bgs[i])) need = 1;
     gy__c.rs.att_ring = !need ? 0 : gy__contrast_ge3(t->text, t->warn) ? t->text : gy__contrast_ge3(t->bg, t->warn) ? t->bg : t->text;
 }
-/* gy_push_size: the size `which` (GY_SIZE_*) as it stands now: the last pushed em for it, else the theme's, in
+/* gy_size_push: the size `which` (GY_SIZE_*) as it stands now: the last pushed em for it, else the theme's, in
    whole px by gy__px's rule and gy__resolve's floors */
 GY__SMALL static void gy__size_apply(int which) {
     const gy_theme *t = &gy__c.theme;
@@ -3410,7 +3429,7 @@ GY__SMALL static void gy__resolve(void) {
         }
     }
 #endif
-    {   int i;                                 /* sizes pushed now (gy_push_size) stay pushed, at the new scale */
+    {   int i;                                 /* sizes pushed now (gy_size_push) stay pushed, at the new scale */
         for (i = 0; i < gy__c.nszstack; i++) gy__size_apply(gy__c.szstack[i].which);
     }
     gy__att_ring_set();
@@ -3767,14 +3786,14 @@ void gy_theme_set(const gy_theme *t) {
 }
 const char *gy_last_error(void) { return gy__c.error; }
 #ifdef GUICY_GPU
-void gy_on_log(void (*fn)(const char *line, void *user), void *user) { gy__log_fn = fn; gy__log_user = user; }
+void gy_log_hook(void (*fn)(const char *line, void *user), void *user) { gy__log_fn = fn; gy__log_user = user; }
 #else
-void gy_on_log(void (*fn)(const char *line, void *user), void *user) { (void)fn; (void)user; }   /* nothing logs */
+void gy_log_hook(void (*fn)(const char *line, void *user), void *user) { (void)fn; (void)user; }   /* nothing logs */
 int gy_renderer_set(int render) { (void)render; return GY_RENDER_CPU; }
 const char *gy_renderer_name(void) { return "CPU only: built without GUICY_GPU"; }
 #endif
 static int gy__cstrip_on(void);
-void gy_error(const char *text) {
+void gy_error_show(const char *text) {
     int was = gy__c.banner[0] != 0;
     gy__strcpy(gy__c.banner, text ? text : "", sizeof gy__c.banner);
     if (was != (gy__c.banner[0] != 0) && gy__c.ready && gy__cstrip_on()) { gy__c.tgen++; gy__ask(1); }   /* T5 (2.8): the strip moves for the banner */
@@ -4427,6 +4446,9 @@ static int gy__path_w(const char *path, WCHAR *w) {
 }
 
 /* the straight colour whose premultiplied form is c: the smallest such channel (every c <= alpha has one) */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))                        /* 1.0: unused in a GUICY_NO_STYLES + GUICY_NO_OVERLAY build */
+#endif
 static uint32_t gy__unpremul(gy_color c) {
     uint32_t a = c >> 24, out = a << 24;
     int sh;
@@ -4464,7 +4486,7 @@ static void gy__sty_put(gy__style *s, int c, int p, uint32_t v) {
     if (!gy__prop_colour(p)) v = (uint32_t)gy__clampi((int)(v > 100000u ? 100000u : v), 0,
                                                      p == GY_PROP_BORDER_W ? 4 : p == GY_PROP_RADIUS ? 1000 : p == GY_PROP_PAD ? 2000 : 2);
     s->raw[c][p] = v;
-    s->val[c][p] = gy__prop_colour(p) ? gy_premul(v) : v;
+    s->val[c][p] = gy__prop_colour(p) ? gy_color_premul(v) : v;
     s->set[c] |= 1u << p;
 }
 static void gy__sty_changed(void) {            /* a style change: sizes again, the flag, a full redraw */
@@ -4560,7 +4582,7 @@ GY__SMALL static int gy__gys_line(gy__gys *g, const char *k, int kn, const char 
         k += 6; kn -= 6;
         for (i = 0; i < GY_COL_COUNT; i++) if (gy__gys_is(k, kn, gy__tcol_name[i])) {
             if (!gy_color_parse(v, &col)) { gy__strcpy(g->why, "not a colour (#RGB, #RRGGBB or #RRGGBBAA)", (int)sizeof g->why); return 0; }
-            gy__tcol(&g->theme)[i] = gy_premul(col);
+            gy__tcol(&g->theme)[i] = gy_color_premul(col);
             return 1;
         }
         for (i = 0; i < GY__TSIZES; i++) if (gy__gys_is(k, kn, gy__tsize_name[i])) {
@@ -5437,14 +5459,14 @@ void gy_id_pop(void) { if (gy__c.id_over) gy__c.id_over--; else if (gy__c.id_dep
 void gy_disable_begin(void) { gy__c.disabled++; }
 void gy_disable_end(void) { if (gy__c.disabled) gy__c.disabled--; }
 
-void gy_push_col(int which, gy_color c) {
+void gy_col_push(int which, gy_color c) {
     gy_color *t = (gy_color *)(void *)&gy__c.theme;
     if (which < 0 || which >= GY_COL_COUNT || gy__c.ncolstack >= 32) return;
     gy__c.colstack[gy__c.ncolstack].which = which; gy__c.colstack[gy__c.ncolstack].old = t[which];
     gy__c.ncolstack++;
     t[which] = c;
 }
-void gy_pop_col(void) {
+void gy_col_pop(void) {
     gy_color *t = (gy_color *)(void *)&gy__c.theme;
     if (!gy__c.ncolstack) return;
     gy__c.ncolstack--;
@@ -5502,19 +5524,19 @@ void gy_row_h(int h) {                         /* the rows from here on; a row a
     l->row_h = h > 0 ? gy__px((float)h / (float)gy__c.theme.font_px) : 0;
 }
 
-/* gy_push_size / gy_pop_size: `which` is worked out again. A row height: the row already started ends at its
+/* gy_size_push / gy_size_pop: `which` is worked out again. A row height: the row already started ends at its
    own height first, as in gy_row_h (else the next row would start inside a taller one) */
 GY__SMALL static void gy__size_set(int which) {
     if (which == GY_SIZE_ROW_H && gy__c.in_frame && gy__c.nlay && !gy__c.ir_open && GY__L.col) gy__newline(&GY__L);
     gy__size_apply(which);
 }
-GY__SMALL void gy_push_size(int which, float em) {
+GY__SMALL void gy_size_push(int which, float em) {
     if (which < 0 || which >= GY_SIZE_COUNT || gy__c.nszstack >= 32 || !gy__init()) return;
     gy__c.szstack[gy__c.nszstack].which = which; gy__c.szstack[gy__c.nszstack].em = em == em ? gy__clampf(em, 0, 64.0f) : 0;
     gy__c.nszstack++;
     gy__size_set(which);
 }
-GY__SMALL void gy_pop_size(void) {
+GY__SMALL void gy_size_pop(void) {
     if (!gy__c.nszstack) return;
     gy__size_set(gy__c.szstack[--gy__c.nszstack].which);
 }
@@ -6110,7 +6132,7 @@ void gy_skeleton(float w, float h) {
 }
 
 /* 0.10 P1: a number counting from the one shown toward target over ms (an ease-out), exact at rest */
-int gy_count(const char *id, int target, int ms) {
+int gy_anim_count(const char *id, int target, int ms) {
     float g = (float)target, o;
     if (gy__tw_run(gy__id(id) ^ 0x50316374u, 1, &g, ms, GY_EASE_OUT, GY__P1_FADE, &o)) return target;
     return gy__rnd(o);
@@ -7826,7 +7848,7 @@ p1_label:
     return clicked;
 }
 
-GY__SMALL int gy_check3(const char *label, int *state) {
+GY__SMALL int gy_check_tri(const char *label, int *state) {
     gy__ir r = gy__next(), box;
     const char *end = gy__label_end(label);
     uint32_t id = gy__id(label);
@@ -8402,12 +8424,12 @@ GY__SMALL static int gy__spin_i_body(const char *label, int *v, int step, int lo
     return ch;
 }
 static int gy__field_float_body(const char *label, float *v, float lo, float hi, const char *fmt);
-int gy_field_float(const char *label, float *v, float lo, float hi, const char *fmt) { return gy__edited_if(gy__field_float_body(label, v, lo, hi, fmt)); }   /* item state: the change marked */
+int gy_field_f(const char *label, float *v, float lo, float hi, const char *fmt) { return gy__edited_if(gy__field_float_body(label, v, lo, hi, fmt)); }   /* item state: the change marked */
 GY__SMALL static int gy__field_float_body(const char *label, float *v, float lo, float hi, const char *fmt) {
     return gy__numfield(label, v, lo, hi, 0, fmt, "%.3f", GY_FIELD_NUMBER, 0);
 }
 static int gy__field_int_body(const char *label, int *v, int lo, int hi);
-int gy_field_int(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__field_int_body(label, v, lo, hi)); }   /* item state: the change marked */
+int gy_field_i(const char *label, int *v, int lo, int hi) { return gy__edited_if(gy__field_int_body(label, v, lo, hi)); }   /* item state: the change marked */
 GY__SMALL static int gy__field_int_body(const char *label, int *v, int lo, int hi) {
     float f = (float)*v, f0 = f;
     int ch = gy__numfield(label, &f, (float)lo, (float)hi, 0, "%d", "%d", GY_FIELD_INTEGER, 0);
@@ -11352,7 +11374,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
             if (gy__c.zkeys[a] && gy__c.zkeys[a] == gy__c.owned[i]) {
                 gy__fmt(msg, sizeof msg, "The zoom key for %s is one of the app's own keys, so it is off.", zn[a]);
                 gy__set_error(msg, NULL);
-                gy_error(msg);
+                gy_error_show(msg);
                 gy__c.zkeys[a] = 0;
             }
     for (a = 0; a < GY__TA_COUNT; a++) {
@@ -11364,7 +11386,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
             if (gy__c.tkeys[a] && gy__c.tkeys[a] == gy__c.owned[i]) {
                 gy__fmt(msg, sizeof msg, "The tile key for %s is one of the app's own keys, so it is off. Give it another key in the ini.", gy__tkey_names[a]);
                 gy__set_error(msg, NULL);
-                gy_error(msg);
+                gy_error_show(msg);
                 gy__c.tkeys[a] = 0;
             }
     }
@@ -11399,7 +11421,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
                             gy__tkey_names[a], gy__c.tkeys[a] & 0xFF, B->names[i]);
                     gy__c.tkeys[a] = 0;
                     gy__set_error(msg, NULL);
-                    gy_error(msg);
+                    gy_error_show(msg);
                 }
         }
     }
@@ -11416,7 +11438,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
             if (gy__c.tkeys[i] == gy__c.tkeys[a]) {
                 gy__fmt(msg, sizeof msg, "The tile key for %s is the same as %s's, so it is off. Give it another key in the ini.", gy__tkey_names[a], gy__tkey_names[i]);
                 gy__set_error(msg, NULL);
-                gy_error(msg);
+                gy_error_show(msg);
                 gy__c.tkeys[a] = 0;
             }
         }
@@ -11427,7 +11449,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
             if (gy__c.owned[i] == GY_KEYCODE(GY_MOD_ALT, a ? GY_KEY_MOUSE_R : GY_KEY_MOUSE_L)) {
                 gy__fmt(msg, sizeof msg, "The tile gesture %s is one of the app's own, so it is off.", a ? "Alt+right-drag" : "Alt+drag");
                 gy__set_error(msg, NULL);
-                gy_error(msg);
+                gy_error_show(msg);
             }
 #endif
 }
@@ -15463,7 +15485,7 @@ void gy_list_key_end(void) {
 }
 
 /* ---------------------------------------------------------------------------------------------- */
-/* 1.0 T7: gy_treeview, drag and drop (gy_drag_source / gy_drop_target), box select, gy_propgrid.
+/* 1.0 T7: gy_tree_view, drag and drop (gy_drag_source / gy_drop_target), box select, gy_propgrid.
    All motion goes through the core: the drag ghost floats after the mouse on a spring (MOVE), a drop
    or a cancel goes on the closing list (FADE: the ghost flies home or into the target as it fades;
    under REDUCED it only fades), the insert marker glides (MOVE), the tree's rows grow in and slide
@@ -15655,7 +15677,7 @@ int gy_box_hit(void) {
     return gy__t7_meet(gy__c.last, gy__bx.r);
 }
 
-/* --- gy_treeview ---------------------------------------------------------------------------- */
+/* --- gy_tree_view ---------------------------------------------------------------------------- */
 static int gy__tv_end(const gy_tnode *t, int n, int i) { int d = t[i].depth, j = i + 1; while (j < n && t[j].depth > d) j++; return j; }
 static int gy__tv_kids(const gy_tnode *t, int n, int i) { return i + 1 < n && t[i + 1].depth > t[i].depth; }
 static int gy__tv_next(const gy_tnode *t, int n, int i) { return (t[i].flags & GY_TNODE_OPEN) ? i + 1 : gy__tv_end(t, n, i); }
@@ -15711,14 +15733,14 @@ static int gy__tv_find(const gy_tnode *t, int n, int from, const char *s, int le
 }
 typedef struct gy__tv_pl { uint32_t tree; int node; } gy__tv_pl;
 
-GY__SMALL int gy_treeview(const char *idl, gy_tnode *t, int n, float h, gy_treestate *tv) {
+GY__SMALL int gy_tree_view(const char *idl, gy_tnode *t, int n, float h, gy_treestate *tv) {
     uint32_t id, kid;
     int res = 0, multi, focused, nv = 0, first, last, k, i, pitch, ind, moved = 0, c, mods;
     int64_t top;
     gy__ir view;
     gy__lay *l;
     if (!gy__init()) return 0;
-    if (!tv) { gy__set_error("gy_treeview", "tv is NULL"); return 0; }
+    if (!tv) { gy__set_error("gy_tree_view", "tv is NULL"); return 0; }
     if (!t || n < 0) n = 0;
     id = gy__id(idl); kid = id ^ GY__T7_TV;
     tv->load = tv->activate = tv->drop_from = tv->drop_to = -1; tv->drop_where = 0;
@@ -15888,14 +15910,14 @@ GY__SMALL int gy_treeview(const char *idl, gy_tnode *t, int n, float h, gy_trees
 /* --- gy_propgrid: a name column and an editor column, from the usual fields ---------------------- */
 static float gy__pg_w = 0.4f;
 static int gy__pg_depth;
-void gy_propgrid_begin(const char *id, float name_w) {
+void gy_prop_grid_begin(const char *id, float name_w) {
     if (!gy__init()) return;
     gy__pg_w = name_w > 0 ? name_w : 0.4f;
     gy_id_push((int)gy__id(id ? id : "gy_propgrid"));
     gy__pg_depth++;
 }
-void gy_propgrid_end(void) {
-    if (!gy__pg_depth) { gy__set_error("gy_propgrid_end", "without gy_propgrid_begin"); return; }
+void gy_prop_grid_end(void) {
+    if (!gy__pg_depth) { gy__set_error("gy_prop_grid_end", "without gy_prop_grid_begin"); return; }
     gy__pg_depth--;
     gy_row(0, NULL);
     gy_id_pop();
@@ -16278,9 +16300,9 @@ static void gy__p2_frame_end(void) {
     }
 }
 
-/* C1 (1.0): gy_infobar. The height tweens (MOVE: at REDUCED and OFF it is there or gone at once); the
+/* C1 (1.0): gy_info_bar. The height tweens (MOVE: at REDUCED and OFF it is there or gone at once); the
    bar's whole picture is drawn at full height and clipped to the part shown, so it slides down open */
-int gy_infobar(const char *label, int kind, int *open) {
+int gy_info_bar(const char *label, int kind, int *open) {
     gy__lay *l;
     uint32_t id, key;
     int H, h, gap, sc, c, closed = 0, hot, held, cs, pad;
@@ -16294,7 +16316,7 @@ int gy_infobar(const char *label, int kind, int *open) {
     tg = *open ? 1.0f : 0.0f;
     (void)gy__tw_run(key, 1, &tg, GY_MS_NORMAL, GY_EASE_DECEL, GY__MC_MOVE, &t);
     if (t <= 0.0f) return 0;                   /* closed and at rest: no space, nothing drawn */
-    if (gy__c.ir_open) gy__items_close("gy_infobar");
+    if (gy__c.ir_open) gy__items_close("gy_info_bar");
     l = &GY__L;
     if (l->col) gy__newline(l);
     h = t >= 1.0f ? H : gy__rnd((float)H * t);
@@ -18565,7 +18587,7 @@ GY__SMALL int gy_tile_arrange(const char *name, int arr) {
     return gy__arrange_to(p, c, arr, 1);       /* T2: the gate replaces G2's gy__may(p, MOVE | SIZE) (2.4) */
 }
 /* T2: the arrangements Alt+Shift+Period visits */
-void gy_tile_layouts(unsigned mask) { if (!gy__init()) return; gy__c.lay_mask = mask & GY_LAYOUTS_ALL; }
+void gy_tiles_layouts(unsigned mask) { if (!gy__init()) return; gy__c.lay_mask = mask & GY_LAYOUTS_ALL; }
 static unsigned gy__lay_bits(void) { return gy__c.lay_mask & ((2u << GY__ARR_TOP) - 1); }   /* the built ones in the mask */
 static int gy__bits(unsigned m) { int k = 0; for (; m; m &= m - 1) k++; return k; }
 /* the cycle (2.4): from p's arrangement to the next (dir 1) or previous (-1) built one in the mask that the
@@ -20530,7 +20552,7 @@ static void gy__rgb_hsv(int r, int g, int b, double *h, double *s, double *v) { 
 }
 static uint32_t gy__hsv_u(double h, double s, double v) { int r, g, b; gy__hsv_rgb(h, s, v, &r, &g, &b); return (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b; }
 
-gy_color gy_premul(uint32_t c) {
+gy_color gy_color_premul(uint32_t c) {
     uint32_t a = c >> 24, r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
     return a << 24 | gy__div255(r * a) << 16 | gy__div255(g * a) << 8 | gy__div255(b * a);
 }
@@ -20649,7 +20671,7 @@ GY__SMALL static void gy__swatch(gy__ir r, uint32_t argb, gy_color border) {
         gy__rectf((gy__ir){ r.x, r.y, hw, hh }, GY__T.field, 0); gy__rectf((gy__ir){ r.x + hw, r.y, r.w - hw, hh }, GY__T.panel, 0);
         gy__rectf((gy__ir){ r.x, r.y + hh, hw, r.h - hh }, GY__T.panel, 0); gy__rectf((gy__ir){ r.x + hw, r.y + hh, r.w - hw, r.h - hh }, GY__T.field, 0);
     }
-    gy__box(r, gy_premul(argb), border, (float)GY__S.radius, (float)GY__S.line);
+    gy__box(r, gy_color_premul(argb), border, (float)GY__S.radius, (float)GY__S.line);
 }
 
 /* the colour body's layout, device px: S the SV size, B the bar width */
@@ -21030,7 +21052,7 @@ static gy_date gy__date_clamp(gy_date a, gy_date lo, gy_date hi) {
     if (gy__date_cmp(a, hi) > 0) a = hi;
     return a;
 }
-GY__SMALL gy_date gy_today(void) {
+GY__SMALL gy_date gy_date_today(void) {
     SYSTEMTIME t;
     gy_date d = { 2026, 1, 1 };
     gy__memset(&t, 0, sizeof t);
@@ -21219,7 +21241,7 @@ static void gy__cal_lay(gy__cal_t *c, int x, int y) {
 /* draws the calendar and takes its clicks; part: the part outlined (-1 none); returns 1 when a day was
    clicked (*d written), and moves the shown month / highlight on the other clicks */
 GY__SMALL static int gy__calendar(uint32_t id, const gy__cal_t *c, gy_date *d, int flags, int *oy, int *om, gy_date *hl, int outline, gy_date lo, gy_date hi) {
-    gy_date first = { *oy, *om, 1 }, today = gy_today(), day;
+    gy_date first = { *oy, *om, 1 }, today = gy_date_today(), day;
     int off = gy__weekday(*oy, *om, 1), i, hot, held, picked = 0, sun = flags & GY_DATE_SUNDAY, n0, nmax;
     uint32_t cell0 = gy__hash("##cal_cell", id);   /* the day cells' ids (an add, not an xor: no "D3D" byte run in the code, g1check) */
     char t[48];
@@ -21298,7 +21320,7 @@ GY__SMALL static int gy__date_pick_body(const char *label, gy_date *d, int flags
                     int kr = gy__cal_keys(&oy, &om, &hl, lo, hi);
                     if ((kr & 2) && !gy__c.disabled) { *d = hl; ret |= GY_PICK_DONE; }
                 } else if (gy__take_key(GY_KEY_ENTER, 0) || gy__take_key(GY_KEY_SPACE, 0)) {
-                    if (k == 0) gy__cal_move(&oy, &om, &hl, -1, lo, hi); else if (k == 1) gy__cal_move(&oy, &om, &hl, 1, lo, hi); else gy__cal_hl(&oy, &om, &hl, gy_today(), lo, hi);
+                    if (k == 0) gy__cal_move(&oy, &om, &hl, -1, lo, hi); else if (k == 1) gy__cal_move(&oy, &om, &hl, 1, lo, hi); else gy__cal_hl(&oy, &om, &hl, gy_date_today(), lo, hi);
                     gy__ask(1);
                 }
             }
@@ -21365,7 +21387,7 @@ GY__SMALL static int gy__date_pick_body(const char *label, gy_date *d, int flags
             } else if (gy__take_key(GY_KEY_ENTER, 0) || gy__take_key(GY_KEY_SPACE, 0)) {
                 if (p->part == 0) gy__cal_move(&p->oy, &p->om, &p->hl, -1, lo, hi);
                 else if (p->part == 1) gy__cal_move(&p->oy, &p->om, &p->hl, 1, lo, hi);
-                else gy__cal_hl(&p->oy, &p->om, &p->hl, gy_today(), lo, hi);
+                else gy__cal_hl(&p->oy, &p->om, &p->hl, gy_date_today(), lo, hi);
                 gy__ask(1);
             }
             if (!closed) {
@@ -22684,11 +22706,11 @@ GY__SMALL static void gy__menu_keys_begin(void) {
 }
 
 /* --- the public menu functions (section 1) --- */
-int gy_menubar_begin(void) {
+int gy_menu_bar_begin(void) {
     gy__mbar *B = &gy__c.mb;
     gy__ir r;
     if (!gy__c.in_frame) return 0;
-    if (B->drawn || B->in_bar) { gy__set_error("gy_menubar_begin: one menu bar a frame", NULL); return 0; }
+    if (B->drawn || B->in_bar) { gy__set_error("gy_menu_bar_begin: one menu bar a frame", NULL); return 0; }
     if (!B->bar_id) B->bar_id = gy__hash("##gy_menubar", 0);
     if (B->mode == 2 && gy__c.popup_id != B->bar_id) gy__menu_close_all();   /* another popup took the slot */
     if (gy__c.nlay == 1 && gy__c.ninst == 0 && GY__L.cur_y == GY__L.area.y && !GY__L.col && !gy__c.dock_cut) {   /* the root bar */
@@ -22709,7 +22731,7 @@ int gy_menubar_begin(void) {
     if (B->mode == 1 && B->nq) gy__menubar_read();
     return 1;
 }
-void gy_menubar_end(void) {
+void gy_menu_bar_end(void) {
     gy__mbar *B = &gy__c.mb;
     int i, ch = 0;
     if (!B->in_bar) return;
@@ -22896,7 +22918,7 @@ void gy_begin(void) {
     gy__lay *l;
     if (!gy__init()) return;
     if (gy__fl.hot && gy__files_begin()) return;   /* F1: no frame inside a file dialog; the dropped files turn over */
-    if (gy__x->nszstack) gy__size_unwind();    /* gy_push_size outside a frame, or a frame that never ended */
+    if (gy__x->nszstack) gy__size_unwind();    /* gy_size_push outside a frame, or a frame that never ended */
     if (!gy__x->test_clock) gy__x->now = gy__os.ticks();
     gy__x->tw_moved = 0;                       /* 0.10 motion core: gy_anim_busy counts this frame's moves */
     gy__x->mo_at = 0;                          /* and Windows' setting is read afresh, once, in this frame */
@@ -23630,7 +23652,7 @@ void gy_end(void) {
 #if defined(GUICY_GPU) && defined(GUICY_TESTS)
     gy__g1_ev('E');
 #endif
-    if (gy__x->nszstack) gy__size_unwind();    /* a gy_push_size left open: GUICy's own parts are drawn at the theme's sizes */
+    if (gy__x->nszstack) gy__size_unwind();    /* a gy_size_push left open: GUICy's own parts are drawn at the theme's sizes */
     if (gy__x->tb.t) {                          /* W1: a table left open: its lays and ids go */
         gy__set_error("gy_table", "gy_table_end missing");
         gy__x->nlay = gy__x->tb.nlay0; gy__x->id_depth = gy__x->tb.id0; gy__x->tb.t = NULL;
@@ -26025,7 +26047,7 @@ static UINT gy__g1_msg(void) {               /* the worker's "the device is made
     return m;
 }
 
-/* --- the log: one plain line per call, to gy_on_log's function or OutputDebugStringA ------------- */
+/* --- the log: one plain line per call, to gy_log_hook's function or OutputDebugStringA ------------- */
 GY__SMALL static void gy__g1_log(const char *f, ...) {
     char line[400];
     va_list ap;

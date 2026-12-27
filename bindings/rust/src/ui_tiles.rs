@@ -99,7 +99,7 @@ impl Gui {
     }
     /// which arrangements the layout keys visit (bits `1 << GY_ARR_*`)
     pub fn tile_layouts(&mut self, mask: u32) {
-        unsafe { sys::gy_tile_layouts(mask) }
+        unsafe { sys::gy_tiles_layouts(mask) }
     }
     /// the app's layout version, 1..999999
     pub fn tiles_version(&mut self, v: i32) {
@@ -144,6 +144,34 @@ impl Gui {
     }
     pub fn zoom(&self) -> f32 {
         unsafe { sys::gy_zoom() }
+    }
+    /// the library's version as MAJOR*10000 + MINOR*100 + PATCH (`gy_version`)
+    pub fn version(&self) -> i32 {
+        unsafe { sys::gy_version() }
+    }
+    /// everything the user changes as one text (`gy_state_save`, docs/state-format.md): the view, the tiles, the
+    /// tile keys, these tables (in a fixed order) and the style
+    pub fn state_save(&mut self, tables: &mut [&mut crate::Table]) -> Option<String> {
+        let ptrs: Vec<*mut sys::gy_table> = tables.iter_mut().map(|t| t.fix()).collect();
+        let tp = if ptrs.is_empty() { core::ptr::null() } else { ptrs.as_ptr() };
+        let n = unsafe { sys::gy_state_save(core::ptr::null_mut(), 0, tp, ptrs.len() as c_int) };
+        if n <= 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; n as usize + 1];
+        let r = unsafe { sys::gy_state_save(buf.as_mut_ptr().cast(), n + 1, tp, ptrs.len() as c_int) };
+        if r != n {
+            return None;
+        }
+        buf.truncate(n as usize);
+        Some(String::from_utf8_lossy(&buf).into_owned())
+    }
+    /// reads a `state_save` text back: `true` every part loaded
+    pub fn state_load(&mut self, text: &str, tables: &mut [&mut crate::Table]) -> bool {
+        let ptrs: Vec<*mut sys::gy_table> = tables.iter_mut().map(|t| t.fix()).collect();
+        let tp = if ptrs.is_empty() { core::ptr::null() } else { ptrs.as_ptr() };
+        let l = crate::ui_widgets::cstring(text);
+        unsafe { sys::gy_state_load(l.as_ptr(), tp, ptrs.len() as c_int) != 0 }
     }
     /// the zoom and font size as one ini line
     pub fn view_save(&mut self) -> Option<String> {

@@ -1,19 +1,20 @@
 # Upgrading GUICy
 
-- **0.9 or 0.10 to 1.0:** the next section. (Draft: 1.0.0 is not released yet.)
+- **0.9 or 0.10 to 1.0:** the next section.
 - **0.5 to 0.9:** the numbered sections after it.
 
 The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.9 / 0.10 to 1.0 (draft)
+## 0.9 / 0.10 to 1.0
 
 In short: **an app that builds against 0.9 or 0.10 builds against 1.0 unchanged**, and every file
 and ini line it saved loads in 1.0. Three things to know:
 
-### Six functions have new names
+### 25 functions have new names
 
 The old names still work in 1.0: they are macros for the new ones. They go away in 1.1. Define
-`GUICY_NO_COMPAT` before including `guicy.h` to check that your app no longer uses them.
+`GUICY_NO_COMPAT` before including `guicy.h` to check that your app no longer uses them. Nothing
+else about these functions changed (same arguments, same results).
 
 | 0.10 name | 1.0 name |
 |---|---|
@@ -23,9 +24,28 @@ The old names still work in 1.0: they are macros for the new ones. They go away 
 | `gy_keys_owned` | `gy_keys_own` |
 | `gy_font_size` | `gy_font_size_set` |
 | `gy_render_set` | `gy_renderer_set` |
+| `gy_push_col` | `gy_col_push` |
+| `gy_pop_col` | `gy_col_pop` |
+| `gy_push_size` | `gy_size_push` |
+| `gy_pop_size` | `gy_size_pop` |
+| `gy_menubar_begin` | `gy_menu_bar_begin` |
+| `gy_menubar_end` | `gy_menu_bar_end` |
+| `gy_check3` | `gy_check_tri` |
+| `gy_field_int` | `gy_field_i` |
+| `gy_field_float` | `gy_field_f` |
+| `gy_count` | `gy_anim_count` |
+| `gy_on_log` | `gy_log_hook` |
+| `gy_error` | `gy_error_show` |
+| `gy_today` | `gy_date_today` |
+| `gy_premul` | `gy_color_premul` |
+| `gy_tile_layouts` | `gy_tiles_layouts` |
+| `gy_propgrid_begin` | `gy_prop_grid_begin` |
+| `gy_propgrid_end` | `gy_prop_grid_end` |
+| `gy_treeview` | `gy_tree_view` |
+| `gy_infobar` | `gy_info_bar` |
 
-More renames may come before 1.0.0 is tagged; this table is the final list then.
-In the Rust crate the old names are `pub use` aliases of the new ones.
+The last four (`gy_propgrid_*`, `gy_treeview`, `gy_infobar`) only ever existed in 1.0 work
+before the release. In the Rust crate the old names are `pub use` aliases of the new ones.
 
 ### Two saved lines get a version at the start
 
