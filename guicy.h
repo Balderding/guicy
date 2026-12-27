@@ -1532,7 +1532,59 @@ gy_stats gy_get_stats(void);                  /* the counters above, now */
 enum { GY_XRAY_TILES = 1, GY_XRAY_HUD = 2, GY_XRAY_ALL = 3 };
 void gy_debug_xray(int flags);                /* 0: off; GY_XRAY_ALL: the wash and the HUD; 1 alone: the wash */
 int  gy_debug_xray_get(void);                 /* the GY_XRAY_* flags on now (0 when it is not built in) */
+/* GUICY_DEBUG: the inspector (gy_debug_inspect(1): the widget under the mouse gets a gold frame and a note: id,
+   rect, hot, active, focus), and a duplicate-id check every frame (two focusable widgets with one id: the first
+   such id goes to gy_last_error and OutputDebugString once, and both get a violet frame while the inspector is
+   on). Without GUICY_DEBUG none of it is built: gy_debug_inspect(1) only says so in gy_last_error */
+typedef struct gy_debug_info {
+    int frames, frames_drawn;                 /* since start */
+    int tweens, tweens_moving, fades;         /* motion: tween slots in use, those moving, closing fades */
+    int states;                               /* widget state slots used this frame or the last */
+    int w, h, instances, mem_kb;              /* the frame's size in pixels, its draw list, GUICy's committed memory */
+    int built;                                /* 1: GUICY_DEBUG is built in (the fields below are live) */
+    int widgets, dup_ids, dup_total;          /* last frame: focusable widgets, ids used twice; since start: those */
+    unsigned dup_id;                          /* the last duplicate id seen (0: none) */
+} gy_debug_info;
+void gy_debug_inspect(int on);                /* (new in 1.0) */
+gy_debug_info gy_debug_stats(void);           /* (new in 1.0) */
 const char *gy_last_error(void);              /* "" when there is none */
+/* --- lists and tables: the log view (new in 1.0, L2) --------------------------------------------
+   gy_log holds lines of text, each of a kind, and gy_log_view shows them: kind toggles, a search box,
+   Copy, Follow (autoscroll), and a list that costs the same per frame for 10 lines or 1,000,000. Only
+   the UI thread may call the gy_log functions, except gy_log_add_mt, which any thread may call (the
+   line waits in a queue under a lock and gy_wake asks for a frame; the UI thread takes the queue in
+   gy_log_view, gy_log_drain or gy_log_add). Kinds show as text (info), gold (warn), violet (error) and
+   dim (debug). Adding lines asks for a frame; nothing runs while no line comes (idle = 0 frames) */
+typedef struct gy_log {                       /* the app keeps one per log, zeroed ({0}): it is made on first use */
+    void *impl;                               /* GUICy's (do not touch) */
+} gy_log;
+enum { GY_LOG_INFO, GY_LOG_WARN, GY_LOG_ERROR, GY_LOG_DEBUG, GY_LOG_KINDS };
+enum { GY_LOG_SHOW_INFO = 1, GY_LOG_SHOW_WARN = 2, GY_LOG_SHOW_ERROR = 4, GY_LOG_SHOW_DEBUG = 8, GY_LOG_SHOW_ALL = 15 };
+enum { GY_LOG_NOBAR = 1 };                    /* gy_log_view: no tool bar, only the lines */
+int  gy_log_init(gy_log *g, int max_lines);   /* (new in 1.0) optional, and needed before other threads add: a log of
+                                                 at most max_lines (<= 0: 1,000,000, the default; at most 50,000,000);
+                                                 when full, the oldest eighth goes. 0: out of memory */
+void gy_log_free(gy_log *g);                  /* (new in 1.0) its memory back, *g zeroed; no other thread may still add */
+void gy_log_add(gy_log *g, int kind, const char *text);   /* (new in 1.0) UI thread: one line per piece between line breaks */
+void gy_log_addf(gy_log *g, int kind, const char *fmt, ...) GY__PRINTF(3, 4);   /* (new in 1.0) formats as gy_text (1 kB) */
+void gy_log_add_mt(gy_log *g, int kind, const char *text);   /* (new in 1.0) any thread, after gy_log_init (or a
+                                                 first gy_log_add) on the UI thread; at most 64 MB wait (more are
+                                                 lost, and a warning line says how many) */
+int  gy_log_drain(gy_log *g);                 /* (new in 1.0) UI thread: take the other threads' lines now; how many */
+void gy_log_clear(gy_log *g);                 /* (new in 1.0) */
+int  gy_log_count(gy_log *g, int kind);       /* (new in 1.0) lines of that kind held (-1: all lines held) */
+int  gy_log_shown(gy_log *g);                 /* (new in 1.0) lines the kind filter and the search let through */
+int  gy_log_shown_line(gy_log *g, int row);   /* (new in 1.0) the line number of shown row (-1 outside) */
+const char *gy_log_line(gy_log *g, int line, int *kind);   /* (new in 1.0) line 0 is the oldest; NULL outside.
+                                                 The text stays until the next add, drain or clear */
+void gy_log_filter(gy_log *g, int show, const char *search);   /* (new in 1.0) GY_LOG_SHOW_* kinds; search: a
+                                                 case-blind (ASCII) piece of text, "" all, NULL unchanged */
+int  gy_log_follow(gy_log *g, int on);        /* (new in 1.0) 1: stay at the newest line (scrolling up stops it, the
+                                                 end starts it again); -1 only asks. Returns it */
+int  gy_log_copy(gy_log *g);                  /* (new in 1.0) the shown lines to the clipboard (32 MB at most); how many */
+int  gy_log_view(const char *id, gy_log *g, float h, int flags);   /* (new in 1.0) the bar and the lines, h DIPs
+                                                 high (<= 0: the rest). Ctrl+C copies the cursor line. Returns
+                                                 gy_table_end's GY_TABLE_* flags */
 
 #ifdef __cplusplus
 }
@@ -5501,6 +5553,26 @@ GY__HOT int gy__button_logic(uint32_t id, gy__ir r, int *hot, int *held) {
     return gy__x->active == id && gy__x->released[0] && over;
 }
 
+#if defined(GUICY_DEBUG) || defined(GUICY_TESTS)
+#define GY__DBG 1                              /* L2 (1.0): the debug list (GUICY_DEBUG, and the test host) */
+#define GY__DBG_N 4096
+#define GY__DBG_HB 13
+#define GY__DBG_H (1 << GY__DBG_HB)
+static struct {
+    uint32_t id[GY__DBG_N]; gy__ir r[GY__DBG_N]; unsigned char dup[GY__DBG_N];
+    uint32_t key[GY__DBG_H]; short at[GY__DBG_H]; unsigned stamp[GY__DBG_H]; unsigned gen;
+    int n, fr, widgets, frame_dups, dup_total, inspect;
+    uint32_t dup_id, dup_said;
+} gy__dbg;
+static void gy__dbg_seen(uint32_t id, gy__ir r) {
+    if (gy__dbg.fr != gy__c.frames) { gy__dbg.fr = gy__c.frames; gy__dbg.n = 0; }   /* a frame that never reached gy_end */
+    if (gy__c.fold_hide || gy__c.fold_in || gy__dbg.n >= GY__DBG_N) return;   /* P1: a folded cell is drawn twice */
+    gy__dbg.id[gy__dbg.n] = id; gy__dbg.r[gy__dbg.n++] = r;
+}
+#define GY__DBG_SEEN(id, r) gy__dbg_seen(id, r)
+#else
+#define GY__DBG_SEEN(id, r) ((void)0)
+#endif
 /* keyboard focus: every widget that can be used calls this with its id and rect, in drawing order.
    Tab and Shift+Tab (taken in gy_begin) walk that order; a click moves the focus quietly. The
    focused widget gets an outline, only after a Tab, so mouse use looks as before. Returns 1 when
@@ -5516,6 +5588,7 @@ static int gy__kfocus_walk(uint32_t id, gy__ir r) {
 #else
     int ctl = 0;
 #endif
+    GY__DBG_SEEN(id, r);                       /* L2: GUICY_DEBUG's duplicate check and inspector */
     if (gy__c.disabled || gy__c.fold_hide) return 0;
     if (gy__c.fold_kf ? !gy__c.fold_in : gy__c.layer >= GY__LAY_POP) return 0;   /* P1: a » menu opened by keys traps the walk */
 #ifndef GUICY_NO_OVERLAY
@@ -22548,6 +22621,97 @@ static void gy__settle(void) {
 }
 void gy_again(void) { gy__c.again = 1; }
 
+/* ================================================================================================
+   L2 (new in 1.0): GUICY_DEBUG. Every focusable widget's id and rect go into a list as it is drawn
+   (GY__DBG_SEEN in gy__kfocus_walk); gy_end checks the list for an id used twice (two widgets with one
+   label) and, with the inspector on, draws the widget under the mouse: its id, rect, hot and active.
+   Built with GUICY_DEBUG (and in the test host); the default build has none of it
+   ================================================================================================ */
+#ifdef GY__DBG
+static void gy__dbg_frame_end(void) {
+    gy__ctx *const X = &gy__c;
+    int i, n = gy__dbg.n, dup = 0, under = -1;
+    uint32_t first = 0;
+    gy__dbg.gen++;
+    if (!gy__dbg.gen) { gy__memset(gy__dbg.stamp, 0, sizeof gy__dbg.stamp); gy__dbg.gen = 1; }
+    for (i = 0; i < n; i++) {                  /* an open-addressed set, cleared by its stamp */
+        uint32_t id = gy__dbg.id[i], h = (id * 2654435761u) >> (32 - GY__DBG_HB);
+        gy__dbg.dup[i] = 0;
+        while (gy__dbg.stamp[h] == gy__dbg.gen && gy__dbg.key[h] != id) h = (h + 1) & (GY__DBG_H - 1);
+        if (gy__dbg.stamp[h] == gy__dbg.gen) {
+            gy__dbg.dup[i] = 1; gy__dbg.dup[gy__dbg.at[h]] = 1;
+            if (!dup++) first = id;
+        } else { gy__dbg.stamp[h] = gy__dbg.gen; gy__dbg.key[h] = id; gy__dbg.at[h] = (short)i; }
+    }
+    gy__dbg.widgets = n;
+    gy__dbg.frame_dups = dup;
+    if (dup) {
+        gy__dbg.dup_total += dup;
+        gy__dbg.dup_id = first;
+#ifdef GUICY_DEBUG
+        if (first != gy__dbg.dup_said) {       /* said once per id, not every frame */
+            char m[128];
+            gy__fmt(m, (int)sizeof m, "GUICy debug: id %08x is used by two widgets (one label twice: add \"##name\")\n", (unsigned)first);
+            OutputDebugStringA(m);
+            gy__set_error("GUICy debug: a duplicate id (one label used twice; add \"##name\" to tell them apart)", NULL);
+            gy__dbg.dup_said = first;
+        }
+#endif
+    }
+    if (gy__dbg.inspect && n) {
+        int sl = X->layer;
+        for (i = 0; i < n; i++) {
+            gy__ir r = gy__dbg.r[i];
+            if (gy__dbg.dup[i]) gy__box(r, 0, GY__T.bad, 0, (float)GY__S.line);   /* a duplicate: violet */
+            if (X->mx >= r.x && X->my >= r.y && X->mx < r.x + r.w && X->my < r.y + r.h) under = i;   /* the last drawn wins */
+        }
+        X->layer = GY__LAY_TIP;
+        if (under >= 0) {
+            gy__ir r = gy__dbg.r[under];
+            uint32_t id = gy__dbg.id[under];
+            char m[160];
+            int w, hh = gy__lineh() + 2 * GY__S.inset, x, y;
+            gy__box(r, 0, GY__T.warn, 0, (float)(2 * GY__S.line));
+            gy__fmt(m, (int)sizeof m, "id %08x  x %d y %d  %d x %d  hot 1  active %d%s%s", (unsigned)id, r.x, r.y, r.w, r.h,
+                    X->active == id, X->kfocus == id ? "  focus" : "", gy__dbg.dup[under] ? "  DUPLICATE" : "");
+            w = gy__text_w(m, NULL) + 2 * GY__S.pad;
+            x = gy__clampi(r.x, 0, gy__maxi(0, X->w - w));
+            y = r.y + r.h + GY__S.line + hh <= X->h ? r.y + r.h + GY__S.line : gy__maxi(0, r.y - hh - GY__S.line);
+            gy__box((gy__ir){ x, y, w, hh }, GY__T.tip, GY__T.warn, (float)GY__S.radius, (float)GY__S.line);
+            gy__textxy(x + GY__S.pad, y + GY__S.inset, m, gy__dbg.dup[under] ? GY__T.bad : GY__T.text);
+        }
+        X->layer = sl;
+    }
+    gy__dbg.n = 0;
+}
+#define GY__DBG_FRAME_END() gy__dbg_frame_end()
+#else
+#define GY__DBG_FRAME_END() ((void)0)
+#endif
+void gy_debug_inspect(int on) {
+#ifdef GY__DBG
+    if ((on != 0) != gy__dbg.inspect) { gy__dbg.inspect = on != 0; gy__ask(1); }
+#else
+    if (on) gy__set_error("gy_debug_inspect", "the inspector is built only with GUICY_DEBUG");
+#endif
+}
+GY__SMALL gy_debug_info gy_debug_stats(void) {
+    gy_debug_info d;
+    int i;
+    gy__memset(&d, 0, sizeof d);
+    d.frames = gy__c.frames; d.frames_drawn = gy__c.frames_drawn;
+    for (i = 0; i < GY__TWN; i++) if (gy__c.tw[i].id && gy__c.tw[i].seen >= gy__c.frames - 1) { d.tweens++; d.tweens_moving += gy__c.tw[i].moving != 0; }
+    for (i = 0; i < GY__FADES; i++) d.fades += gy__c.fades[i].key != 0;
+    for (i = 0; i < GY__STATES; i++) d.states += gy__c.states[i].id != 0 && gy__c.states[i].seen >= gy__c.frames - 1;
+    d.w = gy__c.w; d.h = gy__c.h;
+    d.instances = gy__c.ninst_prev;
+    d.mem_kb = (int)((gy__c.perm.committed + gy__c.frame.committed) >> 10);
+#ifdef GY__DBG
+    d.built = 1;
+    d.widgets = gy__dbg.widgets; d.dup_ids = gy__dbg.frame_dups; d.dup_total = gy__dbg.dup_total; d.dup_id = gy__dbg.dup_id;
+#endif
+    return d;
+}
 void gy_end(void) {
     gy__ctx *const gy__x = &gy__c;          /* W6: the context once per call */
     int i;
@@ -22608,6 +22772,7 @@ void gy_end(void) {
     }
     gy__p2_frame_end();                        /* P2 (0.10): toasts; popups closed this frame start to fade */
     gy__fades_draw();                          /* 0.10 motion core: closed things fading out */
+    GY__DBG_FRAME_END();                       /* L2 (1.0): GUICY_DEBUG's duplicate ids and inspector */
     /* a click outside an open popup closes it; a click that no edit box took takes the keys away */
     if (gy__x->popup_id && gy__x->pressed[0] | gy__x->pressed[1]) {
         int inside = 0;
@@ -28627,6 +28792,373 @@ GY__SMALL void gy_plot_end(void) {
     GY__L.clip = oldclip;
 }
 #endif /* GUICY_PLOT */
+
+/* ================================================================================================
+   L2 (new in 1.0, plans/plan-1.0.md 1): the log view. Lines live in three arenas of their own (the
+   line records, their text with a NUL each, and the shown list), so a million lines cost one pass to
+   filter and nothing per frame beyond the rows on screen. Other threads hand lines over through a
+   queue under a CRITICAL_SECTION; the UI thread drains it (gy_log_drain, gy_log_view, gy_log_add)
+   ================================================================================================ */
+typedef struct gy__logl { uint64_t off; uint32_t len; uint32_t kind; } gy__logl;
+typedef struct gy__log {
+    gy__arena la, ta, va;                      /* line records, text, shown list (ints: line numbers) */
+    int n, max, nv, ready;
+    int counts[GY_LOG_KINDS];
+    int show, vshow;                           /* the kind filter now; the one the shown list was built for */
+    char search[128], vsearch[128];            /* the search text now; the one the list was built for */
+    int follow, at_end;
+    double last_off;
+    gy_table t;
+    long long dropped;                         /* lines dropped from the front (max reached) */
+    CRITICAL_SECTION cs;
+    char *q, *s;                               /* the queue other threads fill; the drained spare */
+    int qn, qcap, scap, qlost;
+} gy__log;
+#define GY__LOG_HARD 50000000
+#define GY__LOG_QMAX (64 << 20)                /* bytes waiting from other threads, at most */
+/* the arena, unaligned (text bytes pack tight) */
+static void *gy__log_push(gy__arena *a, size_t n) {
+    size_t at = a->used;
+    if (at + n > a->reserved) return NULL;
+    if (at + n > a->committed) {
+        size_t want = ((at + n - a->committed) + GY__COMMIT_STEP - 1) & ~(GY__COMMIT_STEP - 1);
+        if (a->committed + want > a->reserved) want = a->reserved - a->committed;
+        if (!VirtualAlloc(a->base + a->committed, want, MEM_COMMIT, PAGE_READWRITE)) return NULL;
+        a->committed += want;
+    }
+    a->used = at + n;
+    return a->base + at;
+}
+static char gy__log_lc(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+static int gy__log_match(const gy__log *g, const gy__logl *l) {
+    const char *s, *p = g->vsearch;
+    int n, m, i, j;
+    if (!(g->vshow >> l->kind & 1)) return 0;
+    if (!p[0]) return 1;
+    s = (const char *)g->ta.base + l->off;
+    n = (int)l->len; m = gy__strlen(p);
+    for (i = 0; i + m <= n; i++) {
+        if (gy__log_lc(s[i]) != p[0]) continue;
+        for (j = 1; j < m && gy__log_lc(s[i + j]) == p[j]; j++) {}
+        if (j == m) return 1;
+    }
+    return 0;
+}
+static void gy__log_rebuild(gy__log *g) {
+    int i, *v = (int *)g->va.base;
+    const gy__logl *L = (const gy__logl *)g->la.base;
+    g->vshow = g->show;
+    for (i = 0; g->search[i] && i < (int)sizeof g->vsearch - 1; i++) g->vsearch[i] = gy__log_lc(g->search[i]);
+    g->vsearch[i] = 0;
+    g->nv = 0;
+    for (i = 0; i < g->n; i++) if (gy__log_match(g, &L[i])) v[g->nv++] = i;
+    g->t.cursor = g->t.anchor = -1;
+}
+static int gy__log_stale(const gy__log *g) {
+    int i;
+    if (g->show != g->vshow) return 1;
+    for (i = 0; g->search[i] || g->vsearch[i]; i++) if (gy__log_lc(g->search[i]) != g->vsearch[i]) return 1;
+    return 0;
+}
+/* drop the oldest k lines (the text moves down, the offsets with it) */
+static void gy__log_drop(gy__log *g, int k) {
+    gy__logl *L = (gy__logl *)g->la.base;
+    uint64_t base;
+    int i;
+    if (k <= 0) return;
+    if (k > g->n) k = g->n;
+    for (i = 0; i < k; i++) g->counts[L[i].kind]--;
+    base = k < g->n ? L[k].off : (uint64_t)g->ta.used;
+    gy__memmove(g->ta.base, g->ta.base + base, (size_t)(g->ta.used - base));
+    g->ta.used -= (size_t)base;
+    gy__memmove(L, L + k, sizeof *L * (size_t)(g->n - k));
+    g->n -= k;
+    g->la.used = sizeof *L * (size_t)g->n; g->va.used = sizeof(int) * (size_t)g->n;
+    for (i = 0; i < g->n; i++) L[i].off -= base;
+    g->dropped += k;
+    {   int *v = (int *)g->va.base, j = 0;     /* the shown list keeps its order: shift, drop the gone */
+        for (i = 0; i < g->nv; i++) if (v[i] >= k) v[j++] = v[i] - k;
+        g->nv = j;
+    }
+    g->t.cursor = g->t.anchor = -1;
+}
+/* one line (no line break inside), kind already checked */
+static void gy__log_put(gy__log *g, int kind, const char *s, int n) {
+    gy__logl *l;
+    char *d;
+    if (n > 0 && s[n - 1] == '\r') n--;
+    if (g->n >= g->max) gy__log_drop(g, gy__maxi(g->max / 8, 1));
+    d = (char *)gy__log_push(&g->ta, (size_t)n + 1);
+    if (!d && g->n) { gy__log_drop(g, gy__maxi(g->n / 4, 1)); d = (char *)gy__log_push(&g->ta, (size_t)n + 1); }
+    if (!d) { gy__set_error("gy_log", "out of memory for the text"); return; }
+    l = (gy__logl *)gy__log_push(&g->la, sizeof *l);
+    if (l && !gy__log_push(&g->va, sizeof(int))) { g->la.used -= sizeof *l; l = NULL; }
+    if (!l) { g->ta.used -= (size_t)n + 1; gy__set_error("gy_log", "out of memory for the lines"); return; }
+    gy__memcpy(d, s, (size_t)n); d[n] = 0;
+    l->off = (uint64_t)(d - (char *)g->ta.base); l->len = (uint32_t)n; l->kind = (uint32_t)kind;
+    g->counts[kind]++;
+    if (gy__log_match(g, l)) ((int *)g->va.base)[g->nv++] = g->n;
+    g->n++;
+}
+static void gy__log_lines(gy__log *g, int kind, const char *s, int n) {   /* split at '\n' */
+    int a = 0, i;
+    if (kind < 0 || kind >= GY_LOG_KINDS) kind = GY_LOG_INFO;
+    for (i = 0; i <= n; i++) if (i == n || s[i] == '\n') {
+        if (i < n || i > a || !n) gy__log_put(g, kind, s + a, i - a);
+        a = i + 1;
+    }
+}
+GY__SMALL static gy__log *gy__log_make(int max_lines) {
+    gy__log *g = (gy__log *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *g);
+    size_t tr;
+    if (!g) { gy__set_error("gy_log", "out of memory"); return NULL; }
+    g->max = max_lines <= 0 ? 1000000 : max_lines > GY__LOG_HARD ? GY__LOG_HARD : max_lines;
+    tr = sizeof(void *) == 8 ? (size_t)g->max * 256 : (size_t)g->max * 64;
+    if (sizeof(void *) == 8 && tr > ((size_t)1 << 34)) tr = (size_t)1 << 34;
+    if (sizeof(void *) == 4 && tr > ((size_t)256 << 20)) tr = (size_t)256 << 20;
+    if (tr < ((size_t)1 << 20)) tr = (size_t)1 << 20;
+    if (!gy__arena_init(&g->la, (size_t)g->max * sizeof(gy__logl)) || !gy__arena_init(&g->ta, tr)
+        || !gy__arena_init(&g->va, (size_t)g->max * sizeof(int))) {
+        if (g->la.base) VirtualFree(g->la.base, 0, MEM_RELEASE);
+        if (g->ta.base) VirtualFree(g->ta.base, 0, MEM_RELEASE);
+        if (g->va.base) VirtualFree(g->va.base, 0, MEM_RELEASE);
+        HeapFree(GetProcessHeap(), 0, g);
+        gy__set_error("gy_log", "out of address space");
+        return NULL;
+    }
+    /* the shown list holds at most n ints: commit it as the lines grow (gy__log_push keeps it in step) */
+    g->show = g->vshow = GY_LOG_SHOW_ALL;
+    g->follow = 1;
+    gy_table_init(&g->t, NULL, 0, 0, 0);
+    InitializeCriticalSection(&g->cs);
+    g->ready = 1;
+    return g;
+}
+/* the app's gy_log to its log: made on first use by the UI thread (create 1) */
+static gy__log *gy__lg(gy_log *lg, int create) {
+    if (!lg) return NULL;
+    if (!lg->impl && create) lg->impl = gy__log_make(0);
+    return (gy__log *)lg->impl;
+}
+int gy_log_init(gy_log *lg, int max_lines) {
+    if (!lg) return 0;
+    gy_log_free(lg);
+    lg->impl = gy__log_make(max_lines);
+    return lg->impl != NULL;
+}
+GY__SMALL void gy_log_free(gy_log *lg) {
+    gy__log *g = gy__lg(lg, 0);
+    if (!g) return;
+    lg->impl = NULL;
+    DeleteCriticalSection(&g->cs);
+    VirtualFree(g->la.base, 0, MEM_RELEASE); VirtualFree(g->ta.base, 0, MEM_RELEASE); VirtualFree(g->va.base, 0, MEM_RELEASE);
+    gy__heap_free(g->q); gy__heap_free(g->s);
+    HeapFree(GetProcessHeap(), 0, g);
+}
+int gy_log_drain(gy_log *lg) {
+    gy__log *g = gy__lg(lg, 0);
+    char *b, *e;
+    int got = 0, lost;
+    if (!g || !g->ready) return 0;
+    EnterCriticalSection(&g->cs);
+    if (!g->qn && !g->qlost) { LeaveCriticalSection(&g->cs); return 0; }
+    {   char *t = g->q; int c = g->qcap;       /* swap the queue with the spare: the lock is held only for this */
+        g->q = g->s; g->qcap = g->scap; g->s = t; g->scap = c;
+    }
+    e = g->s + g->qn; g->qn = 0;
+    lost = g->qlost; g->qlost = 0;
+    LeaveCriticalSection(&g->cs);
+    for (b = g->s; b && b + 5 <= e; ) {
+        int k = (unsigned char)b[0], n;
+        gy__memcpy(&n, b + 1, 4);
+        gy__log_lines(g, k, b + 5, n);
+        b += 5 + n; got++;
+    }
+    if (lost) { char m[96]; gy__fmt(m, (int)sizeof m, "(gy_log: %d lines from other threads were lost: the queue was full)", lost); gy__log_put(g, GY_LOG_WARN, m, gy__strlen(m)); }
+    if (got || lost) gy__ask(1);
+    return got;
+}
+void gy_log_add(gy_log *lg, int kind, const char *text) {
+    gy__log *g = gy__lg(lg, 1);
+    if (!g || !g->ready || !text) return;
+    gy_log_drain(lg);                          /* other threads' lines first: they came earlier */
+    gy__log_lines(g, kind, text, gy__strlen(text));
+    gy__ask(1);
+}
+void gy_log_addf(gy_log *lg, int kind, const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    if (!lg || !fmt) return;
+    va_start(ap, fmt);
+    gy__vfmt(buf, (int)sizeof buf, fmt, ap);
+    va_end(ap);
+    gy_log_add(lg, kind, buf);
+}
+void gy_log_add_mt(gy_log *lg, int kind, const char *text) {
+    gy__log *g = gy__lg(lg, 0);
+    int n, need, first;
+    if (!g || !g->ready || !text) return;
+    n = gy__strlen(text);
+    if (kind < 0 || kind >= GY_LOG_KINDS) kind = GY_LOG_INFO;
+    EnterCriticalSection(&g->cs);
+    need = g->qn + 5 + n;
+    if (need > GY__LOG_QMAX) { g->qlost++; LeaveCriticalSection(&g->cs); return; }
+    if (need > g->qcap) {
+        int c = g->qcap ? g->qcap : 4096;
+        char *q;
+        while (c < need) c *= 2;
+        q = (char *)(g->q ? HeapReAlloc(GetProcessHeap(), 0, g->q, (size_t)c) : HeapAlloc(GetProcessHeap(), 0, (size_t)c));
+        if (!q) { g->qlost++; LeaveCriticalSection(&g->cs); return; }
+        g->q = q; g->qcap = c;
+    }
+    first = g->qn == 0;
+    g->q[g->qn] = (char)kind;
+    gy__memcpy(g->q + g->qn + 1, &n, 4);
+    gy__memcpy(g->q + g->qn + 5, text, (size_t)n);
+    g->qn = need;
+    LeaveCriticalSection(&g->cs);
+    if (first) gy_wake();                      /* one wake for a burst: the UI thread drains them all */
+}
+void gy_log_clear(gy_log *lg) {
+    gy__log *g = gy__lg(lg, 0);
+    if (!g || !g->ready) return;
+    g->n = g->nv = 0; g->la.used = g->ta.used = g->va.used = 0;
+    gy__memset(g->counts, 0, sizeof g->counts);
+    g->t.cursor = g->t.anchor = -1;
+    gy__ask(1);
+}
+int gy_log_count(gy_log *lg, int kind) {
+    gy__log *g = gy__lg(lg, 0);
+    if (!g) return 0;
+    if (kind >= 0 && kind < GY_LOG_KINDS) return g->counts[kind];
+    return g->n;
+}
+int gy_log_shown(gy_log *lg) {
+    gy__log *g = gy__lg(lg, 0);
+    if (!g) return 0;
+    if (gy__log_stale(g)) gy__log_rebuild(g);
+    return g->nv;
+}
+const char *gy_log_line(gy_log *lg, int i, int *kind) {
+    gy__log *g = gy__lg(lg, 0);
+    const gy__logl *l;
+    if (kind) *kind = -1;
+    if (!g || i < 0 || i >= g->n) return NULL;
+    l = (const gy__logl *)g->la.base + i;
+    if (kind) *kind = (int)l->kind;
+    return (const char *)g->ta.base + l->off;
+}
+int gy_log_shown_line(gy_log *lg, int row) {
+    gy__log *g = gy__lg(lg, 0);
+    if (!g) return -1;
+    if (gy__log_stale(g)) gy__log_rebuild(g);
+    return row >= 0 && row < g->nv ? ((const int *)g->va.base)[row] : -1;
+}
+void gy_log_filter(gy_log *lg, int show, const char *search) {
+    gy__log *g = gy__lg(lg, 1);
+    if (!g) return;
+    g->show = show & GY_LOG_SHOW_ALL;
+    if (search) gy__strcpy(g->search, search, (int)sizeof g->search);
+    if (gy__log_stale(g)) { gy__log_rebuild(g); gy__ask(1); }
+}
+int gy_log_follow(gy_log *lg, int on) {
+    gy__log *g = gy__lg(lg, 1);
+    if (!g) return 0;
+    if (on >= 0 && (on != 0) != g->follow) { g->follow = on != 0; gy__ask(1); }
+    return g->follow;
+}
+GY__SMALL int gy_log_copy(gy_log *lg) {
+    gy__log *g = gy__lg(lg, 0);
+    size_t tot = 0, at = 0;
+    int i, *v;
+    char *b;
+    if (!g) return 0;
+    if (gy__log_stale(g)) gy__log_rebuild(g);
+    v = (int *)g->va.base;
+    for (i = 0; i < g->nv; i++) tot += ((const gy__logl *)g->la.base)[v[i]].len + 1;
+    if (tot > ((size_t)32 << 20)) { gy__set_error("gy_log_copy", "over 32 MB of text: nothing copied (narrow the filter)"); return 0; }
+    b = (char *)HeapAlloc(GetProcessHeap(), 0, tot + 1);
+    if (!b) { gy__set_error("gy_log_copy", "out of memory"); return 0; }
+    for (i = 0; i < g->nv; i++) {
+        const gy__logl *l = (const gy__logl *)g->la.base + v[i];
+        gy__memcpy(b + at, g->ta.base + l->off, l->len); at += l->len;
+        b[at++] = '\n';
+    }
+    if (at) at--;                              /* no line break after the last line */
+    b[at] = 0;
+    gy__clip_set(b, (int)at);
+    HeapFree(GetProcessHeap(), 0, b);
+    return g->nv;
+}
+/* a row's text in its kind's colour (gy__tb_text with a colour; a selected or hot row keeps the table's) */
+static void gy__log_text(const char *s, int n, gy_color kc) {
+    gy__tb *b = &GY__TB;
+    int k = b->cell - 1, tw = gy__text_w(s, s + n);
+    gy__ir r = gy__next();
+    gy_color col = b->row_sel || b->row_hot ? GY__STX(GY_CTL_LIST, b->row_sel ? GY_STATE_DOWN : GY_STATE_HOT, b->rowtext) : kc;
+    if (b->fitk == k) b->fitmax = gy__maxi(b->fitmax, tw);
+    if (tw <= r.w) gy__draw_text_n(r.x, gy__text_y(r), s, s + n, col);
+    else (void)gy__label_cut(r.x, gy__text_y(r), r.w, s, s + n, col,
+                             (gy__ir){ b->x[k], b->row_y, b->w[k], b->pitch }, gy__hash2(b->id, (uint32_t)b->row, (uint32_t)k));
+}
+int gy_log_view(const char *idl, gy_log *lg, float h, int flags) {
+    gy__log *g = gy__lg(lg, 1);
+    int f = 0, i;
+    uint32_t tid;
+    gy__st *sb;
+    double end;
+    if (!g || !g->ready) { gy__set_error("gy_log_view", "out of memory for the log"); return 0; }
+    gy_log_drain(lg);
+    gy_id_push((int)gy__id(idl ? idl : "gy_log"));
+    if (!(flags & GY_LOG_NOBAR)) {
+        static const char *const kn[GY_LOG_KINDS] = { "Info", "Warnings", "Errors", "Debug" };
+        static const float w[7] = { 0, 0, 0, 0, 0.3f, 0, 0 };
+        gy_row(7, w);
+        for (i = 0; i < GY_LOG_KINDS; i++) {
+            int on = g->show >> i & 1;
+            if (gy_check(kn[i], &on)) g->show = on ? g->show | 1 << i : g->show & ~(1 << i);
+        }
+        (void)gy_field("##search", g->search, (int)sizeof g->search, GY_FIELD_SEARCH, "Search");
+        if (gy_button("Copy")) gy_log_copy(lg);
+        (void)gy_check("Follow", &g->follow);
+        gy_row(0, NULL);
+        if (h > 0) h -= (float)(GY__S.row_h + GY__S.gap) / gy__c.scale;
+        if (h > 0 && h < 1) h = 1;
+    }
+    if (gy__log_stale(g)) gy__log_rebuild(g);
+    g->t.nrows = g->nv;
+    tid = gy__id("##rows");
+    sb = gy__state(tid ^ 0xB0D1u);             /* the table's scroll state (gy_table_begin's bid) */
+    if (g->follow) gy__soff_set(sb, 1e15);    /* the end: gy_table_begin clamps it */
+    f = gy_table_begin("##rows", &g->t, h);
+    if (GY__TB.t) {
+        const int *v = (const int *)g->va.base;
+        const gy__logl *L = (const gy__logl *)g->la.base;
+        for (i = g->t.first; i <= g->t.last; i++) {
+            gy_table_row(i);
+            {   int on = gy_table_cell();
+                if (on || GY__TB.cpon) {
+                    const gy__logl *l = &L[v[i]];
+                    const char *s = (const char *)g->ta.base + l->off;
+                    if (GY__TB.cpon) gy__tb_copy_cell(s);
+                    if (on) gy__log_text(s, (int)l->len, l->kind == GY_LOG_WARN ? GY__T.warn : l->kind == GY_LOG_ERROR ? GY__T.bad
+                                                          : l->kind == GY_LOG_DEBUG ? GY__T.text_dim : GY__T.text);
+                }
+            }
+        }
+        f |= gy_table_end();
+        end = gy__scont(sb) - (double)sb->f2;
+        if (end < 0) end = 0;
+        {   double o = gy__soff(sb);
+            int at = o >= end - 0.5;
+            if (g->follow && !at && o != g->last_off) g->follow = 0;       /* the user scrolled up: stop following */
+            else if (!g->follow && at && o != g->last_off) g->follow = 1;  /* back at the end: follow again */
+            g->last_off = o;
+        }
+    }
+    gy_id_pop();
+    return f;
+}
 
 #if defined(__clang__)
 #pragma float_control(pop)
