@@ -15385,7 +15385,7 @@ static void gy__dnd_ghost(void) {
     float g[2], o[2];
     if (d->state != 2 || d->cancel || d->ghost_frame == gy__c.frames) return;
     d->ghost_frame = gy__c.frames;
-    g[0] = (float)(gy__c.mx - d->gx); g[1] = (float)(gy__c.my - d->gy);
+    g[0] = (float)(gy__mxr() - d->gx); g[1] = (float)(gy__myr() - d->gy);
     (void)gy__sp_run(GY__T7_GHOST, 2, g, 120, 1.0f, o);   /* it floats after the mouse; with motion off, on it */
     d->at = (gy__ir){ gy__rnd(o[0]), gy__rnd(o[1]), d->home.w, d->home.h };
     gy__dnd_card(d->at, d->label, 0.85f);
@@ -15396,10 +15396,10 @@ static int gy__dnd_source(uint32_t id, gy__ir r, const char *type, const void *d
     gy__dnd_tick();
     if (!id || gy__c.disabled || gy__c.fold_hide) return 0;
     if (d->state == 0 && gy__c.pressed[0] && gy__c.active == id) {
-        d->state = 1; d->src = id; d->px = gy__c.mx; d->py = gy__c.my; d->home = r;
+        d->state = 1; d->src = id; d->px = gy__mxr(); d->py = gy__myr(); d->home = r;
     }
     if (d->state == 1 && d->src == id && gy__c.down[0] && gy__c.active == id
-        && gy__t7_iabs(gy__c.mx - d->px) + gy__t7_iabs(gy__c.my - d->py) >= 4 * GY__S.line) {
+        && gy__t7_iabs(gy__mxr() - d->px) + gy__t7_iabs(gy__myr() - d->py) >= 4 * GY__S.line) {
         int n = 0;
         const char *e;
         d->state = 2; d->type = gy__dnd_type(type);
@@ -15425,7 +15425,7 @@ static const void *gy__dnd_target(gy__ir hit, gy__ir mark, const char *type, int
     if (d->state != 2 || d->cancel || d->taken || d->type != gy__dnd_type(type) || gy__c.disabled || !gy__mouse_in(hit)) return NULL;
     sides &= GY_DROP_BEFORE | GY_DROP_INTO | GY_DROP_AFTER;
     if (!sides) sides = GY_DROP_INTO;
-    y = gy__c.my - hit.y; h3 = hit.h / ((sides & GY_DROP_INTO) ? 4 : 2);
+    y = gy__myr() - hit.y; h3 = hit.h / ((sides & GY_DROP_INTO) ? 4 : 2);
     if ((sides & GY_DROP_BEFORE) && (y < h3 || !(sides & (GY_DROP_INTO | GY_DROP_AFTER)))) s = GY_DROP_BEFORE;
     else if ((sides & GY_DROP_AFTER) && (y >= hit.h - h3 || !(sides & GY_DROP_INTO))) s = GY_DROP_AFTER;
     else s = (sides & GY_DROP_INTO) ? GY_DROP_INTO : (sides & GY_DROP_BEFORE) ? GY_DROP_BEFORE : GY_DROP_AFTER;
@@ -15470,15 +15470,15 @@ static int gy__box_logic(uint32_t id, gy__ir area) {
     gy__box_t *b = &gy__bx;
     if (gy__c.pressed[0] && !gy__c.active && !gy__c.disabled && !gy__c.fold_hide && gy__mouse_in(area)) {
         gy__c.active = id;
-        b->id = id; b->on = 0; b->x0 = gy__c.mx; b->y0 = gy__c.my;
+        b->id = id; b->on = 0; b->x0 = gy__mxr(); b->y0 = gy__myr();
         b->add = (gy__c.mods & (GY_MOD_CTRL | GY_MOD_SHIFT)) != 0;
     }
     if (b->id != id) return 0;
     if (gy__c.active != id) { b->on = 0; return 0; }
-    if (!b->on && gy__t7_iabs(gy__c.mx - b->x0) + gy__t7_iabs(gy__c.my - b->y0) >= 4 * GY__S.line) b->on = 1;
+    if (!b->on && gy__t7_iabs(gy__mxr() - b->x0) + gy__t7_iabs(gy__myr() - b->y0) >= 4 * GY__S.line) b->on = 1;
     if (!b->on) return 0;
     {
-        int x0 = gy__mini(b->x0, gy__c.mx), y0 = gy__mini(b->y0, gy__c.my), x1 = gy__maxi(b->x0, gy__c.mx), y1 = gy__maxi(b->y0, gy__c.my);
+        int x0 = gy__mini(b->x0, gy__mxr()), y0 = gy__mini(b->y0, gy__myr()), x1 = gy__maxi(b->x0, gy__mxr()), y1 = gy__maxi(b->y0, gy__myr());
         x0 = gy__maxi(x0, area.x); y0 = gy__maxi(y0, area.y); x1 = gy__mini(x1, area.x + area.w); y1 = gy__mini(y1, area.y + area.h);
         b->r = (gy__ir){ x0, y0, gy__maxi(1, x1 - x0), gy__maxi(1, y1 - y0) };
     }
@@ -15708,7 +15708,7 @@ GY__SMALL int gy_treeview(const char *idl, gy_tnode *t, int n, float h, gy_trees
         if (drag && from >= 0) {               /* a drag near the top or bottom edge scrolls the tree */
             gy__dnd_ghost();
             if (gy__at(view) && gy__dd.end_frame < 0) {
-                int e = gy__maxi(1, view.h / 8), sy = gy__c.my < view.y + e ? -1 : gy__c.my >= view.y + view.h - e ? 1 : 0;
+                int e = gy__maxi(1, view.h / 8), sy = gy__myr() < view.y + e ? -1 : gy__myr() >= view.y + view.h - e ? 1 : 0;
                 if (sy) { gy_scroll_set(gy_scroll_get() + sy * gy__maxi(1, (int)((float)pitch / gy__c.scale / 2))); gy_animate(16); }
             }
         }
