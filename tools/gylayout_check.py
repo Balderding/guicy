@@ -199,6 +199,18 @@ def main():
         print(out.rstrip()); print('FAIL selftest (%d)' % p.returncode); fails += 1
     else:
         print('PASS selftest: %d checks of the editing actions, keys, canvas click and typing' % out.count('PASS selftest'))
+    # the preview grid: 100/150/225 % x dark/light of a sample, one PNG of the right size
+    grid = os.path.join(OUT, 'grid.png')
+    p = run([EXE, '--grid', grid, samples[0]])
+    ok = p.returncode == 0 and os.path.exists(grid)
+    if ok:
+        d = open(grid, 'rb').read(24)
+        gw, gh = int.from_bytes(d[16:20], 'big'), int.from_bytes(d[20:24], 'big')
+        m = re.search(r'^size (\d+) (\d+)', open(samples[0], encoding='utf-8').read(), re.M)
+        lw, lh = int(m.group(1)), int(m.group(2))
+        ok = gw == 8 + sum(int(lw * s + 0.5) + 8 for s in (1, 1.5, 2.25)) and gh == 8 + 2 * (int(lh * 2.25 + 0.5) + 8)
+    print(('PASS' if ok else 'FAIL') + ' grid: gylayout --grid drew the six previews (%s)' % os.path.relpath(grid, ROOT))
+    fails += not ok
     # smoke: the designer's page off screen
     shot = os.path.join(OUT, 'designer.png')
     if os.path.exists(shot):

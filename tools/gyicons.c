@@ -6,6 +6,8 @@
                                             draws a page off screen, writes a PNG, exits (no window)
             gyicons.exe --export [IN.gyi] OUT.h   writes the C table (the built-in set, then IN if given), exits
             gyicons.exe --sheet [IN.gyi] OUT.png  writes every icon as one picture (16 a row, at 200 %), exits
+            gyicons.exe --export-sizes [IN.gyi] OUT.h   the 16, 20 and 24 px tables (IN's hand fixes from IN.sizes)
+            gyicons.exe --used DIR          lists which GY_PIX_* icons the .c / .h files under DIR use, and which not
             gyicons.exe --selftest          proves the editor, the import, the glyph browser and the export off
                                             screen (no window, no real clipboard), prints PASS / FAIL lines
 
@@ -75,7 +77,9 @@ static const char *const KEYS[] = {
     "Shift+arrows     move the picture one pixel",
     "R                put raygui's picture back",
     "O                mark the icon as your own",
-    "Ctrl+Z / Ctrl+Y  undo / redo",
+    "Ctrl+Z / Ctrl+Y  undo / redo (every edit, at every size)",
+    "F5 / F6 / F7     edit at 16 / 20 / 24 px (20 and 24: a hand fix over the scaled picture)",
+    "Ctrl+Shift+X     export 16, 20 and 24 px tables (icons_gy_sizes.h)",
     "Ctrl+C / Ctrl+V  copy the icon (or glyph) / paste rows or a picture",
     "Ctrl+I           make a picture file into the icon (or drop one)",
     "Ctrl+O / Ctrl+S  load / save the .gyi file",
@@ -100,7 +104,8 @@ static int list[GY_PIX_COUNT], nlist;          /* the icons the search shows */
 static float split_pos = 300;
 static int big_font = -1;                      /* a large font for the glyph on show */
 #define UNDO 128
-typedef struct { int id, src; uint16_t rows[16]; } step;
+typedef struct { int id, src; uint16_t rows[16]; int size, fixed; uint32_t big[24]; } step;   /* size 0: the 16 px
+                                               picture; 20 or 24: that size's hand fix (fixed 0: none, the scaled one) */
 static step undo[UNDO], redo[UNDO];            /* the state before each change / after each undone one */
 static int nundo, nredo, merge_mark = -1;      /* merge_mark: the undo depth a running stroke (or import) owns */
 
@@ -134,6 +139,32 @@ static void counts(int *ray, int *chg, int *own, int *none) {
     }
 }
 
+/* --- 16, 20 and 24 px (new in 1.0): the 16 px picture scaled (nearest pixel centre), or a hand fix per size,
+   kept with the icon in FILE.gyi.sizes (a side file, so .gyi stays as it was: an old reader never sees it) --- */
+#define NSIZES 3
+static const int SIZES[NSIZES] = { 16, 20, 24 };
+static int view_size = 16;                    /* the grid's size */
+static uint32_t fix_rows[2][GY_PIX_COUNT][24]; /* [0] 20 px, [1] 24 px; bit (n-1-x) of row y */
+static unsigned char fix_on[2][GY_PIX_COUNT];
+static int size_slot(int n) { return n == 20 ? 0 : n == 24 ? 1 : -1; }
+static void scaled_rows(int id, int n, uint32_t *out) {   /* the 16 px picture at n px */
+    uint16_t r[16];
+    int x, y;
+    gy_icon_get(id, r);
+    for (y = 0; y < n; y++) {
+        uint32_t v = 0;
+        int sy = (2 * y + 1) * 16 / (2 * n);
+        for (x = 0; x < n; x++) { int sx = (2 * x + 1) * 16 / (2 * n); if (r[sy] >> (15 - sx) & 1) v |= 1u << (n - 1 - x); }
+        out[y] = v;
+    }
+}
+static void size_rows(int id, int n, uint32_t *out) {      /* what n px shows: the hand fix, else the scaled picture */
+    int z = size_slot(n);
+    if (n == 16) { uint16_t r[16]; int y; gy_icon_get(id, r); for (y = 0; y < 16; y++) out[y] = r[y]; return; }
+    if (z >= 0 && fix_on[z][id - GY_PIX_FIRST]) memcpy(out, fix_rows[z][id - GY_PIX_FIRST], sizeof(uint32_t) * (size_t)n);
+    else scaled_rows(id, n, out);
+}
+
 /* every change goes through here: the undo copy, then the origin follows the picture. merge (M_*): who made the
    change; a pen stroke's next step, or a live import's next tuning, keeps the one undo copy its first step took,
    as long as nothing else came between */
@@ -144,7 +175,7 @@ static void change(int id, const uint16_t *rows, int force_src, int merge) {
     int s = gy_icon_get(id, old), k = id - GY_PIX_FIRST, n;
     if (!merge || merge != merge_who || merge_mark != nundo || !nundo || undo[nundo - 1].id != id) {
         if (nundo == UNDO) { memmove(undo, undo + 1, sizeof undo[0] * (UNDO - 1)); nundo--; }
-        undo[nundo].id = id; undo[nundo].src = s; memcpy(undo[nundo].rows, old, sizeof old); nundo++; nredo = 0;
+        undo[nundo].id = id; undo[nundo].src = s; undo[nundo].size = 0; memcpy(undo[nundo].rows, old, sizeof old); nundo++; nredo = 0;
     }
     merge_mark = nundo; merge_who = merge;
     if (force_src) n = force_src;
@@ -152,12 +183,34 @@ static void change(int id, const uint16_t *rows, int force_src, int merge) {
     else n = GY_PIX_SRC_OWN;
     gy_icon_set(id, rows, n);
 }
+/* a size's hand fix: rows (NULL: drop the fix, back to the scaled picture); one undo step, a pen stroke merged */
+static void change_size(int id, int n, const uint32_t *rows, int merge) {
+    int z = size_slot(n), k = id - GY_PIX_FIRST;
+    if (z < 0) return;
+    if (!merge || merge != merge_who || merge_mark != nundo || !nundo || undo[nundo - 1].id != id || undo[nundo - 1].size != n) {
+        if (nundo == UNDO) { memmove(undo, undo + 1, sizeof undo[0] * (UNDO - 1)); nundo--; }
+        undo[nundo].id = id; undo[nundo].size = n; undo[nundo].fixed = fix_on[z][k];
+        memcpy(undo[nundo].big, fix_rows[z][k], sizeof undo[0].big); nundo++; nredo = 0;
+    }
+    merge_mark = nundo; merge_who = merge;
+    if (rows) { memset(fix_rows[z][k], 0, sizeof fix_rows[z][k]); memcpy(fix_rows[z][k], rows, sizeof(uint32_t) * (size_t)n); fix_on[z][k] = 1; }
+    else { memset(fix_rows[z][k], 0, sizeof fix_rows[z][k]); fix_on[z][k] = 0; }
+}
 static void swap_step(step *from, int *nfrom, step *to, int *nto) {   /* undo: undo -> redo; redo: the other way */
     step *f;
     if (!*nfrom) return;
     f = &from[--*nfrom];
-    to[*nto].id = f->id; to[*nto].src = gy_icon_get(f->id, to[*nto].rows); ++*nto;
-    gy_icon_set(f->id, f->src ? f->rows : NULL, f->src);
+    to[*nto].id = f->id; to[*nto].size = f->size;
+    if (f->size) {
+        int z = size_slot(f->size), k = f->id - GY_PIX_FIRST;
+        to[*nto].fixed = fix_on[z][k]; memcpy(to[*nto].big, fix_rows[z][k], sizeof f->big);
+        fix_on[z][k] = (unsigned char)f->fixed; memcpy(fix_rows[z][k], f->big, sizeof f->big);
+        view_size = f->size;
+    } else {
+        to[*nto].src = gy_icon_get(f->id, to[*nto].rows);
+        gy_icon_set(f->id, f->src ? f->rows : NULL, f->src);
+    }
+    ++*nto;
     cur = f->id; merge_mark = -1;
 }
 static void act_undo(void) { swap_step(undo, &nundo, redo, &nredo); }
@@ -237,10 +290,12 @@ static void act_revert(void) {
     change(cur, orig[k], GY_PIX_SRC_RAYGUI, 0);
 }
 static void act_own(void) { uint16_t r[16]; gy_icon_get(cur, r); change(cur, r, GY_PIX_SRC_OWN, 0); }
+static int sizes_load(const char *p);
+static int sizes_save(const char *p);
 static void act_load(void) {
     int n = gy_icons_load(path);
     if (n < 0) say("Not loaded: %s", gy_last_error());
-    else { say("Loaded %d icons from %s", n, path); nundo = nredo = 0; merge_mark = -1; }
+    else { int f = sizes_load(path); say("Loaded %d icons from %s (%d size fix(es))", n, path, f < 0 ? 0 : f); nundo = nredo = 0; merge_mark = -1; }
 }
 /* all or nothing: the text goes to P.tmp, which then replaces P, so a failed write never leaves half a file */
 static int write_file(const char *p, const void *data, size_t n) {   /* p is UTF-8, as gy_icons_load reads it */
@@ -263,9 +318,77 @@ static void act_save(void) {
     char *b = (char *)malloc((size_t)n + 1);
     if (!b) { say("Out of memory"); return; }
     gy_icons_save(b, n + 1);
-    say(write_file(path, b, (size_t)n) ? "Saved %s" : "Could not write %s", path);
+    say(write_file(path, b, (size_t)n) && sizes_save(path) ? "Saved %s" : "Could not write %s", path);
     free(b);
 }
+/* FILE.gyi.sizes: "gyi-sizes 1", then a line a hand fix: NAME SIZE and SIZE hex rows. Unknown names are skipped */
+static void sizes_path(const char *p, char *out, size_t cap) { snprintf(out, cap, "%s.sizes", p); }
+#define SZ_AT (b && at < cap ? b + at : NULL), (b && at < cap ? cap - at : 0)
+static size_t sizes_text(char *b, size_t cap) {
+    size_t at = 0;
+    int z, i, y;
+    at += (size_t)snprintf(SZ_AT, "gyi-sizes 1\n");
+    for (z = 0; z < 2; z++) for (i = 0; i < GY_PIX_COUNT; i++) if (fix_on[z][i]) {
+        int n = SIZES[z + 1];
+        at += (size_t)snprintf(SZ_AT, "%s %d", gy_icon_name(GY_PIX_FIRST + i), n);
+        for (y = 0; y < n; y++) at += (size_t)snprintf(SZ_AT, " %06x", (unsigned)fix_rows[z][i][y]);
+        at += (size_t)snprintf(SZ_AT, "\n");
+    }
+    return at;
+}
+static int sizes_count(void) { int z, i, n = 0; for (z = 0; z < 2; z++) for (i = 0; i < GY_PIX_COUNT; i++) n += fix_on[z][i]; return n; }
+static int sizes_parse(const char *t) {        /* the fixes read (-1: not a sizes file); the old ones are dropped first */
+    int n = 0;
+    memset(fix_on, 0, sizeof fix_on); memset(fix_rows, 0, sizeof fix_rows);
+    if (strncmp(t, "gyi-sizes 1", 11)) return -1;
+    while ((t = strchr(t, '\n')) != NULL) {
+        char name[64];
+        int sz, id, y, z, ok = 1, used = 0;
+        uint32_t rows[24];
+        t++;
+        if (sscanf(t, "%63s %d%n", name, &sz, &used) != 2 || (z = size_slot(sz)) < 0) continue;
+        for (id = GY_PIX_FIRST; id < GY_PIX_END && strcmp(gy_icon_name(id), name); id++) {}
+        if (id >= GY_PIX_END) continue;
+        t += used;
+        for (y = 0; y < sz && ok; y++) { unsigned v; int u = 0; ok = sscanf(t, " %x%n", &v, &u) == 1; t += u; rows[y] = v & ((1u << sz) - 1); }
+        if (!ok) continue;
+        memcpy(fix_rows[z][id - GY_PIX_FIRST], rows, sizeof(uint32_t) * (size_t)sz); fix_on[z][id - GY_PIX_FIRST] = 1; n++;
+    }
+    return n;
+}
+static int sizes_load(const char *p) {         /* p: the .gyi (UTF-8); no side file: no fixes (0) */
+    char sp[MAX_PATH * 3 + 8], *b;
+    wchar_t w[MAX_PATH];
+    FILE *f;
+    long n;
+    int r;
+    sizes_path(p, sp, sizeof sp);
+    memset(fix_on, 0, sizeof fix_on); memset(fix_rows, 0, sizeof fix_rows);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sp, -1, w, MAX_PATH) || !(f = _wfopen(w, L"rb"))) return 0;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    b = (char *)malloc((size_t)n + 1);
+    if (!b) { fclose(f); return 0; }
+    b[fread(b, 1, (size_t)n, f)] = 0;
+    fclose(f);
+    r = sizes_parse(b);
+    free(b);
+    return r;
+}
+static int sizes_save(const char *p) {         /* the side file beside p; none needed (no fix): an old one is removed */
+    char sp[MAX_PATH * 3 + 8], *b;
+    size_t n;
+    int ok;
+    sizes_path(p, sp, sizeof sp);
+    if (!sizes_count()) { wchar_t w[MAX_PATH]; if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sp, -1, w, MAX_PATH)) DeleteFileW(w); return 1; }
+    n = sizes_text(NULL, 0);
+    b = (char *)malloc(n + 1);
+    if (!b) return 0;
+    sizes_text(b, n + 1);
+    ok = write_file(sp, b, n);
+    free(b);
+    return ok;
+}
+
 /* a growing byte buffer: each piece is measured first, so nothing is ever written past the block (a fixed size
    once overflowed it: an exported line is about 200 bytes, not the 160 it allowed) */
 typedef struct { char *p; size_t at, cap; int bad; } sbuf;
@@ -322,6 +445,41 @@ static sbuf export_text(void) {
     sb_put(&sb, "};\nstatic void gyicons_install(void) {\n    int i;\n"
                 "    for (i = 0; i < (int)(sizeof gyicons_set / sizeof gyicons_set[0]); i++) gy_icon_set(gyicons_set[i].id, gyicons_set[i].rows, gyicons_set[i].src);\n}\n");
     return sb;
+}
+/* --export-sizes: the icons at 16, 20 and 24 px as C tables (each row's top bit, bit n-1, the left pixel), the
+   hand fix where there is one; gyicons_rows(id, n) gives a row set for drawing with the app's own code */
+static sbuf export_sizes_text(void) {
+    sbuf sb = { 0, 0, 0, 0 };
+    uint32_t r[24];
+    int i, z, y, ray, chg, own, none;
+    counts(&ray, &chg, &own, &none);
+    sb_put(&sb, "/* GUICy pixel icons at 16, 20 and 24 px, exported by gyicons (%d hand fix(es)). Row y of an n px icon:\n"
+                "   bit n-1 is the left pixel. %s */\n", sizes_count(),
+           ray + chg ? "Some pictures are raygui's (zlib/libpng licence, see gyicons' --export for the notice)." : "All own pictures.");
+    sb_put(&sb, "#include <stdint.h>\n");
+    for (z = 0; z < NSIZES; z++) {
+        int n = SIZES[z];
+        sb_put(&sb, "static const uint32_t gyicons_px%d[%d][%d] = {\n", n, GY_PIX_COUNT, n);
+        for (i = GY_PIX_FIRST; i < GY_PIX_END; i++) {
+            size_rows(i, n, r);
+            sb_put(&sb, "    {");
+            for (y = 0; y < n; y++) sb_put(&sb, "%s0x%06x", y ? "," : "", (unsigned)r[y]);
+            sb_put(&sb, "},   /* %s%s */\n", gy_icon_name(i), n > 16 && fix_on[z - 1][i - GY_PIX_FIRST] ? ", hand fix" : "");
+        }
+        sb_put(&sb, "};\n");
+    }
+    sb_put(&sb, "static const uint32_t *gyicons_rows(int id, int n) {   /* id: GY_PIX_*; n: 16, 20 or 24; NULL else */\n"
+                "    int k = id - %d;\n    if (k < 0 || k >= %d) return 0;\n"
+                "    return n == 16 ? gyicons_px16[k] : n == 20 ? gyicons_px20[k] : n == 24 ? gyicons_px24[k] : 0;\n}\n",
+           GY_PIX_FIRST, GY_PIX_COUNT);
+    return sb;
+}
+static char zpath[MAX_PATH * 3] = "icons_gy_sizes.h";
+static void act_export_sizes(void) {
+    sbuf sb = export_sizes_text();
+    if (sb.bad) say("Out of memory");
+    else say(write_file(zpath, sb.p, sb.at) ? "Exported 16, 20 and 24 px to %s" : "Could not write %s", zpath);
+    free(sb.p);
 }
 static void act_export(void) {
     sbuf sb = export_text();
@@ -659,7 +817,11 @@ static void keys(void) {
     if (gy_key_pressed(c | 'S')) act_save();
     if (gy_key_pressed(c | 'E')) act_export();
     if (gy_key_pressed(c | s | 'E')) act_sheet();
+    if (gy_key_pressed(c | s | 'X')) act_export_sizes();
     if (page != PG_PIXELS) return;
+    if (gy_key_pressed(GY_KEY_F5)) view_size = 16;
+    if (gy_key_pressed(GY_KEY_F6)) view_size = 20;
+    if (gy_key_pressed(GY_KEY_F7)) view_size = 24;
     for (i = 0; i < T_COUNT; i++) if (gy_key_pressed(TOOL_KEYS[i])) tool = i;
     if (gy_key_pressed('M')) mirror = !mirror;
     if (gy_key_pressed(GY_KEY_DELETE)) edit(f_clear);
@@ -769,6 +931,40 @@ static void grid(void) {
     }
 }
 
+/* the 20 and 24 px grid: the pen only (left draws, right erases; a stroke is one undo step), on the hand fix;
+   the first stroke starts the fix from the scaled picture */
+static gy_rect sgrid_at;
+static struct { int on, lx, ly, v; } sdrag;
+static void size_grid(void) {
+    const gy_theme *t = gy_theme_get();
+    int n = view_size, z = size_slot(n), x, y, hx = -1, hy = -1;
+    float cell = CELL * 16 / (float)n;
+    uint32_t r[24];
+    gy_drag d;
+    gy_rect g;
+    size_rows(cur, n, r);
+    gy_drag_area("sgrid", (float)n * cell, (float)n * cell, &d);
+    g = sgrid_at = gy_last_rect();
+    if ((d.hover || d.held) && d.x >= 0 && d.y >= 0) { hx = (int)(d.x / cell); hy = (int)(d.y / cell); if (hx >= n || hy >= n) hx = hy = -1; }
+    if ((d.pressed & 3) && hx >= 0) {
+        sdrag.on = 1; sdrag.lx = hx; sdrag.ly = hy; sdrag.v = (d.pressed & 2) ? 0 : !(r[hy] >> (n - 1 - hx) & 1);
+        r[hy] = sdrag.v ? r[hy] | 1u << (n - 1 - hx) : r[hy] & ~(1u << (n - 1 - hx));
+        change_size(cur, n, r, M_NONE); merge_who = M_PEN;
+    } else if (sdrag.on && (d.held & 3) && hx >= 0 && (hx != sdrag.lx || hy != sdrag.ly)) {
+        r[hy] = sdrag.v ? r[hy] | 1u << (n - 1 - hx) : r[hy] & ~(1u << (n - 1 - hx));
+        change_size(cur, n, r, M_PEN); sdrag.lx = hx; sdrag.ly = hy;
+    }
+    if (sdrag.on && !(d.held & 3)) { sdrag.on = 0; merge_who = M_NONE; }
+    gy_canvas_box(g, t->field, t->border, 4, 1);
+    for (y = 0; y < n; y++)
+        for (x = 0; x < n; x++) {
+            gy_rect c = { g.x + x * cell + 1, g.y + y * cell + 1, cell - 2, cell - 2 };
+            gy_canvas_rect(c, r[y] >> (n - 1 - x) & 1 ? t->text : (x / 4 + y / 4) & 1 ? t->panel : t->card, 3);
+        }
+    if (hx >= 0 && !(d.held & 3)) { gy_rect c = { g.x + hx * cell, g.y + hy * cell, cell, cell }; gy_canvas_box(c, 0, t->accent, 3, 2); }
+    gy_text_col(t->text_dim, "%d px: %s", n, fix_on[z][cur - GY_PIX_FIRST] ? "a hand fix (Back to scaled drops it)" : "scaled from 16 px (draw to start a hand fix)");
+}
+
 /* a strip with the icon at 100, 200 and 300 % on a dark and a light card (the app's look and the other) */
 static void preview_card(gy_rect a, gy_color bg, gy_color ink, gy_color dim) {
     int m;
@@ -838,7 +1034,17 @@ static void pixel_page(void) {
     if (gy_button_pix("Undo##u", GY_PIX_UNDO)) act_undo();
     if (gy_button_pix("Redo##r", GY_PIX_REDO)) act_redo();
     gy_row(0, NULL);
-    grid();
+    {   static const char *const zs[NSIZES] = { "16 px  F5", "20 px  F6", "24 px  F7" };
+        static const float w5[5] = { -1, -1, -1, 12, -1 };
+        int z;
+        gy_row(5, w5);
+        for (z = 0; z < NSIZES; z++) if (gy_select(zs[z], view_size == SIZES[z])) view_size = SIZES[z];
+        gy_spacer();
+        if (view_size != 16 && gy_button("Back to scaled##sz") && fix_on[size_slot(view_size)][cur - GY_PIX_FIRST]) change_size(cur, view_size, NULL, 0);
+        else if (view_size == 16 && gy_button("Export sizes##sz")) act_export_sizes();
+        gy_row(0, NULL);
+    }
+    if (view_size == 16) grid(); else size_grid();
     gy_text_col(t->text_dim, "%d undo, %d redo   left draws, right erases", nundo, nredo);
     preview();
     import_panel();
@@ -980,6 +1186,63 @@ static void setup(int argc, char **argv) {
     if (argc >= 2 && argv[1][0] != '-') { snprintf(path, sizeof path, "%s", argv[1]); act_load(); }
 }
 
+/* --used DIR: every .c / .h under DIR (not .git, build, work) searched for GY_PIX_NAME (a whole word); prints
+   "used NAME N", then "unused NAME", then a count line; GY_ICON_* (the line icons) are counted on the last line */
+static int used_n[GY_PIX_COUNT], used_line, used_files;
+static int ident_ch(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'; }
+static void used_scan_text(const char *t) {
+    const char *p = t;
+    while ((p = strstr(p, "GY_")) != NULL) {
+        const char *q = p + 3, *e;
+        int i;
+        if (p > t && ident_ch((unsigned char)p[-1])) { p = q; continue; }
+        for (e = q; ident_ch((unsigned char)*e); e++) {}
+        if (!strncmp(q, "PIX_", 4)) {
+            size_t l = (size_t)(e - q - 4);
+            for (i = GY_PIX_FIRST; i < GY_PIX_END; i++) { const char *nm = gy_icon_name(i); if (strlen(nm) == l && !strncmp(nm, q + 4, l)) { used_n[i - GY_PIX_FIRST]++; break; } }
+        } else if (!strncmp(q, "ICON_", 5) && e > q + 5) used_line++;
+        p = e;
+    }
+}
+static void used_walk(const wchar_t *dir, int depth) {
+    wchar_t pat[MAX_PATH * 2];
+    WIN32_FIND_DATAW fd;
+    HANDLE h;
+    if (depth > 24 || wcslen(dir) > MAX_PATH) return;
+    swprintf(pat, MAX_PATH * 2, L"%ls\\*", dir);
+    h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        const wchar_t *n = fd.cFileName;
+        size_t l = wcslen(n);
+        swprintf(pat, MAX_PATH * 2, L"%ls\\%ls", dir, n);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (n[0] != '.' && wcscmp(n, L"build") && wcscmp(n, L"work") && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) used_walk(pat, depth + 1);
+        } else if (l > 2 && (!_wcsicmp(n + l - 2, L".c") || !_wcsicmp(n + l - 2, L".h"))) {
+            FILE *f = _wfopen(pat, L"rb");
+            if (f) {
+                long sz;
+                char *b;
+                fseek(f, 0, SEEK_END); sz = ftell(f); fseek(f, 0, SEEK_SET);
+                if (sz >= 0 && (b = (char *)malloc((size_t)sz + 1)) != NULL) { b[fread(b, 1, (size_t)sz, f)] = 0; used_scan_text(b); free(b); used_files++; }
+                fclose(f);
+            }
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+static int used_report(const char *dir) {
+    wchar_t w[MAX_PATH];
+    int i, u = 0;
+    memset(used_n, 0, sizeof used_n); used_line = used_files = 0;
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, dir, -1, w, MAX_PATH)) return -1;
+    {   DWORD a = GetFileAttributesW(w); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return -1; }
+    used_walk(w, 0);
+    for (i = 0; i < GY_PIX_COUNT; i++) if (used_n[i]) { printf("used %s %d\n", gy_icon_name(GY_PIX_FIRST + i), used_n[i]); u++; }
+    for (i = 0; i < GY_PIX_COUNT; i++) if (!used_n[i]) printf("unused %s\n", gy_icon_name(GY_PIX_FIRST + i));
+    printf("%d of %d pixel icons used in %d file(s); %d GY_ICON_* use(s)\n", u, GY_PIX_COUNT, used_files, used_line);
+    return u;
+}
 /* --- the self test: everything above, off screen ------------------------------------------------------- */
 static int npass, nfail;
 static void check(int ok, const char *what) { printf("%s %s\n", ok ? "PASS" : "FAIL", what); if (ok) npass++; else nfail++; }
@@ -1130,6 +1393,67 @@ static int selftest(void) {
         free(px);
     }
 
+    /* (1.0) undo by the keys, the 20 / 24 px hand fixes, their side file and export, --used */
+    {   uint32_t z20[24], z24[24], q[24];
+        char sp[MAX_PATH * 3 + 8], *bb;
+        sbuf sb;
+        int before;
+        page = PG_PIXELS; view_size = 16;
+        cur = GY_PIX_FILE; edit(f_clear); edit(f_invert); depth = nundo;
+        gy_input_key(GY_KEY_CTRL, 1); gy_input_key('Z', 1); frames(1); gy_input_key('Z', 0); frames(1);
+        gy_icon_get(cur, b);
+        check(nundo == depth - 1 && popcount16(b) == 0, "Ctrl+Z undoes the last edit");
+        gy_input_key('Y', 1); frames(1); gy_input_key('Y', 0); gy_input_key(GY_KEY_CTRL, 0); frames(1);
+        gy_icon_get(cur, b);
+        check(nundo == depth && popcount16(b) == 256, "Ctrl+Y redoes it");
+        memset(r, 0, 32); r[0] = 0x8000; r[15] = 0x0001; change(cur, r, 0, 0);
+        size_rows(cur, 24, z24); size_rows(cur, 20, z20);
+        check((z24[0] >> 23 & 1) && (z24[23] & 1) && !(z24[2] >> 23 & 1) && (z20[0] >> 19 & 1) && (z20[19] & 1),
+              "20 and 24 px scale the picture: corners stay corners");
+        gy_input_key(GY_KEY_F7, 1); frames(1); gy_input_key(GY_KEY_F7, 0); frames(2);
+        check(view_size == 24 && sgrid_at.w > 100, "F7 shows the 24 px grid");
+        depth = nundo;
+        gy_input_mouse((int)(sgrid_at.x + sgrid_at.w * 11.5f / 24), (int)(sgrid_at.y + sgrid_at.h * 11.5f / 24));
+        gy_input_button(0, 1); frames(1);
+        gy_input_mouse((int)(sgrid_at.x + sgrid_at.w * 13.5f / 24), (int)(sgrid_at.y + sgrid_at.h * 11.5f / 24)); frames(1);
+        gy_input_button(0, 0); frames(1); gy_input_mouse(-100, -100); frames(1);
+        size_rows(cur, 24, q);
+        check(fix_on[1][cur - GY_PIX_FIRST] && nundo == depth + 1 && (q[11] >> 12 & 1) && (q[11] >> 10 & 1) && (q[0] >> 23 & 1),
+              "a pen stroke at 24 px starts a hand fix from the scaled picture: one undo step");
+        size_rows(cur, 16, q);
+        check(popcount16(r) == 2 && q[0] == 0x8000, "the 16 px picture is untouched by the fix");
+        act_undo();
+        check(!fix_on[1][cur - GY_PIX_FIRST], "undo drops the new fix");
+        act_redo();
+        check(fix_on[1][cur - GY_PIX_FIRST], "redo puts it back");
+        sb = export_sizes_text();
+        check(!sb.bad && strstr(sb.p, "gyicons_px20[") && strstr(sb.p, "gyicons_px24[") && strstr(sb.p, "FILE, hand fix"), "the size export holds 16, 20 and 24 px and names the fix");
+        snprintf(cpath, sizeof cpath, "%s", tmp); strcat(cpath, "_sizes.h");
+        check(write_file(cpath, sb.p, sb.at), "the size export writes");
+        free(sb.p);
+        snprintf(path, sizeof path, "%s", tmp); strcat(path, "_sz.gyi");
+        act_save();
+        sizes_path(path, sp, sizeof sp);
+        before = sizes_count();
+        bb = (char *)malloc(1 << 16);
+        {   int nb = bb ? gy_icons_save(bb, 1 << 16) : -1;
+            check(nb > 0 && !strstr(bb, "gyi-sizes"), "the .gyi itself is as before (the fixes go to the side file)");
+        }
+        free(bb);
+        change_size(cur, 24, NULL, 0);
+        check(!fix_on[1][cur - GY_PIX_FIRST], "Back to scaled drops the fix");
+        act_load();
+        check(before == 1 && sizes_count() == 1 && fix_on[1][cur - GY_PIX_FIRST], "the side file brings the fix back on load");
+        sizes_parse("gyi-sizes 1\nNOSUCH 24 0 0\nFILE 20 x\n");
+        check(sizes_count() == 0, "a side file's bad lines are skipped");
+        check(sizes_parse("icons 1\n") == -1, "a file that is not a side file is refused");
+        view_size = 16;
+        used_scan_text("x = GY_PIX_FILE; y = GY_PIX_FILE_OPEN + GY_PIX_FILE; z = MY_GY_PIX_FILE; GY_ICON_SEARCH");
+        check(used_n[GY_PIX_FILE - GY_PIX_FIRST] == 2 && used_n[GY_PIX_FILE_OPEN - GY_PIX_FIRST] == 1 && used_line == 1, "--used counts whole names only");
+        memset(used_n, 0, sizeof used_n); used_line = 0;
+        check(used_report("Z:\\no\\such\\dir\\x2") == -1, "--used refuses a folder that is not there");
+        DeleteFileA(sp); DeleteFileA(path); DeleteFileA(cpath);
+    }
     /* every page draws, dark and light */
     for (k = 0; k < 6; k++) { page = k % 3; if (k == 3) gy_theme_mode(GY_THEME_LIGHT); frames(2); }
     check(gy_theme_light(), "the pages draw in dark and in light");
@@ -1158,6 +1482,24 @@ int main(int argc, char **argv) {
         if (u) argv = u;
     }
     if (argc == 2 && !strcmp(argv[1], "--selftest")) return selftest();
+    if (argc == 3 && !strcmp(argv[1], "--used")) {   /* which icons a source tree uses */
+        int u;
+        setup(1, argv);
+        u = used_report(argv[2]);
+        if (u < 0) { fprintf(stderr, "gyicons: %s is not a folder\n", argv[2]); return 1; }
+        return 0;
+    }
+    if (argc >= 3 && argc <= 4 && !strcmp(argv[1], "--export-sizes")) {
+        sbuf sb;
+        int ok;
+        setup(1, argv);
+        if (argc == 4) { if (gy_icons_load(argv[2]) < 0) { fprintf(stderr, "gyicons: %s: %s\n", argv[2], gy_last_error()); return 1; } sizes_load(argv[2]); }
+        sb = export_sizes_text();
+        ok = !sb.bad && write_file(argv[argc - 1], sb.p, sb.at);
+        free(sb.p);
+        if (!ok) { fprintf(stderr, "gyicons: could not write %s\n", argv[argc - 1]); return 1; }
+        return 0;
+    }
     if (argc >= 3 && argc <= 4 && (!strcmp(argv[1], "--export") || !strcmp(argv[1], "--sheet"))) {   /* without a window, for builds */
         int ok;
         setup(1, argv);

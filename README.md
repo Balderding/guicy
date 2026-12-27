@@ -1133,6 +1133,26 @@ Keys (outside text boxes; each action is also a button):
 A new node goes into the selection when it can hold it, else after it; a change the checks refuse
 (a pane outside a split, a dock in a scroll region) is not made, and the status bar says why.
 
+## Examples, tools and docs (new in 1.0)
+
+- **Docs:** [docs/index.md](docs/index.md) has a page per area: getting started, widgets, layout and tiles,
+  motion, looks, files, tools, testing and Rust. The [cheat sheet](docs/cheatsheet.html) links to them.
+- **Examples:** eight small, commented programs in `examples/`: `hello`, `form`, `table`, `ide` (a dock
+  IDE with tiles), `anim` (an animation tour with a motion level switch), `toasts` (toasts, a popup, a
+  modal), `files` (file dialogs, dropped files) and `docks`, plus the Rust `hello.rs` in `bindings/rust`.
+  Each builds alone and has a `--render OUT.bmp [light]` run (`examples/example_shot.h`) that draws it
+  off screen. `python -I tools/examples_check.py` builds each with clang and gcc and checks its dark and
+  light pictures against `examples/golden.txt` (`--update` writes it, `--png DIR` makes PNGs).
+- **gylayout:** nodes for the 0.10 widgets (`spinner`, `skeleton`, `toast`, `connect`, `header`,
+  `listkey`), and a preview grid at 100, 150 and 225 %, dark and light (F8, or `--grid OUT.png file.gyl`).
+- **gystyler:** the 0.10 widgets in the gallery; a colour-blind preview (protan, deutan, tritan) and
+  `--cvd style...`, which flags colour pairs that merge, and `--cvd-shot`; `--diff A.gys B.gys`.
+- **gyicons:** undo and redo over every edit; 16, 20 and 24 px with a hand fix per size (kept in
+  `FILE.gyi.sizes`, so the `.gyi` format is unchanged) and `--export-sizes`; `--used DIR` lists the icons
+  your code uses and the ones it does not.
+- **gate.py:** new steps `gyshader` (its self test), `examples_render`, `rust_hello` (skipped without
+  cargo) and `gate_selftest`.
+
 ## Building and testing
 
 - Built and tested with clang 23 (MinGW target) and MinGW gcc 16, at `-Wall -Wextra -Werror`. MSVC is
@@ -1150,8 +1170,8 @@ A new node goes into the selection when it can hold it, else after it; a change 
   they never take your focus. `build\gytest_rgi.exe` runs the same tests with raygui's icons built in.
 - **One command for every check: `tools/gate.py`.** `python -I tools\gate.py` (or `all`) runs the release gate:
   the build, gytest, gytest_full, gytest `--old-theme`, gytest_rgi, the gyicons self test, the NO_OVERLAY build and
-  its two test hosts, the gcc build and gytest_gcc, the examples, the no-CRT scan, the gylayout and gystyler gates and
-  `r1gen --check`. `quick` runs only the build, gytest, gytest_full, gyicons and r1gen. Name steps to run only
+  its two test hosts, the gcc build and gytest_gcc, the examples, the no-CRT scan, the gylayout and gystyler gates, the gyshader self test, the examples'
+  pictures, the Rust hello and `r1gen --check`. `quick` runs only the build, gytest, gytest_full, gyicons and r1gen. Name steps to run only
   those (`gate.py gytest_gcc` builds `gcc` first; `--no-deps` skips that). Each step prints one line, PASS or FAIL,
   its time and its test count; a failure shows its last lines. It stops at the first failure unless you add
   `--keep-going`. `--jobs N` (default 2) sets crtscan's parallel compiles. The output of each step is in

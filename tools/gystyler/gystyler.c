@@ -18,6 +18,9 @@
             gystyler.exe --header in.gys out.h      the C header (with gy_style_<id>_light for a pair)
             gystyler.exe --check style...           the contrast gate (a .gys with a light variant: both)
             gystyler.exe --selftest                 round trips, undo, variants, fixes, drops (build.cmd gystyler)
+            gystyler.exe --cvd style...             colour-blind check: FLAG lines for pairs that merge (1.0)
+            gystyler.exe --cvd-shot OUT.png W H style protan|deutan|tritan   the page as that viewer sees it (1.0)
+            gystyler.exe --diff A.gys B.gys         the keys that differ, old -> new; exit 1 when any does (1.0)
    [style] / style: dark, light, contrast, amber, paper (or a ready style's name, 0..4, or a .gys file).
 
    Keys (outside text fields; every one is also a menu row or a button): F1, or README "gystyler". */
@@ -30,6 +33,7 @@
 #include <string.h>
 #include "../gylayout/gyl_shot.h"
 #include "gys_contrast.h"
+#include "gys_cvd.h"
 
 /* --- names ----------------------------------------------------------------------------------------- */
 #define THEME_SEL (-1)                         /* the "Theme" entry of the control list */
@@ -906,6 +910,68 @@ static void gallery(void) {
     if (gy_tree("A tree row##gal")) { gy_text("%s", "Inside the open row"); gy_tree_end(); }
     if (density != 1) { gy_pop_size(); gy_pop_size(); gy_pop_size(); }
 }
+/* the 0.10 widgets (new in 1.0): spinner, skeleton, toast, header, keyed rows, a shared move; and the
+   colour-blind preview: the theme's meaning colours as a protan, deutan or tritan viewer sees them */
+static int cvd_view;                           /* GYCVD_*: the preview (and --cvd-shot's whole page) */
+static int gal_open = 0, gal_order, gal_side;
+static void gal_swatch(uint32_t c, const char *word) {
+    const gy_theme *t = gy_theme_get();
+    uint32_t s = gycvd_sim(cvd_view, c | 0xFF000000u);
+    (void)t;
+    gy_text_col(s, "%s", word);
+}
+static void gallery_new(void) {
+    static const char *const cv[GYCVD_COUNT] = { "Normal", "Protan", "Deutan", "Tritan" };
+    static const float w4[4] = { 150, -1, -1, -1 }, w3[3] = { 150, -1, -1 }, w6[6] = { 150, -1, -1, -1, -1, -1 };
+    const gy_theme *t = gy_theme_get();
+    int i, k, m;
+    gy_section("New in 0.10: spinner, skeleton, toast, header, keyed rows, a shared move");
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Spinner, skeleton");
+    gy_switch("Busy##gal", &gal_open);   /* the spinner runs only while on (off: idle stays 0 frames) */
+    if (gal_open) gy_spinner("Loading"); else gy_skeleton(0, 0);
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Toast");
+    if (gy_button("Show a toast##gal")) gy_toast("A toast in this style", 2000);
+    gy_text_col(t->text_dim, "%d shown", gy_toast_count());
+    gy_row(0, NULL);
+    if (gy_header("A header##gal")) { gy_text("%s", "Inside the open header"); gy_header_end(); }
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Keyed rows");
+    if (gy_button("Turn the order##gal")) gal_order = !gal_order;
+    if (gy_button("Move the chip##gal")) gal_side = !gal_side;
+    gy_row(0, NULL);
+    for (i = 0; i < 3; i++) {
+        k = gal_order ? 2 - i : i;
+        gy_list_key(k);
+        gy_text("Row %c", 'A' + k);
+    }
+    gy_list_key_end();
+    gy_row(3, w3);
+    gy_text_col(t->text_dim, "%s", "Shared move");
+    for (i = 0; i < 2; i++) {
+        if (i == gal_side) { gy_rect r; gy_button_accent("Chip##galc"); r = gy_last_rect(); (void)gy_connect("gal_chip", r); }
+        else gy_spacer();
+    }
+    gy_row(0, NULL);
+    gy_section("Colour-blind preview (Machado 2009, full severity)");
+    gy_row(4, w4);
+    gy_text_col(t->text_dim, "%s", "Simulate");
+    m = cvd_view;
+    gy_chips(cv, GYCVD_COUNT, &m);
+    if (m != cvd_view) { cvd_view = m; say("Colour-blind preview: %s (%d flag(s))", cv[m], gycvd_flags(m, text_limit())); }
+    gy_row(6, w6);
+    gy_text_col(t->text_dim, "%s", "As seen");
+    gal_swatch(t->good, "good"); gal_swatch(t->warn, "warn"); gal_swatch(t->bad, "bad");
+    gal_swatch(t->accent, "accent"); gal_swatch(t->heading, "heading");
+    gy_row(0, NULL);
+    if (cvd_view) {
+        for (i = 0; i < GYCVD_NPAIRS; i++) {
+            double d = gycvd_pair_de(cvd_view, i, &m);
+            if (m) gy_text_col(t->warn, "Merges: %s (delta E %.1f)", gycvd_pairs[i].name, d);
+        }
+    }
+}
 static void live_page(int sheet) {
     static const float w3[3] = { 150, -1, -1 }, w2[2] = { 150, -1 };
     int c, used;
@@ -935,6 +1001,7 @@ static void live_page(int sheet) {
         gy_id_pop();
     }
     gallery();
+    gallery_new();
     gy_id_pop();
 }
 
@@ -1599,6 +1666,111 @@ static int mode_check(int argc, char **argv) {    /* --check style...: the contr
     gy_shutdown();
     return bad ? 1 : 0;
 }
+/* --cvd style...: the colour-blind check (new in 1.0). FLAG lines for pairs that merge and text rows that
+   miss under each simulation; exit 0 (a report, not a gate) unless a style does not load */
+static void cvd_row_say(int row, double was, double now, void *u) {
+    printf("FLAG %s %s: %s %.2f:1 -> %.2f:1\n", (const char *)u, "text", gyc_rows[row].name, was, now);
+}
+static int cvd_report(const char *label) {
+    int k, i, m, n = 0;
+    char tag[160];
+    for (k = GYCVD_PROTAN; k < GYCVD_COUNT; k++) {
+        snprintf(tag, sizeof tag, "%s %s", label, gycvd_name[k]);
+        for (i = 0; i < GYCVD_NPAIRS; i++) {
+            double d = gycvd_pair_de(k, i, &m);
+            if (m) { printf("FLAG %s pair: %s merge (delta E %.1f, under %.0f)\n", tag, gycvd_pairs[i].name, d, GYCVD_MERGE); n++; }
+        }
+        n += gycvd_rows(k, text_limit(), cvd_row_say, tag);
+    }
+    return n;
+}
+static int mode_cvd(int argc, char **argv) {
+    int i, v, bad = 0;
+    if (argc < 3) { fprintf(stderr, "usage: gystyler --cvd in.gys|ready ...\n"); return 2; }
+    if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    shot_mode = 1;
+    for (i = 2; i < argc; i++) {
+        if (!load_doc_arg(argv[i])) { printf("%s: not loaded: %s\n", argv[i], gy_last_error()); bad++; continue; }
+        for (v = 0; v <= has_light; v++) {
+            char lab[300];
+            variant_edit(v);
+            snprintf(lab, sizeof lab, "%s%s", argv[i], v ? " (light)" : "");
+            printf("%s: %d colour-blind flag(s) (protan, deutan, tritan)\n", lab, cvd_report(lab));
+        }
+    }
+    gy_shutdown();
+    return bad ? 1 : 0;
+}
+/* --cvd-shot OUT.png W H style protan|deutan|tritan: the main page as that viewer sees it */
+static int mode_cvd_shot(int argc, char **argv) {
+    int w, h, k, ok;
+    size_t i, n;
+    uint32_t *px;
+    if (argc != 7) { fprintf(stderr, "usage: gystyler --cvd-shot OUT.png W H style protan|deutan|tritan\n"); return 2; }
+    for (k = GYCVD_PROTAN; k < GYCVD_COUNT && _stricmp(argv[6], gycvd_name[k]); k++) {}
+    w = atoi(argv[3]); h = atoi(argv[4]);
+    if (k >= GYCVD_COUNT || w < 200 || h < 200 || w > 8000 || h > 8000) { fprintf(stderr, "gystyler: bad --cvd-shot arguments\n"); return 2; }
+    shot_mode = 1; shot_style = argv[5]; shot_light = NULL; cvd_view = k;
+    if (!gyl_shot_frames(w, h, 1, shot_setup, shot_frame, NULL)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 1; }
+    if (!shot_ok) { fprintf(stderr, "gystyler: the style %s did not load\n", shot_style); gy_shutdown(); return 1; }
+    n = (size_t)gy_width() * (size_t)gy_height();
+    px = (uint32_t *)malloc(n * 4);
+    if (!px) { gy_shutdown(); return 1; }
+    for (i = 0; i < n; i++) px[i] = gycvd_sim(k, gy_pixels()[i] | 0xFF000000u);
+    ok = gyl_write_png(argv[2], px, gy_width(), gy_height());
+    free(px);
+    gy_shutdown();
+    return ok ? 0 : 1;
+}
+/* --diff A B: the keys whose values differ ("[section] key: old -> new"); exit 0 same, 1 differ, 2 a load failed */
+typedef struct { char k[96], v[160]; } diff_kv;
+static int diff_parse(const char *t, diff_kv *o, int cap) {
+    char sec[48] = "";
+    int n = 0;
+    while (t && *t && n < cap) {
+        const char *e = strchr(t, '\n'), *q;
+        int len = e ? (int)(e - t) : (int)strlen(t);
+        if (len && t[len - 1] == '\r') len--;
+        if (len > 1 && t[0] == '[') { int l = len < 47 ? len : 47; memcpy(sec, t, (size_t)l); sec[l] = 0; }
+        else if (len && t[0] != '#' && (q = strstr(t, " = ")) && q < t + len) {
+            snprintf(o[n].k, sizeof o[n].k, "%s%s%.*s", sec, sec[0] ? " " : "", (int)(q - t), t);
+            snprintf(o[n].v, sizeof o[n].v, "%.*s", (int)(t + len - q - 3), q + 3);
+            n++;
+        }
+        t = e ? e + 1 : NULL;
+    }
+    return n;
+}
+static int diff_texts(const char *a, const char *b, int print) {
+    static diff_kv A[1024], B[1024];
+    int na = diff_parse(a, A, 1024), nb = diff_parse(b, B, 1024), i, j, d = 0;
+    for (i = 0; i < na; i++) {
+        for (j = 0; j < nb && strcmp(A[i].k, B[j].k); j++) {}
+        if (j == nb) { d++; if (print) printf("%s: %s -> (unset)\n", A[i].k, A[i].v); }
+        else if (strcmp(A[i].v, B[j].v)) { d++; if (print) printf("%s: %s -> %s\n", A[i].k, A[i].v, B[j].v); }
+    }
+    for (j = 0; j < nb; j++) {
+        for (i = 0; i < na && strcmp(A[i].k, B[j].k); i++) {}
+        if (i == na) { d++; if (print) printf("%s: (unset) -> %s\n", B[j].k, B[j].v); }
+    }
+    return d;
+}
+static int mode_diff(int argc, char **argv) {
+    char *a, *b;
+    int d;
+    if (argc != 4) { fprintf(stderr, "usage: gystyler --diff A.gys B.gys\n"); return 2; }
+    if (!gy_offscreen(64, 64)) { fprintf(stderr, "gystyler: %s\n", gy_last_error()); return 2; }
+    shot_mode = 1;
+    if (!load_doc_arg(argv[2])) { fprintf(stderr, "gystyler: %s: %s\n", argv[2], gy_last_error()); gy_shutdown(); return 2; }
+    a = doc_text();
+    if (!load_doc_arg(argv[3])) { fprintf(stderr, "gystyler: %s: %s\n", argv[3], gy_last_error()); free(a); gy_shutdown(); return 2; }
+    b = doc_text();
+    d = a && b ? diff_texts(a, b, 1) : -1;
+    if (d == 0) printf("the same: no key differs\n"); else if (d > 0) printf("%d key(s) differ\n", d);
+    free(a); free(b);
+    gy_shutdown();
+    return d == 0 ? 0 : d > 0 ? 1 : 2;
+}
 static int mode_resave(int argc, char **argv) {   /* --resave in.gys out.gys */
     int ok;
     if (argc != 4) { fprintf(stderr, "usage: gystyler --resave in.gys out.gys\n"); return 2; }
@@ -1956,6 +2128,37 @@ static int mode_selftest(void) {
             st_check(!strcmp(glyph_label(0, "Save", g, (int)sizeof g), "Save"), "a label without a glyph is the word alone");
         }
     }
+    /* 13. (1.0) the new gallery rows, the colour-blind simulation and --diff */
+    {   uint32_t g = 0xFF00FF00u, r = 0xFFFF00FFu;
+        int k, ok = 1, m;
+        char *x, *y;
+        st_check(gycvd_sim(GYCVD_NONE, 0xFF123456u) == 0xFF123456u && gycvd_sim(GYCVD_PROTAN, 0xFFFFFFFFu) == 0xFFFFFFFFu
+                 && gycvd_sim(GYCVD_DEUTAN, 0xFF000000u) == 0xFF000000u, "cvd: none is identity; white and black stay");
+        for (k = GYCVD_PROTAN; k < GYCVD_COUNT; k++) { uint32_t q = gycvd_sim(k, 0xFF808080u); ok &= (q >> 16 & 255) - 128u + 2u <= 4u && (q >> 8 & 255) - 128u + 2u <= 4u; }
+        st_check(ok, "cvd: a grey stays grey under each simulation");
+        st_check(gycvd_de(gycvd_sim(GYCVD_DEUTAN, 0xFFCC3333u), gycvd_sim(GYCVD_DEUTAN, 0xFF669933u)) < gycvd_de(0xFFCC3333u, 0xFF669933u) / 2,
+                 "cvd: red and green come close for a deutan viewer");
+        (void)g; (void)r;
+        gy_style_ready(GY_STYLE_DARK); doc_single(); hist_start();
+        for (cvd_view = 0; cvd_view < GYCVD_COUNT; cvd_view++) st_frames(2);
+        cvd_view = 0;
+        st_check(hist_n == 1 && !unsaved, "the 0.10 rows and the colour-blind preview draw and set nothing");
+        {   gy_theme t = *gy_theme_get();
+            t.good = 0xFFCC4444u; t.bad = 0xFF44AA44u;      /* a style test only: never shown */
+            gy_theme_set(&t);
+            gycvd_pair_de(GYCVD_DEUTAN, 0, &m);
+            st_check(m && gycvd_flags(GYCVD_DEUTAN, text_limit()) > 0, "cvd: a good / bad pair by hue alone is flagged for deutan");
+            gy_style_ready(GY_STYLE_DARK); doc_single();
+        }
+        x = doc_text();
+        st_check(x && diff_texts(x, x, 0) == 0, "--diff: a style against itself: no key differs");
+        gy_style_ready(GY_STYLE_LIGHT); doc_single();
+        y = doc_text();
+        st_check(x && y && diff_texts(x, y, 0) > 3, "--diff: dark against light: keys differ");
+        st_check(diff_texts("[a]\nk = 1\nj = 2\n", "[a]\nk = 3\n", 0) == 2, "--diff: a changed key and a dropped key");
+        free(x); free(y);
+        gy_style_ready(GY_STYLE_DARK); doc_single(); hist_start();
+    }
     path_w[0] = 0; path_u[0] = 0;
     gy_shutdown();
     printf("gystyler selftest: %d of %d checks failed\n", st_fails, st_count);
@@ -1971,10 +2174,14 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "--resave")) return mode_resave(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--header")) return mode_header(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--check")) return mode_check(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--cvd")) return mode_cvd(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--cvd-shot")) return mode_cvd_shot(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--diff")) return mode_diff(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "--selftest")) return mode_selftest();
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
         fprintf(stderr, "usage: gystyler [file.gys] | --shot OUT.png W H [style] | --sheet OUT.png style | --resave in.gys out.gys\n"
-                        "                | --header in.gys out.h | --check style... | --selftest\n");
+                        "                | --header in.gys out.h | --check style... | --selftest\n"
+                        "                | --cvd style... | --cvd-shot OUT.png W H style protan|deutan|tritan | --diff A.gys B.gys\n");
         return 2;
     }
     if (!gy_open(&(gy_desc){ .title = "gystyler", .w = 1200, .h = 820, .min_w = 900, .min_h = 560 })) return 1;
