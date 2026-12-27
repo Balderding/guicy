@@ -232,3 +232,5 @@ p5_legend 4d0629d3d3439112
 t7_tree_pic 0f7a5711c26b51ff
 t7_propgrid_pic 19389bb8533c3721
 t7_drag_pic e3b99dc1df948e21
+c1_palette 1016a139bf64ba24
+c1_infobar 2890df604c1a74d5

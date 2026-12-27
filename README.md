@@ -956,6 +956,27 @@ gy_propgrid_end();
 `gy_motion(GY_MOTION_OFF)` (or Windows' "Animation effects" off) makes all of this instant: the floating copy
 sits on the mouse and nothing flies back. `GY_MOTION_REDUCED` keeps only the fades.
 
+### Commands, the command palette and info bars (new in 1.0)
+
+- **Commands**: `if (gy_command("File: Save", GY_KEYCODE(GY_MOD_CTRL, 'S'))) save();` names a command
+  and its key (0 for none). It returns 1 on the frame the command runs: its key was pressed, it was
+  picked in the palette, or the app called `gy_command_run("File: Save")`. A plain key (no Ctrl or Alt)
+  does not fire while an edit box has the keys. Up to 128 commands.
+- **The palette** is opt-in: call `gy_command_palette()` once a frame, first after `gy_begin`. Then
+  Ctrl+Shift+P (or `gy_command_palette_open()`) opens a box with a search field and the list. The search
+  is fuzzy: type the letters in order ("fs" finds "File: Save"); word starts and runs of letters rank
+  first. Each row shows its key at the right. With nothing typed, the commands you ran last come first.
+  Up/Down and PgUp/PgDn choose, Enter or a click runs, Esc or Ctrl+Shift+P closes. It works by keys alone.
+- Menu rows with a shortcut (`"&Open\tCtrl+O"`) join the list as "File: Open" once their menu has been
+  drawn while the palette is on, and the tile actions that have a key join as "Tile: focus left" and so
+  on. Picking one presses its key on the next frame, so your own key check runs it.
+- **Info bars**: `gy_infobar("Saved##save", GY_INFO_SUCCESS, &show)` draws a bar across the layout with
+  a coloured stripe and border (`GY_INFO_INFO`, `_SUCCESS`, `_WARNING`, `_ERROR`: the theme's dim text,
+  good, warn and bad colours, never red) and a close button. The button sets `show = 0`, and the call
+  returns 1 on that frame. Call it every frame: it slides open and shut through the motion core; closed
+  and at rest it takes no space. With `gy_motion(GY_MOTION_REDUCED)` or `GY_MOTION_OFF` it appears and
+  goes at once.
+
 ## GPU renderer (optional, `GUICY_GPU`)
 
 `#define GUICY_GPU` before the implementation turns on a hybrid renderer, **on by default** in that

@@ -210,3 +210,5 @@ light_table 61ce80d6866a759a
 t7_tree_pic 93a407f365264d65
 t7_propgrid_pic e94938139451df9f
 t7_drag_pic d3d9ed8b2afa1052
+c1_palette 07aa1b643ec40a52
+c1_infobar f100f6e7ed22f4cd
