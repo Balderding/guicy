@@ -2324,7 +2324,7 @@ extern "C" {
     pub fn gy_last_error() -> *const c_char;
     /// `GUICY_VERSION_NUM` of the library built in (MAJOR\*10000+MINOR\*100+PATCH)
     ///
-    /// 1\.0: the version, the whole state in one text, and the older names
+    /// version and saved state: the version, the whole state in one text, the older names
     pub fn gy_version() -> c_int;
     /// everything the user changes, as one text for the app's settings file (docs/state-format.md): the view, the
     /// tile layout, the tile keys, the app's tables (tables\[0..ntables-1\], in the app's fixed order; NULL and 0:
