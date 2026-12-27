@@ -21,12 +21,21 @@
 enum { GK_ROW, GK_ITEMS, GK_SPLIT, GK_SPLITN, GK_PANE, GK_DOCK, GK_PANEL, GK_SCROLL, GK_TREE, GK_TILE,
        GK_TABLE, GK_COL, GK_TEXT, GK_WRAP, GK_SECTION, GK_BUTTON, GK_ACCENT, GK_TOGGLE, GK_SWITCH,
        GK_CHECK, GK_RADIO, GK_CHIPS, GK_SLIDER, GK_NUMBER, GK_PROGRESS, GK_COMBO, GK_FIELD, GK_LINK,
-       GK_SPACER, GK_ICON, GK_IMAGE, GK_COUNT };
+       GK_SPACER, GK_ICON, GK_IMAGE,
+       /* 0.10 widgets (x2): new kinds only, appended, so every older file reads the same */
+       GK_SPINNER, GK_SKELETON, GK_TOAST, GK_CONNECT, GK_HEADER, GK_LISTKEY,
+       /* the hook for later widgets (log, palette, chart, tree view, ...): add the kind here, its name in
+          gl_kind_name, its keys in gl_kind_props, a line in gl_is_container if it holds children, a case in
+          gl_run_node1 (the runner) and gl_gen_node1 (the C), its fields in gl_fields, and a palette entry */
+       GK_COUNT };
 static const char *const gl_kind_name[GK_COUNT] = {
     "row", "items", "split", "splitn", "pane", "dock", "panel", "scroll", "tree", "tile",
     "table", "col", "text", "wrap", "section", "button", "accent", "toggle", "switch",
-    "check", "radio", "chips", "slider", "number", "progress", "combo", "field", "link", "spacer", "icon", "image" };
-static int gl_is_widget(int k) { return k >= GK_TEXT; }
+    "check", "radio", "chips", "slider", "number", "progress", "combo", "field", "link", "spacer", "icon", "image",
+    "spinner", "skeleton", "toast", "connect", "header", "listkey" };
+/* a kind that holds other nodes (the rest are widgets, which hold nothing) */
+static int gl_is_container(int k) { return k < GK_TEXT || k == GK_HEADER || k == GK_LISTKEY; }
+static int gl_is_widget(int k) { return !gl_is_container(k); }
 /* a widget that takes exactly one cell of an items row */
 static int gl_is_cell(int k) { return gl_is_widget(k) && k != GK_SECTION && k != GK_CHIPS; }
 
@@ -94,11 +103,21 @@ static const gl_prop gl_p_progress[] = { PN("value", 0, 0, 0, 1000), PEND };
 static const gl_prop gl_p_combo[] = { LBL, PS("items", 1, 127), PI("sel", 0, 0, 0, GL_LIST - 1), PEND };
 static const gl_prop gl_p_field[] = { LBL, PS("hint", 1, 127), PS("text", 2, 127), PI("cap", 0, 0, 2, 1024),
                                       PF("password\0number\0integer\0search\0readonly\0"), PEND };
+/* 0.10 kinds. spinner: gy_spinner(label). skeleton: gy_skeleton(w, h) (0: the cell's width, the row's height).
+   toast: a button that calls gy_toast(text, ms) when clicked (ms 0: 4000). connect: a box w x h DIPs drawn at
+   gy_connect(label, its cell): the same label in another place flies there. header: gy_header(label), holding
+   its children while open. listkey: gy_list_key(key) holding one row's children; the last of a run of
+   listkey siblings ends it with gy_list_key_end */
+static const gl_prop gl_p_skeleton[] = { PN("w", 0, 1, 0, GL_MAXV), PN("h", 1, 1, 0, GL_MAXV), PEND };
+static const gl_prop gl_p_toast[] = { LBL, PS("text", 2, 126), PI("ms", 0, 0, 0, 60000), PEND };
+static const gl_prop gl_p_connect[] = { LBL, PN("w", 0, 1, 0, GL_MAXV), PN("h", 1, 1, 0, GL_MAXV), PEND };
+static const gl_prop gl_p_listkey[] = { PI("key", 0, 0, 0, 1000000), PEND };
 static const gl_prop *const gl_kind_props[GK_COUNT] = {
     gl_p_row, gl_p_items, gl_p_split, gl_p_splitn, gl_p_none, gl_p_dock, gl_p_none, gl_p_scroll, gl_p_label, gl_p_tile,
     gl_p_table, gl_p_col, gl_p_label, gl_p_label, gl_p_label, gl_p_glyph_btn, gl_p_glyph_btn, gl_p_toggle, gl_p_on,
     gl_p_on, gl_p_radio, gl_p_chips, gl_p_slider, gl_p_number, gl_p_progress, gl_p_combo, gl_p_field, gl_p_glyph_btn,
-    gl_p_none, gl_p_icon, gl_p_image };
+    gl_p_none, gl_p_icon, gl_p_image,
+    gl_p_label, gl_p_skeleton, gl_p_toast, gl_p_connect, gl_p_label, gl_p_listkey };
 /* the cell of a child of an items row (fold) or a pane of an N-way split (lock) */
 static const gl_prop gl_p_cell[] = { { "cell", P_ENUM, 0, 0, 0, 0, "px\0pct\0stretch\0auto\0" }, PN("size", 0, 0, 0, GL_MAXV),
                                      PN("min", 1, 1, 0, GL_MAXV), PN("max", 2, 1, 0, GL_MAXV), PI("fold", 3, 0, 0, 255), PEND };
@@ -149,6 +168,7 @@ static void gl_defaults(gl_node *n, int kind) {
     case GK_FIELD: n->n[0] = 64000; break;
     case GK_ICON: strcpy(n->str[1], "E721"); break;   /* Search */
     case GK_IMAGE: n->n[0] = n->n[1] = 64000; break;
+    case GK_CONNECT: n->n[0] = 64000; n->n[1] = 24000; break;
     default: break;
     }
 }
@@ -358,6 +378,8 @@ static int gl_fields(const gl_node *n, char out[GL_FIELDS][GL_ID + 16]) {
     case GK_TILE: sprintf(out[c++], "%s_shown", n->id); break;
     case GK_TREE: sprintf(out[c++], "%s_open", n->id); break;
     case GK_IMAGE: sprintf(out[c++], "%s_img", n->id); break;
+    case GK_TOAST: sprintf(out[c++], "%s_clicked", n->id); break;
+    case GK_HEADER: sprintf(out[c++], "%s_open", n->id); break;
     case GK_TABLE: sprintf(out[c++], "%s", n->id); sprintf(out[c++], "%s_cols", n->id); sprintf(out[c++], "%s_flags", n->id);
                    sprintf(out[c++], "%s_text", n->id); sprintf(out[c++], "%s_user", n->id);
                    if (n->flags & 1) sprintf(out[c++], "%s_sel", n->id);   /* multi: the selection's bytes */
@@ -766,6 +788,11 @@ static int gl_setup(gl_run *r) {
     }
     return 1;
 }
+/* 1 when listkey node i is the last of its run of listkey siblings (then gy_list_key_end follows it) */
+static int gl_listkey_last(const gl_doc *d, int i) {
+    int nx = gl_end(d, i);
+    return !(nx < d->count && d->node[nx].depth == d->node[i].depth && d->node[nx].kind == GK_LISTKEY);
+}
 static int gl_run_node(gl_run *r, int i);
 /* the children of node i (i = -1: the root); returns the end of the subtree */
 static int gl_run_kids(gl_run *r, int i, gy_rect *u) {
@@ -867,6 +894,21 @@ static int gl_run_node1(gl_run *r, int i) {
         rt->r = u;
         return e;
     }
+    case GK_HEADER: {
+        gy_rect a;
+        rt->iv = gy_header(n->str[0]);
+        a = gy_last_rect();
+        if (rt->iv) { gl_run_kids(r, i, &u); gy_header_end(); }
+        gl_union(&u, a);
+        rt->r = u;
+        return e;
+    }
+    case GK_LISTKEY:
+        gy_list_key(n->n[0] / 1000);
+        gl_run_kids(r, i, &u);
+        if (gl_listkey_last(d, i)) gy_list_key_end();
+        rt->r = u;
+        return e;
     case GK_TABLE: {
         int nc = 0;
         for (j = i + 1; j < e; j = gl_end(d, j)) nc++;
@@ -899,6 +941,19 @@ static int gl_run_node1(gl_run *r, int i) {
     case GK_SPACER: gy_spacer(); break;
     case GK_ICON: gy_icon_glyph(gl_glyph(n->str[1])); break;
     case GK_IMAGE: gy_image(rt->iv, n->n[0] / 1000, n->n[1] / 1000); break;
+    case GK_SPINNER: gy_spinner(n->str[0][0] ? n->str[0] : NULL); break;
+    case GK_SKELETON: gy_skeleton(gl_f(n->n[0]), gl_f(n->n[1])); break;
+    case GK_TOAST: rt->changed = gy_button(n->str[0]); if (rt->changed) gy_toast(n->str[2], n->n[0] / 1000); break;
+    case GK_CONNECT: {
+        gy_rect c0;
+        gy_skeleton(gl_f(n->n[0]), gl_f(n->n[1]));   /* takes the cell; the box covers it */
+        c0 = gy_last_rect();
+        if (n->n[0]) c0.w = gl_f(n->n[0]);
+        if (n->n[1]) c0.h = gl_f(n->n[1]);
+        c0 = gy_connect(n->str[0], c0);
+        gy_canvas_rect(c0, gy_theme_get()->accent, 4);
+        break;
+    }
     default: break;
     }
     rt->r = gy_last_rect();
@@ -1030,6 +1085,18 @@ static void gl_gen_node1(const gl_doc *d, int i, gl_sb *b, int ind) {
         gl_cind(b, ind); sb_puts(b, "}\n");
         return;
     case GK_PANE: gl_gen_kids(d, i, b, ind); return;
+    case GK_HEADER:
+        sb_printf(b, "s->%s_open = gy_header(", id); gl_cstr(b, n->str[0], 0); sb_puts(b, ");\n");
+        gl_cind(b, ind); sb_printf(b, "if (s->%s_open) {\n", id);
+        gl_gen_kids(d, i, b, ind + 1);
+        gl_cind(b, ind + 1); sb_puts(b, "gy_header_end();\n");
+        gl_cind(b, ind); sb_puts(b, "}\n");
+        return;
+    case GK_LISTKEY:
+        sb_printf(b, "gy_list_key(%d);   /* %s */\n", n->n[0] / 1000, id);
+        gl_gen_kids(d, i, b, ind + 1);
+        if (gl_listkey_last(d, i)) { gl_cind(b, ind); sb_puts(b, "gy_list_key_end();\n"); }
+        return;
     case GK_TABLE:
         sb_printf(b, "s->%s_flags = gy_table_begin(\"%s\", &s->%s, ", id, id, id); gl_cnum(b, n->n[0], 1); sb_puts(b, ");\n");
         gl_cind(b, ind); sb_printf(b, "for (r = s->%s.first; r <= s->%s.last; r++) {\n", id, id);
@@ -1082,6 +1149,22 @@ static void gl_gen_node1(const gl_doc *d, int i, gl_sb *b, int ind) {
     case GK_SPACER: sb_puts(b, "gy_spacer();\n"); break;
     case GK_ICON: sb_printf(b, "gy_icon_glyph(0x%X);\n", gl_glyph(n->str[1])); break;
     case GK_IMAGE: sb_printf(b, "gy_image(s->%s_img, %d, %d);\n", id, n->n[0] / 1000, n->n[1] / 1000); break;
+    case GK_SPINNER:
+        if (n->str[0][0]) { sb_puts(b, "gy_spinner("); gl_cstr(b, n->str[0], 0); sb_puts(b, ");\n"); }
+        else sb_puts(b, "gy_spinner(NULL);\n");
+        break;
+    case GK_SKELETON: sb_puts(b, "gy_skeleton("); gl_cnum(b, n->n[0], 1); sb_puts(b, ", "); gl_cnum(b, n->n[1], 1); sb_puts(b, ");\n"); break;
+    case GK_TOAST:
+        sb_printf(b, "if ((s->%s_clicked = gy_button(", id); gl_cstr(b, n->str[0], 0); sb_puts(b, "))) gy_toast(");
+        gl_cstr(b, n->str[2], 0); sb_printf(b, ", %d);\n", n->n[0] / 1000); break;
+    case GK_CONNECT:
+        sb_puts(b, "gy_skeleton("); gl_cnum(b, n->n[0], 1); sb_puts(b, ", "); gl_cnum(b, n->n[1], 1); sb_puts(b, ");   /* the cell */\n");
+        gl_cind(b, ind); sb_puts(b, "{   /* the box at its size, flown there by gy_connect */\n");
+        gl_cind(b, ind + 1); sb_puts(b, "gy_rect c_ = gy_last_rect();\n");
+        if (n->n[0]) { gl_cind(b, ind + 1); sb_puts(b, "c_.w = "); gl_cnum(b, n->n[0], 1); sb_puts(b, ";\n"); }
+        if (n->n[1]) { gl_cind(b, ind + 1); sb_puts(b, "c_.h = "); gl_cnum(b, n->n[1], 1); sb_puts(b, ";\n"); }
+        gl_cind(b, ind + 1); sb_puts(b, "gy_canvas_rect(gy_connect("); gl_cstr(b, n->str[0], 0); sb_puts(b, ", c_), gy_theme_get()->accent, 4);\n");
+        gl_cind(b, ind); sb_puts(b, "}\n"); break;
     default: sb_puts(b, ";\n"); break;
     }
     if (n->str[3][0]) { gl_cind(b, ind); sb_puts(b, "gy_tip("); gl_cstr(b, n->str[3], 0); sb_puts(b, ");\n"); }
@@ -1119,6 +1202,8 @@ static int gl_gen(const gl_doc *d, const char *base, gl_sb *h, gl_sb *c) {
         case GK_SPLITN: sb_printf(h, "    float %s_sizes[%d];   /* split %s: each pane's size in its unit (0: the default) */\n", id, gl_children(d, i), id); break;
         case GK_TILE: sb_printf(h, "    int %s_shown;   /* tile \"%s\" is shown this frame */\n", id, lb); break;
         case GK_TREE: sb_printf(h, "    int %s_open;   /* tree \"%s\" is open */\n", id, lb); break;
+        case GK_HEADER: sb_printf(h, "    int %s_open;   /* header \"%s\" is open */\n", id, lb); break;
+        case GK_TOAST: sb_printf(h, "    int %s_clicked;   /* 1 on the frame \"%s\" was clicked (it showed its toast) */\n", id, lb); break;
         case GK_IMAGE: sb_printf(h, "    int %s_img;   /* image \"%s\": gy_image_load's id (0: not loaded); the app frees it with gy_image_free */\n", id, gl_cmt(n->str[2])); break;
         case GK_TABLE:
             tables++;

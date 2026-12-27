@@ -7,6 +7,7 @@
    Run:     gylayout.exe [file.gyl]                     the designer (keys: README, "gylayout")
             gylayout.exe --shot OUT.png W H [file.gyl]  the designer's own page off screen, as a PNG
             gylayout.exe --canvas OUT.png W H file.gyl  the layout's picture alone (the gate compares it)
+            gylayout.exe --grid OUT.png file.gyl        the layout at 100, 150 and 225 %, dark (top) and light (bottom)
             gylayout.exe --gen file.gyl OUTDIR          write OUTDIR/<name>.h and <name>.c
             gylayout.exe --resave file.gyl OUT.gyl      read and write again (the same bytes when it is canonical)
             gylayout.exe --selftest                     the editing actions and keys, off screen (the gate runs it)
@@ -163,6 +164,11 @@ static void default_label(gl_node *n, int num) {
     case GK_CHIPS: case GK_COMBO: strcpy(n->str[1], "One|Two|Three"); break;
     case GK_FIELD: strcpy(n->str[1], "Type here"); break;
     case GK_RADIO: strcpy(n->str[1], "choice"); break;
+    case GK_SPINNER: snprintf(n->str[0], GL_STR, "Loading %d", num); break;
+    case GK_TOAST: snprintf(n->str[0], GL_STR, "Notify %d", num); strcpy(n->str[2], "Saved."); break;
+    case GK_CONNECT: snprintf(n->str[0], GL_STR, "thing%d", num); break;
+    case GK_HEADER: snprintf(n->str[0], GL_STR, "Header %d", num); break;
+    case GK_LISTKEY: n->n[0] = num * 1000; break;
     default: break;
     }
 }
@@ -631,6 +637,51 @@ static int mode_canvas(int argc, char **argv) {   /* --canvas OUT W H file.gyl *
     if (!ok) { fprintf(stderr, "gylayout: could not write %s\n", argv[2]); return 1; }
     return 0;
 }
+/* --grid OUT.png file.gyl: the layout six times, at 100, 150 and 225 % (left to right), dark on top and light
+   below, 8 px apart on mid grey: one look shows what a scale or a theme breaks */
+static const float grid_scale[3] = { 1.0f, 1.5f, 2.25f };
+static int grid_theme;
+static void grid_setup(void *u) { gl_setup((gl_run *)u); gy_theme_mode(grid_theme); }
+static int grid_picture(const char *out) {
+    static gl_doc *dp;
+    int gw = 8, gh = 8, i, t, x, y, ok, cw[3], ch[3];
+    uint32_t *px;
+    dp = &doc;
+    for (i = 0; i < 3; i++) { cw[i] = (int)(dp->w * grid_scale[i] + 0.5f); ch[i] = (int)(dp->h * grid_scale[i] + 0.5f); gw += cw[i] + 8; }
+    gh += 2 * (ch[2] + 8);
+    if (!(px = (uint32_t *)malloc((size_t)gw * gh * 4))) return 0;
+    for (i = 0; i < gw * gh; i++) px[i] = 0xFF808080u;
+    for (t = 0; t < 2; t++) {
+        int ox = 8, oy = 8 + t * (ch[2] + 8);
+        for (i = 0; i < 3; i++) {
+            gl_run r = { dp, NULL };
+            const uint32_t *src;
+            grid_theme = t ? GY_THEME_LIGHT : GY_THEME_DARK;
+            if (!gyl_shot_frames(cw[i], ch[i], grid_scale[i], grid_setup, run_frame, &r)) { free(px); return 0; }
+            src = gy_pixels();
+            for (y = 0; y < ch[i]; y++) for (x = 0; x < cw[i]; x++) px[(size_t)(oy + y) * gw + ox + x] = src[(size_t)y * cw[i] + x] | 0xFF000000u;
+            gl_run_free(&r);
+            gy_shutdown();
+            ox += cw[i] + 8;
+        }
+    }
+    ok = gyl_write_png(out, px, gw, gh);
+    free(px);
+    return ok;
+}
+static int mode_grid(int argc, char **argv) {     /* --grid OUT.png file.gyl */
+    char out[MAX_PATH * 3];
+    wchar_t w[MAX_PATH], full[MAX_PATH], *q, *q2;
+    if (argc != 4 && !(argc == 5 && !strcmp(argv[4], "here"))) { fprintf(stderr, "usage: gylayout --grid OUT.png file.gyl\n"); return 2; }
+    if (!load_arg(argv[3], &doc)) return 1;
+    MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, w, MAX_PATH);
+    if (!GetFullPathNameW(w, MAX_PATH, full, NULL) || !WideCharToMultiByte(CP_UTF8, 0, full, -1, out, (int)sizeof out, NULL, NULL)) { fprintf(stderr, "gylayout: bad path %s\n", argv[2]); return 1; }
+    MultiByteToWideChar(CP_UTF8, 0, argv[3], -1, w, MAX_PATH);   /* images: relative to the layout's folder */
+    q = wcsrchr(w, L'\\'); q2 = wcsrchr(w, L'/'); if (q2 > q) q = q2;
+    if (q && argc == 4) { *q = 0; SetCurrentDirectoryW(w[0] ? w : L"\\"); }   /* "here": the designer set it */
+    if (!grid_picture(out)) { fprintf(stderr, "gylayout: the grid failed (%s)\n", gy_last_error()); return 1; }
+    return 0;
+}
 static int mode_gen(int argc, char **argv) {      /* --gen file.gyl OUTDIR */
     static gl_doc d;
     wchar_t dir[MAX_PATH];
@@ -691,7 +742,11 @@ static const struct { int kind, key, shift; const char *what; } palette[] = {
     { GK_PROGRESS, 'V', 0, "a progress bar" }, { GK_COMBO, 'D', 0, "a drop-down list" },
     { GK_FIELD, 'E', 0, "a text field" }, { GK_LINK, 'L', 1, "a link" },
     { GK_ICON, 'I', 1, "an icon glyph (Segoe Fluent Icons)" }, { GK_IMAGE, 'P', 1, "a picture from a file" },
-    { GK_SPACER, GY_KEY_PERIOD, 0, "an empty cell" } };
+    { GK_SPACER, GY_KEY_PERIOD, 0, "an empty cell" },
+    /* 0.10 widgets */
+    { GK_SPINNER, 'S', 1, "a busy spinner" }, { GK_SKELETON, 'K', 1, "a loading placeholder" },
+    { GK_TOAST, 'B', 1, "a button that shows a toast" }, { GK_CONNECT, 'C', 1, "a box that flies between places (gy_connect)" },
+    { GK_HEADER, 'H', 1, "a collapsing heading that holds widgets" }, { GK_LISTKEY, 'R', 1, "a keyed list row (grows in, slides)" } };
 #define PAL_N ((int)(sizeof palette / sizeof palette[0]))
 
 static void key_name(int i, char *out) {
@@ -957,6 +1012,37 @@ static void hit_test(float x, float y) {
     }
     sel = best;
 }
+/* the preview grid (F8): gylayout --grid in a hidden child, its picture shown in place of the canvas */
+static int grid_view, grid_img, grid_gen = -1, grid_w, grid_h;
+static void render_grid(void) {
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH * 3 + 64], dir[MAX_PATH], tmpd[MAX_PATH], gyl[MAX_PATH], png[MAX_PATH];
+    char *t = doc_text(&doc), pu[MAX_PATH * 3];
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    DWORD ex = 1;
+    grid_gen = gen;
+    if (!t) return;
+    GetModuleFileNameW(NULL, exe, MAX_PATH);
+    GetTempPathW(MAX_PATH, tmpd);
+    swprintf(gyl, MAX_PATH, L"%lsgylayout_grid_%lu.gyl", tmpd, (unsigned long)GetCurrentProcessId());
+    swprintf(png, MAX_PATH, L"%lsgylayout_grid_%lu.png", tmpd, (unsigned long)GetCurrentProcessId());
+    if (!write_all_w(gyl, t, strlen(t))) { free(t); say("Grid: could not write %ls", gyl); return; }
+    free(t);
+    swprintf(cmd, MAX_PATH * 3 + 64, L"\"%ls\" --grid \"%ls\" \"%ls\" here", exe, png, gyl);
+    memset(&si, 0, sizeof si); si.cb = sizeof si;
+    layout_dir(dir);
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, NULL, dir[0] ? dir : NULL, &si, &pi)) { say("Grid: could not start the renderer"); return; }
+    WaitForSingleObject(pi.hProcess, 20000);
+    GetExitCodeProcess(pi.hProcess, &ex);
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread);
+    DeleteFileW(gyl);
+    if (grid_img) { gy_image_free(grid_img); grid_img = 0; }
+    WideCharToMultiByte(CP_UTF8, 0, png, -1, pu, (int)sizeof pu, NULL, NULL);
+    if (ex == 0) grid_img = gy_image_load(pu);
+    DeleteFileW(png);
+    if (grid_img) { gy_image_size(grid_img, &grid_w, &grid_h); say("Grid: 100, 150 and 225 %%, dark above and light below (F8: back to the canvas)"); }
+    else say("Grid: the renderer failed (%lu)", (unsigned long)ex);
+}
 static void draw_canvas(void) {
     const gy_theme *th = gy_theme_get();
     gy_drag dr;
@@ -965,6 +1051,14 @@ static void draw_canvas(void) {
     int i;
     gy_scroll_begin("canvas", 0);
     a = gy_avail();
+    if (grid_view && grid_img) {
+        float s = gy_scale(), gw = grid_w / s, gh = grid_h / s;
+        f = a.w > 0 && a.w < gw ? a.w / gw : 1.0f;
+        gy_drag_area("grid_area", gw * f, gh * f, &dr);
+        gy_canvas_image(grid_img, gy_last_rect(), 1);
+        gy_scroll_end();
+        return;
+    }
     f = a.w > 0 && a.w < (float)doc.w ? a.w / (float)doc.w : 1.0f;
     gy_drag_area("canvas_area", (float)doc.w * f, (float)doc.h * f, &dr);
     r = gy_last_rect();
@@ -1028,6 +1122,7 @@ static void do_keys(void) {
     if (gy_key_pressed(GY_KEY_F5)) canvas_gen = 0;
     if (gy_key_pressed(GY_KEY_F6)) outlines = !outlines;
     if (gy_key_pressed(GY_KEY_F7)) set_ui_theme((ui_theme + 1) % 3);
+    if (gy_key_pressed(GY_KEY_F8)) { grid_view = !grid_view; if (!grid_view) say("The canvas (F8: the preview grid)"); }
 }
 static void ui(void) {
     static float tb, sb, left = 0, right = 0;
@@ -1050,6 +1145,7 @@ static void ui(void) {
     if (!shot_mode) { int nd = gy_dropped_files(); if (nd) open_dropped(nd, gy_dropped_file); }
     /* the canvas follows the document: drawn again 150 ms after the last change (typing stays quick) */
     if (gen != last_gen_seen) { last_gen_seen = gen; changed_at = now; }
+    if (grid_view && grid_gen != gen) render_grid();
     if (canvas_gen != gen) {
         if (shot_mode || now - changed_at >= 150) render_canvas();
         else gy_animate(160);
@@ -1479,12 +1575,13 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "--render")) return mode_render(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--canvas")) return mode_canvas(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--gen")) return mode_gen(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "--grid")) return mode_grid(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--resave")) return mode_resave(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--shot")) return mode_shot(argc, argv);
     if (argc == 2 && !strcmp(argv[1], "--selftest")) return mode_selftest();
     if (argc == 2 && !strcmp(argv[1], "--names")) return mode_names();
     if (argc > 2 || (argc == 2 && argv[1][0] == '-')) {
-        fprintf(stderr, "usage: gylayout [file.gyl] | --shot OUT.png W H [file.gyl] | --canvas OUT.png W H file.gyl | --gen file.gyl OUTDIR | --resave in.gyl out.gyl | --names\n");
+        fprintf(stderr, "usage: gylayout [file.gyl] | --shot OUT.png W H [file.gyl] | --canvas OUT.png W H file.gyl | --grid OUT.png file.gyl | --gen file.gyl OUTDIR | --resave in.gyl out.gyl | --names\n");
         return 2;
     }
     if (!gy_open(&(gy_desc){ .title = "gylayout", .w = 1400, .h = 860, .min_w = 900, .min_h = 560 })) return 1;

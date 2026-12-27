@@ -1,0 +1,13 @@
+gyl 1
+name motion
+size 480 360
+spinner busy label="Loading the files"
+skeleton ph w=200 h=20
+toast note label="Save" text="Saved." ms=2000
+connect card label="card" w=120 h=32
+header more label="More"
+  text inside label="Shown when open"
+listkey row1 key=1
+  text r1 label="First row"
+listkey row2 key=2
+  text r2 label="Second row"
