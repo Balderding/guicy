@@ -55,6 +55,10 @@ extern "C" {
 #endif
 
 #define GUICY_VERSION "0.9.0"
+#define GUICY_VERSION_MAJOR 0                  /* the same version as numbers, for #if checks */
+#define GUICY_VERSION_MINOR 9
+#define GUICY_VERSION_PATCH 0
+#define GUICY_VERSION_NUM (GUICY_VERSION_MAJOR * 10000 + GUICY_VERSION_MINOR * 100 + GUICY_VERSION_PATCH)
 
 typedef uint32_t gy_color;                     /* premultiplied 0xAARRGGBB */
 #define GY_RGB(r, g, b) ((gy_color)(0xFF000000u | ((uint32_t)(r) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(b)))
@@ -127,7 +131,7 @@ typedef struct gy_desc {
                                                  GUICY_RENDER (auto|hybrid|cpu|gpu|warp|hybrid-p|hybrid-c)
                                                  wins over it, so a user can always force the CPU */
 } gy_desc;
-int gy_render_set(int render);                /* choose the renderer now; returns the one really in use
+int gy_renderer_set(int render);                /* choose the renderer now; returns the one really in use
                                                  (GY_RENDER_CPU without GUICY_GPU, with no usable GPU, or
                                                  after two device losses). GUICY_RENDER still wins */
 const char *gy_renderer_name(void);           /* one plain line about what draws; never NULL */
@@ -296,11 +300,11 @@ enum { GY_KEY_BACK = 0x08, GY_KEY_TAB = 0x09, GY_KEY_ENTER = 0x0D, GY_KEY_SHIFT 
        GY_KEY_DOWN = 0x28, GY_KEY_DELETE = 0x2E, GY_KEY_F1 = 0x70, GY_KEY_F2 = 0x71, GY_KEY_F3 = 0x72, GY_KEY_F4 = 0x73,
        GY_KEY_F5 = 0x74, GY_KEY_F6 = 0x75, GY_KEY_F7 = 0x76, GY_KEY_F8 = 0x77, GY_KEY_F9 = 0x78, GY_KEY_F10 = 0x79,
        GY_KEY_F11 = 0x7A, GY_KEY_F12 = 0x7B, GY_KEY_PLUS = 0xBB, GY_KEY_MINUS = 0xBD,
-       GY_KEY_NUM0 = 0x60, GY_KEY_ADD = 0x6B, GY_KEY_SUBTRACT = 0x6D, GY_KEY_WHEEL = 0xFF /* the mouse wheel, for gy_keys_owned */,
+       GY_KEY_NUM0 = 0x60, GY_KEY_ADD = 0x6B, GY_KEY_SUBTRACT = 0x6D, GY_KEY_WHEEL = 0xFF /* the mouse wheel, for gy_keys_own */,
        GY_KEY_COMMA = 0xBC, GY_KEY_PERIOD = 0xBE /* T2: the , and . keys (VK_OEM_COMMA, VK_OEM_PERIOD) */,
        GY_KEY_APPS = 0x5D /* W2: the Apps (menu) key: like Shift+F10, it opens the focused item's right-click menu */ };
 enum { GY_MOD_SHIFT = 1, GY_MOD_CTRL = 2, GY_MOD_ALT = 4 };
-#define GY_KEYCODE(mods, key) ((mods) << 16 | (key))   /* a key with its modifiers, for gy_keys_owned */
+#define GY_KEYCODE(mods, key) ((mods) << 16 | (key))   /* a key with its modifiers, for gy_keys_own */
 /* R1: a mouse-drag area (an app's own 3D view, a map): it draws nothing, it only reads the mouse */
 typedef struct gy_drag {
     float dx[3], dy[3];   /* DIPs the mouse moved this frame while button b (0 left, 1 right, 2 middle) is
@@ -556,7 +560,7 @@ enum { GY_PX = 1,       /* v DIPs */
        GY_PCT = 2,      /* v percent of the row (after the gaps) */
        GY_STRETCH = 3,  /* a share of what is left, weight v (0: 1) */
        GY_AUTO = 4 };   /* the widget's own width (its text, check box, picture) */
-#define GY_ITEM_LOCK 1  /* gy_splitn only: the user can't resize this pane */
+#define GY_ITEM_LOCK 1  /* gy_split_n only: the user can't resize this pane */
 typedef struct gy_item {
     int unit;          /* GY_PX, GY_PCT, GY_STRETCH, GY_AUTO */
     float v;           /* see the unit */
@@ -589,7 +593,7 @@ enum { GY_ALIGN_LEFT = 0, GY_ALIGN_CENTRE = 1, GY_ALIGN_RIGHT = 2,   /* where sp
    outside a context menu or popup stays open through that menu's end. GY_AUTO widths and
    text floors are measured on the frame before; a new or changed text costs one more pass, inside the
    two passes every input already gets, then the row is still. Containers (gy_row, gy_grid, gy_tile,
-   gy_split, gy_splitn, gy_dock_begin, gy_scroll_begin, gy_tree, gy_panel_begin, and gy_section,
+   gy_split, gy_split_n, gy_dock_begin, gy_scroll_begin, gy_tree, gy_panel_begin, and gy_section,
    which starts its own row) inside an open row close the row first and set gy_last_error.
    gy_chips takes one cell per chip (it is n gy_select calls). gy_text_wrap is allowed in a cell: it
    wraps to the cell's width and the row grows to its tallest cell, and a cell that holds one never
@@ -623,9 +627,9 @@ int  gy_items_over(void);    /* after gy_items_end: DIPs the last row was too na
    GY_ITEM_LOCK on a pane locks the two dividers beside it, and a locked pane's sizes[] is never
    written. The widgets until gy_pane_next go into pane 0; gy_pane_next moves on; gy_split_end
    closes it. Pane min 0 means gy_split's 40/15 em (40 DIPs at the default font). */
-void gy_splitn(const char *id, int dir, int n, float *sizes, const gy_item *panes);
+void gy_split_n(const char *id, int dir, int n, float *sizes, const gy_item *panes);
 void gy_pane_next(void);
-/* gy_split_end() (already public) also ends a gy_splitn */
+/* gy_split_end() (already public) also ends a gy_split_n */
 
 #ifdef GUICY_TILING_FULL
 /* a heading row (as gy_section) that, inside a scroll region, stays pinned at the region's top
@@ -905,12 +909,12 @@ int  gy_tiles_load(const char *line);         /* 1 loaded; 0 refused, and the la
 int  gy_tile_keys_save(char *buf, int cap);
 int  gy_tile_keys_load(const char *line);      /* 1 every part read; 0 a part was not (an unknown action or key name,
                                                   say from a newer build): the parts that were read are applied */
-void gy_keys_owned(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
+void gy_keys_own(const int *keys, int n);   /* the app's own keys (GY_KEYCODE): tile keys never take them */
 
 /* developer locks. A rule places a tile when it first opens and says what the user may not do to it.
    A lock is final: no key, click, saved line or setting undoes it (only a window too small even at
    75 % lets locked sizes give way, in proportion, until it grows again). Make the rules before
-   gy_tiles_load. With GUICY_TILING_FULL the user may add locks of their own (gy_allow_user_lock);
+   gy_tiles_load. With GUICY_TILING_FULL the user may add locks of their own (gy_tile_user_lock_allow);
    they never weaken yours. */
 enum { GY_LOCK_MOVE = 1,                       /* its place in the layout never changes (no swap, no drag); the
                                                   layout reset, Alt+Shift+Backspace, puts it back where your code places it */
@@ -987,13 +991,13 @@ int  gy_tile_float_set(const char *name, gy_rect r);
 #endif
 /* 1: the user may lock and unlock tiles (Alt+Shift+L on the focused tile, the title's right-click menu, your
    own menu through gy_tile_user_lock). 0 (the default): Alt+Shift+L is not a tile key (the app gets it),
-   every user lock is cleared, and lines load without their user locks. Call gy_allow_user_lock(1)
+   every user lock is cleared, and lines load without their user locks. Call gy_tile_user_lock_allow(1)
    before gy_tiles_load, or the line's user locks are dropped. It may be the very first GUICy call (it
    sets GUICy up itself); gy_shutdown forgets it. */
-void gy_allow_user_lock(int on);
+void gy_tile_user_lock_allow(int on);
 /* the user's lock on a tile, as from your own menu: on 1 locks, 0 unlocks. Works like Alt+Shift+L and
    through the same gate. Returns 1 when it changed something, 0 when refused or not allowed
-   (gy_allow_user_lock(0), gy_layout_lock(1), no such open tile, nothing left to lock, a drag held,
+   (gy_tile_user_lock_allow(0), gy_layout_lock(1), no such open tile, nothing left to lock, a drag held,
    or the tile is inside a tabbed or stacked container, which can't hold a pinned tile).
    The lock is on the tile, but the gate works per stack: while one tab of a stack is locked, every
    tab in that stack stays where it is, no tab joins it and the stack's dividers hold. Only the
@@ -1043,7 +1047,7 @@ int  gy_tile_workspace(const char *name);      /* 1..9 its workspace, 0 pinned (
    band's own arrangement is the user's (unless the tile has a code lock too). While anything is pinned,
    gy_tiles_save writes the workspace form of the line, which a GUICy build before workspaces refuses */
 void gy_tile_pin(const char *name, int on);
-/* T1: pseudo keys for gy_keys_owned, like GY_KEY_WHEEL: the app owns Alt+left-drag (a tile moved by
+/* T1: pseudo keys for gy_keys_own, like GY_KEY_WHEEL: the app owns Alt+left-drag (a tile moved by
    its body) or Alt+right-drag (a tile resized from its nearest inner edge) in a tile body; GUICy then
    leaves that gesture to the app. They never come in as keys (gy_input_key drops 0xFD-0xFF). */
 #define GY_KEY_MOUSE_L 0xFE
@@ -1324,7 +1328,7 @@ enum { GY_SCALE_DPI_AND_RESOLUTION, GY_SCALE_DPI_ONLY, GY_SCALE_FIXED };
 void  gy_scale_mode(int mode);               /* how the monitor factor is chosen (the default: DPI and resolution) */
 void  gy_scale_set(float f);                 /* GY_SCALE_FIXED: the app's own factor (also the off-screen one) */
 float gy_scale(void);                        /* device pixels per DIP now */
-void  gy_font_size(int px);                  /* the user's font size in DIPs (0: the theme's); the whole UI follows it */
+void  gy_font_size_set(int px);                  /* the user's font size in DIPs (0: the theme's); the whole UI follows it */
 void  gy_zoom_set(float z);                  /* 0.75 .. 3.0; Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel step it */
 float gy_zoom(void);
 int   gy_view_save(char *buf, int cap);      /* the zoom and font size as one ini line: "zoom=1.10;font=15" */
@@ -1479,7 +1483,7 @@ typedef struct gy_stats {
     int gpu_mode;                             /* 0 no device, 'P' (the GPU presents) or 'C' (GDI presents) */
     int gpu_lost;                             /* since start: device losses survived */
 } gy_stats;
-gy_stats gy_get_stats(void);                  /* the counters above, now */
+gy_stats gy_stats_get(void);                  /* the counters above, now */
 /* X-ray: the tile renderer made visible (a debugging aid; off by default, switch it at any time, also inside a
    frame). GY_XRAY_TILES: every 64 x 64 tile a frame drew again gets a gold wash that fades out over about half a
    second. GY_XRAY_HUD: a small panel in the bottom-right corner: the last 120 frames' time (gold) and redrawn
@@ -1494,6 +1498,25 @@ enum { GY_XRAY_TILES = 1, GY_XRAY_HUD = 2, GY_XRAY_ALL = 3 };
 void gy_debug_xray(int flags);                /* 0: off; GY_XRAY_ALL: the wash and the HUD; 1 alone: the wash */
 int  gy_debug_xray_get(void);                 /* the GY_XRAY_* flags on now (0 when it is not built in) */
 const char *gy_last_error(void);              /* "" when there is none */
+
+/* --- version and saved state: the version, the whole state in one text, the older names -------- */
+int gy_version(void);                         /* GUICY_VERSION_NUM of the library built in (MAJOR*10000+MINOR*100+PATCH) */
+/* everything the user changes, as one text for the app's settings file (docs/state-format.md): the view, the tile
+   layout, the tile keys, the app's tables (tables[0..ntables-1], in the app's fixed order; NULL and 0: none) and
+   the style. Returns the length (no NUL); cap or more: the text did not fit (buf ""), call again with that +1
+   (buf NULL, cap 0: only the length) */
+int gy_state_save(char *buf, int cap, gy_table *const *tables, int ntables);
+/* reads a gy_state_save text: 1 every part loaded; 0 not a "gystate 1" text (nothing changes), or a part was
+   refused (the others loaded; gy_last_error names it) */
+int gy_state_load(const char *text, gy_table *const *tables, int ntables);
+#ifndef GUICY_NO_COMPAT                        /* 0.10 names, kept for 1.0 only (the 1.0 API review) */
+#define gy_get_stats gy_stats_get
+#define gy_allow_user_lock gy_tile_user_lock_allow
+#define gy_splitn gy_split_n
+#define gy_keys_owned gy_keys_own
+#define gy_font_size gy_font_size_set
+#define gy_render_set gy_renderer_set
+#endif
 
 #ifdef __cplusplus
 }
@@ -1889,7 +1912,7 @@ typedef struct gy__lay {
 #endif
 } gy__lay;
 enum { GY__L_ROOT, GY__L_SCROLL, GY__L_TREE, GY__L_PANEL, GY__L_PANE_A, GY__L_PANE_B, GY__L_TILE, GY__L_POPUP,
-       GY__L_DOCK, GY__L_PANE_N,              /* P1: a dock's strip, a pane of gy_splitn */
+       GY__L_DOCK, GY__L_PANE_N,              /* P1: a dock's strip, a pane of gy_split_n */
        GY__L_TCELL,                           /* W1: a table's cell (one widget, clipped to its column) */
        GY__L_WIN };                           /* W5 core: an inner window's or a modal's body (prev_layer, id: its
                                                   slot's id, tail: the slot, top: id_depth before its id was pushed) */
@@ -1962,7 +1985,7 @@ typedef struct gy__irow {
     int mclip, mcur_y, mpass;                  /* the menu's clip index and next-row y between visits; the pass it was drawn */
 } gy__irow;
 
-typedef struct gy__splitn {                    /* an open gy_splitn (4 deep at most) */
+typedef struct gy__splitn {                    /* an open gy_split_n (4 deep at most) */
     uint32_t id;
     int n, k, dir;
     int lay_at;                                /* the lay index of its pane lay: an entry whose lay_at >= nlay
@@ -2385,7 +2408,7 @@ typedef struct gy__g1_dev {          /* what the worker makes; only the worker w
 typedef struct gy__g1_img { uint32_t gen; int state, off, words; } gy__g1_img;   /* state 1 on this device,
                                         -2 never uploaded on this device, -3 no GPU memory for it */
 typedef struct gy__g1_t {
-    int want;                        /* GY_RENDER_* asked for (desc, gy_render_set, environment) */
+    int want;                        /* GY_RENDER_* asked for (desc, gy_renderer_set, environment) */
     int state, mode;                 /* GY__G1_*; 0, 'P' or 'C' */
     int lost, no_flip, remote_off, dev_dead, to_c, px_stale, oom_logged, bg_logged, kind_logged, iconic, rel_noted;
     char why[160], name[256], lost_why[96];
@@ -2846,7 +2869,7 @@ typedef struct gy__ctx {
     } crules[8];
 #endif
 #ifdef GUICY_TILING_FULL
-    int user_lock_ok;                          /* gy_allow_user_lock */
+    int user_lock_ok;                          /* gy_tile_user_lock_allow */
     char uring[16][GY__ULINE];                 /* the undo ring: the line before each user change */
     uint64_t uclosed[16];                      /* and the tiles the user had closed then (bit t) */
     int uring_at, uring_n;
@@ -3571,7 +3594,7 @@ const char *gy_last_error(void) { return gy__c.error; }
 void gy_on_log(void (*fn)(const char *line, void *user), void *user) { gy__log_fn = fn; gy__log_user = user; }
 #else
 void gy_on_log(void (*fn)(const char *line, void *user), void *user) { (void)fn; (void)user; }   /* nothing logs */
-int gy_render_set(int render) { (void)render; return GY_RENDER_CPU; }
+int gy_renderer_set(int render) { (void)render; return GY_RENDER_CPU; }
 const char *gy_renderer_name(void) { return "CPU only: built without GUICY_GPU"; }
 #endif
 static int gy__cstrip_on(void);
@@ -3581,7 +3604,7 @@ void gy_error(const char *text) {
     if (was != (gy__c.banner[0] != 0) && gy__c.ready && gy__cstrip_on()) { gy__c.tgen++; gy__ask(1); }   /* T5 (2.8): the strip moves for the banner */
 }
 
-gy_stats gy_get_stats(void) {
+gy_stats gy_stats_get(void) {
     gy_stats s;
     s.instances = gy__c.ninst; s.glyph_misses = gy__c.glyph_misses; s.no_font = gy__c.no_font; s.fonts = gy__c.nfonts; s.atlas_pages = gy__c.npages;
     s.tiles = gy__c.tiles_x * gy__c.tiles_y; s.dirty_tiles = gy__c.dirty_tiles; s.frames = gy__c.frames; s.frames_drawn = gy__c.frames_drawn;
@@ -3814,7 +3837,7 @@ GY__SMALL static int gy__font_fill(gy__font *f, const char *face, const WCHAR *w
 GY__SMALL static int gy__font_make(const char *face, int dip, int bold) {
     if (gy__c.nfonts >= GY__MAX_FONTS) { gy__set_error("gy_font_add", "16 fonts at most"); return -1; }
     gy__memset(&gy__c.fonts[gy__c.nfonts], 0, sizeof gy__c.fonts[0]);   /* a fresh slot: nothing to free */
-    if (!gy__font_fill(&gy__c.fonts[gy__c.nfonts], face, NULL, gy__c.nfonts ? dip : 0, bold)) {   /* font 0 is the theme font: it follows gy_font_size */
+    if (!gy__font_fill(&gy__c.fonts[gy__c.nfonts], face, NULL, gy__c.nfonts ? dip : 0, bold)) {   /* font 0 is the theme font: it follows gy_font_size_set */
         gy__set_error("gy_font_add could not make the font", face); return -1;
     }
     return gy__c.nfonts++;
@@ -4067,7 +4090,7 @@ int gy_text_size(void) { return gy__init() ? gy__c.text_pct : 100; }
 void gy_scale_mode(int mode) { if (gy__init()) { gy__c.scale_mode = mode; gy__monitor_update(); gy__scale_apply(); } }
 void gy_scale_set(float f) { if (gy__init() && f > 0) { gy__c.scale_fixed = f; gy__c.scale_mode = GY_SCALE_FIXED; gy__scale_apply(); } }
 float gy_scale(void) { return gy__init() ? gy__c.scale : 1.0f; }
-void gy_font_size(int px) { if (gy__init()) { gy__c.user_font = px > 0 ? px : 0; gy__scale_apply(); } }
+void gy_font_size_set(int px) { if (gy__init()) { gy__c.user_font = px > 0 ? px : 0; gy__scale_apply(); } }
 void gy_zoom_set(float z) { if (gy__init()) { gy__c.zoom = gy__clampf(z, 0.75f, 3.0f); gy__scale_apply(); } }
 float gy_zoom(void) { return gy__init() ? gy__c.zoom : 1.0f; }
 
@@ -10256,7 +10279,7 @@ GY__SMALL static void gy__refuse_name(const char *idl) {
     gy__fmt(gy__c.lock_msg, sizeof gy__c.lock_msg, "Locked: %s", gy__label_end(idl) == idl ? "this divider" : idl);
     gy__c.lock_t = gy__c.now; gy_animate(2000);
 }
-/* P1: one divider of gy_splitn or one dock edge (gy_split keeps its own code): hover, press, drag,
+/* P1: one divider of gy_split_n or one dock edge (gy_split keeps its own code): hover, press, drag,
    double-click, the cursor, and the arrow keys while it has the focus. *d: the px the mouse moved it
    since the last frame; *kd: DIPs the keys moved it (8, Shift 1); *reset: a double-click or Home.
    Locked: a press says "Locked: <name>", nothing moves, no cursor, not in the Tab walk. 1: hot or held */
@@ -10331,7 +10354,7 @@ void gy_pane(void) {
 void gy_split_end(void) {
     gy__items_end_check("gy_split_end");
     while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;   /* P1: stale entries */
-    if (gy__c.nlay > 1 && GY__L.kind == GY__L_PANE_N) { gy__c.nlay--; if (gy__c.nsn) gy__c.nsn--; return; }   /* a gy_splitn */
+    if (gy__c.nlay > 1 && GY__L.kind == GY__L_PANE_N) { gy__c.nlay--; if (gy__c.nsn) gy__c.nsn--; return; }   /* a gy_split_n */
     if (gy__c.nlay > 1 && (GY__L.kind == GY__L_PANE_A || GY__L.kind == GY__L_PANE_B)) gy__c.nlay--;
 }
 
@@ -10817,7 +10840,7 @@ void gy_dock_end(void) {
     if (gy__c.nlay > 1 && GY__L.kind == GY__L_DOCK) gy__c.nlay--;
 }
 
-/* --- N-way splits (p1.md 2.5 "gy_splitn") ------------------------------------------------------------ */
+/* --- N-way splits (p1.md 2.5 "gy_split_n") ------------------------------------------------------------ */
 typedef struct gy__snz {
     int px[16], mn[16], mx[16], base[16], q[16], st[16], lk[16];
     int n, avail, F, Fu, give;
@@ -10930,7 +10953,7 @@ GY__SMALL static void gy__sn_drag(gy__snz *z, int k, int d, float *sizes, const 
         sizes[st] = (float)best / 65536.0f;
     }
 }
-GY__SMALL void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy_item *panes) {
+GY__SMALL void gy_split_n(const char *idl, int dir, int n, float *sizes, const gy_item *panes) {
     gy__snz z;
     gy__splitn *e;
     gy__ir r, dv[15];
@@ -10938,9 +10961,9 @@ GY__SMALL void gy_splitn(const char *idl, int dir, int n, float *sizes, const gy
     int lockall, k, G, axis, x, hot[15], i;
     float s;
     if (!gy__init()) return;
-    if (gy__c.ir_open) gy__items_close("gy_splitn");
+    if (gy__c.ir_open) gy__items_close("gy_split_n");
     while (gy__c.nsn && gy__c.sn[gy__c.nsn - 1].lay_at >= gy__c.nlay) gy__c.nsn--;
-    if (n < 2 || n > 16 || !panes || gy__c.nsn >= 4) { gy__set_error("gy_splitn", n < 2 || n > 16 || !panes ? "n is 2..16 and panes can't be NULL" : "4 open at most"); return; }
+    if (n < 2 || n > 16 || !panes || gy__c.nsn >= 4) { gy__set_error("gy_split_n", n < 2 || n > 16 || !panes ? "n is 2..16 and panes can't be NULL" : "4 open at most"); return; }
     id = gy__id(idl);
     lockall = (dir & GY_SPLIT_LOCK) || gy__c.layout_lock;
     dir &= 1;
@@ -11211,7 +11234,7 @@ GY__SMALL static void gy__tile_clash_check(void) {
 #endif
 }
 
-GY__SMALL void gy_keys_owned(const int *keys, int n) {
+GY__SMALL void gy_keys_own(const int *keys, int n) {
     if (!gy__init()) return;
     gy__c.nowned = gy__mini(n, 64);
     gy__memcpy(gy__c.owned, keys, sizeof(int) * (size_t)gy__c.nowned);
@@ -17737,7 +17760,7 @@ int gy_tile(const char *name) {
         int i = gy__x->nlay - 1;
         while (i > 0 && (gy__x->lay[i].kind == GY__L_DOCK || gy__x->lay[i].kind == GY__L_PANE_N)) i--;
         if (gy__x->lay[i].kind == GY__L_TILE) {
-            if (i != gy__x->nlay - 1) gy__set_error("gy_tile", "a dock or gy_splitn left open in the tile before");
+            if (i != gy__x->nlay - 1) gy__set_error("gy_tile", "a dock or gy_split_n left open in the tile before");
             while (gy__x->nlay > 1) gy__x->nlay--;
             gy__x->nsn = 0;
         }
@@ -19471,12 +19494,26 @@ const char *gy_key_clash(int key) {
     return NULL;
 }
 
-/* "focus_left=Alt+Left;swap_left=Alt+Shift+Left;..." ("none" = off) */
+/* 1.0 format headers (docs/view-format.md, keys-format.md): a line that starts with tag and digits and then ';' or
+   its end. Returns the bytes to skip (0: no header, a 0.9 / 0.10 line); -1 a version other than 1 (a later
+   format: refused, with gy_last_error) */
+GY__SMALL static int gy__fmt_version(const char *s, const char *tag, const char *who) {
+    int i = 0, v = 0, k = 0;
+    while (tag[i] && s[i] == tag[i]) i++;
+    if (tag[i]) return 0;
+    while (s[i] >= '0' && s[i] <= '9' && k < 6) { v = v * 10 + s[i++] - '0'; k++; }
+    if (!k || (s[i] && s[i] != ';')) return 0; /* "gykx..." is not a header: read as before */
+    if (v != 1) { gy__set_error(who, "a later format version than 1.0 reads: nothing changed"); return -1; }
+    return s[i] ? i + 1 : i;
+}
+/* "gyk1;focus_left=Alt+Left;swap_left=Alt+Shift+Left;..." ("none" = off) */
 GY__SMALL int gy_tile_keys_save(char *buf, int cap) {
     int a, at = 0;
     char part[64];
     if (cap <= 0) return 0;
     buf[0] = 0;
+    if (cap <= 5) return 0;
+    gy__memcpy(buf, "gyk1;", 6); at = 5;      /* 1.0: the format's version first (docs/keys-format.md) */
     for (a = 0; a < GY__TA_COUNT; a++) {
         int n;
         char kn[48];
@@ -19490,8 +19527,10 @@ GY__SMALL int gy_tile_keys_save(char *buf, int cap) {
 }
 
 GY__SMALL int gy_tile_keys_load(const char *s) {
-    int ok = 1;
+    int ok = 1, h;
     if (!gy__init() || !s) return 0;
+    if ((h = gy__fmt_version(s, "gyk", "gy_tile_keys_load")) < 0) return 0;   /* 1.0: "gyk1;" first; none: 0.9 / 0.10 */
+    s += h;
     while (*s) {
         char name[32], val[32];
         int n = 0, v = 0, a, key;
@@ -19518,7 +19557,7 @@ GY__SMALL static int gy__tkey_text(int a, char *out, int cap) {
     gy__key_text(gy__c.tkeys[a], out, cap);    /* W4: one name writer */
     return 1;
 }
-void gy_allow_user_lock(int on) {
+void gy_tile_user_lock_allow(int on) {
     if (!gy__init()) return;
     gy__c.user_lock_ok = on != 0;
     if (on) gy__tile_clash_check();            /* an app that owns Alt+Shift+L gets the banner now, and the key is off */
@@ -21148,7 +21187,7 @@ GY__SMALL int gy_view_save(char *buf, int cap) {
     char t[64];
     int n;
     if (!buf) { gy__set_error("gy_view_save", "buf is NULL"); return 0; }
-    gy__fmt(t, sizeof t, "zoom=%.2f;font=%d", (double)gy__c.zoom, gy__c.user_font ? gy__c.user_font : gy__c.theme.font_px);
+    gy__fmt(t, sizeof t, "gyv1;zoom=%.2f;font=%d", (double)gy__c.zoom, gy__c.user_font ? gy__c.user_font : gy__c.theme.font_px);
     n = gy__strlen(t);
     if (n >= cap) return 0;
     gy__memcpy(buf, t, (size_t)n + 1);
@@ -21159,6 +21198,7 @@ GY__SMALL int gy_view_load(const char *line) {
     int ok;
     const char *s, *e;
     if (!gy__init() || !line) return 0;
+    if (gy__fmt_version(line, "gyv", "gy_view_load") < 0) return 0;   /* 1.0: "gyv1;" first; none: a 0.9 / 0.10 line */
     for (s = line; *s; s = *e ? e + 1 : e) {   /* the parts between ';': a key only at a part's start ("myfont=" is not "font=") */
         while (*s == ' ') s++;
         for (e = s; *e && *e != ';'; e++) {}
@@ -21179,6 +21219,89 @@ GY__SMALL int gy_view_load(const char *line) {
     }
     gy__scale_apply();
     return 1;
+}
+
+/* --- 1.0: the version and the state text (docs/state-format.md) --- */
+int gy_version(void) { return GUICY_VERSION_NUM; }
+typedef struct { char *b; int cap, n; } gy__sw;   /* a writer that counts past cap */
+GY__SMALL static void gy__sw_put(gy__sw *w, const char *s, int n) {
+    if (n < 0) n = gy__strlen(s);
+    if (w->b && w->n + n < w->cap) gy__memcpy(w->b + w->n, s, (size_t)n);
+    w->n += n;
+}
+#define GY__STATE_TMP (GY__LINE_MAX + 65536 + 64)   /* the longest part: a tile line, or a style (64 KB) */
+GY__SMALL int gy_state_save(char *buf, int cap, gy_table *const *tables, int ntables) {
+    gy__sw w;
+    char *t, num[16];
+    int i, n;
+    if (cap < 0 || (!buf && cap)) { gy__set_error("gy_state_save", "a bad buf or cap"); return 0; }
+    if (!gy__init()) return 0;
+    t = (char *)HeapAlloc(GetProcessHeap(), 0, GY__STATE_TMP);
+    if (!t) { gy__set_error("gy_state_save", "out of memory"); return 0; }
+    w.b = buf; w.cap = cap; w.n = 0;
+    gy__sw_put(&w, "gystate 1\n", -1);
+    if (gy_view_save(t, GY__STATE_TMP)) { gy__sw_put(&w, "view ", 5); gy__sw_put(&w, t, -1); gy__sw_put(&w, "\n", 1); }
+    if (gy_tiles_save(t, GY__STATE_TMP) && t[0]) { gy__sw_put(&w, "tiles ", 6); gy__sw_put(&w, t, -1); gy__sw_put(&w, "\n", 1); }
+    if (gy_tile_keys_save(t, GY__STATE_TMP)) { gy__sw_put(&w, "keys ", 5); gy__sw_put(&w, t, -1); gy__sw_put(&w, "\n", 1); }
+    for (i = 0; tables && i < ntables; i++)
+        if (tables[i] && gy_table_save(tables[i], t, GY__STATE_TMP)) {
+            gy__fmt(num, sizeof num, "table %d ", i);
+            gy__sw_put(&w, num, -1); gy__sw_put(&w, t, -1); gy__sw_put(&w, "\n", 1);
+        }
+    n = gy_style_save_mem(t, GY__STATE_TMP);
+    if (n > 0) { gy__sw_put(&w, "style\n", 6); gy__sw_put(&w, t, n); }
+    HeapFree(GetProcessHeap(), 0, t);
+    if (buf && cap) { if (w.n < cap) buf[w.n] = 0; else buf[0] = 0; }
+    return w.n;
+}
+GY__SMALL int gy_state_load(const char *text, gy_table *const *tables, int ntables) {
+    const char *s, *e;
+    char *t, first[96];
+    int ok = 1, len;
+    first[0] = 0;
+    if (!gy__init() || !text) return 0;
+    if (!(text[0] == 'g' && text[1] == 'y' && text[2] == 's' && text[3] == 't' && text[4] == 'a' && text[5] == 't' && text[6] == 'e'
+          && text[7] == ' ' && text[8] == '1' && (text[9] == '\n' || text[9] == '\r' || !text[9]))) {
+        gy__set_error("gy_state_load", "not a \"gystate 1\" text: nothing changed"); return 0;
+    }
+    t = (char *)HeapAlloc(GetProcessHeap(), 0, GY__STATE_TMP);
+    if (!t) { gy__set_error("gy_state_load", "out of memory"); return 0; }
+    for (s = text + 9; *s; s = *e ? e + 1 : e) {
+        int part = 0, idx = -1, r = 1, k = 0;
+        if (*s == '\n') { e = s; continue; }
+        for (e = s; *e && *e != '\n'; e++) {}
+        len = (int)(e - s);
+        if (len && s[len - 1] == '\r') len--;
+        if (len == 5 && !gy__memcmp(s, "style", 5)) {   /* the rest is the .gys text */
+            const char *g = *e ? e + 1 : e;
+            r = gy_style_load_mem(g, -1);
+            if (!r && !first[0]) gy__strcpy(first, "style", (int)sizeof first);
+            ok &= r != 0;
+            break;
+        }
+        if (len > 5 && !gy__memcmp(s, "view ", 5)) part = 1, k = 5;
+        else if (len > 6 && !gy__memcmp(s, "tiles ", 6)) part = 2, k = 6;
+        else if (len > 5 && !gy__memcmp(s, "keys ", 5)) part = 3, k = 5;
+        else if (len > 6 && !gy__memcmp(s, "table ", 6)) {
+            k = 6; idx = 0;
+            while (k < len && s[k] >= '0' && s[k] <= '9' && idx < 100000) idx = idx * 10 + s[k++] - '0';
+            if (k == 6 || k >= len || s[k] != ' ') continue;   /* not a table line: skipped */
+            k++; part = 4;
+        } else continue;                       /* a part a later 1.x writes: skipped */
+        if (len - k >= GY__STATE_TMP) { r = 0; }
+        else {
+            gy__memcpy(t, s + k, (size_t)(len - k)); t[len - k] = 0;
+            if (part == 1) r = gy_view_load(t);
+            else if (part == 2) r = gy_tiles_load(t);
+            else if (part == 3) r = gy_tile_keys_load(t);
+            else if (tables && idx < ntables && tables[idx]) r = gy_table_load(tables[idx], t);
+            else continue;                     /* a table the app did not pass: skipped */
+        }
+        if (!r) { ok = 0; if (!first[0]) gy__fmt(first, sizeof first, "%s", part == 1 ? "view" : part == 2 ? "tiles" : part == 3 ? "keys" : "table"); }
+    }
+    HeapFree(GetProcessHeap(), 0, t);
+    if (!ok) gy__set_error("gy_state_load: a part was refused (the others loaded)", first);
+    return ok;
 }
 
 #ifdef GUICY_TESTS
@@ -22524,7 +22647,7 @@ void gy_end(void) {
     if (gy__x->ir_open) gy__items_close("gy_end");   /* P1: a row, then docks and panes the app left open */
     while (gy__x->nlay > 1 && (GY__L.kind == GY__L_DOCK || GY__L.kind == GY__L_PANE_N)) {
         if (GY__L.kind == GY__L_DOCK) { gy_dock_end(); gy__set_error("gy_dock", "left open, no gy_dock_end"); }
-        else { gy_split_end(); gy__set_error("gy_splitn", "left open, no gy_split_end"); }
+        else { gy_split_end(); gy__set_error("gy_split_n", "left open, no gy_split_end"); }
     }
 #ifndef GUICY_NO_OVERLAY
     gy__win_close_open("gy_end");              /* W5 core: a window or modal body left open */
@@ -22542,7 +22665,7 @@ void gy_end(void) {
     }
     if ((gy__x->dock_lock_w || gy__x->dock_lock_h || gy__x->dock_lock_was) && gy__x->tlaid != gy__x->frames + 1) gy__tiles_fit();   /* locked root docks, no tile */
     gy__x->dock_lock_was = gy__x->dock_lock_w || gy__x->dock_lock_h;
-    if (gy__x->sn_give && !gy__x->sn_give_was) gy__set_error("gy_splitn", "the window is too small: a locked pane gives way");
+    if (gy__x->sn_give && !gy__x->sn_give_was) gy__set_error("gy_split_n", "the window is too small: a locked pane gives way");
     gy__x->sn_give_was = gy__x->sn_give;
     if (gy__x->cut_tip_id && !gy__x->down[0]) gy__tip_draw(gy__x->cut_tip_id, gy__x->cut_tip);   /* a cut label's whole text */
     if (gy__x->lock_msg[0] && gy__x->now - gy__x->lock_t >= 2000) gy__x->lock_msg[0] = 0;
@@ -26074,7 +26197,7 @@ GY__SMALL static void gy__g1_shutdown(void) {
     gy__g1_release();
 }
 
-int gy_render_set(int render) {
+int gy_renderer_set(int render) {
     gy__g1_t *g;
     if (!gy__init()) return GY_RENDER_CPU;
     g = &gy__c.g1;

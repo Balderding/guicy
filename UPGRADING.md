@@ -1,4 +1,62 @@
-# Upgrading from GUICy 0.5
+# Upgrading GUICy
+
+- **0.9 or 0.10 to 1.0:** the next section. (Draft: 1.0.0 is not released yet.)
+- **0.5 to 0.9:** the numbered sections after it.
+
+The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
+
+## 0.9 / 0.10 to 1.0 (draft)
+
+In short: **an app that builds against 0.9 or 0.10 builds against 1.0 unchanged**, and every file
+and ini line it saved loads in 1.0. Three things to know:
+
+### Six functions have new names
+
+The old names still work in 1.0: they are macros for the new ones. They go away in 1.1. Define
+`GUICY_NO_COMPAT` before including `guicy.h` to check that your app no longer uses them.
+
+| 0.10 name | 1.0 name |
+|---|---|
+| `gy_get_stats` | `gy_stats_get` |
+| `gy_allow_user_lock` | `gy_tile_user_lock_allow` |
+| `gy_splitn` | `gy_split_n` |
+| `gy_keys_owned` | `gy_keys_own` |
+| `gy_font_size` | `gy_font_size_set` |
+| `gy_render_set` | `gy_renderer_set` |
+
+More renames may come before 1.0.0 is tagged; this table is the final list then.
+In the Rust crate the old names are `pub use` aliases of the new ones.
+
+### Two saved lines get a version at the start
+
+- `gy_view_save` now writes `gyv1;zoom=1.10;font=15` (0.10: `zoom=1.10;font=15`).
+- `gy_tile_keys_save` now writes `gyk1;focus_left=...` (0.10: `focus_left=...`).
+
+1.0 reads both the old and the new lines. A 0.9 or 0.10 build reading a 1.0 view line skips the
+`gyv1` part. A 0.9 or 0.10 build reading a 1.0 keys line applies every key and returns 0 (it does
+not know the `gyk1` part). So if two versions of your app share one ini, load the keys line and
+ignore that 0.
+
+The other formats were versioned already and do not change: `.gys` (`gys 1`), `.gyi` (`gyi 1`),
+the tile line (`gy2:v<n>:`), the table line (`gyt1:`), `.gyl` (`gyl 1`). Each format is now
+written down in `docs/<format>-format.md`, and each reader is fuzz-tested.
+
+### One call saves everything
+
+`gy_state_save(buf, cap, tables, ntables)` writes the view, the tile layout, the tile keys, your
+tables and the style as one text; `gy_state_load(text, tables, ntables)` reads it back. You can
+keep your five separate ini lines, or move to the one text. See `docs/state-format.md`.
+
+### Version checks
+
+`GUICY_VERSION_MAJOR`, `GUICY_VERSION_MINOR`, `GUICY_VERSION_PATCH` and `GUICY_VERSION_NUM`
+(`MAJOR*10000 + MINOR*100 + PATCH`) are for `#if` checks; `gy_version()` returns the number of
+the library that is built in.
+
+---
+
+## Upgrading from GUICy 0.5
+
 
 How to move an app built against 0.5.0 to 0.9.0. In short: **every 0.5 function is
 still there with the same signature**, so an app keeps compiling. What can change is when frames run,

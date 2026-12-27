@@ -42,11 +42,14 @@ PATTERNS = {
     frozenset(['full']): ('all(feature = "tiling_full", not(feature = "no_overlay"))', 'defined(GUICY_TILING_FULL) && !defined(GUICY_NO_OVERLAY)'),
     frozenset(['full_noovl']): ('all(feature = "tiling_full", feature = "no_overlay")', 'defined(GUICY_TILING_FULL) && defined(GUICY_NO_OVERLAY)'),
 }
-FEATURE_MACROS = {'GUICY_H', 'GUICY_TILING_FULL', 'GUICY_NO_OVERLAY', 'GUICY_GPU', 'GUICY_NO_GPU', 'GUICY_NO_ASM',
+FEATURE_MACROS = {'GUICY_H', 'GUICY_NO_COMPAT', 'GUICY_TILING_FULL', 'GUICY_NO_OVERLAY', 'GUICY_GPU', 'GUICY_NO_GPU', 'GUICY_NO_ASM',
                   'GUICY_USE_CRT', 'GUICY_NO_CRT', 'GUICY_TESTS', 'GUICY_IMPLEMENTATION'}
 # function-like macros, written by hand in src/sys_hand.rs (an unknown one is an error)
 FN_MACROS = {'GY_RGB', 'GY_KEYCODE', 'GY_ITEM_ALL', 'GY_ITEM', 'GY_ITEM_MM', 'GY_ITEM_FOLD', 'GY_PROP_BORDER', 'GY_PROP_BASE', 'GY_PROP_TEXT'}
-ALIASES = {'gy_draw_box': 'gy_canvas_box', 'gy_draw_text': 'gy_canvas_text'}   # old names: pub use
+ALIASES = {'gy_draw_box': 'gy_canvas_box', 'gy_draw_text': 'gy_canvas_text',
+           # 1.0 renames (the API review), kept for 1.0 only; GUICY_NO_COMPAT drops them
+           'gy_get_stats': 'gy_stats_get', 'gy_allow_user_lock': 'gy_tile_user_lock_allow', 'gy_splitn': 'gy_split_n',
+           'gy_keys_owned': 'gy_keys_own', 'gy_font_size': 'gy_font_size_set', 'gy_render_set': 'gy_renderer_set'}   # old names: pub use
 LEFT_OUT = {'gy_test_text', 'gy_test_texts', 'gy_test_text_bg', 'gy__test_key_used'}   # GUICY_TESTS only
 
 BASE = {'int': 'c_int', 'signed int': 'c_int', 'unsigned': 'c_uint', 'unsigned int': 'c_uint', 'float': 'f32',

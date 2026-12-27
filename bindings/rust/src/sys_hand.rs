@@ -7,7 +7,7 @@ use core::ffi::c_int;
 pub const fn GY_RGB(r: u8, g: u8, b: u8) -> gy_color {
     0xFF00_0000 | (r as u32) << 16 | (g as u32) << 8 | b as u32
 }
-/// `GY_KEYCODE(mods, key)`: a key with its modifiers, for gy_keys_owned / gy_key_pick
+/// `GY_KEYCODE(mods, key)`: a key with its modifiers, for gy_keys_own / gy_key_pick
 pub const fn GY_KEYCODE(mods: c_int, key: c_int) -> c_int {
     mods << 16 | key
 }

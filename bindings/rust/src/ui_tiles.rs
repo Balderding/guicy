@@ -87,7 +87,7 @@ impl Gui {
     }
     /// the app's own keys (`key::code(mods, key)`): tile keys never take them (GUICy copies the list)
     pub fn keys_owned(&mut self, keys: &[i32]) {
-        unsafe { sys::gy_keys_owned(keys.as_ptr(), keys.len() as c_int) }
+        unsafe { sys::gy_keys_own(keys.as_ptr(), keys.len() as c_int) }
     }
     /// the user can change nothing in the layout
     pub fn layout_lock(&mut self, on: bool) {
@@ -108,7 +108,7 @@ impl Gui {
     /// (GUICY_TILING_FULL) the user may lock tiles
     #[cfg(feature = "tiling_full")]
     pub fn allow_user_lock(&mut self, on: bool) {
-        unsafe { sys::gy_allow_user_lock(on as c_int) }
+        unsafe { sys::gy_tile_user_lock_allow(on as c_int) }
     }
     /// (full) T3: how many workspaces the user may use, 1..9 (1: none, and Alt+digits stay the app's); call it
     /// before `tiles_load`
@@ -136,7 +136,7 @@ impl Gui {
     }
     /// the theme font's size, px at 100 %
     pub fn font_size(&mut self, px: i32) {
-        unsafe { sys::gy_font_size(px) }
+        unsafe { sys::gy_font_size_set(px) }
     }
     /// 0.75 .. 3.0
     pub fn zoom_set(&mut self, z: f32) {

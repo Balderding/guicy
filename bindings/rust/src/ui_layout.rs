@@ -113,7 +113,7 @@ impl<'g> Ui<'g> {
     pub fn splitn<L: Label + ?Sized>(&mut self, id: &L, dir: i32, sizes: &mut [f32], panes: &[Item], mut pane: impl FnMut(&mut Ui, usize)) {
         let n = sizes.len().min(panes.len());
         let p = self.gui.s.p(0, id);
-        unsafe { sys::gy_splitn(p, dir, n as c_int, sizes.as_mut_ptr(), panes.as_ptr()) };
+        unsafe { sys::gy_split_n(p, dir, n as c_int, sizes.as_mut_ptr(), panes.as_ptr()) };
         for k in 0..n {
             if k > 0 {
                 unsafe { sys::gy_pane_next() };

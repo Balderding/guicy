@@ -1066,7 +1066,7 @@ W4T(t_w4_key_capture) {
 W4T(t_w4_key_names) {
     static const int mods[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
 #ifdef GUICY_TILING_FULL
-    static const char def[] = "focus_left=Alt+Left;focus_right=Alt+Right;focus_up=Alt+Up;focus_down=Alt+Down;swap_left=Alt+Shift+Left;swap_right=Alt+Shift+Right;swap_up=Alt+Shift+Up;swap_down=Alt+Shift+Down;grow=Alt+Plus;shrink=Alt+Minus;flip=Alt+Shift+F;zoom=Alt+Shift+Z;close=Alt+Shift+X;next_tab=Alt+Shift+N;reset=Alt+Shift+Backspace;tab_menu=Alt+Shift+T;move=Alt+Shift+M;"
+    static const char def[] = "gyk1;" "focus_left=Alt+Left;focus_right=Alt+Right;focus_up=Alt+Up;focus_down=Alt+Down;swap_left=Alt+Shift+Left;swap_right=Alt+Shift+Right;swap_up=Alt+Shift+Up;swap_down=Alt+Shift+Down;grow=Alt+Plus;shrink=Alt+Minus;flip=Alt+Shift+F;zoom=Alt+Shift+Z;close=Alt+Shift+X;next_tab=Alt+Shift+N;reset=Alt+Shift+Backspace;tab_menu=Alt+Shift+T;move=Alt+Shift+M;"
         "layout=Alt+Shift+Period;layout_back=Alt+Shift+Comma;"
 #ifndef GUICY_NO_OVERLAY
         "window_focus=Alt+F3;"
@@ -1079,7 +1079,7 @@ W4T(t_w4_key_names) {
         "send_1=Alt+Shift+1;send_2=Alt+Shift+2;send_3=Alt+Shift+3;send_4=Alt+Shift+4;send_5=Alt+Shift+5;send_6=Alt+Shift+6;send_7=Alt+Shift+7;send_8=Alt+Shift+8;send_9=Alt+Shift+9;"
         "pin=Alt+Shift+P;";                    /* T3 */
 #else
-    static const char def[] = "focus_left=Alt+Left;focus_right=Alt+Right;focus_up=Alt+Up;focus_down=Alt+Down;swap_left=Alt+Shift+Left;swap_right=Alt+Shift+Right;swap_up=Alt+Shift+Up;swap_down=Alt+Shift+Down;grow=Alt+Plus;shrink=Alt+Minus;flip=Alt+Shift+F;zoom=Alt+Shift+Z;close=Alt+Shift+X;next_tab=Alt+Shift+N;reset=Alt+Shift+Backspace;tab_menu=Alt+Shift+T;move=Alt+Shift+M;"
+    static const char def[] = "gyk1;" "focus_left=Alt+Left;focus_right=Alt+Right;focus_up=Alt+Up;focus_down=Alt+Down;swap_left=Alt+Shift+Left;swap_right=Alt+Shift+Right;swap_up=Alt+Shift+Up;swap_down=Alt+Shift+Down;grow=Alt+Plus;shrink=Alt+Minus;flip=Alt+Shift+F;zoom=Alt+Shift+Z;close=Alt+Shift+X;next_tab=Alt+Shift+N;reset=Alt+Shift+Backspace;tab_menu=Alt+Shift+T;move=Alt+Shift+M;"
         "layout=Alt+Shift+Period;layout_back=Alt+Shift+Comma;"
 #ifndef GUICY_NO_OVERLAY
         "window_focus=Alt+F3;"

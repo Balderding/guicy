@@ -735,7 +735,7 @@ static int t_p1_fold_keys(void) {
 
 /* --- p1_items_containers: containers in an open row close it ------------------------------------------- */
 enum { IC_ROW, IC_GRID, IC_TILE, IC_SPLIT, IC_SPLITN, IC_DOCK, IC_SCROLL, IC_TREE_SHUT, IC_TREE_OPEN, IC_PANEL, IC_SECTION, IC_NSTART };
-static const char *const ic_start_name[IC_NSTART] = { "gy_row", "gy_grid", "gy_tile", "gy_split", "gy_splitn", "gy_dock_begin", "gy_scroll_begin", "gy_tree", "gy_tree", "gy_panel_begin", "gy_row" };
+static const char *const ic_start_name[IC_NSTART] = { "gy_row", "gy_grid", "gy_tile", "gy_split", "gy_split_n", "gy_dock_begin", "gy_scroll_begin", "gy_tree", "gy_tree", "gy_panel_begin", "gy_row" };
 enum { IE_PANEL, IE_SCROLL, IE_ROWS, IE_TREE, IE_PANE, IE_PANE_NEXT, IE_SPLIT_END, IE_DOCK, IE_CONTEXT, IE_POPUP, IE_NEND };
 static const char *const ic_end_name[IE_NEND] = { "gy_panel_end", "gy_scroll_end", "gy_scroll_rows", "gy_tree_end", "gy_pane", "gy_pane_next", "gy_split_end", "gy_dock_end", "gy_context_end", "gy_popup_end" };
 static struct {

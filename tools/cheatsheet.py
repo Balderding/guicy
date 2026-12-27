@@ -37,7 +37,8 @@ BOX = [
     ('Images and the canvas', ['images and the canvas']),
     ('Pixel icons', ['pixel icons']),
     ('Scale and accessibility', ['scale', 'accessibility basics']),
-    ('Fonts, theme, styles, stats, errors', ['fonts, theme', 'styles']),   # styles: its header sits before stats, X-ray, errors
+    ('Fonts, theme, styles, stats, errors', ['fonts, theme', 'styles']),
+    ('Version and saved state', ['version and saved state']),   # 1.0   # styles: its header sits before stats, X-ray, errors
 ]
 
 # each box: the README heading that explains it (None: the README's list of parts) and a picture (docs/img or

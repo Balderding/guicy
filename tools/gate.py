@@ -60,6 +60,8 @@ def steps(jobs):
         Step('gystyler', bcmd('gystyler'), (), 'build.cmd gystyler: the style editor, its self test and its gate'),
         Step('r1gen', PY + [os.path.join(ROOT, 'tools', 'r1gen.py'), '--check'], (),
              'r1gen --check: the Rust bindings equal a fresh generate'),
+        Step('budgets', PY + [os.path.join(ROOT, 'tools', 'budgets.py')], ['build'],
+             'budgets.py: the 1.0 size and speed budgets in BENCH.md (llvm-size, gystress input best of 3)'),
     ]
 
 

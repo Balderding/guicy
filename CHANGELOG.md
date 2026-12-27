@@ -4,6 +4,36 @@ What changed in each GUICy version, for people who use the library. Function and
 exactly as in `guicy.h`. How to move an app from 0.5 to today is in [UPGRADING.md](UPGRADING.md).
 GUICy's own step-by-step numbers (sizes, timings, tests) are in [BENCH.md](BENCH.md).
 
+## 1.0.0 (draft, not released yet)
+
+1.0 freezes the API and every saved format. Apps built against 0.9 or 0.10 build unchanged; see
+[UPGRADING.md](UPGRADING.md).
+
+### Added
+- **Version numbers:** `GUICY_VERSION_MAJOR`, `GUICY_VERSION_MINOR`, `GUICY_VERSION_PATCH`,
+  `GUICY_VERSION_NUM` and `gy_version()`.
+- **One call for the whole state:** `gy_state_save` and `gy_state_load` write and read the view,
+  the tile layout, the tile keys, the app's tables and the style as one `gystate 1` text.
+- **Format documents:** `docs/gys-format.md`, `gyi-format.md`, `tiles-format.md`,
+  `table-format.md`, `view-format.md`, `keys-format.md` and `state-format.md`, beside the
+  existing `gyl-format.md`.
+- **Budgets:** the size and speed budgets are written in BENCH.md and checked by
+  `gate.py budgets`.
+
+### Changed
+- **Names (the 1.0 API review):** `gy_get_stats` is now `gy_stats_get`, `gy_allow_user_lock`
+  `gy_tile_user_lock_allow`, `gy_splitn` `gy_split_n`, `gy_keys_owned` `gy_keys_own`,
+  `gy_font_size` `gy_font_size_set`, and `gy_render_set` `gy_renderer_set`. The old names stay
+  as macros for 1.0; `GUICY_NO_COMPAT` hides them.
+- **Saved lines:** the view line starts with `gyv1;` and the tile keys line with `gyk1;`. Both
+  readers still take the 0.9 / 0.10 lines; a later version number is refused and changes nothing.
+- **Frozen:** every `GY_*` enum and flag keeps its 0.10 value (a test checks a sample of each).
+
+### Tests
+- Every reader (`.gys`, `.gyi`, tile, table, view, keys and state lines) is fed 5,000
+  deterministic mutations of a valid text, and loads 0.9 fixtures. A refused text must leave
+  everything as it was.
+
 ## 0.10 (not released yet)
 
 ### Added

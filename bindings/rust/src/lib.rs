@@ -96,7 +96,7 @@ use std::thread::ThreadId;
 pub type Rect = sys::gy_rect;
 /// the theme: colours and sizes
 pub type Theme = sys::gy_theme;
-/// GUICy's counters (`gy_get_stats`)
+/// GUICy's counters (`gy_stats_get`)
 pub type Stats = sys::gy_stats;
 /// one cell of an items row or a pane of `splitn` (build with `sys::GY_ITEM*`)
 pub type Item = sys::gy_item;
@@ -431,7 +431,7 @@ impl Gui {
     }
     /// choose the renderer (`render::*`); the one really in use. GUICY_RENDER still wins
     pub fn render_set(&mut self, render: i32) -> i32 {
-        let r = unsafe { sys::gy_render_set(render) };
+        let r = unsafe { sys::gy_renderer_set(render) };
         callback::rethrow();
         r
     }
@@ -452,7 +452,7 @@ impl Gui {
     }
     /// GUICy's counters
     pub fn stats(&self) -> Stats {
-        unsafe { sys::gy_get_stats() }
+        unsafe { sys::gy_stats_get() }
     }
     /// the last error line ("" when none)
     pub fn last_error(&self) -> String {

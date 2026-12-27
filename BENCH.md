@@ -3,6 +3,29 @@
 Every speed or size claim GUICy makes has a row here, measured on this PC.
 Machine: Windows 11 Pro 26200, RTX 4090 desktop. Compiler: clang 23.1.4 (<llvm>), MinGW target.
 
+## 1.0 budgets
+
+The budgets 1.0 keeps. `tools/budgets.py` reads the rows below and fails `gate.py budgets` when a
+number is over. Sizes are text + data (the bytes that go into the exe; llvm-size). Speeds are the
+UI pass + `gy_end` median per frame of `gystress.exe input` (the scenes speed_gate.py uses), best
+of 3 runs, so a busy PC does not fail the gate. Measured 2026-12-26 on main ba1ef96 with 6 agents
+sharing the PC. Each limit is today's number plus room for the
+five 1.0 packages; Phase B sets them again on the merged main.
+
+| Budget | Limit | Unit | What |
+|---|---|---|---|
+| `size:guicy.o` | 765,000 | bytes | the CPU library alone (build.cmd), today 663,926 (+15 %) |
+| `size:guicy_full.o` | 860,000 | bytes | GUICY_TILING_FULL, today 746,172 |
+| `size:guicy_gpu.o` | 840,000 | bytes | GUICY_GPU, today 730,703 |
+| `size:demo.exe` | 980,000 | bytes | the demo app, all of GUICy and the C runtime, today 851,541 |
+| `speed:1:0` | 3.0 | ms | 1,000 buttons, plain frames, today 0.93 (x3 for a loaded PC) |
+| `speed:1:1` | 3.0 | ms | 1,000 buttons, move frames, today 0.96 |
+| `speed:2:0` | 1.6 | ms | 1,000 stateful widgets + gy_hovered, plain, today 0.51 |
+| `speed:2:1` | 1.6 | ms | the same, move frames, today 0.50 |
+| `speed:3:0` | 0.25 | ms | 8 tiles, 2 tab stacks, one zoomed, plain, today 0.063 |
+| `speed:3:1` | 0.25 | ms | the same, move frames, today 0.068 |
+| `speed:4:0` | 0.5 | ms | the demo scene, hover on and off, today 0.141 |
+
 ## Step 0: the three Nuklear apps today (2026-11-22)
 
 All three draw with Nuklear on the CPU through GDI (voxup, pixelhunter) or GDI+ (bbb_kit).

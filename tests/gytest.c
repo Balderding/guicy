@@ -250,6 +250,7 @@ static HWND g_win_to_destroy;                  /* a test's own app window, close
 #include "p2_tests.inc"                        /* 0.10 P2: popups and overlays in motion */
 #include "a11y_tests.inc"
 #include "sizes_tests.inc"
+#include "rel_tests.inc"                       /* 1.0: the version, old names, formats and the state text */
 
 /* the default theme before 2026-11-23 (teal), kept only for --old-theme */
 static const gy_theme g_old_theme = {
@@ -993,6 +994,7 @@ static const gy_test_row TESTS[] = {   /* counts_only: no picture golden */
     { "z1_icon_none", t_z1_icon_none, 1 },
     { "z1_icon_own", t_z1_icon_own, 1 },
     { "z1_icon_installed", t_z1_icon_installed, 1 },
+    REL_TEST_ROWS                                     /* rel_tests.inc: 1.0 freeze (formats fuzzed, gy_state_save) */
 };
 #define NTESTS ((int)(sizeof TESTS / sizeof TESTS[0]))
 /* known bugs: a test named here that fails prints KNOWN-FAIL with the bug's name and is not counted; one that
