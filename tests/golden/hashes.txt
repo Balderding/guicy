@@ -224,3 +224,6 @@ s1b_paper_tiles 67ef9fb5768db543
 z1_sizes ede743fca459daa3
 z1_icon_glyph d12601c8d85c52ce
 light_table 61ce80d6866a759a
+t7_tree_pic 0f7a5711c26b51ff
+t7_propgrid_pic 19389bb8533c3721
+t7_drag_pic e3b99dc1df948e21

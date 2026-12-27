@@ -77,6 +77,7 @@ mod ui_overlay;
 mod ui_pickers;
 mod ui_tables;
 mod ui_tiles;
+mod ui_tree;
 mod ui_widgets;
 
 pub use icons::{icon_glyph_str, Pix, PixRows, PixSrc};
@@ -85,6 +86,7 @@ pub use ui_look::{A11y, Size, ThemeMode};
 pub use ui_tables::{Column, Table, TextDoc};
 pub use ui_pickers::{color_hex, color_parse, font_count, font_name, key_clash, key_name, key_parse, premul, today};
 pub use ui_tiles::Rule;
+pub use ui_tree::{TreeNode, TreeState};
 
 use core::ffi::{c_int, c_void};
 use core::marker::PhantomData;
