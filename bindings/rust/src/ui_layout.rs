@@ -249,6 +249,36 @@ impl<'g> Ui<'g> {
     pub fn toast_count(&mut self) -> i32 {
         unsafe { sys::gy_toast_count() }
     }
+    /// (new in 1.0) register a command and its key (0 none); true on the frame it runs
+    pub fn command<L: Label + ?Sized>(&mut self, name: &L, key: i32) -> bool {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_command(p, key) != 0 }
+    }
+    /// (new in 1.0) run it: the next `command(name)` returns true
+    pub fn command_run<L: Label + ?Sized>(&mut self, name: &L) {
+        let p = self.gui.s.p(0, name);
+        unsafe { sys::gy_command_run(p) }
+    }
+    /// (new in 1.0) the palette (opt-in, Ctrl+Shift+P): call once a frame, first; true while open
+    pub fn command_palette(&mut self) -> bool {
+        unsafe { sys::gy_command_palette() != 0 }
+    }
+    /// (new in 1.0) open the palette by code
+    pub fn command_palette_open(&mut self) {
+        unsafe { sys::gy_command_palette_open() }
+    }
+    /// (new in 1.0) the commands known
+    pub fn command_count(&mut self) -> i32 {
+        unsafe { sys::gy_command_count() }
+    }
+    /// (new in 1.0) an inline bar (`kind`: GY_INFO_*) with a close button; slides open and shut; true when closed
+    pub fn infobar<L: Label + ?Sized>(&mut self, label: &L, kind: i32, open: &mut bool) -> bool {
+        let p = self.gui.s.p(0, label);
+        let mut i: c_int = *open as c_int;
+        let r = unsafe { sys::gy_infobar(p, kind, &mut i) };
+        *open = i != 0;
+        r != 0
+    }
     /// (GUICY_TILING_FULL) a heading that stays pinned at a scroll region's top
     #[cfg(feature = "tiling_full")]
     pub fn section_sticky<L: Label + ?Sized>(&mut self, title: &L) {

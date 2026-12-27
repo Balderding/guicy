@@ -875,6 +875,28 @@ void gy_toast(const char *text, int ms);      /* (new in 0.10) a short note at t
                                                   one timer wake at its end. The text is copied (127 bytes) */
 int  gy_toast_count(void);                    /* (new in 0.10) the toasts shown or fading now */
 
+/* --- commands, the command palette and info bars (new in 1.0, C1) -------------------------------
+   A command is a name with an optional key. Call gy_command each frame where its code runs:
+       if (gy_command("File: Save", GY_KEYCODE(GY_MOD_CTRL, 'S'))) save();
+   It returns 1 on the frame the command runs: its key was pressed (a plain or Shift key not while an
+   edit box has the keys), it was picked in the palette, or gy_command_run named it. 128 commands, names
+   63 bytes. The palette is opt-in: call gy_command_palette() once a frame, first after gy_begin. Then
+   Ctrl+Shift+P opens a list of every command, with a search box (fuzzy: the letters in order), each
+   command's key at the right, and the recent ones first. Up/Down choose, Enter runs, Esc closes, a
+   click runs. Menu rows with a shortcut ("&Save\tCtrl+S") and the tile actions that have a key show up
+   too; picking one presses its key on the next frame. */
+int  gy_command(const char *name, int key);   /* (new in 1.0) register it (and its key, 0 none); 1 when it runs */
+void gy_command_run(const char *name);        /* (new in 1.0) run it: the next gy_command(name) returns 1 */
+int  gy_command_palette(void);                /* (new in 1.0) the palette's keys and drawing; 1 while it is open */
+void gy_command_palette_open(void);           /* (new in 1.0) open it by code (a menu row, a button) */
+int  gy_command_count(void);                  /* (new in 1.0) the commands known, app ones, menu rows and tile actions */
+/* an inline bar across the layout: text, a kind's colour (a stripe and the border, from the theme) and a
+   close button. *open says whether it shows; it slides open and shut through the motion core (closed and
+   at rest it takes no space). The close button sets *open = 0; then it returns 1 (that frame). The
+   label's "##" part is its id; the text is cut at the bar's end. */
+enum { GY_INFO_INFO = 0, GY_INFO_SUCCESS = 1, GY_INFO_WARNING = 2, GY_INFO_ERROR = 3 };
+int  gy_infobar(const char *label, int kind, int *open);   /* (new in 1.0) */
+
 /* --- tiling: each part of a tool in its own tile; the tiles always fill the window -------------- */
 int  gy_tile(const char *name);               /* 1 when shown: then put the tile's widgets here. The whole label
                                                   ("##" part too) is the tile, 63 bytes at most (longer: 0 and an
@@ -15597,6 +15619,54 @@ static void gy__p2_frame_end(void) {
     }
 }
 
+/* C1 (1.0): gy_infobar. The height tweens (MOVE: at REDUCED and OFF it is there or gone at once); the
+   bar's whole picture is drawn at full height and clipped to the part shown, so it slides down open */
+int gy_infobar(const char *label, int kind, int *open) {
+    gy__lay *l;
+    uint32_t id, key;
+    int H, h, gap, sc, c, closed = 0, hot, held, cs, pad;
+    float tg, t;
+    gy__ir r, F, cb;
+    gy_color kc;
+    if (!gy__c.in_frame || !label || !open) return 0;
+    id = gy__id(label); key = id ^ 0x43316962u;
+    pad = GY__S.pad;
+    H = gy__lineh() + 2 * GY__S.inset + 2 * GY__S.line;
+    tg = *open ? 1.0f : 0.0f;
+    (void)gy__tw_run(key, 1, &tg, GY_MS_NORMAL, GY_EASE_DECEL, GY__MC_MOVE, &t);
+    if (t <= 0.0f) return 0;                   /* closed and at rest: no space, nothing drawn */
+    if (gy__c.ir_open) gy__items_close("gy_infobar");
+    l = &GY__L;
+    if (l->col) gy__newline(l);
+    h = t >= 1.0f ? H : gy__rnd((float)H * t);
+    gap = t >= 1.0f ? GY__S.gap : gy__rnd((float)GY__S.gap * t);
+    r = (gy__ir){ l->area.x, l->cur_y, l->area.w, h };
+    l->cur_y += h + gap;
+    gy__c.last = r; gy__c.last_id = id;
+    if (h <= 0) return 0;
+    F = (gy__ir){ r.x, r.y + h - H, r.w, H };
+    kc = kind == GY_INFO_SUCCESS ? GY__T.good : kind == GY_INFO_WARNING ? GY__T.warn : kind == GY_INFO_ERROR ? GY__T.bad : GY__T.text_dim;
+    sc = GY__L.clip; c = gy__clip_push(r); GY__L.clip = c;
+    gy__box(F, GY__T.card, kc, (float)GY__S.radius, (float)GY__S.line);
+    gy__rectf((gy__ir){ F.x, F.y, 3 * GY__S.line, F.h }, kc, 0);
+    cs = H - 2 * GY__S.line;
+    cb = (gy__ir){ F.x + F.w - cs - GY__S.line, F.y + GY__S.line, cs, cs };
+    {   const char *e = gy__label_end(label);
+        int tx = F.x + 3 * GY__S.line + pad, tw = cb.x - GY__S.gap - tx, c2;
+        gy__ir tr = { tx, F.y, gy__maxi(0, tw), F.h };
+        c2 = gy__clip_push(tr); GY__L.clip = c2;
+        gy__draw_text_n(tx, F.y + (F.h - gy__lineh()) / 2, label, e, gy__c.disabled ? GY__T.text_off : GY__T.text);
+        GY__L.clip = c;
+    }
+    hot = held = 0;
+    if (t >= 1.0f && *open && gy__button_logic(id ^ 0x43316378u, cb, &hot, &held)) { *open = 0; closed = 1; gy__ask(1); }
+    (void)held;
+    if (hot) gy__rectf(cb, GY__T.button_hot, (float)GY__S.radius);
+    gy__draw_icon(GY__I_CLOSE, cb.x + (cb.w - GY__S.check) / 2, cb.y + (cb.h - GY__S.check) / 2, GY__S.check, hot ? GY__T.text : GY__T.text_dim);
+    GY__L.clip = sc;
+    return closed;
+}
+
 static void gy__tm_clear(void) { gy__c.tm_mask = gy__c.tm_snapok = 0; gy__c.gf_ms = 0; }   /* no tile in flight, no card */
 static int gy__tm_leaf(int t) {                /* t's leaf when t shows as its tree leaf's tab, unzoomed; else -1 */
     int l;
@@ -21230,6 +21300,196 @@ GY__SMALL static const char *gy__menu_parse(const char *label, const char **key,
     return ne;
 }
 static int gy__menu_has_amp(const char *s, const char *e) { for (; s < e; s++) if (gy__menu_amp(s, e)) return 1; return 0; }
+
+/* C1 (1.0): commands and the command palette. A small table (128): the app's gy_command names, the menu
+   rows with a shortcut seen while the palette is on, the tile actions that have a key. Kind 0 runs through
+   gy_command's return; kinds 1 (menu) and 2 (tile) run by pressing their key on the next frame */
+#define GY__CMDS 128
+typedef struct { uint32_t h; int key, kind, run, pend; char name[64]; } gy__cmd;
+static gy__cmd gy__cmds[GY__CMDS];
+static int gy__ncmd, gy__pal_on, gy__pal_open, gy__pal_sel, gy__pal_want;
+static uint32_t gy__pal_recent[8];
+static char gy__pal_q[64];
+GY__SMALL static int gy__cmd_add(const char *name, int key, int kind, int setkey) {
+    uint32_t h = gy__hash(name, 0x434D4431u);
+    int i;
+    for (i = 0; i < gy__ncmd && gy__cmds[i].h != h; i++) {}
+    if (i == gy__ncmd) {
+        if (gy__ncmd == GY__CMDS) { gy__set_error("gy_command", "128 commands at most"); return -1; }
+        gy__memset(&gy__cmds[i], 0, sizeof gy__cmds[i]);
+        gy__cmds[i].h = h; gy__strcpy(gy__cmds[i].name, name, 64);
+        gy__cmds[i].kind = kind; gy__cmds[i].key = key; gy__ncmd++;
+        return i;
+    }
+    if (kind == 0 && gy__cmds[i].kind) { gy__cmds[i].kind = 0; setkey = 1; }   /* the app's own command wins */
+    if (setkey && kind == gy__cmds[i].kind) gy__cmds[i].key = key;
+    return i;
+}
+static void gy__cmd_recent(uint32_t h) {
+    int i, j;
+    for (i = 0; i < 7 && gy__pal_recent[i] != h; i++) {}
+    for (j = i; j > 0; j--) gy__pal_recent[j] = gy__pal_recent[j - 1];
+    gy__pal_recent[0] = h;
+}
+int gy_command(const char *name, int key) {
+    int i, r = 0, m = key >> 16;
+    if (!name || !name[0]) return 0;
+    i = gy__cmd_add(name, key, 0, 1);
+    if (i < 0) return 0;
+    if (gy__cmds[i].run) { gy__cmds[i].run = 0; r = 1; }
+    else if (key && gy__c.in_frame && !((m & ~GY_MOD_SHIFT) == 0 && (gy__c.focus || gy__c.pk.kcap)) && gy__take_key(key & 0xFFFF, m)) r = 1;
+    return r;
+}
+void gy_command_run(const char *name) {
+    int i;
+    if (!name || !name[0]) { gy__set_error("gy_command_run", "the name is NULL or empty"); return; }
+    i = gy__cmd_add(name, 0, 0, 0);
+    if (i < 0) return;
+    if (gy__cmds[i].kind) gy__cmds[i].pend = 1; else gy__cmds[i].run = 1;
+    gy__ask(1);
+}
+int gy_command_count(void) { return gy__ncmd; }
+void gy_command_palette_open(void) { gy__pal_want = 1; gy__ask(1); }
+/* a menu row with a shortcut, while the palette is on: "Top: Row" for a bar menu, "Row" in a right-click menu */
+GY__SMALL static void gy__cmd_menu(const char *label, const char *ne, const char *key, const char *kend) {
+    char nm[64], kt[32];
+    int n = 0, k = 0;
+    const char *s;
+    gy__mbar *B = &gy__c.mb;
+    while (key < kend && k < 31) kt[k++] = *key++;
+    kt[k] = 0;
+    k = gy__key_from(kt);
+    if (!k) return;
+    if (B->in_bar && !B->in_ctx && B->hot >= 0 && B->hot < GY__MENU_TOPS && B->names[B->hot][0]) {
+        for (s = B->names[B->hot]; *s && n < 40; s++) nm[n++] = *s;
+        nm[n++] = ':'; nm[n++] = ' ';
+    }
+    for (s = label; s < ne && n < 63; s++) { if (gy__menu_amp(s, ne)) s++; nm[n++] = *s; }
+    while (n > 0 && ((unsigned char)nm[n - 1] & 0xC0) == 0xC0) n--;
+    nm[n] = 0;
+    (void)gy__cmd_add(nm, k, 1, 1);
+}
+/* the tile actions that have a key now, as "Tile: focus left"; one that lost its key leaves the list */
+GY__SMALL static void gy__cmd_tiles(void) {
+    int a, i, n;
+    char nm[64];
+    for (a = 0; a < GY__TA_COUNT; a++) {
+        int live = gy__c.tkeys[a] != 0;
+#ifdef GUICY_TILING_FULL
+        live = live && gy__ta_live(a);
+#endif
+        gy__strcpy(nm, "Tile: ", 64); n = 6;
+        for (i = 0; gy__tkey_names[a][i] && n < 63; i++) nm[n++] = gy__tkey_names[a][i] == '_' ? ' ' : gy__tkey_names[a][i];
+        nm[n] = 0;
+        if (live) (void)gy__cmd_add(nm, gy__c.tkeys[a], 2, 1);
+        else {
+            uint32_t h = gy__hash(nm, 0x434D4431u);
+            for (i = 0; i < gy__ncmd; i++) if (gy__cmds[i].h == h && gy__cmds[i].kind == 2) gy__cmds[i].key = 0;
+        }
+    }
+}
+/* fuzzy: every letter of q in s, in order, any case; -1 when not. More for runs and word starts, less for gaps */
+static int gy__fuzzy(const char *q, const char *s) {
+    int sc = 0, run = 0, prev = -2, i = 0, j;
+    for (; *q; q++) {
+        int a = (unsigned char)*q;
+        if (a == ' ') continue;
+        if (a >= 'A' && a <= 'Z') a += 32;
+        for (j = i; s[j]; j++) { int b = (unsigned char)s[j]; if (b >= 'A' && b <= 'Z') b += 32; if (b == a) break; }
+        if (!s[j]) return -1;
+        sc += 10;
+        if (j == prev + 1) sc += 8 + 2 * run++; else run = 0;
+        if (j == 0 || s[j - 1] == ' ' || s[j - 1] == ':' || s[j - 1] == '_' || s[j - 1] == '-') sc += 6;
+        sc -= gy__mini(j - i, 8);
+        prev = j; i = j + 1;
+    }
+    return sc;
+}
+static int gy__cmd_rank(uint32_t h) { int i; for (i = 0; i < 8; i++) if (gy__pal_recent[i] == h) return i; return 8; }
+/* the palette's list now: the matches, best first; with no text the recent ones first, then the rest in order */
+GY__SMALL static int gy__pal_list(int *idx) {
+    int sc[GY__CMDS], rk[GY__CMDS], n = 0, i, j;
+    for (i = 0; i < gy__ncmd; i++) {
+        int s;
+        if (gy__cmds[i].kind && !gy__cmds[i].key) continue;
+        s = gy__fuzzy(gy__pal_q, gy__cmds[i].name);
+        if (s < 0) continue;
+        for (j = n; j > 0; j--) {              /* insertion: score down, then recent, then the order they came in */
+            int p = idx[j - 1], r = gy__cmd_rank(gy__cmds[i].h);
+            if (sc[j - 1] > s || (sc[j - 1] == s && rk[j - 1] <= r)) break;
+            idx[j] = p; sc[j] = sc[j - 1]; rk[j] = rk[j - 1];
+        }
+        idx[j] = i; sc[j] = s; rk[j] = gy__cmd_rank(gy__cmds[i].h);
+        n++;
+    }
+    return n;
+}
+GY__SMALL static void gy__pal_pick(int i) {
+    gy__cmd *c = &gy__cmds[i];
+    gy__cmd_recent(c->h);
+    if (c->kind) c->pend = 1; else c->run = 1;
+    gy_modal_close();
+    gy__pal_open = 0; gy__c.focus = 0;
+    gy__ask(2);
+}
+int gy_command_palette(void) {
+    int i;
+    gy__pal_on = 1;
+    if (!gy__c.in_frame) return 0;
+    for (i = 0; i < gy__ncmd; i++) {           /* last frame's picks of a menu row or a tile action: their key, now */
+        if (!gy__cmds[i].pend) continue;
+        gy__cmds[i].pend = 0;
+        if (gy__cmds[i].key && gy__c.nkev < 64) {
+            gy__c.kev[gy__c.nkev].key = gy__cmds[i].key & 0xFFFF; gy__c.kev[gy__c.nkev].mods = gy__cmds[i].key >> 16;
+            gy__c.kev[gy__c.nkev].used = 0; gy__c.nkev++;
+        }
+    }
+#ifdef GUICY_NO_OVERLAY
+    gy__pal_want = 0;
+    return 0;
+#else
+    if (!gy__pal_open && (gy__pal_want || gy__take_key('P', GY_MOD_CTRL | GY_MOD_SHIFT))) {
+        gy__pal_want = 0; gy__pal_open = 1; gy__pal_q[0] = 0; gy__pal_sel = 0;
+        gy__cmd_tiles();
+        gy_modal_open("##gy_palette");
+    }
+    if (!gy__pal_open) return 0;
+    if (!gy_modal_begin("##gy_palette", "Commands", 480, 0)) { gy__pal_open = 0; return 0; }
+    {   int idx[GY__CMDS], n, f, k, first, run = -1, rows = 10;
+        n = gy__pal_list(idx);
+        if (gy__take_key(GY_KEY_DOWN, 0)) gy__pal_sel++;
+        if (gy__take_key(GY_KEY_UP, 0)) gy__pal_sel--;
+        if (gy__take_key(GY_KEY_PGDN, 0)) gy__pal_sel += rows;
+        if (gy__take_key(GY_KEY_PGUP, 0)) gy__pal_sel -= rows;
+        if (gy__take_key('P', GY_MOD_CTRL | GY_MOD_SHIFT)) { gy_modal_close(); gy__pal_open = 0; }
+        f = gy_edit("##gy_palette_q", gy__pal_q, (int)sizeof gy__pal_q);
+        if (f & GY_EDIT_CHANGED) { gy__pal_sel = 0; n = gy__pal_list(idx); }
+        gy__pal_sel = gy__clampi(gy__pal_sel, 0, gy__maxi(0, n - 1));
+        if ((f & GY_EDIT_ENTER) && n && gy__pal_open) run = idx[gy__pal_sel];
+        first = gy__clampi(gy__pal_sel - rows / 2, 0, gy__maxi(0, n - rows));
+        gy_id_push(0x47706131);
+        for (k = first; k < n && k < first + rows; k++) {
+            gy__cmd *c = &gy__cmds[idx[k]];
+            char lab[80];
+            gy__fmt(lab, sizeof lab, "%s##%d", c->name, idx[k]);
+            if (gy_select(lab, k == gy__pal_sel) && run < 0) run = idx[k];
+            if (c->key) {
+                char kt[32];
+                gy__ir r = gy__c.last;
+                int w;
+                gy__key_text(c->key, kt, (int)sizeof kt);
+                w = gy__text_w(kt, NULL);
+                gy__textxy(r.x + r.w - GY__S.pad - w, gy__text_y(r), kt, k == gy__pal_sel ? GY__T.accent_text : GY__T.text_dim);
+            }
+        }
+        gy_id_pop();
+        if (!n) gy_text("No command matches");
+        if (run >= 0 && gy__pal_open) gy__pal_pick(run);
+    }
+    gy_modal_end();
+    return gy__pal_open;
+#endif
+}
 /* the drawn width of a name part (markers dropped) */
 GY__SMALL static int gy__menu_text_w(const char *s, const char *e) {
     int w = 0;
@@ -21492,6 +21752,7 @@ GY__SMALL static int gy__menu_row(const char *label, int kind, int *on, int *v, 
     k = L->row++;
     id = gy__id(label);
     ne = gy__menu_parse(label, &key, &kend, &letter);
+    if (gy__pal_on && key && !dis) gy__cmd_menu(label, ne, key, kend);   /* C1: a row with a shortcut is a palette command */
     L->lab_w_cur = gy__maxi(L->lab_w_cur, gy__menu_text_w(label, ne));
     if (key) L->key_w_cur = gy__maxi(L->key_w_cur, gy__text_w(key, kend));
     if (kind == GY__MR_CHECK || kind == GY__MR_RADIO) L->mark_cur = 1;

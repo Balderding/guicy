@@ -31,7 +31,7 @@ BOX = [
     ('Containers', ['containers']),
     ('Docks, item rows, N-way splits', ['docks', 'row items', 'N-way splits']),
     ('Lists and tables', ['lists and tables']),
-    ('Popups and menus', ['popups and menus', 'menus']),
+    ('Popups and menus', ['popups and menus', 'menus', 'commands']),
     ('Pickers', ['pickers']),
     ('Tiling', ['tiling']),
     ('Images and the canvas', ['images and the canvas']),
