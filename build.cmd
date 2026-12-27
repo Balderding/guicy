@@ -74,6 +74,10 @@ rem off-screen clipboard, the glyph browser, the export and the sheet; no window
 build\gyicons.exe --selftest > work\tmp\gyicons_selftest.txt || (type work\tmp\gyicons_selftest.txt & exit /b 1)
 findstr /b /c:"PASS gyicons self test" work\tmp\gyicons_selftest.txt || exit /b 1
 build\gyicons.exe --sheet work\tmp\gyicons_sheet.png || exit /b 1
+rem (1.0) the 16 / 20 / 24 px tables compile, and --used reads this repo's sources
+build\gyicons.exe --export-sizes work\tmp\gyicons_sizes.h || exit /b 1
+clang %CLANG_FLAGS% %W% %D% -Wno-unused -fsyntax-only -x c work\tmp\gyicons_sizes.h || exit /b 1
+build\gyicons.exe --used tools > work\tmp\gyicons_used.txt || exit /b 1
 rem the style editor (README "gystyler") and its hidden smoke test, the main page drawn off screen into a PNG
 clang %CLANG_FLAGS% %W% %D% -static -mwindows -o build\gystyler.exe tools\gystyler\gystyler.c -lgdi32 -luser32 -lshell32 || exit /b 1
 build\gystyler.exe --shot work\tmp\gystyler_smoke.png 1200 800 || exit /b 1
