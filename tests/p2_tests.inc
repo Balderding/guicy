@@ -44,10 +44,8 @@ static int p2_combo_body(void) {
     int k, fo[2], fc[2], mid = 0;
     for (k = 0; k < 2; k++) {
         if (!p2_open(k ? GY_MOTION_FULL : GY_MOTION_OFF)) return 0;
-        { int x = P2.combo.x + P2.combo.w / 2, y = P2.combo.y + P2.combo.h / 2; uint32_t p[3]; int hot;
-          tick(450); gy_input_mouse(x, y); p2_scene(); p[0] = gy__c.popup_id;
-          gy_input_button(0, 1); p2_scene(); p[1] = gy__c.popup_id; hot = (int)gy__c.active; gy_input_button(0, 0); p2_scene(); p[2] = gy__c.popup_id;
-          CHECK(gy__c.popup_id == gy__id("Pick"), "motion %d: the combo did not open (%x %x %x, hot %x, want %x, at %d,%d)", k, p[0], p[1], p[2], hot, gy__id("Pick"), x, y); }
+        p2_click(P2.combo.x + P2.combo.w / 2, P2.combo.y + P2.combo.h / 2);
+        CHECK(gy__c.popup_id == gy__id("Pick"), "motion %d: the combo did not open", k);
         if (k) { uint64_t a = frame_hash(); tick(16); p2_scene(); mid = frame_hash() != a && gy_anim_busy(); }
         fo[k] = p2_settle();
         tick(16); p2_scene();
@@ -101,7 +99,7 @@ static int p2_one(int what, int *fin, int *fout, uint64_t *hin, uint64_t *hout, 
 #ifndef GUICY_NO_OVERLAY
     if (what == 2) { gy_modal_open("P2modal"); P2.modal = 1; }
 #endif
-    if (what == 3) { gy_input_mouse(P2.combo.x + 4, P2.combo.y + P2.combo.h + 8); }
+    if (what == 3) { P2.tip = 1; gy_input_mouse(P2.combo.x + 4, P2.combo.y + P2.combo.h + 8); }
     tick(16); p2_scene();
     if (what == 3) { tick(600); p2_scene(); }
     *fin = p2_settle();
