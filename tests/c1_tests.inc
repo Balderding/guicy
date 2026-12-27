@@ -6,6 +6,7 @@ static void c1_reset(void) {
     memset(gy__cmds, 0, sizeof gy__cmds); gy__ncmd = 0; gy__pal_on = 0; gy__pal_open = 0; gy__pal_want = 0;
     memset(gy__pal_recent, 0, sizeof gy__pal_recent); gy__pal_q[0] = 0;
 }
+#ifndef GUICY_NO_OVERLAY
 static void c1_scene(void) {
     gy_begin();
     (void)gy_command_palette();
@@ -81,6 +82,8 @@ static int t_c1_menu_cmd(void) {
     CHECK(!gy__c.anim_on, "a frame is asked at rest (passes %d, at %d)", gy__c.passes, (int)(gy__c.anim_at - g_now));
     return 1;
 }
+
+#endif
 
 static void c1_bars(void) {
     static const char *const t[4] = { "Info: the file was saved a minute ago", "Success: the build passed",

@@ -21424,6 +21424,7 @@ GY__SMALL static int gy__pal_list(int *idx) {
     }
     return n;
 }
+#ifndef GUICY_NO_OVERLAY
 GY__SMALL static void gy__pal_pick(int i) {
     gy__cmd *c = &gy__cmds[i];
     gy__cmd_recent(c->h);
@@ -21432,6 +21433,7 @@ GY__SMALL static void gy__pal_pick(int i) {
     gy__pal_open = 0; gy__c.focus = 0;
     gy__ask(2);
 }
+#endif
 int gy_command_palette(void) {
     int i;
     gy__pal_on = 1;
@@ -21445,7 +21447,8 @@ int gy_command_palette(void) {
         }
     }
 #ifdef GUICY_NO_OVERLAY
-    gy__pal_want = 0;
+    if (gy__pal_open || gy__pal_want) gy__pal_open = gy__pal_want = 0;   /* no modal: no palette */
+    (void)gy__pal_sel; (void)gy__cmd_recent; (void)gy__cmd_tiles; (void)gy__pal_list;
     return 0;
 #else
     if (!gy__pal_open && (gy__pal_want || gy__take_key('P', GY_MOD_CTRL | GY_MOD_SHIFT))) {
