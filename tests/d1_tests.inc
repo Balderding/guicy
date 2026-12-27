@@ -346,7 +346,7 @@ static void sheet_body(void) {
     static int pixel = 0, tex = 1, size = 1;
     int i;
     gy_begin();
-    gy_text("GUICy %s.  Clicks: %d", GUICY_VERSION, sheet_clicks);   /* (no kernel name: every kernel set must draw the same) */
+    gy_text("GUICy %s.  Clicks: %d", "0.9.0", sheet_clicks);   /* (no kernel name: every kernel set must draw the same; 1.0: a fixed version, so the golden stays) */
     gy_row(3, three);
     if (gy_button("Build")) sheet_clicks++;
     gy_button("Stop"); gy_button("Open folder");
